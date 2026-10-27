@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Trading212 Daytrading-Bot</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background:#0f172a; }
+  .card { background:#1e293b; border:1px solid #334155; }
+  ::-webkit-scrollbar { height:8px; width:8px; }
+  ::-webkit-scrollbar-thumb { background:#475569; border-radius:4px; }
+</style>
+</head>
+<body class="text-slate-100 min-h-screen p-4 md:p-8">
+
+<div class="max-w-7xl mx-auto space-y-6">
+
+  <!-- Header -->
+  <div class="flex flex-wrap items-center justify-between gap-4">
+    <h1 class="text-2xl font-bold">📈 Trading212 Daytrading-Bot</h1>
+    <div class="flex items-center gap-3">
+      <span id="env-badge" class="px-3 py-1 rounded-full text-sm font-semibold"></span>
+      <span id="status-badge" class="px-3 py-1 rounded-full text-sm font-semibold"></span>
+    </div>
+  </div>
+
+  <!-- Warnung -->
+  <div class="card rounded-xl p-4 text-sm text-amber-300 border-amber-700">
+    ⚠️ Keine Anlageberatung. Automatisiertes Trading ist mit erheblichem Verlustrisiko verbunden.
+    Erst ausgiebig im <b>Practice</b>-Modus testen, bevor <b>ENABLE_LIVE_TRADING=true</b> gesetzt wird.
+  </div>
+
+  <!-- Steuerung -->
+  <div class="card rounded-xl p-5 flex flex-wrap items-center gap-3">
+    <button onclick="callApi('/api/start','POST')" class="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg font-semibold">▶ Start</button>
+    <button onclick="callApi('/api/pause','POST')" class="bg-amber-600 hover:bg-amber-500 px-4 py-2 rounded-lg font-semibold">⏸ Pause</button>
+    <button onclick="callApi('/api/resume','POST')" class="bg-sky-600 hover:bg-sky-500 px-4 py-2 rounded-lg font-semibold">⏵ Fortsetzen</button>
+    <label class="flex items-center gap-2 ml-4 text-sm">
+      <input type="checkbox" id="liquidate-all-checkbox" class="rounded"/>
+      auch fremde/manuelle Positionen liquidieren
+    </label>
+    <button onclick="killSwitch()" class="bg-red-700 hover:bg-red-600 px-4 py-2 rounded-lg font-bold ml-auto">🛑 KILL-SWITCH</button>
+  </div>
+  <div id="last-error" class="hidden card rounded-xl p-4 text-sm text-red-300 border-red-700"></div>
+
+  <!-- Kontoübersicht -->
+  <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+    <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Frei verfügbar</div><div id="acc-free" class="text-xl font-bold">–</div></div>
+    <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Gesamtwert</div><div id="acc-total" class="text-xl font-bold">–</div></div>
+    <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Investiert</div><div id="acc-invested" class="text-xl font-bold">–</div></div>
+    <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Unreal. P&L</div><div id="acc-ppl" class="text-xl font-bold">–</div></div>
+    <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Realis. P&L heute</div><div id="acc-today-pnl" class="text-xl font-bold">–</div></div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <!-- Offene Positionen -->
+    <div class="card rounded-xl p-5">
+      <h2 class="font-semibold mb-3">Offene Positionen</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="text-slate-400 text-left"><tr><th class="py-1">Ticker</th><th>Menge</th><th>Ø Kauf</th><th>Aktuell</th><th>P&L</th></tr></thead>
+          <tbody id="positions-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Letzte Signale -->
+    <div class="card rounded-xl p-5">
+      <h2 class="font-semibold mb-3">Letzte Strategie-Signale</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="text-slate-400 text-left"><tr><th class="py-1">Ticker</th><th>Signal</th><th>Preis</th><th>Grund</th><th>Zeit</th></tr></thead>
+          <tbody id="signals-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Erfolgs-Kennzahlen -->
+  <div class="card rounded-xl p-5">
+    <h2 class="font-semibold mb-4">📊 Erfolgs-Kennzahlen (alle geschlossenen Trades)</h2>
+    <div id="stats-empty" class="text-slate-500 text-sm hidden">Noch keine geschlossenen Trades für eine Auswertung.</div>
+    <div id="stats-grid" class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+      <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Trades gesamt</div><div id="stat-total" class="text-xl font-bold">–</div></div>
+      <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Win-Rate</div><div id="stat-winrate" class="text-xl font-bold">–</div></div>
+      <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Ø Gewinn / Ø Verlust</div><div id="stat-avgwinloss" class="text-xl font-bold">–</div></div>
+      <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Chance/Risiko-Verhältnis</div><div id="stat-rr" class="text-xl font-bold">–</div></div>
+      <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Profit-Faktor</div><div id="stat-pf" class="text-xl font-bold">–</div></div>
+      <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Erwartungswert/Trade</div><div id="stat-expectancy" class="text-xl font-bold">–</div></div>
+      <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Nötige Breakeven-Win-Rate</div><div id="stat-breakeven" class="text-xl font-bold">–</div></div>
+      <div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">Gesamt-P&amp;L</div><div id="stat-totalpnl" class="text-xl font-bold">–</div></div>
+    </div>
+    <p class="text-xs text-slate-500 mt-3">
+      Breakeven-Win-Rate = die Trefferquote, die dein aktuelles Chance/Risiko-Verhältnis rechnerisch braucht,
+      um weder Gewinn noch Verlust zu machen. Liegt deine tatsächliche Win-Rate darunter, verlierst du im
+      Durchschnitt Geld - auch wenn einzelne Trades profitabel waren.
+    </p>
+  </div>
+
+  <!-- Detail-Auswertung -->
+  <div class="card rounded-xl p-5">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <h2 class="font-semibold">🔍 Detail-Auswertung &amp; Wochenbericht</h2>
+      <label class="text-xs text-slate-400">ab Trade-Nr.
+        <input id="detail-since" type="number" value="10" min="0" class="w-16 bg-slate-800 rounded px-2 py-1 ml-1 text-slate-200"/>
+      </label>
+    </div>
+    <div id="detail-week" class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm mb-4"></div>
+    <div id="detail-measure" class="text-xs text-slate-400 mb-4"></div>
+    <div class="grid md:grid-cols-2 gap-6 text-xs">
+      <div><div class="font-semibold text-sm mb-1">Nach Einstiegs-Uhrzeit (Ortszeit)</div><table class="w-full"><tbody id="detail-hour"></tbody></table></div>
+      <div><div class="font-semibold text-sm mb-1">Nach Einstiegsart</div><table class="w-full"><tbody id="detail-entry"></tbody></table></div>
+      <div><div class="font-semibold text-sm mb-1">Nach Ausstiegsart</div><table class="w-full"><tbody id="detail-exit"></tbody></table></div>
+      <div><div class="font-semibold text-sm mb-1">Nach Aktie</div><table class="w-full"><tbody id="detail-ticker"></tbody></table></div>
+    </div>
+    <p class="text-xs text-slate-500 mt-3">Spalten: Trades · Gewinner · Ø Gewinn / Ø Verlust · Summe. Kleine Stichproben (unter 10 Trades) sind nur Hinweise.</p>
+  </div>
+
+  <!-- Einstellungen -->
+  <div class="card rounded-xl p-5">
+    <h2 class="font-semibold mb-4">⚙️ Risiko- &amp; Strategie-Einstellungen</h2>
+    <form id="settings-form" class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm" onsubmit="saveSettings(event)">
+      <label>Timeframe
+        <select name="timeframe" class="w-full mt-1 bg-slate-800 rounded p-2">
+          <option value="1m">1 Minute</option><option value="5m">5 Minuten</option><option value="15m">15 Minuten</option>
+        </select>
+      </label>
+      <label>Poll-Intervall (Sek.)<input type="number" name="poll_interval_seconds" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>Risiko/Trade (%)<input type="number" step="0.1" name="risk_per_trade_pct" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>Max. offene Positionen<input type="number" name="max_open_positions" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+
+      <label>Stop-Loss-Modus
+        <select name="stop_loss_mode" class="w-full mt-1 bg-slate-800 rounded p-2">
+          <option value="atr">ATR-basiert</option><option value="fixed_pct">Fester %-Satz</option>
+        </select>
+      </label>
+      <label>ATR-Multiplikator SL<input type="number" step="0.1" name="atr_multiplier_sl" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>ATR-Multiplikator TP<input type="number" step="0.1" name="atr_multiplier_tp" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>Fixer SL (%)<input type="number" step="0.1" name="fixed_sl_pct" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+
+      <label>Fixer TP (%)<input type="number" step="0.1" name="fixed_tp_pct" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>Daily-Drawdown-Limit (%)<input type="number" step="0.1" name="daily_drawdown_limit_pct" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>Flatten vor Close (Min.)<input type="number" name="flatten_minutes_before_close" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>Volumen-Spike-Faktor<input type="number" step="0.1" name="volume_spike_factor" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+
+      <label>EMA schnell<input type="number" name="ema_fast" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>EMA langsam<input type="number" name="ema_slow" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>RSI-Periode<input type="number" name="rsi_period" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>RSI Kauf-Min<input type="number" name="rsi_buy_min" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+
+      <label>RSI Kauf-Max<input type="number" name="rsi_buy_max" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>RSI Exit überkauft<input type="number" name="rsi_exit_overbought" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>MACD schnell<input type="number" name="macd_fast" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>MACD langsam<input type="number" name="macd_slow" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+
+      <label class="flex items-center gap-2 mt-6">
+        <input type="checkbox" name="trailing_stop_enabled" class="rounded"/> Trailing-Stop aktiv
+      </label>
+      <label>Breakeven ab (x Risiko)<input type="number" step="0.1" name="breakeven_trigger_r" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label>Breakeven-Puffer (%)<input type="number" step="0.01" name="breakeven_buffer_pct" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label class="flex items-center gap-2 mt-6">
+        <input type="checkbox" name="trend_filter_enabled" class="rounded"/> Trendfilter (100-EMA) aktiv
+      </label>
+      <label>Trend-EMA-Periode<input type="number" name="trend_ema_period" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label class="flex items-center gap-2 mt-6">
+        <input type="checkbox" name="market_structure_enabled" class="rounded"/> Marktstruktur-Filter (höheres Tief) aktiv
+      </label>
+      <label>Marktstruktur-Lookback (Balken)<input type="number" name="market_structure_lookback" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+      <label class="flex items-center gap-2 mt-6">
+        <input type="checkbox" name="desktop_notifications_enabled" class="rounded"/> Desktop-Benachrichtigungen (macOS)
+      </label>
+      <label>Kursabruf-Timeout (Sek.)<input type="number" name="market_data_timeout_seconds" class="w-full mt-1 bg-slate-800 rounded p-2"/></label>
+
+      <div class="col-span-2 md:col-span-4 flex justify-end">
+        <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 px-5 py-2 rounded-lg font-semibold">Einstellungen speichern</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Journal -->
+  <div class="card rounded-xl p-5">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="font-semibold">📒 Trading-Journal</h2>
+      <a href="/api/journal/export" class="text-sm bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded-lg">⬇ CSV-Export</a>
+    </div>
+    <div class="overflow-x-auto max-h-96 overflow-y-auto">
+      <table class="w-full text-sm">
+        <thead class="text-slate-400 text-left sticky top-0 bg-slate-800">
+          <tr><th class="py-1">Status</th><th>Ticker</th><th>Menge</th><th>Entry-Zeit</th><th>Entry</th><th>Exit-Zeit</th><th>Exit</th><th>P&L</th><th>P&L %</th><th>Grund Entry</th><th>Grund Exit</th></tr>
+        </thead>
+        <tbody id="journal-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Watchlist -->
+  <div class="card rounded-xl p-5">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="font-semibold">👁 Watchlist</h2>
+      <button onclick="addWatchlistRow()" class="text-sm bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded-lg">+ Symbol</button>
+    </div>
+    <div class="overflow-x-auto max-h-96 overflow-y-auto mb-3">
+      <table class="w-full text-sm">
+        <thead class="text-slate-400 text-left sticky top-0 bg-slate-800"><tr><th>yfinance-Symbol</th><th>Trading212-Ticker</th><th>Name</th><th></th></tr></thead>
+        <tbody id="watchlist-body"></tbody>
+      </table>
+    </div>
+    <button onclick="saveWatchlist()" class="bg-indigo-600 hover:bg-indigo-500 px-5 py-2 rounded-lg font-semibold">Watchlist speichern</button>
+  </div>
+
+  <p class="text-center text-xs text-slate-500 pb-6">Trading212 Daytrading-Bot – kein Finanzberatungsprodukt. Nutzung auf eigenes Risiko.</p>
+</div>
+
+<script>
+async function callApi(path, method, body) {
+  const opts = { method, headers: {'Content-Type': 'application/json'} };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const txt = await res.text();
+    alert('Fehler: ' + txt);
+  }
+  await refreshStatus();
+  return res;
+}
+
+async function killSwitch() {
+  if (!confirm('Kill-Switch auslösen? Der Bot wird gestoppt und offene Positionen werden per Market-Order verkauft.')) return;
+  const liquidateAll = document.getElementById('liquidate-all-checkbox').checked;
+  await callApi('/api/kill', 'POST', {liquidate_all: liquidateAll});
+}
+
+function fmtMoney(v) {
+  if (v === undefined || v === null) return '–';
+  return Number(v).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2});
+}
+
+function statusColor(status) {
+  return {
+    RUNNING: 'bg-emerald-700', PAUSED: 'bg-amber-700', STOPPED: 'bg-slate-600', DAILY_LIMIT_HIT: 'bg-red-800'
+  }[status] || 'bg-slate-600';
+}
+
+async function refreshStatus() {
+  const res = await fetch('/api/status');
+  if (!res.ok) return;
+  const s = await res.json();
+
+  const statusBadge = document.getElementById('status-badge');
+  statusBadge.textContent = 'Bot: ' + s.status;
+  statusBadge.className = 'px-3 py-1 rounded-full text-sm font-semibold ' + statusColor(s.status);
+
+  const envBadge = document.getElementById('env-badge');
+  const isLive = s.environment.startsWith('LIVE');
+  envBadge.textContent = s.environment;
+  envBadge.className = 'px-3 py-1 rounded-full text-sm font-semibold ' + (isLive ? 'bg-red-700' : 'bg-slate-600');
+
+  const errBox = document.getElementById('last-error');
+  if (s.last_error) { errBox.textContent = '⚠ ' + s.last_error; errBox.classList.remove('hidden'); }
+  else { errBox.classList.add('hidden'); }
+
+  document.getElementById('acc-free').textContent = fmtMoney(s.account_cash.free);
+  document.getElementById('acc-total').textContent = fmtMoney(s.account_cash.total);
+  document.getElementById('acc-invested').textContent = fmtMoney(s.account_cash.invested);
+  document.getElementById('acc-ppl').textContent = fmtMoney(s.account_cash.ppl);
+  document.getElementById('acc-today-pnl').textContent = fmtMoney(s.today_realized_pnl);
+
+  const posBody = document.getElementById('positions-body');
+  posBody.innerHTML = (s.positions || []).map(p => `
+    <tr class="border-t border-slate-700">
+      <td class="py-1">${p.ticker}</td><td>${p.quantity}</td><td>${fmtMoney(p.average_price)}</td>
+      <td>${fmtMoney(p.current_price)}</td><td class="${p.ppl>=0?'text-emerald-400':'text-red-400'}">${fmtMoney(p.ppl)}</td>
+    </tr>`).join('') || '<tr><td class="py-2 text-slate-500" colspan="5">Keine offenen Positionen</td></tr>';
+
+  const sigBody = document.getElementById('signals-body');
+  const signals = Object.entries(s.last_signals || {});
+  sigBody.innerHTML = signals.map(([ticker, sig]) => `
+    <tr class="border-t border-slate-700">
+      <td class="py-1">${ticker}</td><td>${sig.action}</td><td>${fmtMoney(sig.price)}</td>
+      <td class="text-slate-400">${sig.reason}</td><td class="text-slate-500">${new Date(sig.time).toLocaleTimeString('de-DE')}</td>
+    </tr>`).join('') || '<tr><td class="py-2 text-slate-500" colspan="5">Noch keine Signale</td></tr>';
+}
+
+async function loadSettings() {
+  const res = await fetch('/api/settings');
+  const settings = await res.json();
+  const form = document.getElementById('settings-form');
+  for (const [key, value] of Object.entries(settings)) {
+    const el = form.elements.namedItem(key);
+    if (!el) continue;
+    if (el.type === 'checkbox') el.checked = Boolean(value);
+    else el.value = value;
+  }
+}
+
+async function saveSettings(evt) {
+  evt.preventDefault();
+  const form = document.getElementById('settings-form');
+  const data = {};
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.type === 'checkbox') data[el.name] = el.checked;
+    else data[el.name] = el.type === 'number' ? Number(el.value) : el.value;
+  }
+  await callApi('/api/settings', 'POST', data);
+  alert('Einstellungen gespeichert.');
+}
+
+function addWatchlistRow(item = {yf_symbol:'', t212_ticker:'', name:'', market:'EU'}) {
+  const tbody = document.getElementById('watchlist-body');
+  const tr = document.createElement('tr');
+  tr.dataset.market = item.market || 'EU';
+  tr.innerHTML = `
+    <td><input class="bg-slate-800 rounded p-1 w-28" value="${item.yf_symbol}"/></td>
+    <td><input class="bg-slate-800 rounded p-1 w-32" value="${item.t212_ticker}"/></td>
+    <td><input class="bg-slate-800 rounded p-1 w-40" value="${item.name}"/></td>
+    <td><button onclick="this.closest('tr').remove()" class="text-red-400 px-2">✕</button></td>`;
+  tbody.appendChild(tr);
+}
+
+async function loadWatchlist() {
+  const res = await fetch('/api/watchlist');
+  const list = await res.json();
+  document.getElementById('watchlist-body').innerHTML = '';
+  list.forEach(item => addWatchlistRow(item));
+}
+
+async function saveWatchlist() {
+  const rows = document.querySelectorAll('#watchlist-body tr');
+  const items = Array.from(rows).map(tr => {
+    const inputs = tr.querySelectorAll('input');
+    return { yf_symbol: inputs[0].value.trim(), t212_ticker: inputs[1].value.trim(), name: inputs[2].value.trim(), market: tr.dataset.market || 'EU' };
+  }).filter(i => i.yf_symbol && i.t212_ticker);
+  await callApi('/api/watchlist', 'POST', items);
+  alert('Watchlist gespeichert.');
+}
+
+function fmtPct(v) {
+  return (v === null || v === undefined) ? '–' : Number(v).toFixed(1) + '%';
+}
+
+async function loadStats() {
+  const res = await fetch('/api/stats');
+  if (!res.ok) return;
+  const s = await res.json();
+
+  const empty = document.getElementById('stats-empty');
+  const grid = document.getElementById('stats-grid');
+  if (!s.total_closed_trades) {
+    empty.classList.remove('hidden');
+    grid.classList.add('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+  grid.classList.remove('hidden');
+
+  document.getElementById('stat-total').textContent = `${s.total_closed_trades} (${s.wins}W / ${s.losses}V)`;
+  document.getElementById('stat-winrate').textContent = fmtPct(s.win_rate_pct);
+  document.getElementById('stat-avgwinloss').innerHTML =
+    `<span class="text-emerald-400">${fmtMoney(s.avg_win)}</span> / <span class="text-red-400">${fmtMoney(s.avg_loss)}</span>`;
+  document.getElementById('stat-rr').textContent = s.avg_win_loss_ratio !== null ? `1 : ${s.avg_win_loss_ratio.toFixed(2)}` : '–';
+  document.getElementById('stat-pf').textContent = s.profit_factor !== null ? s.profit_factor.toFixed(2) : '–';
+  const expEl = document.getElementById('stat-expectancy');
+  expEl.textContent = fmtMoney(s.expectancy_per_trade);
+  expEl.className = 'text-xl font-bold ' + (s.expectancy_per_trade >= 0 ? 'text-emerald-400' : 'text-red-400');
+  const beEl = document.getElementById('stat-breakeven');
+  beEl.textContent = fmtPct(s.breakeven_win_rate_pct);
+  if (s.breakeven_win_rate_pct !== null && s.win_rate_pct !== null) {
+    beEl.className = 'text-xl font-bold ' + (s.win_rate_pct >= s.breakeven_win_rate_pct ? 'text-emerald-400' : 'text-red-400');
+  }
+  const pnlEl = document.getElementById('stat-totalpnl');
+  pnlEl.textContent = fmtMoney(s.total_pnl);
+  pnlEl.className = 'text-xl font-bold ' + (s.total_pnl >= 0 ? 'text-emerald-400' : 'text-red-400');
+}
+
+function detailRows(obj, sortByKey) {
+  let ent = Object.entries(obj || {});
+  if (sortByKey) ent.sort((a, b) => a[0].localeCompare(b[0]));
+  return ent.map(([k, v]) => `
+    <tr class="border-t border-slate-700">
+      <td class="py-1">${k}</td><td>${v.n}</td><td>${v.wins}</td>
+      <td><span class="text-emerald-400">${fmtMoney(v.avg_win)}</span> / <span class="text-red-400">${fmtMoney(v.avg_loss)}</span></td>
+      <td class="${v.pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}">${fmtMoney(v.pnl)}</td>
+    </tr>`).join('') || '<tr><td class="text-slate-500 py-1">–</td></tr>';
+}
+
+async function loadDetail() {
+  const since = Number(document.getElementById('detail-since').value || 0);
+  const res = await fetch('/api/stats/detail?since_trade_id=' + since);
+  if (!res.ok) return;
+  const d = await res.json();
+  const box = (title, a) => `<div class="card rounded-xl p-4"><div class="text-slate-400 text-xs">${title}</div>
+    <div class="text-lg font-bold ${a.pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}">${fmtMoney(a.pnl)}</div>
+    <div class="text-xs text-slate-400">${a.n} Trades · ${a.win_rate_pct === null ? '–' : a.win_rate_pct.toFixed(0) + '% Gewinner'} · Ø/Trade ${fmtMoney(a.expectancy)}</div></div>`;
+  document.getElementById('detail-week').innerHTML =
+    box('Letzte 7 Tage', d.last_7_days) + box('Alle (ab Trade-Nr.)', d.all);
+  const m = d.measure || {};
+  const f = (v, dig, suf) => (v === null || v === undefined) ? '–' : Number(v).toFixed(dig) + suf;
+  document.getElementById('detail-measure').textContent = m.n_with_measure
+    ? `Messwerte (${m.n_with_measure} Trades): Ø max. Buchgewinn ${f(m.avg_mfe_pct, 2, '%')} · Ø max. Buchverlust ${f(m.avg_mae_pct, 2, '%')} · Ø Kaufpreis vs. Signalkurs ${f(m.avg_entry_vs_signal_pct, 3, '%')} · Ø Alter der Kursdaten ${f(m.avg_data_age_min, 1, ' Min.')}`
+    : 'Messwerte (max. Buchgewinn/-verlust, Kursverzoegerung) erscheinen ab den naechsten Trades.';
+  document.getElementById('detail-hour').innerHTML = detailRows(d.by_hour, true);
+  document.getElementById('detail-entry').innerHTML = detailRows(d.by_entry_type, true);
+  document.getElementById('detail-exit').innerHTML = detailRows(d.by_exit_type, true);
+  document.getElementById('detail-ticker').innerHTML = detailRows(d.by_ticker, true);
+}
+
+async function loadJournal() {
+  const res = await fetch('/api/journal');
+  const rows = await res.json();
+  document.getElementById('journal-body').innerHTML = rows.map(r => `
+    <tr class="border-t border-slate-700">
+      <td class="py-1">${r.status}</td><td>${r.ticker}</td><td>${r.quantity}</td>
+      <td class="text-slate-500">${r.entry_time ? new Date(r.entry_time).toLocaleString('de-DE') : ''}</td>
+      <td>${fmtMoney(r.entry_price)}</td>
+      <td class="text-slate-500">${r.exit_time ? new Date(r.exit_time).toLocaleString('de-DE') : ''}</td>
+      <td>${fmtMoney(r.exit_price)}</td>
+      <td class="${(r.pnl_abs||0)>=0?'text-emerald-400':'text-red-400'}">${fmtMoney(r.pnl_abs)}</td>
+      <td class="${(r.pnl_pct||0)>=0?'text-emerald-400':'text-red-400'}">${r.pnl_pct!==null?Number(r.pnl_pct).toFixed(2)+'%':''}</td>
+      <td class="text-slate-400 max-w-xs truncate" title="${r.entry_reason||''}">${r.entry_reason||''}</td>
+      <td class="text-slate-400 max-w-xs truncate" title="${r.exit_reason||''}">${r.exit_reason||''}</td>
+    </tr>`).join('') || '<tr><td class="py-2 text-slate-500" colspan="11">Noch keine Trades protokolliert</td></tr>';
+}
+
+async function init() {
+  await Promise.all([refreshStatus(), loadSettings(), loadWatchlist(), loadJournal(), loadStats(), loadDetail()]);
+  setInterval(refreshStatus, 5000);
+  setInterval(loadJournal, 20000);
+  setInterval(loadStats, 20000);
+  setInterval(loadDetail, 30000);
+  document.getElementById('detail-since').addEventListener('change', loadDetail);
+}
+init();
+</script>
+</body>
+</html>

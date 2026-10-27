@@ -1,0 +1,536 @@
+[
+  {
+    "yf_symbol": "AAPL",
+    "t212_ticker": "AAPL_US_EQ",
+    "name": "Apple Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "MSFT",
+    "t212_ticker": "MSFT_US_EQ",
+    "name": "Microsoft Corp.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "F",
+    "t212_ticker": "F_US_EQ",
+    "name": "Ford Motor Co.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "INTC",
+    "t212_ticker": "INTC_US_EQ",
+    "name": "Intel Corp.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "PFE",
+    "t212_ticker": "PFE_US_EQ",
+    "name": "Pfizer Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "CSCO",
+    "t212_ticker": "CSCO_US_EQ",
+    "name": "Cisco Systems",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "SAP.DE",
+    "t212_ticker": "SAPd_EQ",
+    "name": "SAP SE",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "SIE.DE",
+    "t212_ticker": "SIEd_EQ",
+    "name": "Siemens AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "ALV.DE",
+    "t212_ticker": "ALVd_EQ",
+    "name": "Allianz SE",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "DBK.DE",
+    "t212_ticker": "DBKd_EQ",
+    "name": "Deutsche Bank AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "VOW3.DE",
+    "t212_ticker": "VOW3d_EQ",
+    "name": "Volkswagen AG Vz",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "DTE.DE",
+    "t212_ticker": "DTEd_EQ",
+    "name": "Deutsche Telekom AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "BAS.DE",
+    "t212_ticker": "BASd_EQ",
+    "name": "BASF SE",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "NVDA",
+    "t212_ticker": "NVDA_US_EQ",
+    "name": "NVIDIA Corp.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "AMD",
+    "t212_ticker": "AMD_US_EQ",
+    "name": "Advanced Micro Devices",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "TSLA",
+    "t212_ticker": "TSLA_US_EQ",
+    "name": "Tesla Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "AMZN",
+    "t212_ticker": "AMZN_US_EQ",
+    "name": "Amazon.com Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "GOOGL",
+    "t212_ticker": "GOOGL_US_EQ",
+    "name": "Alphabet Inc. (A)",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "JPM",
+    "t212_ticker": "JPM_US_EQ",
+    "name": "JPMorgan Chase & Co.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "BA",
+    "t212_ticker": "BA_US_EQ",
+    "name": "Boeing Co.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "ADS.DE",
+    "t212_ticker": "ADSd_EQ",
+    "name": "Adidas AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "MBG.DE",
+    "t212_ticker": "DAId_EQ",
+    "name": "Mercedes-Benz Group AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "BMW.DE",
+    "t212_ticker": "BMWd_EQ",
+    "name": "Bayerische Motoren Werke AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "META",
+    "t212_ticker": "FB_US_EQ",
+    "name": "Meta Platforms Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "NFLX",
+    "t212_ticker": "NFLX_US_EQ",
+    "name": "Netflix Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "V",
+    "t212_ticker": "V_US_EQ",
+    "name": "Visa Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "MA",
+    "t212_ticker": "MA_US_EQ",
+    "name": "Mastercard Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "BAC",
+    "t212_ticker": "BAC_US_EQ",
+    "name": "Bank of America Corp.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "WMT",
+    "t212_ticker": "WMT_US_EQ",
+    "name": "Walmart Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "HD",
+    "t212_ticker": "HD_US_EQ",
+    "name": "Home Depot Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "DIS",
+    "t212_ticker": "DIS_US_EQ",
+    "name": "Walt Disney Co.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "KO",
+    "t212_ticker": "KO_US_EQ",
+    "name": "Coca-Cola Co.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "PEP",
+    "t212_ticker": "PEP_US_EQ",
+    "name": "PepsiCo Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "XOM",
+    "t212_ticker": "XOM_US_EQ",
+    "name": "Exxon Mobil Corp.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "CVX",
+    "t212_ticker": "CVX_US_EQ",
+    "name": "Chevron Corp.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "UNH",
+    "t212_ticker": "UNH_US_EQ",
+    "name": "UnitedHealth Group Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "JNJ",
+    "t212_ticker": "JNJ_US_EQ",
+    "name": "Johnson & Johnson",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "ORCL",
+    "t212_ticker": "ORCL_US_EQ",
+    "name": "Oracle Corp.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "CRM",
+    "t212_ticker": "CRM_US_EQ",
+    "name": "Salesforce Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "ADBE",
+    "t212_ticker": "ADBE_US_EQ",
+    "name": "Adobe Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "QCOM",
+    "t212_ticker": "QCOM_US_EQ",
+    "name": "Qualcomm Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "PYPL",
+    "t212_ticker": "PYPL_US_EQ",
+    "name": "PayPal Holdings Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "T",
+    "t212_ticker": "T_US_EQ",
+    "name": "AT&T Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "VZ",
+    "t212_ticker": "VZ_US_EQ",
+    "name": "Verizon Communications Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "NKE",
+    "t212_ticker": "NKE_US_EQ",
+    "name": "Nike Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "MCD",
+    "t212_ticker": "MCD_US_EQ",
+    "name": "McDonald's Corp.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "COST",
+    "t212_ticker": "COST_US_EQ",
+    "name": "Costco Wholesale Corp.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "GS",
+    "t212_ticker": "GS_US_EQ",
+    "name": "Goldman Sachs Group Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "DB1.DE",
+    "t212_ticker": "DB1d_EQ",
+    "name": "Deutsche Boerse AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "RWE.DE",
+    "t212_ticker": "RWEd_EQ",
+    "name": "RWE AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "AIR.DE",
+    "t212_ticker": "AIRd_EQ",
+    "name": "Airbus SE",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "BEI.DE",
+    "t212_ticker": "BEId_EQ",
+    "name": "Beiersdorf AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "BNR.DE",
+    "t212_ticker": "BNRd_EQ",
+    "name": "Brenntag SE",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "CBK.DE",
+    "t212_ticker": "CBKd_EQ",
+    "name": "Commerzbank AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "CON.DE",
+    "t212_ticker": "CONd_EQ",
+    "name": "Continental AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "DHL.DE",
+    "t212_ticker": "DPWd_EQ",
+    "name": "DHL Group",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "DTG.DE",
+    "t212_ticker": "DTGd_EQ",
+    "name": "Daimler Truck Holding",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "ENR.DE",
+    "t212_ticker": "ENRd_EQ",
+    "name": "Siemens Energy AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "EOAN.DE",
+    "t212_ticker": "EOANd_EQ",
+    "name": "E.ON SE",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "FME.DE",
+    "t212_ticker": "FMEd_EQ",
+    "name": "Fresenius Medical Care",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "FRE.DE",
+    "t212_ticker": "FREd_EQ",
+    "name": "Fresenius SE",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "HNR1.DE",
+    "t212_ticker": "HNR1d_EQ",
+    "name": "Hannover Rueck",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "HEI.DE",
+    "t212_ticker": "HEId_EQ",
+    "name": "Heidelberg Materials",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "HEN3.DE",
+    "t212_ticker": "HEN3d_EQ",
+    "name": "Henkel AG Vz",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "IFX.DE",
+    "t212_ticker": "IFXd_EQ",
+    "name": "Infineon Technologies",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "MRK.DE",
+    "t212_ticker": "MRKd_EQ",
+    "name": "Merck KGaA",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "MTX.DE",
+    "t212_ticker": "MTXd_EQ",
+    "name": "MTU Aero Engines",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "MUV2.DE",
+    "t212_ticker": "MUV2d_EQ",
+    "name": "Muenchener Rueck",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "P911.DE",
+    "t212_ticker": "P911d_EQ",
+    "name": "Porsche AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "PAH3.DE",
+    "t212_ticker": "PAH3d_EQ",
+    "name": "Porsche Automobil Holding",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "QIA.DE",
+    "t212_ticker": "QIAd_EQ",
+    "name": "Qiagen NV",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "RHM.DE",
+    "t212_ticker": "RHMd_EQ",
+    "name": "Rheinmetall AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "SHL.DE",
+    "t212_ticker": "SHLd_EQ",
+    "name": "Siemens Healthineers",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "SRT3.DE",
+    "t212_ticker": "SRT3d_EQ",
+    "name": "Sartorius AG Vz",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "SY1.DE",
+    "t212_ticker": "SY1d_EQ",
+    "name": "Symrise AG",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "VNA.DE",
+    "t212_ticker": "VNAd_EQ",
+    "name": "Vonovia SE",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "ZAL.DE",
+    "t212_ticker": "ZALd_EQ",
+    "name": "Zalando SE",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "LHA.DE",
+    "t212_ticker": "LHAd_EQ",
+    "name": "Deutsche Lufthansa",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "EVK.DE",
+    "t212_ticker": "EVKd_EQ",
+    "name": "Evonik Industries",
+    "market": "EU"
+  },
+  {
+    "yf_symbol": "AVGO",
+    "t212_ticker": "AVGO_US_EQ",
+    "name": "Broadcom Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "PLTR",
+    "t212_ticker": "PLTR_US_EQ",
+    "name": "Palantir Technologies",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "UBER",
+    "t212_ticker": "UBER_US_EQ",
+    "name": "Uber Technologies",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "MU",
+    "t212_ticker": "MU_US_EQ",
+    "name": "Micron Technology",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "ANET",
+    "t212_ticker": "ANET_US_EQ",
+    "name": "Arista Networks",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "CRWD",
+    "t212_ticker": "CRWD_US_EQ",
+    "name": "CrowdStrike Holdings",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "PANW",
+    "t212_ticker": "PANW_US_EQ",
+    "name": "Palo Alto Networks",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "LLY",
+    "t212_ticker": "LLY_US_EQ",
+    "name": "Eli Lilly and Co.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "NOW",
+    "t212_ticker": "NOW_US_EQ",
+    "name": "ServiceNow Inc.",
+    "market": "US"
+  },
+  {
+    "yf_symbol": "SHOP",
+    "t212_ticker": "SHOP_US_EQ",
+    "name": "Shopify Inc.",
+    "market": "US"
+  }
+]

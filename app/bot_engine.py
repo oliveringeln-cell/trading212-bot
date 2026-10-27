@@ -1,0 +1,1401 @@
+"""
+Bot-Engine: Hintergrund-Thread, der die Watchlist zyklisch abklappert,
+Signale generiert, Risiko prüft, Orders platziert und alles im Journal protokolliert.
+
+Zustands-Maschine (siehe state.BotStatus):
+  STOPPED -> (Start) -> RUNNING -> (Pause) -> PAUSED -> (Resume) -> RUNNING
+  RUNNING/PAUSED -> (Daily-Drawdown-Limit erreicht) -> DAILY_LIMIT_HIT (bis Tageswechsel)
+  RUNNING/PAUSED/DAILY_LIMIT_HIT -> (Kill-Switch) -> STOPPED (+ Liquidation)
+
+WICHTIG: Dies ist Software zur Automatisierung von echten Order-Ausführungen.
+Sie stellt KEINE Anlageberatung dar. Automatisiertes Trading ist mit einem
+erheblichen Verlustrisiko verbunden. Immer zuerst ausgiebig im "practice"
+(Demo-)Modus von Trading212 testen!
+"""
+from __future__ import annotations
+
+import bisect
+import json
+import logging
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+import pandas as pd
+
+from app.config import JOURNAL_DB_FILE, env_settings
+from app.indicators import add_all_indicators, add_swing_indicators, last_swing_low
+from app.journal import Journal
+from app.market_data import (DEFAULT_FETCH_TIMEOUT_SECONDS, MarketDataError, fetch_candles, fetch_next_earnings,
+                             fetch_twelvedata_quote)
+from app.notifications import notify
+from app.risk_manager import RiskManager
+from app.state import BotState, BotStatus
+from app.strategy.base import SignalAction, Strategy
+from app.strategy.ema_rsi_macd import EmaRsiMacdStrategy
+from app.strategy.swing_pullback import SwingPullbackStrategy, SwingSetup
+from app.trading212_client import Trading212ApiError, Trading212Client
+
+logger = logging.getLogger("bot_engine")
+
+try:
+    from zoneinfo import ZoneInfo
+    _US_EASTERN = ZoneInfo("America/New_York")
+    _EU_BERLIN = ZoneInfo("Europe/Berlin")
+except Exception:  # pragma: no cover
+    _US_EASTERN = None
+    _EU_BERLIN = None
+
+# Boersenschluss-Zeiten je Markt (Watchlist-Eintrag traegt optional "market": "US"|"EU",
+# Default "US" fuer bestehende Eintraege ohne dieses Feld -> abwaertskompatibel).
+# EU = Xetra/Frankfurt, regulaerer Handel Mo-Fr 09:00-17:30 CET/CEST (Deutsche Boerse).
+_MARKET_SCHEDULES = {
+    "US": {"timezone": _US_EASTERN, "open_hour": 9, "open_minute": 30, "close_hour": 16, "close_minute": 0},
+    "EU": {"timezone": _EU_BERLIN, "open_hour": 9, "open_minute": 0, "close_hour": 17, "close_minute": 30},
+}
+# Handelsschluss in Minuten seit Mitternacht je Boersen-Zeitzone (Erkennung der noch unfertigen Tageskerze)
+_TZ_CLOSE_MINUTES = {
+    "America/New_York": 16 * 60,
+    "Europe/Berlin": 17 * 60 + 30, "Europe/Paris": 17 * 60 + 30, "Europe/Amsterdam": 17 * 60 + 30,
+    "Europe/Rome": 17 * 60 + 30, "Europe/Madrid": 17 * 60 + 30, "Europe/Brussels": 17 * 60 + 30,
+}
+_DEFAULT_MARKET = "US"
+
+
+class BotEngine:
+    # Anzahl aufeinanderfolgender API-Fehler im Haupt-Loop, ab der eine Desktop-
+    # Benachrichtigung ausgeloest wird (statt schon beim ersten kurzen Netzwerk-
+    # Aussetzer, z.B. "[Errno 8] nodename nor servname provided, or not known").
+    _TICK_ERROR_NOTIFY_THRESHOLD = 3
+
+    def __init__(self, client: Trading212Client, state: BotState,
+                 settings_getter, watchlist_getter, dry_run: bool = False):
+        """
+        :param settings_getter: Callable[[], dict] – liest die aktuellen (per Dashboard änderbaren) Settings
+        :param watchlist_getter: Callable[[], list] – liest die aktuelle Watchlist
+        :param dry_run: wenn True, werden KEINE echten Orders gesendet (nur simuliert & geloggt) –
+                        nützlich zum Testen der Logik unabhängig vom Trading212-Konto.
+        """
+        self.client = client
+        self.state = state
+        self.settings_getter = settings_getter
+        self.watchlist_getter = watchlist_getter
+        self.dry_run = dry_run
+
+        self.journal = Journal(JOURNAL_DB_FILE)
+        self.risk_manager = RiskManager(settings_getter())
+        self._strategy_cache: tuple[str, Strategy] | None = None
+
+        self._thread: Optional[threading.Thread] = None
+        self._stop_event = threading.Event()
+        self._pause_event = threading.Event()  # gesetzt = pausiert
+        self._daily_limit_notified = False
+        # Zaehlt aufeinanderfolgende Trading212-API-Fehler im Haupt-Loop (z.B. kurze
+        # DNS-/Netzwerk-Aussetzer). Verhindert, dass jeder einzelne kurze Aussetzer
+        # sofort eine Desktop-Benachrichtigung ausloest - erst ab einer Fehlerserie
+        # wird tatsaechlich benachrichtigt (siehe _run_loop).
+        self._consecutive_tick_errors = 0
+        # Abgleich Journal <-> Broker: wie viele Ticks in Folge eine im Journal offene
+        # Position beim Broker fehlt (siehe _reconcile_journal).
+        self._missing_counts: dict[str, int] = {}
+        # Ticker, die Trading212 als nicht existent meldet (404 entity-not-found): werden bis zum
+        # Neustart uebersprungen statt bei jedem Durchlauf erneut Fehler/Benachrichtigungen zu erzeugen.
+        self._invalid_tickers: set[str] = set()
+        # Nach nicht ausgefuehrter Limit-Order: Ticker bis zu diesem Zeitpunkt (time.time()) nicht erneut versuchen.
+        self._no_fill_until: dict[str, float] = {}
+        # Alter der letzten Kerze je Ticker in Minuten (Messung der Datenverzoegerung; Yahoo liefert Xetra ~15 Min. verzoegert).
+        self._data_age: dict[str, float] = {}
+        # --- Swing-Modus (Tageskerzen) ---
+        self._swing_strategy: Optional[SwingPullbackStrategy] = None
+        self._swing_daily: dict[str, pd.DataFrame] = {}                # yf_symbol -> Tageskerzen mit Indikatoren (nur abgeschlossene)
+        self._swing_attempt: dict[str, tuple[str, float, bool]] = {}   # yf_symbol -> (Datum, Zeitpunkt, erfolgreich)
+        self._swing_regime: dict[str, tuple[float, bool, str]] = {}    # Markt -> (gueltig bis, Marktfilter ok, Text)
+        self._swing_exit_checked: dict[int, str] = {}                  # Trade-ID -> Datum der letzten Trend-Exit-Pruefung
+        self._swing_validated = False
+        self._td_key: str = env_settings.twelvedata_api_key        # leer = Twelve Data aus
+        self._td_day: str = ""
+        self._td_count = 0                                          # Abrufe heute
+        self._td_recent: list[float] = []                           # Zeitpunkte der letzten Abrufe (Minutenlimit)
+        self._swing_earnings: dict[str, tuple[str, object]] = {}      # yf_symbol -> (Datum der Abfrage, naechster Termin | None)
+        self._earnings_warned: set = set()                            # (Trade-ID, Datum): Warnung bei offener Position schon gesendet
+        self._swing_last_summary = 0.0
+        self._fx_cache: dict[str, tuple[str, float]] = {}              # Waehrungspaar -> (Datum, Instrument->Konto-Faktor)
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            self._pause_event.clear()
+            self.state.update(status=BotStatus.RUNNING)
+            return
+        self._stop_event.clear()
+        self._pause_event.clear()
+        self.state.update(status=BotStatus.RUNNING, last_error=None)
+        self._thread = threading.Thread(target=self._run_loop, daemon=True)
+        self._thread.start()
+        logger.info("Bot-Engine gestartet (dry_run=%s)", self.dry_run)
+
+    def pause(self) -> None:
+        self._pause_event.set()
+        self.state.update(status=BotStatus.PAUSED)
+        logger.info("Bot-Engine pausiert")
+
+    def resume(self) -> None:
+        self._pause_event.clear()
+        self.state.update(status=BotStatus.RUNNING)
+        logger.info("Bot-Engine fortgesetzt")
+
+    def kill(self, liquidate_all: bool = False) -> dict:
+        """Notfall-Stopp: hält die Loop an und schließt alle vom Bot geöffneten Positionen
+        sofort per Market-Order. Mit liquidate_all=True werden zusätzlich auch alle
+        anderen im Trading212-Portfolio vorhandenen Positionen verkauft (Vorsicht!)."""
+        logger.warning("KILL-SWITCH ausgelöst (liquidate_all=%s)", liquidate_all)
+        self._stop_event.set()
+        self._pause_event.clear()
+        self.state.update(status=BotStatus.STOPPED)
+
+        closed, errors = self._liquidate_positions(liquidate_all=liquidate_all)
+
+        settings = self.settings_getter()
+        notify(
+            "Trading212-Bot: KILL-SWITCH ausgelöst",
+            f"Bot gestoppt. Geschlossen: {', '.join(closed) if closed else 'keine Position'}."
+            + (f" Fehler: {'; '.join(errors)}" if errors else ""),
+            enabled=settings.get("desktop_notifications_enabled", True),
+        )
+        return {"closed_positions": closed, "errors": errors}
+
+    def is_running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive() and not self._stop_event.is_set())
+
+    # ------------------------------------------------------------------
+    # Kernlogik
+    # ------------------------------------------------------------------
+    def _get_strategy(self, settings: dict) -> Strategy:
+        # Aktuell eine Strategie fest verdrahtet, aber leicht erweiterbar:
+        # hier z.B. nach settings["strategy_name"] verzweigen, sobald weitere
+        # Strategien in app/strategy/ existieren.
+        key = "ema_rsi_macd"
+        if self._strategy_cache and self._strategy_cache[0] == key:
+            strat = self._strategy_cache[1]
+            strat.settings = settings
+            return strat
+        strat = EmaRsiMacdStrategy(settings)
+        self._strategy_cache = (key, strat)
+        return strat
+
+    def _run_loop(self) -> None:
+        # WICHTIG: der komplette Schleifenkörper (inkl. Settings-Einlesen) steht
+        # in EINEM try/except. Vorher stand "settings = self.settings_getter()"
+        # AUSSERHALB der Fehlerbehandlung -> ein Lesefehler (z.B. weil das Dashboard
+        # gerade settings.json/watchlist.json speichert und die Datei kurz
+        # unvollständig ist) hat den kompletten Hintergrund-Thread lautlos
+        # beendet, ohne Fehlermeldung, ohne Neustart. Status blieb dabei auf dem
+        # letzten Wert stehen bzw. zeigte nach einem Prozess-Neustart wieder
+        # STOPPED an.
+        interval = 60
+        while not self._stop_event.is_set():
+            settings = {}
+            try:
+                settings = self.settings_getter()
+                self.risk_manager.settings = settings
+                self._tick(settings)
+                self._consecutive_tick_errors = 0
+            except Trading212ApiError as exc:
+                logger.exception("Trading212-API-Fehler im Bot-Loop")
+                self.state.set_error(str(exc))
+                self._consecutive_tick_errors += 1
+                if self._consecutive_tick_errors % self._TICK_ERROR_NOTIFY_THRESHOLD == 0:
+                    notify("Trading212-Bot: API-Fehler",
+                           f"{exc} (seit {self._consecutive_tick_errors} Versuchen in Folge)",
+                           enabled=settings.get("desktop_notifications_enabled", True))
+                else:
+                    logger.info(
+                        "API-Fehler Nr. %s in Folge (Schwelle %s) - Benachrichtigung "
+                        "unterdrueckt, koennte ein kurzer Netzwerk-Aussetzer sein.",
+                        self._consecutive_tick_errors, self._TICK_ERROR_NOTIFY_THRESHOLD,
+                    )
+            except Exception as exc:  # Engine darf NIE unbehandelt crashen
+                logger.exception("Unerwarteter Fehler im Bot-Loop")
+                self.state.set_error(f"Unerwarteter Fehler: {exc}")
+                notify("Trading212-Bot: Fehler", f"Unerwarteter Fehler: {exc}",
+                       enabled=settings.get("desktop_notifications_enabled", True))
+
+            self.state.touch_loop()
+            interval = max(5, int(settings.get("poll_interval_seconds", interval)))
+            self._stop_event.wait(interval)
+
+    def _tick(self, settings: dict) -> None:
+        cash = self.client.get_account_cash()
+        positions = self.client.get_portfolio()
+        equity = cash.total if cash.total else (cash.free + cash.invested)
+
+        self.risk_manager.register_equity_snapshot(equity)
+        daily_limit_hit = self.risk_manager.check_daily_drawdown(equity)
+
+        realized_pnl_today = self.journal.get_today_realized_pnl()
+        self.state.update(
+            account_cash={"free": cash.free, "total": cash.total, "invested": cash.invested, "ppl": cash.ppl},
+            positions=[{"ticker": p.ticker, "quantity": p.quantity, "average_price": p.average_price,
+                        "current_price": p.current_price, "ppl": p.ppl} for p in positions],
+            today_realized_pnl=realized_pnl_today,
+            equity_at_day_start=self.risk_manager.equity_at_day_start,
+        )
+
+        self._reconcile_journal(positions, settings)
+
+        if daily_limit_hit:
+            self.state.update(status=BotStatus.DAILY_LIMIT)
+            if not self._daily_limit_notified:
+                logger.warning("Tagesverlustlimit erreicht -> keine neuen Einstiege mehr heute.")
+                notify(
+                    "Trading212-Bot: Daily-Drawdown-Limit erreicht",
+                    f"Keine neuen Einstiege mehr heute (Limit {settings['daily_drawdown_limit_pct']}%). "
+                    f"Offene Positionen werden weiter mit SL/TP verwaltet.",
+                    enabled=settings.get("desktop_notifications_enabled", True),
+                )
+                self._daily_limit_notified = True
+        else:
+            self._daily_limit_notified = False
+            if not self._pause_event.is_set():
+                self.state.update(status=BotStatus.RUNNING)
+
+        trading_paused = daily_limit_hit or self._pause_event.is_set()
+
+        if str(settings.get("strategy_mode", "intraday")) == "swing":
+            self._tick_swing(settings, positions, equity, cash.free, trading_paused)
+            self._refresh_account_state()
+            return
+
+        watchlist = self.watchlist_getter()
+        strategy = self._get_strategy(settings)
+        open_trades_count = len(self.journal.get_all_open_trades())
+
+        # Laufender Cash-Zaehler fuer DIESEN Tick: cash.free ist nur eine
+        # Momentaufnahme vom Tick-Beginn. Ohne diese Nachfuehrung wuerde jedes
+        # Symbol im selben Zyklus mit demselben (bereits verplanten) freien
+        # Cash rechnen -> bei mehreren gleichzeitigen Kaufsignalen im selben
+        # Tick (z.B. mehrere EU-Titel) fuehrte das zu "insufficient-free-for-
+        # stocks-buy", weil Trading212 den tatsaechlich schon fuer den ersten
+        # Kauf reservierten Betrag natuerlich nicht mehr hatte.
+        free_cash_remaining = cash.free
+
+        for entry in watchlist:
+            yf_symbol = entry["yf_symbol"]
+            t212_ticker = entry["t212_ticker"]
+            market = entry.get("market", _DEFAULT_MARKET)
+            flatten_now = self._should_flatten_now(settings, market)
+            allowed_markets = settings.get("allowed_markets")
+            if allowed_markets and market not in allowed_markets and self.journal.get_open_trade_for_ticker(t212_ticker) is None:
+                self.state.set_signal(t212_ticker, "SKIP", f"Markt {market} aktuell nicht erlaubt (allowed_markets)", 0.0, {})
+                continue
+            if t212_ticker in self._invalid_tickers:
+                self.state.set_signal(t212_ticker, "SKIP", "Ticker bei Trading212 nicht gefunden - bitte in watchlist.json korrigieren", 0.0, {})
+                continue
+            try:
+                spent = self._process_symbol(
+                    yf_symbol=yf_symbol,
+                    t212_ticker=t212_ticker,
+                    settings=settings,
+                    strategy=strategy,
+                    positions_by_ticker={p.ticker: p for p in positions},
+                    trading_paused=trading_paused,
+                    open_trades_count=open_trades_count,
+                    equity=equity,
+                    free_cash=free_cash_remaining,
+                    flatten_now=flatten_now,
+                )
+                if spent:
+                    free_cash_remaining -= spent
+                    open_trades_count += 1
+                    self._refresh_account_state()
+            except MarketDataError as exc:
+                logger.warning("Marktdaten-Fehler für %s: %s", yf_symbol, exc)
+                self.state.set_signal(t212_ticker, "ERROR", str(exc), 0.0, {})
+            except Trading212ApiError as exc:
+                # Wichtig: NICHT den ganzen Tick abbrechen (sonst werden alle
+                # nachfolgenden Watchlist-Symbole dieses Zyklus uebersprungen,
+                # z.B. wenn ein einzelner Ticker bei Trading212 ungueltig ist).
+                logger.warning("Trading212-API-Fehler für %s: %s", t212_ticker, exc)
+                self.state.set_signal(t212_ticker, "ERROR", str(exc), 0.0, {})
+                if exc.status_code == 404 and "entity-not-found" in str(exc):
+                    self._invalid_tickers.add(t212_ticker)
+                    notify(
+                        f"Trading212-Bot: Ticker {t212_ticker} existiert nicht",
+                        "Wird bis zum Neustart uebersprungen. Richtigen Ticker mit 'python check_tickers.py' suchen und in watchlist.json eintragen.",
+                        enabled=settings.get("desktop_notifications_enabled", True),
+                    )
+                    continue
+                notify(
+                    f"Trading212-Bot: API-Fehler bei {t212_ticker}",
+                    str(exc),
+                    enabled=settings.get("desktop_notifications_enabled", True),
+                )
+
+        # Dashboard-Stand nach der Verarbeitung aktualisieren: der Snapshot oben stammt vom
+        # Tick-Anfang, Kaeufe/Verkaeufe dieses Ticks waeren sonst bis zum naechsten Tick
+        # (poll_interval_seconds) unsichtbar.
+        self._refresh_account_state()
+
+    def _refresh_account_state(self) -> None:
+        """Holt Cash und Portfolio frisch von Trading212 und schreibt sie in den Dashboard-State.
+        Fehler hier duerfen den Handelszyklus nie stoeren."""
+        try:
+            cash = self.client.get_account_cash()
+            positions = self.client.get_portfolio()
+            self.state.update(
+                account_cash={"free": cash.free, "total": cash.total, "invested": cash.invested, "ppl": cash.ppl},
+                positions=[{"ticker": p.ticker, "quantity": p.quantity, "average_price": p.average_price,
+                            "current_price": p.current_price, "ppl": p.ppl} for p in positions],
+            )
+        except Exception as exc:  # bewusst breit: reine Anzeige-Aktualisierung
+            logger.debug("Dashboard-State-Refresh fehlgeschlagen: %s", exc)
+
+    def _should_flatten_now(self, settings: dict, market: str = _DEFAULT_MARKET) -> bool:
+        """Prueft, ob wir uns im Zwangs-Exit-Fenster vor Boersenschluss befinden - je nach
+        `market` des Watchlist-Eintrags (siehe _MARKET_SCHEDULES). Unbekannte/fehlende
+        Markt-Kennung faellt sicherheitshalber auf den US-Zeitplan zurueck."""
+        minutes = int(settings.get("flatten_minutes_before_close", 0))
+        schedule = _MARKET_SCHEDULES.get(market) or _MARKET_SCHEDULES[_DEFAULT_MARKET]
+        tz = schedule["timezone"]
+        if minutes <= 0 or tz is None:
+            return False
+        now_local = datetime.now(tz)
+        close_minutes_today = schedule["close_hour"] * 60 + schedule["close_minute"]
+        now_minutes = now_local.hour * 60 + now_local.minute
+        return (close_minutes_today - now_minutes) <= minutes and now_local.weekday() < 5 and now_minutes < close_minutes_today
+
+    def _process_symbol(self, *, yf_symbol: str, t212_ticker: str, settings: dict,
+                         strategy: Strategy, positions_by_ticker: dict, trading_paused: bool,
+                         open_trades_count: int, equity: float, free_cash: float,
+                         flatten_now: bool) -> None:
+        timeout_seconds = int(settings.get("market_data_timeout_seconds", DEFAULT_FETCH_TIMEOUT_SECONDS))
+        df = fetch_candles(yf_symbol, settings["timeframe"], settings.get("lookback_period"),
+                            timeout_seconds=timeout_seconds)
+        # Boerse geschlossen (Wochenende, Nacht, Feiertag) oder Datenfeed haengt: der letzte Kurs ist alt.
+        # Dann weder kaufen noch Stops auswerten - bei geschlossener Boerse ist ohnehin kein Handel moeglich.
+        max_age = float(settings.get("max_data_age_minutes", 30))
+        age_min = None
+        if len(df) > 0:
+            _ts = df.index[-1]
+            _now = pd.Timestamp.now(tz=_ts.tz) if _ts.tzinfo else pd.Timestamp.now()
+            age_min = (_now - _ts).total_seconds() / 60.0
+            self._data_age[t212_ticker] = age_min
+        if max_age > 0 and len(df) > 0:
+            last_ts = df.index[-1]
+            now_ts = pd.Timestamp.now(tz=last_ts.tz) if last_ts.tzinfo else pd.Timestamp.now()
+            age_min = (now_ts - last_ts).total_seconds() / 60.0
+            if age_min > max_age:
+                self.state.set_signal(t212_ticker, "SKIP",
+                                      f"Boerse geschlossen oder Kursdaten veraltet (letzte Kerze vor {age_min:.0f} Min.)",
+                                      0.0, {})
+                return None
+        df = add_all_indicators(df, settings)
+        current_price = float(df["close"].iloc[-1])
+        current_atr = float(df["atr"].iloc[-1]) if "atr" in df else None
+        swing_low = None
+        if settings.get("structure_stop_enabled", False):
+            swing_low = last_swing_low(
+                df,
+                pivot_window=int(settings.get("market_structure_pivot_window", 2)),
+                lookback=int(settings.get("market_structure_lookback", 40)),
+            )
+
+        open_trade = self.journal.get_open_trade_for_ticker(t212_ticker)
+        if open_trade is not None:
+            open_trade = dict(open_trade)  # mutable Kopie, damit wir den Trailing-Stop lokal nachziehen können
+        has_open_position = open_trade is not None
+
+        # Yahoo-Kurse sind fuer Xetra ~15 Min. verzoegert. Fuer offene Positionen nutzt der Bot daher den
+        # aktuellen Kurs des Brokers (Trading212) fuer Stop/Ziel/Trailing/Ausstieg - die Strategie-Signale
+        # kommen weiter aus den Kerzen.
+        signal_price_delayed = current_price
+        if has_open_position:
+            _pos = positions_by_ticker.get(t212_ticker)
+            _live = float(getattr(_pos, "current_price", 0.0) or 0.0) if _pos is not None else 0.0
+            if _live > 0:
+                current_price = _live
+            try:
+                self.journal.update_extremes(open_trade["id"], current_price)
+            except Exception:
+                logger.debug("update_extremes fehlgeschlagen", exc_info=True)
+
+        # 1) Zwangs-Ausstieg vor Börsenschluss (Daytrading -> keine Übernacht-Positionen)
+        if flatten_now and has_open_position:
+            self._exit_position(open_trade, t212_ticker, current_price, "Zwangs-Exit vor Börsenschluss (Daytrading-Regel)", settings,
+                                signal_price=signal_price_delayed)
+            return
+
+        # 2) Trailing-Stop nachziehen (sichert Gewinne ab, bevor SL/TP geprüft wird)
+        if has_open_position and settings.get("trailing_stop_enabled", True):
+            new_stop = self.risk_manager.compute_trailing_stop(
+                entry_price=open_trade["entry_price"], current_price=current_price,
+                current_stop=open_trade["stop_loss"], atr_value=current_atr,
+                initial_stop_loss=open_trade["initial_stop_loss"],
+            )
+            if new_stop > open_trade["stop_loss"]:
+                self.journal.update_stop_loss(open_trade["id"], new_stop)
+                logger.info("Trailing-Stop für %s nachgezogen: %.4f -> %.4f", t212_ticker, open_trade["stop_loss"], new_stop)
+                open_trade["stop_loss"] = new_stop
+
+        # 3) Stop-Loss / Take-Profit hat Vorrang vor jedem Strategiesignal
+        if has_open_position:
+            sl = open_trade["stop_loss"]
+            tp = open_trade["take_profit"]
+            if sl and current_price <= sl:
+                self._exit_position(open_trade, t212_ticker, current_price, f"Stop-Loss ausgelöst ({sl:.4f})", settings,
+                                    signal_price=signal_price_delayed)
+                return
+            if tp and current_price >= tp:
+                self._exit_position(open_trade, t212_ticker, current_price, f"Take-Profit erreicht ({tp:.4f})", settings,
+                                    signal_price=signal_price_delayed)
+                return
+
+        # 4) Strategiesignal auswerten
+        signal = strategy.generate_signal(df, has_open_position=has_open_position)
+        self.state.set_signal(t212_ticker, signal.action.value, signal.reason, signal.price, signal.indicators)
+
+        if signal.action == SignalAction.SELL and has_open_position:
+            self._exit_position(open_trade, t212_ticker, current_price, signal.reason, settings,
+                                signal_price=signal_price_delayed)
+            return
+
+        if signal.action == SignalAction.BUY and not has_open_position:
+            if trading_paused:
+                # Vorher komplett stillschweigend ignoriert -> jetzt sichtbar loggen,
+                # damit ein "verpasstes" Signal nachvollziehbar bleibt.
+                logger.info(
+                    "BUY-Signal für %s vorhanden, aber Trading pausiert (daily_limit_hit=%s, manuell pausiert=%s) "
+                    "-> kein Einstieg. Grund: %s",
+                    t212_ticker, self.risk_manager.daily_limit_hit, self._pause_event.is_set(), signal.reason,
+                )
+                return
+            if flatten_now:
+                # Kein Neueinstieg mehr innerhalb des Zwangs-Exit-Fensters vor Börsenschluss:
+                # sonst wuerde die Position beim naechsten Tick (Poll-Intervall) sofort wieder
+                # per Zwangs-Exit geschlossen, ohne jede Chance auf Entwicklung - nur Spread-Verlust.
+                logger.info(
+                    "BUY-Signal für %s vorhanden, aber innerhalb Zwangs-Exit-Fenster vor Börsenschluss "
+                    "-> kein Einstieg. Grund: %s",
+                    t212_ticker, signal.reason,
+                )
+                return
+            if open_trades_count >= settings["max_open_positions"]:
+                logger.info("Max. Anzahl offener Positionen erreicht, ignoriere BUY-Signal für %s", t212_ticker)
+                return
+            return self._enter_position(yf_symbol, t212_ticker, current_price, current_atr, equity, free_cash, signal.reason, settings,
+                                        swing_low=swing_low)
+        return 0.0
+
+    def _enter_position(self, yf_symbol: str, t212_ticker: str, price: float, atr_value: Optional[float],
+                         equity: float, free_cash: float, reason: str, settings: dict,
+                         swing_low: Optional[float] = None) -> None:
+        if time.time() < self._no_fill_until.get(t212_ticker, 0.0):
+            return  # kuerzlich nicht ausgefuehrte Limit-Order: nicht jede Minute neu versuchen
+        try:
+            quantity_step = self.client.get_min_trade_quantity(t212_ticker)
+        except Exception:
+            logger.warning(
+                "Konnte Mengen-Schrittgroesse fuer %s nicht ermitteln, nutze sicheren Fallback 1.0 "
+                "(ganze Stueck - vermeidet 'quantity-precision-mismatch').",
+                t212_ticker, exc_info=True,
+            )
+            quantity_step = 1.0
+
+        round_trip_fee_pct = self._round_trip_fee_pct(t212_ticker, settings)
+        # Gebuehrenbewusster Mindest-Stopabstand (nur Struktur-Stop): Ziel = rr x Stopabstand muss
+        # die Rundtrip-Kosten x Sicherheitsfaktor decken, sonst wuerde der Fee-Check unten den
+        # Einstieg verwerfen. 2% Aufschlag gegen Rundungsfehler.
+        min_stop_pct = None
+        if round_trip_fee_pct > 0 and settings.get("structure_stop_enabled", False):
+            rr = max(settings.get("structure_target_rr", 2.0), 0.1)
+            min_stop_pct = round_trip_fee_pct * settings.get("fee_safety_multiplier", 3.0) / rr * 1.02
+
+        sizing = self.risk_manager.calculate_position_size(
+            equity=equity, free_cash=free_cash, entry_price=price, atr_value=atr_value,
+            quantity_step=quantity_step, swing_low=swing_low, min_stop_pct=min_stop_pct,
+        )
+        if sizing.quantity <= 0:
+            logger.info("Positionsgröße für %s <= 0 (zu wenig Cash oder Risiko-Setting), kein Einstieg.", t212_ticker)
+            return
+
+        if round_trip_fee_pct > 0:
+            tp_pct = ((sizing.take_profit_price / price) - 1) * 100 if price else 0.0
+            fee_safety_multiplier = settings.get("fee_safety_multiplier", 3.0)
+            min_required_tp_pct = round_trip_fee_pct * fee_safety_multiplier
+            if tp_pct < min_required_tp_pct:
+                logger.info(
+                    "Kein Einstieg bei %s: Take-Profit-Ziel (%.3f%%) deckt die geschaetzten Rundtrip-Kosten "
+                    "nicht ausreichend (%.3f%% FX-Gebühr x %.1f Sicherheitsfaktor = %.3f%% erforderlich). "
+                    "Signal-Grund: %s",
+                    t212_ticker, tp_pct, round_trip_fee_pct, fee_safety_multiplier, min_required_tp_pct, reason,
+                )
+                return
+
+        filled = self._buy(t212_ticker, sizing.quantity, price, settings)
+        if filled is None:
+            return
+        order_id, fill_qty, fill_price, order_note = filled
+        if fill_qty != sizing.quantity:
+            logger.warning("%s: nur %.4f von %.4f Stk ausgefuehrt.", t212_ticker, fill_qty, sizing.quantity)
+
+        take_profit = self._rebase_target(price, fill_price, sizing.stop_loss_price, sizing.take_profit_price)
+        self.journal.log_entry(
+            ticker=t212_ticker, yf_symbol=yf_symbol, quantity=fill_qty, entry_price=fill_price,
+            entry_reason=f"{reason} | {sizing.reason} | {order_note}", stop_loss=sizing.stop_loss_price,
+            take_profit=take_profit, t212_entry_order_id=order_id,
+            initial_stop_loss=sizing.stop_loss_price,
+            signal_price=price, atr_at_entry=atr_value, data_age_min=self._data_age.get(t212_ticker),
+        )
+        logger.info("BUY %s x%.4f @ %.4f (Signal %.4f, SL=%.4f, TP=%.4f) dry_run=%s",
+                    t212_ticker, fill_qty, fill_price, price, sizing.stop_loss_price, take_profit, self.dry_run)
+        notify(
+            f"Trading212-Bot: Kauf {t212_ticker}",
+            f"{fill_qty:g} Stk @ {fill_price:.2f} | SL {sizing.stop_loss_price:.2f} | TP {take_profit:.2f}",
+            enabled=settings.get("desktop_notifications_enabled", True),
+        )
+        return fill_qty * fill_price
+
+    def _buy(self, t212_ticker: str, quantity: float, price: float, settings: dict):
+        """Kauft und gibt (order_id, menge, fill_preis, notiz) zurueck - oder None, wenn nichts gekauft wurde.
+        'limit': Preisobergrenze = Signalpreis + entry_limit_buffer_pct. Wird nicht in
+        entry_fill_timeout_seconds ausgefuehrt (Kurs schon davongelaufen), wird storniert -> kein Einstieg.
+        Faellt bei Fehlern der Limit-Order auf eine Marktorder zurueck. Fill-Preis = echter Durchschnittskurs."""
+        if self.dry_run:
+            return None, quantity, price, "dry_run"
+        if str(settings.get("entry_order_type", "limit")) != "limit":
+            order = self.client.place_market_order(t212_ticker, quantity)
+            return order.order_id, quantity, self._fill_price(t212_ticker, price), "Marktorder"
+
+        buffer_pct = float(settings.get("entry_limit_buffer_pct", 0.15))
+        timeout = max(float(settings.get("entry_fill_timeout_seconds", 20)), 2.0)
+        limit_price = round(price * (1 + buffer_pct / 100.0), 2)
+        try:
+            order = self.client.place_limit_order(t212_ticker, quantity, limit_price)
+        except Trading212ApiError as exc:
+            logger.warning("Limit-Order fuer %s abgelehnt (%s) - nutze Marktorder.", t212_ticker, exc)
+            order = self.client.place_market_order(t212_ticker, quantity)
+            return order.order_id, quantity, self._fill_price(t212_ticker, price), "Marktorder (Limit abgelehnt)"
+
+        waited = 0.0
+        while True:
+            pos = self.client.get_position(t212_ticker)
+            if pos is not None and pos.quantity >= quantity * 0.999:
+                return order.order_id, pos.quantity, pos.average_price or price, f"Limit-Order @ {limit_price:.2f} ausgefuehrt"
+            if waited >= timeout:
+                break
+            time.sleep(2.0)
+            waited += 2.0
+
+        try:
+            if order.order_id:
+                self.client.cancel_order(order.order_id)
+        except Exception:
+            logger.warning("Stornieren der Limit-Order %s nicht moeglich (evtl. gerade ausgefuehrt).", order.order_id, exc_info=True)
+        time.sleep(1.0)
+        pos = self.client.get_position(t212_ticker)
+        if pos is not None and pos.quantity > 0:
+            return order.order_id, pos.quantity, pos.average_price or price, f"Limit-Order @ {limit_price:.2f} teilweise/spaet ausgefuehrt"
+        cooldown_min = float(settings.get("entry_retry_cooldown_minutes", 5))
+        self._no_fill_until[t212_ticker] = time.time() + cooldown_min * 60.0
+        logger.info("Kein Einstieg bei %s: Limit-Order @ %.2f nicht ausgefuehrt (Kurs ueber Limit), storniert. "
+                    "Neuer Versuch fruehestens in %.0f Min.", t212_ticker, limit_price, cooldown_min)
+        notify(f"Trading212-Bot: Kein Einstieg {t212_ticker}",
+               f"Limit {limit_price:.2f} nicht erreicht, Order storniert.",
+               enabled=settings.get("desktop_notifications_enabled", True))
+        return None
+
+    def _fill_price(self, t212_ticker: str, fallback: float) -> float:
+        """Echter Durchschnittskurs der Position (nach Marktorder); sonst Signalpreis."""
+        for _ in range(4):
+            time.sleep(1.0)
+            try:
+                pos = self.client.get_position(t212_ticker)
+            except Exception:
+                continue
+            if pos is not None and pos.average_price:
+                return pos.average_price
+        return fallback
+
+    @staticmethod
+    def _rebase_target(signal_price: float, fill_price: float, stop_loss: float, take_profit: float) -> float:
+        """Stop und Ziel wurden vom Signalkurs berechnet, gekauft wird evtl. etwas hoeher/tiefer.
+        Behaelt das geplante Chance/Risiko-Verhaeltnis (z.B. 1:2) bezogen auf den ECHTEN Kaufpreis."""
+        risk_signal = signal_price - stop_loss
+        risk_fill = fill_price - stop_loss
+        if risk_signal <= 0 or risk_fill <= 0 or take_profit <= signal_price:
+            return take_profit
+        planned_rr = (take_profit - signal_price) / risk_signal
+        return fill_price + planned_rr * risk_fill
+
+    def _round_trip_fee_pct(self, t212_ticker: str, settings: dict) -> float:
+        """Geschaetzte Rundtrip-Gebuehr in % (FX-Gebuehr 2x bei Nicht-Kontowaehrungs-Titeln).
+        Eine einzige Stelle fuer Einstieg, Ausstieg, Liquidation und Abgleich."""
+        try:
+            is_fx = self.client.is_fx_trade(t212_ticker)
+        except Exception:
+            logger.warning("Konnte FX-Status fuer %s nicht ermitteln, gehe sicherheitshalber von FX-Gebuehr aus.",
+                            t212_ticker, exc_info=True)
+            is_fx = True
+        return (settings.get("fx_fee_pct", 0.15) * 2) if is_fx else 0.0
+
+    def _close_in_journal(self, open_trade, t212_ticker: str, price: float, reason: str,
+                          order_id: Optional[str], settings: dict, signal_price: Optional[float] = None,
+                          price_source: Optional[str] = None) -> Optional[float]:
+        """Schliesst den Trade im Journal. Darf NIE die Engine-Logik abbrechen: der Broker-Verkauf
+        ist zu diesem Zeitpunkt schon passiert. Bei einem Fehler (z.B. DB gesperrt) wird erneut
+        versucht; scheitert auch das, bleibt der Trade offen und der Abgleich (_reconcile_journal)
+        holt es im naechsten Tick nach."""
+        last_exc: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                fee_pct = self._round_trip_fee_pct(t212_ticker, settings)
+                return self.journal.log_exit(open_trade["id"], exit_price=price, exit_reason=reason,
+                                              t212_exit_order_id=order_id, round_trip_fee_pct=fee_pct,
+                                              exit_signal_price=signal_price, exit_price_source=price_source,
+                                              fx_rate=self._journal_fx(t212_ticker))
+            except Exception as exc:
+                last_exc = exc
+                logger.exception("Journal-Eintrag fuer Verkauf %s fehlgeschlagen (Versuch %d/3)", t212_ticker, attempt + 1)
+                time.sleep(0.5)
+        notify(
+            f"Trading212-Bot: Journal-Fehler bei {t212_ticker}",
+            f"Verkauf ist erfolgt, Journal konnte nicht geschlossen werden ({last_exc}). "
+            f"Wird beim naechsten Durchlauf automatisch abgeglichen.",
+            enabled=settings.get("desktop_notifications_enabled", True),
+        )
+        return None
+
+    @staticmethod
+    def _extract_fill_price(item: dict) -> Optional[float]:
+        """Liest den Ausfuehrungskurs aus einem Eintrag der Trading212-Orderhistorie (Format tolerant)."""
+        if not isinstance(item, dict):
+            return None
+        order = item.get("order") if isinstance(item.get("order"), dict) else {}
+        fill = item.get("fill") if isinstance(item.get("fill"), dict) else {}
+        for src in (fill, item, order):
+            for key in ("price", "fillPrice", "filledPrice", "averageFillPrice", "averagePrice"):
+                v = src.get(key)
+                if isinstance(v, (int, float)) and v > 0:
+                    return float(v)
+        for src in (item, order, fill):
+            val, qty = src.get("filledValue"), src.get("filledQuantity") or src.get("quantity")
+            if isinstance(val, (int, float)) and isinstance(qty, (int, float)) and qty:
+                return abs(float(val) / float(qty))
+        return None
+
+    def _sell_fill_price(self, order_id: Optional[str], t212_ticker: str, quantity: float,
+                         cash_before: Optional[float], fallback: float) -> tuple[float, str]:
+        """Echter Verkaufskurs: 1) Orderhistorie von Trading212, 2) Kontostands-Aenderung, 3) Schaetzung."""
+        for _ in range(4):
+            time.sleep(1.0)
+            if not order_id:
+                break
+            try:
+                hist = self.client.get_order_history(limit=10)
+            except Exception:
+                continue
+            items = hist.get("items") if isinstance(hist, dict) else hist
+            if items is None and isinstance(hist, dict):
+                items = hist.get("data")
+            for it in items or []:
+                ids = {str(it.get("id")), str((it.get("order") or {}).get("id"))} if isinstance(it, dict) else set()
+                if str(order_id) in ids:
+                    try:  # Rohformat zum Nachpruefen ablegen
+                        (JOURNAL_DB_FILE.parent / "last_sell_history_item.json").write_text(
+                            json.dumps(it, indent=2, default=str))
+                    except Exception:
+                        pass
+                    fp = self._extract_fill_price(it)
+                    if fp:
+                        return fp, "broker"
+        if cash_before is not None and quantity:
+            try:
+                delta = self.client.get_account_cash().free - cash_before
+                p = delta / abs(quantity)
+                if p > 0 and fallback > 0 and abs(p / fallback - 1) < 0.03:
+                    return p, "kontostand"
+            except Exception:
+                pass
+        return fallback, "schaetzung"
+
+    def _exit_position(self, open_trade, t212_ticker: str, price: float, reason: str, settings: dict,
+                       signal_price: Optional[float] = None) -> None:
+        quantity = open_trade["quantity"]
+        order_id = None
+        price_source = None
+        if not self.dry_run:
+            try:
+                cash_before = None
+                try:
+                    cash_before = self.client.get_account_cash().free
+                except Exception:
+                    pass
+                order = self.client.place_market_order(t212_ticker, -abs(quantity))
+                order_id = order.order_id
+                price, price_source = self._sell_fill_price(order_id, t212_ticker, quantity, cash_before, price)
+            except Trading212ApiError as exc:
+                if "selling-equity-not-owned" not in str(exc):
+                    raise
+                # Position existiert beim Broker nicht mehr (z.B. frueher verkauft/manuell geschlossen).
+                # Nicht endlos erneut verkaufen, sondern Journal abgleichen.
+                logger.warning("%s beim Broker nicht (mehr) vorhanden - schliesse Journal-Eintrag ab.", t212_ticker)
+                reason = f"{reason} | Position beim Broker bereits geschlossen (abgeglichen)"
+
+        pnl_abs = self._close_in_journal(open_trade, t212_ticker, price, reason, order_id, settings,
+                                         signal_price=signal_price, price_source=price_source)
+        if pnl_abs is None:
+            return
+        logger.info("SELL %s x%.4f @ %.4f (%s) dry_run=%s netto_pnl=%.4f", t212_ticker, quantity, price, reason,
+                    self.dry_run, pnl_abs)
+
+        notify(
+            f"Trading212-Bot: Verkauf {t212_ticker}",
+            f"{quantity:g} Stk @ {price:.2f} | Grund: {reason} | P&L (netto, inkl. Gebühr): {pnl_abs:+.2f}",
+            enabled=settings.get("desktop_notifications_enabled", True),
+        )
+
+    def _reconcile_journal(self, positions, settings: dict) -> None:
+        """Gleicht offene Journal-Trades mit dem Broker-Portfolio ab. Fehlt eine Position beim Broker
+        in 2 aufeinanderfolgenden Ticks (Schutz vor kurzen API-Aussetzern / frisch platzierten Orders),
+        wird der Trade im Journal geschlossen - sonst wuerde er die max.-Positionen-Grenze blockieren."""
+        if self.dry_run:
+            return
+        held = {p.ticker for p in positions if abs(p.quantity) > 0}
+        open_trades = [dict(t) for t in self.journal.get_all_open_trades()]
+        open_tickers = {t["ticker"] for t in open_trades}
+        for tk in list(self._missing_counts):
+            if tk not in open_tickers or tk in held:
+                self._missing_counts.pop(tk, None)
+        for trade in open_trades:
+            tk = trade["ticker"]
+            if tk in held:
+                continue
+            self._missing_counts[tk] = self._missing_counts.get(tk, 0) + 1
+            if self._missing_counts[tk] < 2:
+                continue
+            sig = self.state.last_signals.get(tk) or {}
+            price = sig.get("price") or 0.0
+            note = "letzter Signal-Preis"
+            if price <= 0:
+                price = trade.get("stop_loss") or trade["entry_price"]
+                note = "Stop-Preis als Naeherung"
+            reason = f"Abgleich: Position beim Broker nicht mehr vorhanden (Exit-Preis geschaetzt: {note})"
+            logger.warning("Journal-Abgleich: %s offen im Journal, aber nicht beim Broker -> schliesse (%.4f)", tk, price)
+            self._close_in_journal(trade, tk, price, reason, None, settings)
+            self._missing_counts.pop(tk, None)
+            notify(
+                f"Trading212-Bot: Journal abgeglichen {tk}",
+                "Position war beim Broker schon geschlossen, Journal wurde angepasst (Preis geschaetzt).",
+                enabled=settings.get("desktop_notifications_enabled", True),
+            )
+
+    def _liquidate_positions(self, liquidate_all: bool) -> tuple[list[str], list[str]]:
+        closed, errors = [], []
+
+        for trade in self.journal.get_all_open_trades():
+            ticker = trade["ticker"]
+            try:
+                pos = self.client.get_position(ticker)
+                price = pos.current_price if pos else trade["entry_price"]
+                if not self.dry_run:
+                    self.client.place_market_order(ticker, -abs(trade["quantity"]))
+                round_trip_fee_pct = self._round_trip_fee_pct(ticker, self.settings_getter())
+                self.journal.log_exit(trade["id"], exit_price=price, exit_reason="Kill-Switch: Notfall-Liquidation",
+                                       t212_exit_order_id=None, round_trip_fee_pct=round_trip_fee_pct)
+                closed.append(ticker)
+            except Exception as exc:
+                logger.exception("Fehler beim Liquidieren von %s", ticker)
+                errors.append(f"{ticker}: {exc}")
+
+        if liquidate_all:
+            try:
+                bot_tickers = {t["ticker"] for t in self.journal.get_all_open_trades()}
+                for pos in self.client.get_portfolio():
+                    if pos.ticker in bot_tickers or abs(pos.quantity) <= 0:
+                        continue
+                    try:
+                        if not self.dry_run:
+                            self.client.place_market_order(pos.ticker, -abs(pos.quantity))
+                        closed.append(f"{pos.ticker} (extern/manuell gehalten)")
+                    except Exception as exc:
+                        errors.append(f"{pos.ticker}: {exc}")
+            except Exception as exc:
+                errors.append(f"Portfolio-Abruf fehlgeschlagen: {exc}")
+
+        return closed, errors
+
+
+    # ==================================================================
+    # Swing-Modus (Tageskerzen) - Strategie: app/strategy/swing_pullback.py
+    # Ablauf je Zyklus: 1) offene Trades verwalten (Stops zuerst), 2) Tagesdaten schrittweise laden,
+    # 3) Setups bewerten (Trend, Relative Staerke, Marktfilter), 4) Ausbruch pruefen und kaufen.
+    # ==================================================================
+    def _today_str(self) -> str:
+        return datetime.now(_EU_BERLIN or timezone.utc).date().isoformat()
+
+    def _get_swing_strategy(self, settings: dict) -> SwingPullbackStrategy:
+        if self._swing_strategy is None:
+            self._swing_strategy = SwingPullbackStrategy(settings)
+        self._swing_strategy.settings = settings
+        return self._swing_strategy
+
+    @staticmethod
+    def _market_for(t212_ticker: str, entry: Optional[dict]) -> str:
+        if entry and entry.get("market"):
+            return entry["market"]
+        return "US" if "_US_EQ" in t212_ticker else "EU"
+
+    def _session_minutes(self, market: str) -> tuple[bool, float, float]:
+        """(Boerse jetzt offen, Minuten seit Handelsbeginn, Minuten bis Handelsschluss). Feiertage erkennt
+        diese Pruefung nicht - dafuer sorgt die Aktualitaet der Intraday-Kurse."""
+        sched = _MARKET_SCHEDULES.get(market)
+        if not sched or sched.get("timezone") is None:
+            return False, 0.0, 0.0
+        now = datetime.now(sched["timezone"])
+        if now.weekday() >= 5:
+            return False, 0.0, 0.0
+        now_m = now.hour * 60 + now.minute + now.second / 60.0
+        open_m = sched["open_hour"] * 60 + sched["open_minute"]
+        close_m = sched["close_hour"] * 60 + sched["close_minute"]
+        return (open_m <= now_m < close_m), now_m - open_m, close_m - now_m
+
+    @staticmethod
+    def _swing_completed_bars(df: pd.DataFrame) -> pd.DataFrame:
+        """Entfernt die noch laufende Tageskerze: nur abgeschlossene Tage duerfen Signale liefern."""
+        if df is None or len(df) == 0:
+            return df
+        ts = df.index[-1]
+        tz = getattr(ts, "tzinfo", None)
+        now = pd.Timestamp.now(tz=ts.tz) if tz else pd.Timestamp.now()
+        if ts.date() == now.date():
+            close_m = _TZ_CLOSE_MINUTES.get(str(ts.tz) if tz else "", 17 * 60 + 30)
+            if now.hour * 60 + now.minute < close_m + 20:
+                return df.iloc[:-1]
+        elif ts.date() > now.date():
+            return df.iloc[:-1]
+        return df
+
+    def _swing_needs_refresh(self, yf_symbol: str, today: str) -> bool:
+        att = self._swing_attempt.get(yf_symbol)
+        if att is None or att[0] != today:
+            return True
+        return (not att[2]) and (time.time() - att[1] > 900)  # Fehlschlag: nach 15 Min. erneut versuchen
+
+    def _swing_attempted_today(self, yf_symbol: str, today: str) -> bool:
+        att = self._swing_attempt.get(yf_symbol)
+        return att is not None and att[0] == today
+
+    def _swing_refresh_daily(self, yf_symbol: str, settings: dict) -> bool:
+        today = self._today_str()
+        timeout = int(settings.get("market_data_timeout_seconds", DEFAULT_FETCH_TIMEOUT_SECONDS))
+        try:
+            df = fetch_candles(yf_symbol, "1d", settings.get("swing_daily_period", "1y"), timeout_seconds=timeout)
+            df = self._swing_completed_bars(df)
+            if df is None or len(df) == 0:
+                raise MarketDataError(f"Keine abgeschlossenen Tageskerzen fuer {yf_symbol}")
+            self._swing_daily[yf_symbol] = add_swing_indicators(df, settings)
+            self._swing_attempt[yf_symbol] = (today, time.time(), True)
+            return True
+        except MarketDataError as exc:
+            logger.warning("Swing: Tagesdaten fuer %s nicht ladbar: %s", yf_symbol, exc)
+            self._swing_attempt[yf_symbol] = (today, time.time(), False)
+            return False
+        except Exception:
+            logger.exception("Swing: unerwarteter Fehler bei den Tagesdaten von %s", yf_symbol)
+            self._swing_attempt[yf_symbol] = (today, time.time(), False)
+            return False
+
+    def _swing_validate_tickers(self, watchlist: list, settings: dict) -> None:
+        """Einmalig: Ticker, die es bei Trading212 nicht gibt, ueberspringen (statt bei der Order zu scheitern)."""
+        if self._swing_validated:
+            return
+        fn = getattr(self.client, "known_tickers", None)
+        if fn is None:
+            self._swing_validated = True
+            return
+        try:
+            known = fn()
+        except Exception:
+            logger.warning("Swing: Instrumentenverzeichnis nicht ladbar - Ticker-Pruefung spaeter.", exc_info=True)
+            return
+        if not known or len(known) < 100:
+            return
+        self._swing_validated = True
+        open_tickers = {t["ticker"] for t in self.journal.get_all_open_trades()}
+        missing = sorted({e["t212_ticker"] for e in watchlist if e["t212_ticker"] not in known} - open_tickers)
+        if missing:
+            self._invalid_tickers.update(missing)
+            logger.warning("Swing: %d Ticker bei Trading212 nicht gefunden, werden uebersprungen: %s",
+                           len(missing), ", ".join(missing))
+            notify("Trading212-Bot: Ticker nicht gefunden",
+                   f"{len(missing)} Ticker uebersprungen: {', '.join(missing[:8])}{' ...' if len(missing) > 8 else ''}",
+                   enabled=settings.get("desktop_notifications_enabled", True))
+
+    def _swing_next_earnings(self, yf_symbol: str, settings: dict):
+        """Naechster Earnings-Termin (date | None), einmal pro Tag und Symbol abgefragt. Bei Fehler: unbekannt (None)."""
+        today = self._today_str()
+        cached = self._swing_earnings.get(yf_symbol)
+        if cached and cached[0] == today:
+            return cached[1]
+        timeout = int(settings.get("market_data_timeout_seconds", DEFAULT_FETCH_TIMEOUT_SECONDS))
+        try:
+            d = fetch_next_earnings(yf_symbol, timeout_seconds=timeout)
+        except MarketDataError as exc:
+            logger.warning("Swing: Earnings-Termin fuer %s nicht ermittelbar (%s) - Filter fuer heute ohne Wirkung.", yf_symbol, exc)
+            d = None
+        except Exception:
+            logger.exception("Swing: Earnings-Abfrage fuer %s fehlgeschlagen", yf_symbol)
+            d = None
+        self._swing_earnings[yf_symbol] = (today, d)
+        return d
+
+    def _swing_earnings_soon(self, yf_symbol: str, settings: dict) -> Optional[str]:
+        """Text 'Zahlen am TT.MM.' wenn Quartalszahlen innerhalb der Sperrfrist liegen, sonst None."""
+        if not settings.get("swing_earnings_filter_enabled", True):
+            return None
+        days = int(settings.get("swing_earnings_block_days", 3))
+        d = self._swing_next_earnings(yf_symbol, settings)
+        if d is None:
+            return None
+        delta = (d - datetime.fromisoformat(self._today_str()).date()).days
+        if 0 <= delta <= days:
+            return f"Quartalszahlen am {d.strftime('%d.%m.')} (in {delta} Tag(en))"
+        return None
+
+    def _swing_regime_ok(self, market: str, settings: dict) -> tuple[bool, str]:
+        """Marktfilter: Index ueber seiner steigenden SMA. Ohne Indexdaten: keine neuen Einstiege."""
+        if not settings.get("swing_market_filter_enabled", True):
+            return True, "Marktfilter aus"
+        sym = (settings.get("swing_index_symbols") or {}).get(market)
+        if not sym:
+            return True, "kein Index konfiguriert"
+        cached = self._swing_regime.get(market)
+        if cached and time.time() < cached[0]:
+            return cached[1], cached[2]
+        timeout = int(settings.get("market_data_timeout_seconds", DEFAULT_FETCH_TIMEOUT_SECONDS))
+        try:
+            df = self._swing_completed_bars(fetch_candles(sym, "1d", "1y", timeout_seconds=timeout))
+            n = int(settings.get("swing_index_sma", 50))
+            c = df["close"]
+            if len(c) < n + 6:
+                raise MarketDataError(f"zu wenig Indexdaten ({len(c)})")
+            sma = c.rolling(n).mean()
+            last, s_now, s_prev = float(c.iloc[-1]), float(sma.iloc[-1]), float(sma.iloc[-6])
+            ok = last > s_now and s_now > s_prev
+            text = (f"Index {sym}: Schluss {last:.0f} {'ueber' if last > s_now else 'unter'} SMA{n} {s_now:.0f}, "
+                    f"SMA {'steigend' if s_now > s_prev else 'fallend'}")
+            ttl = 3600
+        except Exception as exc:  # Indexdaten fehlen/kaputt: sicherheitshalber keine neuen Einstiege
+            ok, text, ttl = False, f"Index {sym} nicht auswertbar: {exc}", 300
+        self._swing_regime[market] = (time.time() + ttl, ok, text)
+        if not cached or cached[1] != ok:
+            logger.info("Swing-Marktfilter %s: %s -> %s", market, "AN" if ok else "AUS", text)
+        return ok, text
+
+    def _swing_ranks(self, universe: list) -> dict[str, float]:
+        """Relative Staerke: Perzentil-Rang (0-100) der Rendite im Rang-Fenster, je Markt."""
+        groups: dict[str, dict[str, float]] = {}
+        for e in universe:
+            df = self._swing_daily.get(e["yf_symbol"])
+            if df is None or len(df) == 0 or "ret_lb" not in df:
+                continue
+            r = df["ret_lb"].iloc[-1]
+            if r == r:
+                groups.setdefault(e.get("market", _DEFAULT_MARKET), {})[e["yf_symbol"]] = float(r)
+        ranks: dict[str, float] = {}
+        for vals in groups.values():
+            arr = sorted(vals.values())
+            n = len(arr)
+            for sym, v in vals.items():
+                ranks[sym] = 100.0 if n == 1 else 100.0 * bisect.bisect_left(arr, v) / (n - 1)
+        return ranks
+
+    def _td_quote(self, symbol: str, settings: dict) -> Optional[tuple[float, float]]:
+        """Twelve-Data-Echtzeitkurs fuer US-Aktien (Preis, Alter in Min.) oder None (kein Key, Budget leer, Fehler)."""
+        if not self._td_key:
+            return None
+        today = self._today_str()
+        if self._td_day != today:
+            self._td_day, self._td_count = today, 0
+        if self._td_count >= int(settings.get("twelvedata_daily_budget", 700)):
+            return None
+        now = time.time()
+        self._td_recent = [t for t in self._td_recent if now - t < 60.0]
+        if len(self._td_recent) >= int(settings.get("twelvedata_max_per_minute", 7)):
+            return None
+        self._td_count += 1
+        self._td_recent.append(now)
+        try:
+            return fetch_twelvedata_quote(symbol, self._td_key)
+        except MarketDataError as exc:
+            logger.warning("Swing: Twelve Data nicht verfuegbar (%s) - weiter mit Yahoo.", exc)
+            return None
+        except Exception:
+            logger.exception("Swing: unerwarteter Fehler bei Twelve Data (%s)", symbol)
+            return None
+
+    def _swing_last_price(self, yf_symbol: str, settings: dict, market: str = "EU") -> tuple[float, float]:
+        """(letzter Intraday-Kurs, Alter der Kerze in Minuten) - Yahoo, bei Xetra ca. 15 Min. verzoegert."""
+        timeout = int(settings.get("market_data_timeout_seconds", DEFAULT_FETCH_TIMEOUT_SECONDS))
+        max_age = float(settings.get("swing_max_intraday_age_min", 35))
+        try:
+            df = fetch_candles(yf_symbol, "5m", "1d", timeout_seconds=timeout)
+            ts = df.index[-1]
+            now = pd.Timestamp.now(tz=ts.tz) if ts.tzinfo else pd.Timestamp.now()
+            price, age = float(df["close"].iloc[-1]), (now - ts).total_seconds() / 60.0
+        except MarketDataError:
+            # US: Twelve Data als Rueckfall, wenn Yahoo ausfaellt
+            td = self._td_quote(yf_symbol, settings) if market == "US" else None
+            if td is None:
+                raise
+            return td
+        if market == "US" and age > max_age:
+            td = self._td_quote(yf_symbol, settings)
+            if td is not None and td[1] < age:
+                return td
+        return price, age
+
+    def _fx_to_account(self, t212_ticker: str, market: str, settings: dict) -> Optional[float]:
+        """Faktor Instrumentenwaehrung -> Kontowaehrung (z.B. USD->EUR). None = nicht ermittelbar (dann kein Einstieg)."""
+        try:
+            info = self.client.get_instrument_metadata(t212_ticker) or {}
+            ic = (info.get("currencyCode") or "").upper()
+            ac = (self.client.get_account_currency() or "").upper()
+        except Exception:
+            ic, ac = "", ""
+        if not ic or not ac:
+            return 1.0 if market == "EU" else None
+        if ic == ac:
+            return 1.0
+        pair = f"{ac}{ic}=X"          # z.B. EURUSD=X = USD pro 1 EUR
+        today = self._today_str()
+        cached = self._fx_cache.get(pair)
+        if cached and cached[0] == today:
+            return cached[1]
+        timeout = int(settings.get("market_data_timeout_seconds", DEFAULT_FETCH_TIMEOUT_SECONDS))
+        try:
+            rate = float(fetch_candles(pair, "1d", "5d", timeout_seconds=timeout)["close"].iloc[-1])
+        except (MarketDataError, IndexError, KeyError, ValueError):
+            return cached[1] if cached else None
+        if rate <= 0:
+            return None
+        self._fx_cache[pair] = (today, 1.0 / rate)
+        return 1.0 / rate
+
+    def _journal_fx(self, t212_ticker: str) -> float:
+        """Nur aus dem Cache (kein Netzwerk): Faktor Instrument -> Konto fuer die P&L-Berechnung im Journal."""
+        try:
+            info = self.client.get_instrument_metadata(t212_ticker) or {}
+            ic = (info.get("currencyCode") or "").upper()
+            ac = (self.client.get_account_currency() or "").upper()
+        except Exception:
+            return 1.0
+        if not ic or not ac or ic == ac:
+            return 1.0
+        cached = self._fx_cache.get(f"{ac}{ic}=X")
+        return cached[1] if cached else 1.0
+
+    # ------------------------------------------------------------------
+    def _tick_swing(self, settings: dict, positions: list, equity: float, free_cash: float,
+                    trading_paused: bool) -> None:
+        watchlist = self.watchlist_getter()
+        by_t212 = {e["t212_ticker"]: e for e in watchlist}
+        positions_by_ticker = {p.ticker: p for p in positions}
+        today = self._today_str()
+        strat = self._get_swing_strategy(settings)
+
+        # 1) Offene Trades zuerst: Stops und Ausstiege haben Vorrang vor allem anderen
+        for trade in [dict(t) for t in self.journal.get_all_open_trades()]:
+            try:
+                self._manage_swing_trade(trade, by_t212.get(trade["ticker"]), positions_by_ticker, settings, strat)
+            except (Trading212ApiError, MarketDataError) as exc:
+                logger.warning("Swing: Fehler bei offenem Trade %s: %s", trade["ticker"], exc)
+                self.state.set_signal(trade["ticker"], "ERROR", str(exc), 0.0, {})
+            except Exception:
+                logger.exception("Swing: unerwarteter Fehler bei offenem Trade %s", trade["ticker"])
+            try:
+                entry_open = by_t212.get(trade["ticker"])
+                if entry_open and self.journal.get_open_trade_for_ticker(trade["ticker"]) is not None:
+                    soon = self._swing_earnings_soon(entry_open["yf_symbol"], settings)
+                    key = (trade["id"], today)
+                    if soon and key not in self._earnings_warned:
+                        self._earnings_warned.add(key)
+                        logger.warning("Swing: offene Position %s - %s. Kurssprung ueber Nacht moeglich, Stop gilt nur bei laufendem Bot.",
+                                       trade["ticker"], soon)
+                        notify(f"Trading212-Bot: Zahlen bei offener Position {trade['ticker']}", soon,
+                               enabled=settings.get("desktop_notifications_enabled", True))
+            except Exception:
+                logger.exception("Swing: Earnings-Pruefung fuer offenen Trade %s fehlgeschlagen", trade["ticker"])
+
+        # 2) Universum und Tagesdaten (schrittweise, damit der Zyklus kurz bleibt)
+        allowed = list(settings.get("swing_allowed_markets") or ["EU", "US"])
+        self._swing_validate_tickers(watchlist, settings)
+        universe = [e for e in watchlist
+                    if e.get("market", _DEFAULT_MARKET) in allowed and e["t212_ticker"] not in self._invalid_tickers]
+        if not universe:
+            return
+        batch = max(1, int(settings.get("swing_scan_batch", 8)))
+        loaded = 0
+        for e in universe:
+            if loaded >= batch:
+                break
+            if self._swing_needs_refresh(e["yf_symbol"], today):
+                self._swing_refresh_daily(e["yf_symbol"], settings)
+                loaded += 1
+        pending = [e for e in universe if not self._swing_attempted_today(e["yf_symbol"], today)]
+        if pending:
+            logger.info("Swing-Scan: Tagesdaten noch nicht komplett (%d von %d offen) - Bewertung folgt.",
+                        len(pending), len(universe))
+            return
+
+        # 3) Setups bewerten
+        open_tickers = {t["ticker"] for t in self.journal.get_all_open_trades()}
+        open_count = len(open_tickers)
+        max_open = int(settings.get("swing_max_open_positions", 3))
+        top_pct = float(settings.get("swing_rs_top_pct", 40.0))
+        cooldown_days = float(settings.get("swing_reentry_cooldown_days", 3))
+        ranks = self._swing_ranks(universe)
+        regimes = {m: self._swing_regime_ok(m, settings) for m in {e.get("market", _DEFAULT_MARKET) for e in universe}}
+        candidates: list[tuple[float, dict, SwingSetup]] = []
+        n_setups = 0
+        for e in universe:
+            sym, t212 = e["yf_symbol"], e["t212_ticker"]
+            market = e.get("market", _DEFAULT_MARKET)
+            df = self._swing_daily.get(sym)
+            if df is None or len(df) == 0:
+                self.state.set_signal(t212, "ERROR", "Keine Tagesdaten (Yahoo)", 0.0, {})
+                continue
+            try:
+                setup = strat.evaluate(df)
+            except Exception as exc:  # ein kaputter Datensatz darf nicht den ganzen Zyklus abbrechen
+                logger.exception("Swing: Bewertung von %s fehlgeschlagen", sym)
+                self.state.set_signal(t212, "ERROR", f"Bewertung fehlgeschlagen: {exc}", 0.0, {})
+                continue
+            price = setup.close or 0.0
+            if not setup.armed:
+                self.state.set_signal(t212, "HOLD", setup.reason, price, setup.metrics)
+                continue
+            n_setups += 1
+            pct = ranks.get(sym)
+            regime_ok, regime_text = regimes[market]
+            block = None
+            if t212 in open_tickers:
+                block = "Position bereits offen"
+            elif (min_adr_m := float((settings.get("swing_min_adr_pct_by_market") or {}).get(market, 0) or 0)) \
+                    and float(setup.metrics.get("adr_pct", 0.0)) < min_adr_m:
+                block = (f"Setup ok, aber zu traege fuer {market} "
+                         f"(ADR {float(setup.metrics.get('adr_pct', 0.0)):.2f}% < {min_adr_m:.2f}%)")
+            elif pct is None or pct < 100.0 - top_pct:
+                block = f"Setup ok, aber Relative Staerke zu schwach (Rang {0.0 if pct is None else pct:.0f}%)"
+            elif (setup.ret_lookback or 0.0) <= 0:
+                block = "Setup ok, aber Rendite im Rang-Fenster negativ"
+            elif not regime_ok:
+                block = f"Setup ok, aber Marktfilter AUS ({regime_text})"
+            elif cooldown_days > 0:
+                last_exit = self.journal.get_last_exit_time(t212)
+                if last_exit and datetime.now(timezone.utc) - last_exit < timedelta(days=cooldown_days):
+                    block = f"Setup ok, aber Wiedereinstiegs-Sperre ({cooldown_days:g} Tage nach letztem Trade)"
+            if block:
+                self.state.set_signal(t212, "HOLD", block, price, setup.metrics)
+                continue
+            candidates.append((pct, e, setup))
+            self.state.set_signal(t212, "BUY", f"Scharf: {setup.reason} | RS-Rang {pct:.0f}%", price,
+                                  {**setup.metrics, "trigger": setup.trigger, "stop": setup.stop})
+
+        if time.time() - self._swing_last_summary > 600:
+            self._swing_last_summary = time.time()
+            logger.info("Swing-Scan: %d Symbole, %d Setups, %d scharf | Marktfilter: %s | offene Positionen %d/%d",
+                        len(universe), n_setups, len(candidates),
+                        "; ".join(f"{m}={'AN' if ok else 'AUS'}" for m, (ok, _) in regimes.items()),
+                        open_count, max_open)
+
+        # 4) Ausbruch pruefen und kaufen (staerkste Relative Staerke zuerst)
+        if trading_paused or open_count >= max_open or not candidates:
+            return
+        candidates.sort(key=lambda c: c[0], reverse=True)
+        delay = float(settings.get("swing_entry_delay_min", 30))
+        end_before = float(settings.get("swing_entry_end_before_close_min", 30))
+        max_age = float(settings.get("swing_max_intraday_age_min", 35))
+        max_checks = max(1, int(settings.get("swing_max_trigger_checks", 6)))
+        checks = 0
+        free_cash_remaining = free_cash
+        for pct, e, setup in candidates:
+            if open_count >= max_open or checks >= max_checks:
+                break
+            sym, t212 = e["yf_symbol"], e["t212_ticker"]
+            market = e.get("market", _DEFAULT_MARKET)
+            is_open, since_open, to_close = self._session_minutes(market)
+            if not is_open or since_open < delay or to_close < end_before:
+                continue
+            if time.time() < self._no_fill_until.get(t212, 0.0):
+                continue
+            soon = self._swing_earnings_soon(sym, settings)
+            if soon:
+                self.state.set_signal(t212, "HOLD", f"Setup ok, aber {soon} - kein Einstieg", setup.close or 0.0, setup.metrics)
+                continue
+            checks += 1
+            try:
+                price, age = self._swing_last_price(sym, settings, market)
+                if age > max_age:
+                    self.state.set_signal(t212, "SKIP", f"Intraday-Kurs veraltet ({age:.0f} Min.) - Boerse zu?", price, {})
+                    continue
+                ok, why = strat.check_trigger(setup, price)
+                self.state.set_signal(t212, "BUY" if ok else "HOLD", why, price,
+                                      {**setup.metrics, "trigger": setup.trigger, "stop": setup.stop})
+                if not ok:
+                    continue
+                if market == "US":
+                    # Echtzeit-Gegenpruefung unmittelbar vor dem Kauf (1 Abruf je tatsaechlichem Einstieg)
+                    td = self._td_quote(sym, settings)
+                    if td is not None and td[1] <= max_age:
+                        price, age = td
+                        ok, why = strat.check_trigger(setup, price)
+                        if not ok:
+                            self.state.set_signal(t212, "HOLD", f"Echtzeit-Kurs bestaetigt Ausbruch nicht: {why}", price,
+                                                  {**setup.metrics, "trigger": setup.trigger, "stop": setup.stop})
+                            continue
+                spent = self._enter_swing(e, setup, price, age, equity, free_cash_remaining, settings)
+                if spent:
+                    free_cash_remaining -= spent
+                    open_count += 1
+                    self._refresh_account_state()
+            except MarketDataError as exc:
+                logger.warning("Swing: Intraday-Kurs fuer %s nicht ladbar: %s", sym, exc)
+            except Trading212ApiError as exc:
+                logger.warning("Swing: Trading212-API-Fehler bei %s: %s", t212, exc)
+                self.state.set_signal(t212, "ERROR", str(exc), 0.0, {})
+                if exc.status_code == 404 and "entity-not-found" in str(exc):
+                    self._invalid_tickers.add(t212)
+            except Exception:
+                logger.exception("Swing: unerwarteter Fehler bei der Einstiegspruefung von %s", t212)
+
+    # ------------------------------------------------------------------
+    def _enter_swing(self, entry: dict, setup: SwingSetup, price: float, data_age: float,
+                     equity: float, free_cash: float, settings: dict) -> float:
+        """Kauf nach Ausbruch. Gibt den ausgegebenen Betrag in Kontowaehrung zurueck (0.0 = kein Einstieg)."""
+        t212, sym = entry["t212_ticker"], entry["yf_symbol"]
+        market = entry.get("market", _DEFAULT_MARKET)
+        stop = float(setup.stop)
+        if price <= stop:
+            return 0.0
+        fx = self._fx_to_account(t212, market, settings)
+        if fx is None:
+            logger.info("Swing: kein Einstieg bei %s - Wechselkurs nicht ermittelbar.", t212)
+            return 0.0
+
+        # Gebuehren-Check: der Stopabstand (= 1R) muss gross genug gegenueber den Rundtrip-Kosten sein
+        fee_pct = self._round_trip_fee_pct(t212, settings)
+        stop_pct = (price - stop) / price * 100.0
+        min_ratio = float(settings.get("swing_min_stop_fee_ratio", 5.0))
+        if fee_pct > 0 and stop_pct < fee_pct * min_ratio:
+            logger.info("Swing: kein Einstieg bei %s - Stopabstand %.2f%% zu klein fuer Gebuehren (%.2f%% x %.1f).",
+                        t212, stop_pct, fee_pct, min_ratio)
+            return 0.0
+
+        try:
+            step = self.client.get_min_trade_quantity(t212)
+        except Exception:
+            logger.warning("Mengen-Schrittgroesse fuer %s unbekannt - Fallback 1.0", t212, exc_info=True)
+            step = 1.0
+        tp = price + float(settings.get("swing_tp_r_cap", 8.0)) * (price - stop)
+        # Groesse auf den SCHLECHTESTEN Fall (Fuellung am Limit-Preis) auslegen, damit das Risiko je Trade
+        # auch dann das Limit nicht ueberschreitet.
+        worst_price = price * (1 + float(settings.get("swing_entry_limit_buffer_pct", 0.3)) / 100.0)
+        sizing = self.risk_manager.calculate_swing_position_size(
+            equity=equity, free_cash=free_cash, entry_price=worst_price, stop_price=stop,
+            take_profit_price=tp, quantity_step=step, fx_rate=fx)
+        if sizing.quantity <= 0 or sizing.quantity * price * fx < float(settings.get("swing_min_order_value", 2.0)):
+            logger.info("Swing: kein Einstieg bei %s - Positionsgroesse zu klein (%s)", t212, sizing.reason)
+            return 0.0
+
+        order_settings = {**settings,
+                          "entry_limit_buffer_pct": settings.get("swing_entry_limit_buffer_pct", 0.3),
+                          "entry_retry_cooldown_minutes": settings.get("swing_retry_cooldown_minutes", 30)}
+        filled = self._buy(t212, sizing.quantity, price, order_settings)
+        if filled is None:
+            return 0.0
+        order_id, fill_qty, fill_price, note = filled
+        tp = fill_price + float(settings.get("swing_tp_r_cap", 8.0)) * max(fill_price - stop, 0.0)
+        self.journal.log_entry(
+            ticker=t212, yf_symbol=sym, quantity=fill_qty, entry_price=fill_price,
+            entry_reason=f"Swing-Pullback: {setup.reason} | {sizing.reason} | {note}",
+            stop_loss=stop, take_profit=tp, t212_entry_order_id=order_id, initial_stop_loss=stop,
+            signal_price=price, atr_at_entry=setup.atr, data_age_min=data_age)
+        logger.info("SWING-BUY %s x%.4f @ %.4f (Signal %.4f, Stop %.4f, Ziel-Cap %.4f) dry_run=%s",
+                    t212, fill_qty, fill_price, price, stop, tp, self.dry_run)
+        notify(f"Trading212-Bot: Swing-Kauf {t212}",
+               f"{fill_qty:g} Stk @ {fill_price:.2f} | Stop {stop:.2f} ({stop_pct:.1f}%)",
+               enabled=settings.get("desktop_notifications_enabled", True))
+        return fill_qty * fill_price * fx
+
+    # ------------------------------------------------------------------
+    def _manage_swing_trade(self, trade: dict, entry: Optional[dict], positions_by_ticker: dict,
+                            settings: dict, strat: SwingPullbackStrategy) -> None:
+        """Stop nachziehen (Breakeven, Chandelier), Stop/Ziel pruefen, einmal taeglich Trend-Exit pruefen.
+        Kurs fuer Stops = Echtzeit-Kurs von Trading212 (nicht der verzoegerte Yahoo-Kurs)."""
+        t212 = trade["ticker"]
+        pos = positions_by_ticker.get(t212)
+        live = float(getattr(pos, "current_price", 0.0) or 0.0) if pos is not None else 0.0
+        if live <= 0:
+            return  # keine Broker-Position: der Journal-Abgleich (_reconcile_journal) kuemmert sich darum
+        sym = (entry or {}).get("yf_symbol") or trade.get("yf_symbol")
+        market = self._market_for(t212, entry)
+        try:
+            self.journal.update_extremes(trade["id"], live)
+        except Exception:
+            logger.debug("update_extremes fehlgeschlagen", exc_info=True)
+
+        entry_price = float(trade["entry_price"])
+        stop = float(trade.get("stop_loss") or 0.0)
+        initial = float(trade.get("initial_stop_loss") or stop)
+        risk = entry_price - initial
+        new_stop = stop
+        if risk > 0:
+            be_r = float(settings.get("swing_breakeven_r", 1.0))
+            if be_r > 0 and live >= entry_price + be_r * risk:
+                new_stop = max(new_stop, entry_price * (1 + float(settings.get("swing_breakeven_buffer_pct", 0.2)) / 100.0))
+            atr_v = trade.get("atr_at_entry")
+            trail_atr = float(settings.get("swing_trail_atr", 3.0))
+            if atr_v and float(atr_v) > 0 and trail_atr > 0:
+                hi = max(float(trade.get("max_price") or 0.0), live)
+                new_stop = max(new_stop, hi - trail_atr * float(atr_v))
+        if new_stop > stop + 1e-9:
+            self.journal.update_stop_loss(trade["id"], new_stop)
+            logger.info("Swing: Stop fuer %s nachgezogen: %.4f -> %.4f (Kurs %.4f)", t212, stop, new_stop, live)
+            trade["stop_loss"] = new_stop
+            stop = new_stop
+
+        if stop and live <= stop:
+            self._exit_position(trade, t212, live, f"Stop-Loss ausgelöst ({stop:.4f})", settings, signal_price=live)
+            return
+        tp = trade.get("take_profit")
+        if tp and live >= float(tp):
+            self._exit_position(trade, t212, live, f"Take-Profit erreicht ({float(tp):.4f}, Sicherheitsziel)", settings,
+                                signal_price=live)
+            return
+
+        # Trend-Exit: einmal pro Tag, wenn die Boerse offen ist und die Tagesdaten frisch sind
+        is_open, since_open, _ = self._session_minutes(market)
+        if not is_open or since_open < 5:
+            return
+        today = self._today_str()
+        if self._swing_exit_checked.get(trade["id"]) == today:
+            return
+        if self._swing_needs_refresh(sym, today):
+            self._swing_refresh_daily(sym, settings)
+        att = self._swing_attempt.get(sym)
+        df = self._swing_daily.get(sym)
+        if not att or att[0] != today or not att[2] or df is None:
+            return
+        tz = (_MARKET_SCHEDULES.get(market) or {}).get("timezone") or timezone.utc
+        try:
+            entry_date = datetime.fromisoformat(trade["entry_time"]).astimezone(tz).date().isoformat()
+        except Exception:
+            entry_date = None
+        should, why, _ = strat.trend_exit(df, entry_date=entry_date)
+        self._swing_exit_checked[trade["id"]] = today
+        if should:
+            self._exit_position(trade, t212, live, f"Swing-Exit: {why}", settings, signal_price=live)

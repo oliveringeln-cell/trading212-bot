@@ -1,0 +1,5 @@
+[
+  {"yf_symbol": "AAPL", "t212_ticker": "AAPL_US_EQ", "name": "Apple Inc."},
+  {"yf_symbol": "MSFT", "t212_ticker": "MSFT_US_EQ", "name": "Microsoft Corp."},
+  {"yf_symbol": "TSLA", "t212_ticker": "TSLA_US_EQ", "name": "Tesla Inc."}
+]

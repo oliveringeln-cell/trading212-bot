@@ -1,0 +1,20 @@
+# --- Web-Backend ---
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+
+# --- Trading212-API-Client ---
+httpx==0.27.2
+
+# --- Konfiguration ---
+pydantic>=2.9,<3
+pydantic-settings>=2.5,<3
+python-dotenv==1.0.1
+
+# --- Marktdaten & Analyse ---
+yfinance>=0.2.50
+pandas==2.2.3
+numpy==1.26.4
+
+# --- Sonstiges ---
+python-multipart==0.0.9
+tzdata
