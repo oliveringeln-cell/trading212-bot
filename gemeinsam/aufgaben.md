@@ -20,6 +20,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] Teststart auf dem Server ohne API-Schlüssel, Dashboard per SSH-Tunnel ansehen, wieder stoppen. Braucht Olivers Okay.
 - [ ] Dilaras Zugang zum Server: Sie erzeugt einen eigenen SSH-Schlüssel und schickt nur den öffentlichen Teil.
 - [ ] Dilara: auf dem Mac auf `main` wechseln und `git pull`, am besten ohne offene Position.
+- [ ] Nach Merge von PR #2: Umstieg auf `settings.local.json`. Mac: Dilara (Übergabe `uebergaben/offen/2026-12-12-oliver-an-dilara-settings-trennen.md`). Server: Oliver, vorher `git diff settings.json` ansehen. Ablauf: `wissen/betrieb.md` (steht dort nach dem Merge).
 - [ ] Dilara: prüfen, ob das alte GitHub-Token, das in einem Screenshot zu sehen war, gelöscht ist.
 - [ ] 2FA bei Hetzner und GitHub bestätigen.
 - [ ] Broker-Stop beim ersten echten Trade kontrollieren. Bisher nur mit Fake-Broker getestet.
