@@ -55,7 +55,21 @@ Regeln dabei:
 - Verteilte Einträge aus „Neu“ entfernen und als Zeile in `gemeinsam/ideen-archiv.md` eintragen (Datum, Person, Originaltext, wohin).
 - Am Ende kurz sagen, was wohin ging, dann committen und pushen.
 
-Die Bereiche Strategie, Code und Betrieb sind zugleich die Threads bzw. Projekte in T3. Kommt ein neuer Bereich dazu, hier eine Zeile und in `aufgaben.md` einen Abschnitt ergänzen.
+Kommt ein neuer Bereich dazu, hier eine Zeile und in `aufgaben.md` einen Abschnitt ergänzen.
+
+## Arbeiten in T3: Head und Unter-Threads
+Jede Person hat im T3-Projekt `trading212-bot` einen angepinnten **Head-Thread** („Head Oliver“, „Head Dilara“). Der Head klärt und steuert, er setzt selbst nichts um.
+
+1. **Aufgabe klären** im Head. Ziel, Bereich (Strategie, Code, Betrieb, Wissen) und „fertig wenn“ müssen feststehen.
+2. **Aufgabe belegen:** in `gemeinsam/aufgaben.md` hinter die Aufgabe `(in Arbeit: <Name>, Branch <branch>)` schreiben, direkt auf `main` committen und pushen. Steht dort schon ein anderer Name: nicht anfangen, erst klären.
+3. **Unter-Thread starten:** ein Thread je Aufgabe, als eigener Worktree ab `origin/main`, Branch `<name>/<thema>` (z. B. `oliver/watchlist-market`). Der Auftrag enthält Stand, Dateien, Regeln und „fertig wenn“. Reine Textänderungen in `gemeinsam/` brauchen keinen Worktree und gehen direkt auf `main`.
+4. **Unter-Thread arbeitet:** nur diese eine Aufgabe. Bei Code vorher und nachher `python tests/test_engine_paths.py` und `python tests/test_swing.py`. Zurückschreiben nach `gemeinsam/README.md`, committen, pushen, Pull Request nach `main`. Letzte Zeile: PR-Link oder Commit, Testergebnis, was offen ist.
+5. **Prüfen und abschließen** im Head: Ergebnis ansehen, der andere schaut über den PR, Merge. Belegung in `aufgaben.md` durch „Erledigt“ mit Datum ersetzen. Dann den Unter-Thread settlen.
+
+Grenzen für Unter-Threads:
+- Bot starten oder stoppen, Live-Handel, Risikowerte, Server: nie im Unter-Thread. Das bleibt im direkten Gespräch mit dem Menschen (harte Regeln oben).
+- Unklarheiten zurück an den Head, nicht raten.
+- Ein Merge nach `main` ändert den laufenden Bot nicht.
 
 ## Am Ende jeder Aufgabe
 Nach `gemeinsam/README.md` zurückschreiben, committen, pushen und in einer Zeile sagen, welche Dateien sich geändert haben.

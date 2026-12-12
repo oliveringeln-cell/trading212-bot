@@ -4,6 +4,7 @@ Nur von Dilara oder Oliver bestätigt. Neueste oben. Überholtes nicht löschen,
 
 | Datum | Wer | Entscheidung | Grund | Status |
 |---|---|---|---|---|
+| 2026-12-12 | Oliver | Arbeit in T3 über einen Head-Thread je Person, der für jede Aufgabe einen Unter-Thread mit eigenem Branch startet und ihn nach Erledigung settlet (Ablauf in `CLAUDE.md`) | Parallel mit Dilara über GitHub arbeiten, ohne sich gegenseitig zu überschreiben | gilt, Dilaras Blick steht aus |
 | 2026-12-12 | Oliver | Gemeinsames Gedächtnis im Repo mit dieser Struktur, dazu ein Ideen-Eingang | Beide sollen mit eigenen Claude-Konten dasselbe Wissen nutzen | gilt, Dilaras Blick steht aus |
 | 2026-12-12 | Oliver | Eigener Server (Hetzner), dort vorerst kein Live-Handel | Dauerbetrieb ohne offenen Laptop | gilt, Umschaltung entscheidet Dilara |
 | 2026-12-07 | Dilara | Risiko pro Trade 0,75 %, Kill-Switch 10 % vom Hoch, danach Pause bis zu ihrer Freigabe | 15 % Rücksetzer sind ihr zu viel | gilt |
