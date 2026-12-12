@@ -27,6 +27,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 
 ## Zusammenarbeit
 - [ ] Rollen bestätigen („Wer entscheidet was“ in `README.md`).
+- [ ] Dilara: PR #1 (gemeinsames Gedächtnis und T3-Ablauf) prüfen und nach `main` mergen.
 
 ## Erledigt
 - 2026-12-12 Dilaras Mac-Stand in `main` übernommen.
