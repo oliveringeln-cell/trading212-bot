@@ -12,6 +12,11 @@ from app.indicators import add_swing_indicators
 from app.strategy.swing_pullback import SwingPullbackStrategy
 
 S = json.load(open(f"{bot}/settings.json"))
+# Abweichungen dieses Rechners (nicht im Repo) gelten auch im Backtest, wie im Bot.
+try:
+    S.update(json.load(open(f"{bot}/settings.local.json")))
+except FileNotFoundError:
+    pass
 opts = {"equity": 87.0, "maxpos": 1, "markets": "EU,US", "step": 0.01, "slip": 0.05, "start": "2017-06-01", "verbose": 0}
 for a in sys.argv[3:]:
     k, v = a.split("=", 1)
