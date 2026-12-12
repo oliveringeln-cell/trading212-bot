@@ -8,7 +8,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] Journal seit 2026-11-24 auswerten (`/api/stats`, `/api/stats/detail`) und mit dem Backtest vergleichen, vor allem Slippage bei `swing_max_chase_atr` 1,0. Geht nur auf dem Mac.
 
 ## Code
-- [ ] `settings.json` im Repo und Einstellungen je Rechner trennen. Das Dashboard schreibt direkt in die Datei, und der Server braucht `auto_start=false`, im Repo steht `true`. Beides blockiert sonst `git pull`.
+- [ ] `settings.json` im Repo und Einstellungen je Rechner trennen. Das Dashboard schreibt direkt in die Datei, und der Server braucht `auto_start=false`, im Repo steht `true`. Beides blockiert sonst `git pull`. (in Arbeit: Oliver, Branch oliver/settings-trennen)
 - [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`.
 - [ ] Dashboard-Farben: Dilara möchte Lila statt Pfirsich. Erst prüfen, ob ihr Stand vom 2026-12-12 das schon enthält.
 - [ ] Frische-Vertrag im Datenhub: festlegen, wie alt ein Kurs höchstens sein darf.
