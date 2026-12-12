@@ -1,0 +1,19 @@
+# Entscheidungen
+
+Nur von Dilara oder Oliver bestätigt. Neueste oben. Überholtes nicht löschen, sondern im Status markieren. Einträge vor dem 2026-12-12 stammen aus Dilaras Übergabe und dem Archiv `claude/`.
+
+| Datum | Wer | Entscheidung | Grund | Status |
+|---|---|---|---|---|
+| 2026-12-12 | Oliver | Gemeinsames Gedächtnis im Repo mit dieser Struktur, dazu ein Ideen-Eingang | Beide sollen mit eigenen Claude-Konten dasselbe Wissen nutzen | gilt, Dilaras Blick steht aus |
+| 2026-12-12 | Oliver | Eigener Server (Hetzner), dort vorerst kein Live-Handel | Dauerbetrieb ohne offenen Laptop | gilt, Umschaltung entscheidet Dilara |
+| 2026-12-07 | Dilara | Risiko pro Trade 0,75 %, Kill-Switch 10 % vom Hoch, danach Pause bis zu ihrer Freigabe | 15 % Rücksetzer sind ihr zu viel | gilt |
+| 2026-12-07 | Dilara | Risiko pro Trade 1,5 %, Kill-Switch 15 % | – | überholt am selben Tag |
+| 2026-11-24 | Dilara | Live mit Swing, nur US-Aktien, höchstens 1 Position | Möchte live handeln, obwohl der Backtest keinen belastbaren Vorteil zeigt | gilt |
+| 2026-11-24 | Dilara | EU-Aktien erst später, wenn echte Trades das rechtfertigen | – | gilt |
+
+## Grundsätze aus der bisherigen Arbeit
+In Dilaras Übergabe als „Entscheidungen und Gründe“ geführt, ohne Datum:
+- Kein Framework-Wechsel (Freqtrade, NautilusTrader und LEAN haben keinen Trading-212-Adapter).
+- Tageskerzen statt Intraday (Daten verzögert, kurze Historie).
+- Kein Shorting, keine Inverse-ETFs, kein ML- oder News-Signal im Handelsentscheid.
+- Einstellungen nicht nach Gefühl ändern, nur mit Backtest und Protokoll.
