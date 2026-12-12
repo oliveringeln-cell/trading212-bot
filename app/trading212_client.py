@@ -80,11 +80,20 @@ class Trading212Client:
         self._instruments_cache: dict[str, dict] | None = None
         self._instruments_cache_ts: float = 0.0
         self._account_currency: Optional[str] = None
+        self._last_call: dict[str, float] = {}
 
     # -- internes Request-Handling mit einfachem Retry bei Rate-Limits (HTTP 429) --
     def _request(self, method: str, path: str, *, params: dict | None = None,
                  json_body: dict | None = None, max_retries: int = 3) -> Any:
         last_exc: Exception | None = None
+        # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, portfolio 1/5 s, sonst 1/1 s)
+        if method.upper() == "GET":
+            gap = 2.2 if path.endswith("/account/cash") else 5.2 if path.endswith("/portfolio") else 1.1
+            last = self._last_call.get(path, 0.0)
+            now = time.monotonic()
+            if now - last < gap:
+                time.sleep(gap - (now - last))
+            self._last_call[path] = time.monotonic()
         for attempt in range(max_retries):
             try:
                 resp = self._client.request(method, path, params=params, json=json_body)
@@ -94,10 +103,16 @@ class Trading212Client:
                 continue
 
             if resp.status_code == 429:
-                reset = resp.headers.get("x-ratelimit-reset", "1")
-                wait_s = float(reset) if reset.replace(".", "", 1).isdigit() else 2.0
+                reset = resp.headers.get("x-ratelimit-reset", "")
+                try:
+                    val = float(reset)
+                    # Trading212 liefert hier einen Unix-Zeitstempel, keine Sekunden
+                    wait_s = (val - time.time()) if val > 1e9 else val
+                except (TypeError, ValueError):
+                    wait_s = 2.0
+                wait_s = min(max(wait_s, 1.0), 15.0) + 0.5
                 logger.warning("Rate-Limit erreicht (%s), warte %.1fs ...", path, wait_s)
-                time.sleep(min(wait_s, 30.0))
+                time.sleep(wait_s)
                 continue
 
             if resp.status_code >= 400:
@@ -273,6 +288,16 @@ class Trading212Client:
         data = self._request("POST", "/equity/orders/limit", json_body=body) or {}
         return OrderResult(order_id=str(data.get("id")) if data.get("id") is not None else None,
                             status=data.get("status", "UNKNOWN"), raw=data)
+
+    def place_stop_order(self, ticker: str, quantity: float, stop_price: float,
+                         time_validity: str = "GOOD_TILL_CANCEL") -> OrderResult:
+        """Stop-Order (loest bei Erreichen des Stop-Preises eine Market-Order aus).
+        quantity < 0 = Verkaufs-Stop (Stop-Loss einer Long-Position)."""
+        body = {"ticker": ticker, "quantity": round(quantity, 6), "stopPrice": round(stop_price, 4),
+                "timeValidity": time_validity}
+        data = self._request("POST", "/equity/orders/stop", json_body=body) or {}
+        return OrderResult(order_id=str(data.get("id")) if data.get("id") is not None else None,
+                           status=data.get("status", "UNKNOWN"), raw=data)
 
     def cancel_order(self, order_id: str) -> None:
         self._request("DELETE", f"/equity/orders/{order_id}")

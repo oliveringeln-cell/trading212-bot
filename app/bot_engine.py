@@ -26,6 +26,7 @@ import pandas as pd
 
 from app.config import JOURNAL_DB_FILE, env_settings
 from app.indicators import add_all_indicators, add_swing_indicators, last_swing_low
+from app.broker_stop import BrokerStopGuard
 from app.journal import Journal
 from app.market_data import (DEFAULT_FETCH_TIMEOUT_SECONDS, MarketDataError, fetch_candles, fetch_next_earnings,
                              fetch_twelvedata_quote)
@@ -84,6 +85,7 @@ class BotEngine:
         self.dry_run = dry_run
 
         self.journal = Journal(JOURNAL_DB_FILE)
+        self.broker_stops = BrokerStopGuard(client, JOURNAL_DB_FILE.parent / "broker_stops.json")
         self.risk_manager = RiskManager(settings_getter())
         self._strategy_cache: tuple[str, Strategy] | None = None
 
@@ -263,6 +265,7 @@ class BotEngine:
                 self.state.update(status=BotStatus.RUNNING)
 
         trading_paused = daily_limit_hit or self._pause_event.is_set()
+        trading_paused = self._equity_kill_halt(equity, settings) or trading_paused
 
         if str(settings.get("strategy_mode", "intraday")) == "swing":
             self._tick_swing(settings, positions, equity, cash.free, trading_paused)
@@ -338,6 +341,37 @@ class BotEngine:
         # Tick-Anfang, Kaeufe/Verkaeufe dieses Ticks waeren sonst bis zum naechsten Tick
         # (poll_interval_seconds) unsichtbar.
         self._refresh_account_state()
+
+    def _equity_kill_halt(self, equity: float, settings: dict) -> bool:
+        """Not-Aus: faellt das Eigenkapital um `equity_kill_pct` % unter sein bisheriges Hoch, gibt es KEINE neuen
+        Einstiege mehr (offene Positionen werden weiter verwaltet). Der Zustand wird in data/equity_guard.json
+        gespeichert und bleibt bis zur manuellen Freigabe (Datei loeschen oder "halted" auf false setzen)."""
+        pct = float(settings.get("equity_kill_pct", 0.0) or 0.0)
+        if pct <= 0 or equity <= 0:
+            return False
+        path = JOURNAL_DB_FILE.parent / "equity_guard.json"
+        try:
+            st = json.loads(path.read_text()) if path.exists() else {}
+        except Exception:
+            st = {}
+        peak = max(float(st.get("peak", 0.0) or 0.0), equity)
+        halted = bool(st.get("halted", False))
+        if not halted and equity < peak * (1 - pct / 100.0):
+            halted = True
+            logger.warning("NOT-AUS: Eigenkapital %.2f liegt mehr als %.0f %% unter dem Hoch %.2f - keine neuen Einstiege.",
+                           equity, pct, peak)
+            notify("Trading212-Bot: NOT-AUS", f"Eigenkapital {equity:.2f} (Hoch {peak:.2f}, -{pct:.0f} %). Keine neuen Einstiege.",
+                   enabled=settings.get("desktop_notifications_enabled", True))
+        new = {"peak": round(peak, 2), "halted": halted, "last_equity": round(equity, 2)}
+        now_ts = int(time.time())
+        new_ts = now_ts if (now_ts - int(st.get("ts", 0) or 0) > 600) else int(st.get("ts", 0) or 0)  # Herzschlag fuer den Tagesbericht
+        new["ts"] = new_ts
+        if new != {k: st.get(k) for k in new}:
+            try:
+                path.write_text(json.dumps(new))
+            except Exception:
+                logger.debug("equity_guard.json nicht schreibbar", exc_info=True)
+        return halted
 
     def _refresh_account_state(self) -> None:
         """Holt Cash und Portfolio frisch von Trading212 und schreibt sie in den Dashboard-State.
@@ -721,11 +755,35 @@ class BotEngine:
                 pass
         return fallback, "schaetzung"
 
+    def _broker_stop_on(self, settings: dict) -> bool:
+        return (not self.dry_run) and bool(settings.get("swing_broker_stop_enabled", False))
+
+    def _broker_stop_sync(self, trade: dict, ticker: str, stop: float, live: float, settings: dict) -> None:
+        """Stop im Markt setzen/nachziehen (Fehler werden abgefangen, Software-Stop bleibt)."""
+        if not self._broker_stop_on(settings) or not stop:
+            return
+        had = self.broker_stops.record(ticker) is not None
+        res = self.broker_stops.sync(ticker, float(trade["quantity"]), float(stop), float(live),
+                                     offset_pct=float(settings.get("swing_broker_stop_offset_pct", 0.3)))
+        if res == "error":
+            now = time.time()
+            if now - getattr(self, "_bs_err_notified", 0.0) > 3600:
+                self._bs_err_notified = now
+                notify(f"Trading212-Bot: Stop im Markt fehlgeschlagen {ticker}",
+                       "Der Stop konnte bei Trading212 nicht gesetzt werden. Der Software-Stop im Bot schützt weiter, "
+                       "aber nur solange der Bot läuft.", enabled=settings.get("desktop_notifications_enabled", True))
+        elif res in ("placed", "replaced") and not had:
+            notify(f"Trading212-Bot: Stop im Markt {ticker}",
+                   f"Stop-Order bei Trading212 aktiv (Stop {stop:.2f}).",
+                   enabled=settings.get("desktop_notifications_enabled", True))
+
     def _exit_position(self, open_trade, t212_ticker: str, price: float, reason: str, settings: dict,
                        signal_price: Optional[float] = None) -> None:
         quantity = open_trade["quantity"]
         order_id = None
         price_source = None
+        if self._broker_stop_on(settings):
+            self.broker_stops.cancel(t212_ticker)   # sonst sind die Aktien fuer den Stop reserviert
         if not self.dry_run:
             try:
                 cash_before = None
@@ -782,9 +840,14 @@ class BotEngine:
             if price <= 0:
                 price = trade.get("stop_loss") or trade["entry_price"]
                 note = "Stop-Preis als Naeherung"
+            rec = self.broker_stops.record(tk)
+            if rec:
+                price = float(rec["price"])
+                note = "Stop im Markt ausgeloest, Preis = Stop-Preis, tatsaechlicher Fill ggf. abweichend"
             reason = f"Abgleich: Position beim Broker nicht mehr vorhanden (Exit-Preis geschaetzt: {note})"
             logger.warning("Journal-Abgleich: %s offen im Journal, aber nicht beim Broker -> schliesse (%.4f)", tk, price)
             self._close_in_journal(trade, tk, price, reason, None, settings)
+            self.broker_stops.forget(tk)
             self._missing_counts.pop(tk, None)
             notify(
                 f"Trading212-Bot: Journal abgeglichen {tk}",
@@ -801,6 +864,7 @@ class BotEngine:
                 pos = self.client.get_position(ticker)
                 price = pos.current_price if pos else trade["entry_price"]
                 if not self.dry_run:
+                    self.broker_stops.cancel(ticker)
                     self.client.place_market_order(ticker, -abs(trade["quantity"]))
                 round_trip_fee_pct = self._round_trip_fee_pct(ticker, self.settings_getter())
                 self.journal.log_exit(trade["id"], exit_price=price, exit_reason="Kill-Switch: Notfall-Liquidation",
@@ -818,6 +882,7 @@ class BotEngine:
                         continue
                     try:
                         if not self.dry_run:
+                            self.broker_stops.cancel(pos.ticker)
                             self.client.place_market_order(pos.ticker, -abs(pos.quantity))
                         closed.append(f"{pos.ticker} (extern/manuell gehalten)")
                     except Exception as exc:
@@ -1326,6 +1391,7 @@ class BotEngine:
             signal_price=price, atr_at_entry=setup.atr, data_age_min=data_age)
         logger.info("SWING-BUY %s x%.4f @ %.4f (Signal %.4f, Stop %.4f, Ziel-Cap %.4f) dry_run=%s",
                     t212, fill_qty, fill_price, price, stop, tp, self.dry_run)
+        self._broker_stop_sync({"quantity": fill_qty}, t212, stop, fill_price, settings)
         notify(f"Trading212-Bot: Swing-Kauf {t212}",
                f"{fill_qty:g} Stk @ {fill_price:.2f} | Stop {stop:.2f} ({stop_pct:.1f}%)",
                enabled=settings.get("desktop_notifications_enabled", True))
@@ -1367,6 +1433,8 @@ class BotEngine:
             logger.info("Swing: Stop fuer %s nachgezogen: %.4f -> %.4f (Kurs %.4f)", t212, stop, new_stop, live)
             trade["stop_loss"] = new_stop
             stop = new_stop
+
+        self._broker_stop_sync(trade, t212, stop, live, settings)
 
         if stop and live <= stop:
             self._exit_position(trade, t212, live, f"Stop-Loss ausgelöst ({stop:.4f})", settings, signal_price=live)

@@ -60,7 +60,6 @@
   "adx_period": 14,
   "strategy_mode": "swing",
   "swing_allowed_markets": [
-    "EU",
     "US"
   ],
   "swing_index_symbols": {
@@ -82,13 +81,15 @@
   "swing_pullback_tol_atr": 0.5,
   "swing_pullback_min_depth_atr": 0.8,
   "swing_trigger_buffer_pct": 0.05,
-  "swing_max_chase_atr": 0.5,
+  "swing_broker_stop_enabled": true,
+  "swing_broker_stop_offset_pct": 0.3,
+  "swing_max_chase_atr": 1.0,
   "swing_min_stop_atr": 0.7,
   "swing_max_stop_atr": 2.5,
   "swing_stop_buffer_atr": 0.1,
   "swing_min_stop_fee_ratio": 5.0,
   "swing_risk_per_trade_pct": 0.75,
-  "swing_max_open_positions": 0,
+  "swing_max_open_positions": 1,
   "swing_max_position_pct": 40.0,
   "swing_min_order_value": 2.0,
   "swing_breakeven_r": 1.0,
@@ -110,5 +111,6 @@
   "swing_earnings_filter_enabled": true,
   "swing_earnings_block_days": 3,
   "twelvedata_daily_budget": 700,
-  "twelvedata_max_per_minute": 7
+  "twelvedata_max_per_minute": 7,
+  "equity_kill_pct": 10.0
 }

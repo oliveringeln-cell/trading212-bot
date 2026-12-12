@@ -15,9 +15,12 @@ Falls die Benachrichtigungen bei dir nicht ankommen, obwohl macOS läuft:
 """
 from __future__ import annotations
 
+import json
 import logging
 import platform
 import subprocess
+import time
+from pathlib import Path
 
 logger = logging.getLogger("notifications")
 
@@ -26,6 +29,12 @@ def notify(title: str, message: str, enabled: bool = True, sound: bool = True) -
     """Loggt die Nachricht immer; zeigt zusätzlich eine macOS-Notification an,
     wenn `enabled=True` und wir auf macOS laufen."""
     logger.info("%s: %s", title, message)
+    try:  # Ereignisprotokoll fuer den Wächter-Agenten (eine JSON-Zeile je Nachricht)
+        path = Path(__file__).resolve().parent.parent / "data" / "notifications.jsonl"
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": int(time.time()), "title": title, "message": message}, ensure_ascii=False) + "\n")
+    except Exception:
+        logger.debug("notifications.jsonl nicht schreibbar", exc_info=True)
 
     if not enabled or platform.system() != "Darwin":
         return

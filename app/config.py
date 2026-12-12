@@ -139,6 +139,9 @@ DEFAULT_SETTINGS = {
     "swing_rs_top_pct": 40.0,                  # nur das staerkste X % des Universums (je Markt)
     "swing_min_adr_pct": 1.5,                  # mittlere Tagesspanne mindestens X %
     "swing_min_adr_pct_by_market": {"US": 3.0},  # strengere ADR-Grenze je Markt (EU bleibt bei swing_min_adr_pct)
+    "swing_broker_stop_enabled": False,        # Stop-Order bei Trading212 (GTC) zusaetzlich zum Software-Stop
+    "swing_broker_stop_offset_pct": 0.3,       # Broker-Stop liegt x % unter dem Software-Stop
+    "equity_kill_pct": 15.0,                   # Not-Aus: Eigenkapital faellt um x % unter sein Hoch -> keine neuen Einstiege bis manuelle Freigabe (0 = aus)
     "twelvedata_daily_budget": 700,            # max. Twelve-Data-Abrufe pro Tag (Gratis-Limit 800); danach nur Yahoo
     "twelvedata_max_per_minute": 7,            # Gratis-Limit 8/Min
     "swing_earnings_filter_enabled": True,     # kein Einstieg kurz vor Quartalszahlen (Termine von Yahoo, nicht immer vollstaendig)

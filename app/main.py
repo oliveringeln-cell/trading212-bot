@@ -29,6 +29,14 @@ from app.state import BotState
 from app.trading212_client import Trading212ApiError, Trading212Client
 
 logging.basicConfig(level=env_settings.log_level, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+try:  # Logdatei fuer Auswertung (rotierend, max. ca. 6 MB)
+    from logging.handlers import RotatingFileHandler
+    from app.config import DATA_DIR
+    _fh = RotatingFileHandler(DATA_DIR / "bot.log", maxBytes=2_000_000, backupCount=2, encoding="utf-8")
+    _fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+    logging.getLogger().addHandler(_fh)
+except Exception:
+    pass
 logger = logging.getLogger("main")
 
 app = FastAPI(title="Trading212 Daytrading-Bot")
