@@ -9,6 +9,7 @@ Stand: 2026-12-12 · Wo der Bot gerade läuft: `../stand.md`
 
 ## Start
 - **Mac:** in der `.venv` `caffeinate -is python run.py`
+  Live-Ordner `~/Desktop/trading212-bot`. Gestartet wird per Doppelklick auf `Bot-starten.command`. Das Skript startet den Bot nach jedem Ende nach 15 s neu. Zum Stoppen also erst das Skript beenden (Ctrl+C im Terminal-Fenster), dann prüfen, dass kein `run.py` mehr läuft.
 - **Windows:** `.\.venv\Scripts\Activate.ps1`, dann `python run.py`
 - **`auto_start`**: bei `true` startet die Engine mit dem Programm, bei `false` erst per Knopf im Dashboard. Wirksam ist der Wert aus `settings.local.json`, sonst aus `settings.json`.
 - Python 3.12, `pip install -r requirements.txt`.
