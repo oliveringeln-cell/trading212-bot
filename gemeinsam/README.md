@@ -1,15 +1,46 @@
-# gemeinsam/: geteilte Notizen für Dilara und Oliver
+# Regeln für das gemeinsame Gedächtnis
 
-Dieser Ordner ist für Markdown-Dateien, auf die beide (und beide Claude-Accounts) zugreifen. Er liegt im Git und wird mit `git pull` und `git push` synchron gehalten.
+Stand: 2026-12-12 · Gilt für Dilara, Oliver und beide Claudes.
 
-## Regeln
-- Nur Text (`.md`). Keine Secrets, keine API-Keys, keine `.env`-Inhalte, keine Kontostände.
-- Eine Datei pro Thema, Dateiname mit Datum: `thema-JJJJ-MM-TT.md`.
-- Vor dem Arbeiten `git pull`, danach committen und pushen. Nicht dieselbe Datei gleichzeitig bearbeiten.
-- Entscheidungen (Risiko, Live an/aus) mit Datum und Namen festhalten: `entscheidung-JJJJ-MM-TT.md`.
-- Übergaben zwischen den Claude-Accounts hier ablegen, Stand oben in der Datei nennen.
+## Zurückschreiben (am Ende jeder Aufgabe, ohne Nachfrage)
+| Was hat sich geändert? | Wohin |
+|---|---|
+| Version, Laufort, Modus | `stand.md` |
+| Etwas ist zu tun oder erledigt | `aufgaben.md` |
+| Dilara oder Oliver hat etwas entschieden | Zeile in `entscheidungen.md`, überholte Zeile dort markieren |
+| Vorschlag ohne Bestätigung | `vorschlaege.md` |
+| Schneller Gedanke, noch nicht sortiert | `ideen-inbox.md` |
+| Verhalten, Technik, Betrieb | passende Datei in `wissen/` |
+| Backtest gelaufen | Zeile in `wissen/backtests.md`, auch wenn verworfen. Langer Bericht: eigene Datei `wissen/backtest-<thema>-JJJJ-MM-TT.md` |
+| Der andere soll etwas tun oder wissen | neue Datei in `uebergaben/offen/` nach `uebergaben/_vorlage.md` |
 
-## Was wo liegt
-- `CLAUDE.md` (Repo-Root): Gesamtübergabe, wird von Claude automatisch gelesen.
-- `claude/`: Projekthistorie (Backtests, Umbauten, Fixes) bis 07.12.2026.
-- `gemeinsam/`: neue gemeinsame Notizen ab 12.12.2026.
+## Grundsätze
+- **Jeder Fakt steht genau einmal.** Andere Dateien verweisen darauf. Bestehende Dateien ergänzen statt neue anlegen.
+- **Entscheidungen und Vorschläge bleiben getrennt.** Als Entscheidung gilt nur, was Dilara oder Oliver selbst bestätigt hat, mit Name und Datum.
+- Den Stand beschreiben, nicht das Gespräch. Kurz, Datum als JJJJ-MM-TT. Ungeprüftes so kennzeichnen.
+- Dateinamen klein, ohne Leerzeichen und Umlaute.
+- Keine Schlüssel, Passwörter, `.env`-Inhalte, Server-Adressen oder aktuellen Kontostände.
+- Persönliches (eigener Stil, eigene Pfade) in `CLAUDE.local.md` im Repo-Ordner. Die Datei bleibt auf dem eigenen Rechner.
+
+## Wer entscheidet was
+Vorschlag vom 2026-12-12, **noch nicht von beiden bestätigt**:
+- **Dilara:** Risiko, Live an/aus, Märkte, Einzahlungen, Ausgaben (Risiko und Live standen so schon in ihrer Fassung der `CLAUDE.md`).
+- **Oliver:** Server und Betrieb.
+- **Claude:** Technik und Strategie-Varianten im Backtest, im Rahmen der Gates aus `wissen/strategie.md`.
+
+Bis zur Bestätigung gilt: Risiko und Live entscheidet Dilara, Änderungen am Server nur mit Olivers Okay.
+
+## Git
+- Vor der Arbeit `git pull`, danach committen und pushen. Kleine Commits mit klarer Beschreibung.
+- Reine Textänderungen in `gemeinsam/` direkt auf `main`.
+- Code, `settings.json`, `watchlist.json`, `datahub.json` und `CLAUDE.md` über einen eigenen Branch und Pull Request. Der andere schaut kurz drüber.
+- Bei einem Konflikt beide Stände lesen und zusammenführen, nie blind überschreiben. Nie `push --force` auf `main`.
+- Ein Merge nach `main` ändert den laufenden Bot nicht. Auf Mac und Server wird bewusst von Hand aktualisiert.
+
+## Widersprüche
+- Die jüngere bestätigte Entscheidung gilt. Die ältere Stelle in derselben Aufgabe korrigieren.
+- Widerspricht eine Notiz dem echten Stand (Code, Einstellungen, Server), gilt der echte Stand. Notiz korrigieren.
+- Weicht der echte Stand von einer **Entscheidung** ab (z. B. höheres Risiko als beschlossen): nicht anpassen, sondern sofort melden.
+
+## Übergaben
+Dateiname `JJJJ-MM-TT-<von>-an-<an>-<thema>.md`. Nach Erledigung die Rückmeldung ausfüllen, `status: erledigt` setzen und die Datei nach `uebergaben/erledigt/` verschieben. Dauerhaftes Wissen daraus gehört nach `wissen/`.

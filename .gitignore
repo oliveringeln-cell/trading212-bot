@@ -7,3 +7,4 @@ __pycache__/
 *.bak*
 .DS_Store
 signals_output.txt
+CLAUDE.local.md

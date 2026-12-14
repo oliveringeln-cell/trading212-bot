@@ -1,0 +1,3 @@
+# Beide haengen Ideen an: beim Merge beide Seiten behalten statt Konflikt
+gemeinsam/ideen-inbox.md merge=union
+gemeinsam/ideen-archiv.md merge=union
