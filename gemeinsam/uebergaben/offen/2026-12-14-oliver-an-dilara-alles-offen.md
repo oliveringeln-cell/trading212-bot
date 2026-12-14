@@ -28,9 +28,10 @@ Ein Überblick über alles, was gerade bei dir liegt, die wichtigste Aufgabe zue
    - Zuordnung: Review, Nachrichten und Betrieb bei dir, Strategie, Simulation und Entwicklung bei Oliver.
    - Widerspruch klären: In `README.md` steht „Oliver: Server und Betrieb“, laut Organisation leitest du den Betrieb. Vorschlag: Du leitest den Betrieb, Entscheidungen am Server und der Server-Zugang bleiben bei Oliver.
 3. **OKR-Vorschlag ansehen** (`gemeinsam/entwuerfe/okr-vorschlag-2026-12-14.md`): Was passt, was fehlt? Vor allem deine drei Abteilungen. Ehrliche Rechnung dort: 3 % im Monat bei 0,75 % Risiko heißt rund 4R Gewinn im Monat.
-4. **PR „Skill Ideen verteilen“ prüfen**, sobald er kommt. Review ist deine Abteilung.
-5. **Sicherheit:** Prüfen, ob das alte GitHub-Token aus dem Screenshot gelöscht ist. 2FA bei GitHub bestätigen.
-6. **Später, ohne Eile:**
+4. **PR #3 „Skill Ideen verteilen“ prüfen und mergen:** https://github.com/oliveringeln-cell/trading212-bot/pull/3. Review ist deine Abteilung. Bitte vor allem die Umhängung in `aufgaben.md` und `vorschlaege.md` ansehen.
+5. **Papier-Simulation (zur Info):** Oliver hat für heute Nacht 5 Taktiken als Papierhandel auf dem Server beauftragt. Kein echtes Geld, dein Live-Bot bleibt unberührt. Der Bericht kommt am 2026-12-15, später auch ein PR `sim/paper` zum Prüfen.
+6. **Sicherheit:** Prüfen, ob das alte GitHub-Token aus dem Screenshot gelöscht ist. 2FA bei GitHub bestätigen.
+7. **Später, ohne Eile:**
    - Entscheiden, ob und wann der Bot vom Mac auf den Server umzieht (Ablauf in `wissen/betrieb.md`).
    - Eigener Server-Zugang nur, wenn du ihn willst.
    - Beim ersten echten Trade den Broker-Stop bei Trading 212 kontrollieren.
