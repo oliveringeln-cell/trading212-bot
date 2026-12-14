@@ -1,6 +1,6 @@
 # Organisation
 
-Stand: 2026-12-14 · Von Oliver festgelegt. Ziel und Zuordnung warten noch auf Dilaras Bestätigung (Übergabe `uebergaben/offen/2026-12-14-oliver-an-dilara-organisation.md`).
+Stand: 2026-12-14 · Von Oliver festgelegt. Ziel und Zuordnung warten noch auf Dilaras Bestätigung (Übergabe `uebergaben/offen/2026-12-14-oliver-an-dilara-alles-offen.md`).
 Oliver will T3 wie ein Unternehmen aufbauen: Alle Abteilungen arbeiten an einem Ziel, Ergebnisse gehen nach oben, die Leitung bewertet und plant den nächsten Schritt, dann geht es wieder in die Ausführung.
 
 ## Ziel

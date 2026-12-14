@@ -1,0 +1,46 @@
+---
+von: Oliver
+an: Dilara
+datum: 2026-12-14
+status: offen
+branch:
+---
+# Übergabe: Alles, was gerade für dich offen ist
+
+## Ziel
+Ein Überblick über alles, was gerade bei dir liegt, die wichtigste Aufgabe zuerst. Diese Übergabe ersetzt die Übergabe „Organisation“ von heute.
+
+## Stand
+- Erledigt am 2026-12-14: PR #1 und #2 gemergt, Mac und Server auf `settings.local.json` umgestellt, Rollen „Wer entscheidet was“ bestätigt. Danke!
+- Neu: Oliver baut das Projekt wie ein Unternehmen auf (`gemeinsam/organisation.md`), mit OKR-Vorschlag (`gemeinsam/entwuerfe/okr-vorschlag-2026-12-14.md`).
+
+## Entscheidungen (bestätigt, mit Name)
+- Abteilungen Strategie, Simulation, Entwicklung, Review, Nachrichten, Betrieb: Oliver, 2026-12-14
+
+## Vorschläge (nicht entschieden)
+- Ziel 3 % pro Monat nach Gebühren, innerhalb von 0,75 % Risiko und Kill-Switch 10 %.
+- Deine Abteilungen: Review, Nachrichten, Betrieb.
+
+## Auftrag (Reihenfolge = Wichtigkeit)
+1. **Warum handelt der Bot nicht?** Das Journal auf dem Mac enthält seit 2026-10-16 keinen Trade, obwohl seit 2026-11-24 live gehandelt werden soll (geprüft 2026-12-14). Lass deinen Claude auf dem Mac nachsehen: Log `data/bot.log`, Signale, `python settings_trennen.py`, `ENABLE_LIVE_TRADING`. Nichts umstellen, nur herausfinden und das Ergebnis hier eintragen. Geht nur bei dir.
+2. **Organisation bestätigen** (`gemeinsam/organisation.md`):
+   - Ziel 3 % pro Monat: ja oder nein, und über welchen Zeitraum gemessen wird.
+   - Zuordnung: Review, Nachrichten und Betrieb bei dir, Strategie, Simulation und Entwicklung bei Oliver.
+   - Widerspruch klären: In `README.md` steht „Oliver: Server und Betrieb“, laut Organisation leitest du den Betrieb. Vorschlag: Du leitest den Betrieb, Entscheidungen am Server und der Server-Zugang bleiben bei Oliver.
+3. **OKR-Vorschlag ansehen** (`gemeinsam/entwuerfe/okr-vorschlag-2026-12-14.md`): Was passt, was fehlt? Vor allem deine drei Abteilungen. Ehrliche Rechnung dort: 3 % im Monat bei 0,75 % Risiko heißt rund 4R Gewinn im Monat.
+4. **PR „Skill Ideen verteilen“ prüfen**, sobald er kommt. Review ist deine Abteilung.
+5. **Sicherheit:** Prüfen, ob das alte GitHub-Token aus dem Screenshot gelöscht ist. 2FA bei GitHub bestätigen.
+6. **Später, ohne Eile:**
+   - Entscheiden, ob und wann der Bot vom Mac auf den Server umzieht (Ablauf in `wissen/betrieb.md`).
+   - Eigener Server-Zugang nur, wenn du ihn willst.
+   - Beim ersten echten Trade den Broker-Stop bei Trading 212 kontrollieren.
+
+Erledigtes trägt dein Claude in `aufgaben.md` und `entscheidungen.md` ein.
+
+## Fertig, wenn
+- [ ] Ursache für fehlende Trades gefunden
+- [ ] Ziel, Zeitraum und Zuordnung bestätigt oder geändert
+- [ ] Rückmeldung zum OKR-Vorschlag
+- [ ] Token und 2FA geprüft
+
+## Rückmeldung
