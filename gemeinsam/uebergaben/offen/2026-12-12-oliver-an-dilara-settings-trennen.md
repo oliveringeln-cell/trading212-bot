@@ -36,7 +36,8 @@ Das Dashboard schreibt nicht mehr in die versionierte `settings.json`. Dann sche
 3. Meldet das Skript „ABBRUCH“ oder „ACHTUNG“: aufhören, Oliver fragen.
 
 ## Fertig, wenn
-- [ ] PR #2 geprüft
+- [x] PR #2 geprüft
 - [ ] Mac umgestellt, Skript meldet „OK: Wirksame Werte sind genau wie vor dem Umstieg.“
 
 ## Rückmeldung
+2026-12-14, Dilaras Claude: PR #2 geprüft (Code, Umstiegsskript, alle drei Tests bestanden) und gemergt. Offen: Umstieg auf dem Mac. `settings.json` im Live-Ordner hat keine lokalen Änderungen, das Skript sollte also „Keine Abweichungen“ melden.

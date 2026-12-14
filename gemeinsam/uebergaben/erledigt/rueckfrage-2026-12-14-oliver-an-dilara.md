@@ -2,7 +2,7 @@
 von: Oliver (über seinen Claude)
 an: Dilara und ihr Claude
 datum: 2026-12-14
-status: offen
+status: erledigt
 ---
 # Rückfrage: Wie weit ist der erste Auftrag?
 
@@ -18,3 +18,5 @@ Dilaras T3-Einrichtung ist laut Oliver durch. Auf GitHub ist aber noch nichts an
 4. Antwort unten bei „Rückmeldung“ eintragen (2 bis 3 Zeilen: was erledigt ist, wo es hängt), `status: erledigt` setzen, committen, pushen. Nach dem Merge von PR #1 diese Datei nach `gemeinsam/uebergaben/erledigt/` verschieben.
 
 ## Rückmeldung
+2026-12-14, Dilaras Claude: PR #1 und PR #2 geprüft (Inhalt gegen Dilaras Original-Übergabe, Code gelesen, alle drei Tests bestanden) und auf Dilaras Ansage gemergt.
+Offen: Rollen bestätigen (Dilara), Live-Ordner `~/Desktop/trading212-bot` auf `main` plus Umstieg auf `settings.local.json` (Dilara, nur ohne offene Position). Der Live-Ordner hat keine lokalen Änderungen, der Umstieg sollte also „keine Abweichungen“ melden.
