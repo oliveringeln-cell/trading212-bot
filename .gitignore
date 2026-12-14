@@ -8,3 +8,6 @@ __pycache__/
 .DS_Store
 signals_output.txt
 CLAUDE.local.md
+# Einstellungen je Rechner (Dashboard schreibt hierhin), gemeinsame Werte stehen in settings.json
+settings.local.json
+*.tmp

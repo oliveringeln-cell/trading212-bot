@@ -17,10 +17,11 @@ app/            FastAPI-App
   strategy/             swing_pullback.py (aktiv), ema_rsi_macd.py (verworfen)
   static/index.html     Dashboard
 datahub/        Eigener Daten-Prozess: data/datahub.db, 10 Jahre Tageskerzen, Marktkalender (Yahoo, Rückfall Stooq)
-tests/          test_engine_paths.py (Fake-Broker), test_swing.py
+tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings_split.py
 backtest.py, rotation.py     Backtest-Labor
 run.py          Start, Dashboard auf http://127.0.0.1:8000
-settings.json, watchlist.json ("market": "EU"/"US"), datahub.json
+settings.json (gemeinsam), settings.local.json (je Rechner, nicht im Repo), watchlist.json ("market": "EU"/"US"), datahub.json
+settings_trennen.py  einmaliger Umstieg auf settings.local.json, zeigt sonst die wirksamen Werte
 check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 212
 ```
 

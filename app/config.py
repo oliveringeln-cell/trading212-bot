@@ -8,6 +8,7 @@ Dashboard geändert werden können, ohne den Prozess neu zu starten.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
+# Einstellungen liegen in zwei Dateien (seit 2026-12-12):
+#   settings.json        gemeinsame Werte, im Repo. Wird vom Programm nie beschrieben.
+#   settings.local.json  nur die Abweichungen dieses Rechners, NICHT im Repo (.gitignore).
+#                        Das Dashboard speichert nur hierhin.
+# Wirksam ist: DEFAULT_SETTINGS (unten) <- settings.json <- settings.local.json
+# (rechts gewinnt). Fehlt settings.local.json, gilt settings.json wie frueher.
 SETTINGS_FILE = BASE_DIR / "settings.json"
+LOCAL_SETTINGS_FILE = BASE_DIR / "settings.local.json"
 WATCHLIST_FILE = BASE_DIR / "watchlist.json"
 JOURNAL_DB_FILE = DATA_DIR / "journal.db"
 
@@ -222,21 +230,53 @@ def save_json(path: Path, data) -> None:
     tmp_path.replace(path)
 
 
-def load_settings() -> dict:
-    settings = load_json(SETTINGS_FILE, DEFAULT_SETTINGS)
-    # fehlende Keys (z.B. nach Update) mit Defaults auffüllen
-    changed = False
-    for k, v in DEFAULT_SETTINGS.items():
-        if k not in settings:
-            settings[k] = v
-            changed = True
-    if changed:
-        save_json(SETTINGS_FILE, settings)
+def _read_settings_file(path: Path) -> dict:
+    """Liest eine Einstellungs-Datei. Fehlt sie, kommt {} zurueck.
+    Kaputtes JSON fuehrt bewusst zu einem Fehler (wie frueher), statt still
+    auf andere Werte zurueckzufallen."""
+    if not path.exists():
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name} muss ein JSON-Objekt sein")
+    return data
+
+
+def load_shared_settings(shared_file: Optional[Path] = None) -> dict:
+    """Code-Standardwerte, ueberschrieben durch die gemeinsame settings.json.
+    Das ist die Basis, gegen die die lokalen Abweichungen gerechnet werden."""
+    settings = copy.deepcopy(DEFAULT_SETTINGS)
+    settings.update(_read_settings_file(shared_file or SETTINGS_FILE))
     return settings
 
 
-def save_settings(settings: dict) -> None:
-    save_json(SETTINGS_FILE, settings)
+def load_settings(shared_file: Optional[Path] = None, local_file: Optional[Path] = None) -> dict:
+    """Wirksame Einstellungen: Standard <- settings.json <- settings.local.json.
+
+    Schreibt nichts. Frueher wurden fehlende Schluessel in settings.json
+    nachgetragen; das hat die versionierte Datei veraendert und git pull
+    blockiert. Fehlende Schluessel kommen jetzt nur im Speicher aus
+    DEFAULT_SETTINGS dazu, die Werte sind dieselben."""
+    settings = load_shared_settings(shared_file)
+    settings.update(_read_settings_file(local_file or LOCAL_SETTINGS_FILE))
+    return settings
+
+
+def local_differences(settings: dict, shared_file: Optional[Path] = None) -> dict:
+    """Nur die Werte, die von Standard + settings.json abweichen."""
+    base = load_shared_settings(shared_file)
+    return {k: v for k, v in settings.items() if k not in base or base[k] != v}
+
+
+def save_settings(settings: dict, shared_file: Optional[Path] = None,
+                  local_file: Optional[Path] = None) -> None:
+    """Speichert Dashboard-Aenderungen NUR in settings.local.json.
+
+    Bekommt die kompletten wirksamen Einstellungen und schreibt davon nur die
+    Abweichungen von settings.json. settings.json selbst bleibt unberuehrt,
+    damit git pull nie an einer lokalen Aenderung scheitert."""
+    save_json(local_file or LOCAL_SETTINGS_FILE, local_differences(settings, shared_file))
 
 
 def load_watchlist() -> list:
