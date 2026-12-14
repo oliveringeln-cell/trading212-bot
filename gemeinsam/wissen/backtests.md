@@ -1,10 +1,10 @@
 # Backtests
 
-Stand: 2026-12-12 · Alle Ergebnisse sind eine **Obergrenze**: Getestet wurde mit heutigen Aktienlisten (Survivorship-Bias). PF = Profit-Faktor, DD = größter Rücksetzer. Auch verworfene Varianten eintragen.
+Stand: 2026-12-14 · Alle Ergebnisse sind eine **Obergrenze**: Getestet wurde mit heutigen Aktienlisten (Survivorship-Bias). PF = Profit-Faktor, DD = größter Rücksetzer. Auch verworfene Varianten eintragen.
 
-**Fazit:** Keine getestete Variante besteht die Gates. Der Vorteil der Swing-Strategie liegt fast nur in den letzten zwei, starken Börsenjahren.
+**Fazit:** Keine getestete Variante besteht die Gates (auch nicht die 5 Papier-Taktiken vom 2026-12-14). Der Vorteil der Swing-Strategie liegt fast nur in den letzten zwei, starken Börsenjahren.
 
-| Datum | Test | Zeitraum | Ergebnis | Folge | Bericht in `claude/` |
+| Datum | Test | Zeitraum | Ergebnis | Folge | Bericht (in `claude/`, sonst Pfad) |
 |---|---|---|---|---|---|
 | 2026-11-24 | Swing, EU + US | 2017–2026 | PF 1,09, +6 %, DD −16 % (DAX im selben Zeitraum +98 %) | kein belastbarer Vorteil | `backtest-swing-2026-11-24.md` |
 | 2026-11-24 | Swing, nur US | 2017–2026 | PF 1,26, +12 %, DD −16 % | beste Variante, Gate knapp verfehlt | `backtest-swing-2026-11-24.md` |
@@ -15,3 +15,9 @@ Stand: 2026-12-12 · Alle Ergebnisse sind eine **Obergrenze**: Getestet wurde mi
 | 2026-12-03 | `swing_max_chase_atr` 0,5 → 1,0 | wie oben | PF 3,15 und 3,62 / PF 1,00 | übernommen, Verbesserung klein und nicht abgesichert | `optimierung-jahressimulation-2026-12-03.md` |
 | 2026-12-07 | Teilgewinn bei 1R, 1,5R, 2R | wie oben | weniger Gewinn in guten Jahren | verworfen | `umbau-stop-im-markt-risiko-teilgewinn-2026-12-07.md` |
 | 2026-12-07 | Strengere Kostenregel | wie oben | fast keine Wirkung | verworfen | `umbau-stop-im-markt-risiko-teilgewinn-2026-12-07.md` |
+| 2026-12-14 | Papier-Taktik 1: Swing-Pullback, Nachrechnung in `sim/` (1.000 €, Kosten 0,25 % je Richtung, ohne Quartalszahlen-Filter) | 2017–2026 | 163 Trades, PF 1,38, +18 %, DD −14 %, nur 50 % der Jahre positiv, Hold-out PF 3,04 | Gates verfehlt (Walk-Forward), läuft als Papier-Vergleichsbasis | `wissen/backtest-papier-taktiken-2026-12-15.md` |
+| 2026-12-14 | Papier-Taktik 2: ORB-RVOL Intraday 5 Min., Variante 1 (Ausbruchs-Volumen gegen Spannen-Kerzen) | 60 Tage | 2 Trades | verworfen, zu selten | `wissen/backtest-papier-taktiken-2026-12-15.md` |
+| 2026-12-14 | Papier-Taktik 2: ORB-RVOL, Variante 2 (Volumen gegen dieselbe Uhrzeit) | 2026-09-21 bis 2026-12-14 | 12 Trades, 0 Treffer, Ø −0,35R, −2,6 % | nicht prüfbar, läuft als Papier-Intraday | `wissen/backtest-papier-taktiken-2026-12-15.md` |
+| 2026-12-14 | Papier-Taktik 3: Donchian-55-Breakout | 2017–2026 | 83 Trades, PF 1,34, +13 %, DD −7 %, 70 % der Jahre positiv, Hold-out PF 1,99 | Gates verfehlt (< 100 Trades), läuft als Papier | `wissen/backtest-papier-taktiken-2026-12-15.md` |
+| 2026-12-14 | Papier-Taktik 4: IBS-Reversal (Mean-Reversion) | 2017–2026 | 569 Trades, PF 0,73, −27 %, DD −28 %, Kosten 482 € | verworfen, Kosten größer als der Vorteil; läuft trotzdem als Papier-Vergleich | `wissen/backtest-papier-taktiken-2026-12-15.md` |
+| 2026-12-14 | Papier-Taktik 5: Gap-Drift (Gap-Momentum) | 2017–2026 | 88 Trades, PF 1,45, +13 %, DD −4 %, 90 % der Jahre positiv, Hold-out Ø +0,03R | Gates verfehlt (< 100 Trades, Hold-out), läuft als Papier | `wissen/backtest-papier-taktiken-2026-12-15.md` |
