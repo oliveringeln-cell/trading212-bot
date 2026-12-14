@@ -5,7 +5,7 @@ Stand: 2026-12-14 · Offene Aufgaben: `aufgaben.md` · Details zum Betrieb: `wis
 | Was | Gilt gerade |
 |---|---|
 | **Live-Instanz** | Dilaras Mac, Ordner `~/Desktop/trading212-bot`, live seit 2026-11-24. **Nur dort.** |
-| Server `tradebot-1` (Hetzner) | Bot installiert, Dienst ausgeschaltet und noch nie gestartet. Keine API-Schlüssel, `practice`, Live-Handel aus |
+| Server `tradebot-1` (Hetzner) | Bot installiert, Code auf `main` (`29a39c0`, 2026-12-14), `settings.local.json` mit `auto_start=false`. Dienst ausgeschaltet und noch nie gestartet. Keine API-Schlüssel, `practice`, Live-Handel aus |
 | Olivers Windows-PC | Nur Entwicklung. Keine `.env`, keine Handelsdaten |
 | Strategie | Swing, nur US-Aktien, höchstens 1 Position |
 | Risiko | 0,75 % pro Trade, Kill-Switch 10 % vom Hoch |

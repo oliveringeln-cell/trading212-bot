@@ -30,7 +30,7 @@ Stand: 2026-12-12 · Wo der Bot gerade läuft: `../stand.md`
 - Bot in `/opt/tradebot/trading212-bot`, Benutzer `tradebot`, Dienst `tradebot.service` (ausgeschaltet).
 - Das Dashboard ist nur über einen SSH-Tunnel erreichbar, nie offen ins Internet stellen.
 - Der Server darf das Repo nur lesen.
-- `settings.json` weicht dort bewusst ab (`auto_start=false`, mit `git update-index --skip-worktree` festgehalten). Ändert ein Pull diese Datei, bricht er ab. Das endet mit dem Umstieg unten, danach steht `auto_start=false` in `settings.local.json`.
+- `auto_start=false` steht seit 2026-12-14 in `settings.local.json`. `settings.json` entspricht dem Repo, `skip-worktree` ist aufgehoben.
 
 ## Umstieg auf `settings.local.json` (einmalig je Rechner, Stand 2026-12-12)
 Erst nach dem Merge des PR „settings.json trennen“. Nur auf ausdrückliche Ansage der Person am Rechner. Der Pull selbst ändert `settings.json` nicht, lokale Werte bleiben also erhalten, auch wenn man den Umstieg vergisst. Solange er fehlt, schreibt das Dashboard nach `settings.local.json`, und die alten Abweichungen bleiben in `settings.json` liegen.
@@ -47,7 +47,7 @@ Erst nach dem Merge des PR „settings.json trennen“. Nur auf ausdrückliche A
 9. Bot wie gewohnt starten, im Dashboard Risiko, Kill-Switch, Broker-Stop und auto_start ansehen.
 
 **Server (Oliver, Dienst bleibt aus):**
-1. `git diff settings.json` vorher ansehen. Weicht mehr ab als `auto_start`: aufhören, klären.
+1. Abweichung vorher ansehen: `git show HEAD:settings.json > /tmp/s.json && diff /tmp/s.json settings.json`. `git diff` zeigt bei `skip-worktree` nichts an. Weicht mehr ab als `auto_start`: aufhören, klären.
 2. `git update-index --no-skip-worktree settings.json`
 3. Weiter wie Mac ab Schritt 2 (Sicherung bis Prüfung). Erwartet wird genau eine Abweichung: `auto_start false`.
 4. Nichts starten.
