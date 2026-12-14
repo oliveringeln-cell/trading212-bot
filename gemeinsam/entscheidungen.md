@@ -4,6 +4,7 @@ Nur von Dilara oder Oliver bestätigt. Neueste oben. Überholtes nicht löschen,
 
 | Datum | Wer | Entscheidung | Grund | Status |
 |---|---|---|---|---|
+| 2026-12-14 | Dilara (Vorschlag Oliver) | Wer entscheidet was: Dilara entscheidet Risiko, Live an/aus, Märkte, Einzahlungen und Ausgaben. Oliver entscheidet Server und Betrieb. Claude entscheidet Technik und Strategie-Varianten im Backtest, im Rahmen der Gates (`wissen/strategie.md`) | Klare Zuständigkeit, damit keiner auf den anderen wartet | gilt |
 | 2026-12-12 | Oliver | Arbeit in T3 über einen Head-Thread je Person, der für jede Aufgabe einen Unter-Thread mit eigenem Branch startet und ihn nach Erledigung settlet (Ablauf in `CLAUDE.md`) | Parallel mit Dilara über GitHub arbeiten, ohne sich gegenseitig zu überschreiben | gilt, PR #1 auf Dilaras Ansage gemergt 2026-12-14 |
 | 2026-12-12 | Oliver | Gemeinsames Gedächtnis im Repo mit dieser Struktur, dazu ein Ideen-Eingang | Beide sollen mit eigenen Claude-Konten dasselbe Wissen nutzen | gilt, PR #1 auf Dilaras Ansage gemergt 2026-12-14 |
 | 2026-12-12 | Oliver | Eigener Server (Hetzner), dort vorerst kein Live-Handel | Dauerbetrieb ohne offenen Laptop | gilt, Umschaltung entscheidet Dilara |

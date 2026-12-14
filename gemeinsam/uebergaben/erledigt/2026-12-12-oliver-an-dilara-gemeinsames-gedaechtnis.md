@@ -2,7 +2,7 @@
 von: Oliver
 an: Dilara
 datum: 2026-12-12
-status: offen
+status: erledigt
 branch: gemeinsame-memory
 ---
 # Übergabe: Gemeinsames Gedächtnis im Repo
@@ -35,3 +35,4 @@ Dilara und Oliver arbeiten mit getrennten Claude-Konten am selben Wissensstand.
 ## Rückmeldung
 2026-12-14, Dilaras Claude: Punkt 1 geprüft, Inhalt stimmt mit Dilaras Original überein, PR #1 gemergt. Offen: Punkt 2 (Rollen, Dilara) und Punkt 3 (Live-Ordner auf `main`, nur ohne offene Position).
 2026-12-14: Punkt 3 erledigt, Live-Ordner auf `main`. Offen bleibt nur Punkt 2 (Rollen bestätigen, Dilara).
+2026-12-14: Punkt 2 erledigt, Dilara bestätigt die Rollen unverändert. Übergabe abgeschlossen.

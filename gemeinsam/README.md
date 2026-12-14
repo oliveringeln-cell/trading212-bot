@@ -23,12 +23,10 @@ Stand: 2026-12-12 · Gilt für Dilara, Oliver und beide Claudes.
 - Persönliches (eigener Stil, eigene Pfade) in `CLAUDE.local.md` im Repo-Ordner. Die Datei bleibt auf dem eigenen Rechner.
 
 ## Wer entscheidet was
-Vorschlag vom 2026-12-12, **noch nicht von beiden bestätigt**:
+Vorgeschlagen von Oliver am 2026-12-12, **von Dilara bestätigt am 2026-12-14** (siehe `entscheidungen.md`):
 - **Dilara:** Risiko, Live an/aus, Märkte, Einzahlungen, Ausgaben (Risiko und Live standen so schon in ihrer Fassung der `CLAUDE.md`).
 - **Oliver:** Server und Betrieb.
 - **Claude:** Technik und Strategie-Varianten im Backtest, im Rahmen der Gates aus `wissen/strategie.md`.
-
-Bis zur Bestätigung gilt: Risiko und Live entscheidet Dilara, Änderungen am Server nur mit Olivers Okay.
 
 ## Git
 - Vor der Arbeit `git pull`, danach committen und pushen. Kleine Commits mit klarer Beschreibung.

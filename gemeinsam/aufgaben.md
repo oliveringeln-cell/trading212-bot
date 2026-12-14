@@ -24,9 +24,9 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf in `wissen/betrieb.md`).
 
 ## Zusammenarbeit
-- [ ] Rollen bestätigen („Wer entscheidet was“ in `README.md`).
 
 ## Erledigt
+- 2026-12-14 Rollen „Wer entscheidet was“ von Dilara bestätigt.
 - 2026-12-14 Server auf `main` (`29a39c0`) und `settings.local.json` umgestellt (`{"auto_start": false}`), alle drei Tests bestanden, Prüfung „OK“. Dienst bleibt aus (Olivers Claude, auf Olivers Ansage).
 - 2026-12-14 Mac-Live-Ordner auf `main`, Umstieg auf `settings.local.json`, Tests bestanden, Bot auf Dilaras Ansage neu gestartet (Dilaras Claude).
 - 2026-12-14 PR #1 (gemeinsames Gedächtnis, T3-Ablauf) von Dilaras Claude geprüft und auf Dilaras Ansage gemergt.
