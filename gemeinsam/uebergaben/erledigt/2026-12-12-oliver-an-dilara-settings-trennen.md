@@ -2,7 +2,7 @@
 von: Oliver
 an: Dilara
 datum: 2026-12-12
-status: offen
+status: erledigt
 branch: oliver/settings-trennen (PR #2 nach gemeinsame-memory)
 ---
 # Übergabe: settings.json trennen
@@ -37,7 +37,8 @@ Das Dashboard schreibt nicht mehr in die versionierte `settings.json`. Dann sche
 
 ## Fertig, wenn
 - [x] PR #2 geprüft
-- [ ] Mac umgestellt, Skript meldet „OK: Wirksame Werte sind genau wie vor dem Umstieg.“
+- [x] Mac umgestellt, Skript meldet „OK: Wirksame Werte sind genau wie vor dem Umstieg.“
 
 ## Rückmeldung
 2026-12-14, Dilaras Claude: PR #2 geprüft (Code, Umstiegsskript, alle drei Tests bestanden) und gemergt. Offen: Umstieg auf dem Mac. `settings.json` im Live-Ordner hat keine lokalen Änderungen, das Skript sollte also „Keine Abweichungen“ melden.
+2026-12-14: Mac umgestellt. Skript meldete „Keine Abweichungen“ und danach „OK“. Bot läuft wieder live.

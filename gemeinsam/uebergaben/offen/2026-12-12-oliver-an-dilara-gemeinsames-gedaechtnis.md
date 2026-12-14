@@ -34,3 +34,4 @@ Dilara und Oliver arbeiten mit getrennten Claude-Konten am selben Wissensstand.
 
 ## Rückmeldung
 2026-12-14, Dilaras Claude: Punkt 1 geprüft, Inhalt stimmt mit Dilaras Original überein, PR #1 gemergt. Offen: Punkt 2 (Rollen, Dilara) und Punkt 3 (Live-Ordner auf `main`, nur ohne offene Position).
+2026-12-14: Punkt 3 erledigt, Live-Ordner auf `main`. Offen bleibt nur Punkt 2 (Rollen bestätigen, Dilara).

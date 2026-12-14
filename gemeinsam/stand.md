@@ -9,9 +9,9 @@ Stand: 2026-12-14 · Offene Aufgaben: `aufgaben.md` · Details zum Betrieb: `wis
 | Olivers Windows-PC | Nur Entwicklung. Keine `.env`, keine Handelsdaten |
 | Strategie | Swing, nur US-Aktien, höchstens 1 Position |
 | Risiko | 0,75 % pro Trade, Kill-Switch 10 % vom Hoch |
-| Code | `main` = Mac-Stand `48938cb` + gemeinsames Gedächtnis (PR #1) + getrennte Einstellungen (PR #2), gemergt 2026-12-14. Der Live-Ordner steht noch auf `48938cb` (Branch `dilara-mac-stand`) |
+| Code | `main` = Mac-Stand `48938cb` + gemeinsames Gedächtnis (PR #1) + getrennte Einstellungen (PR #2), gemergt 2026-12-14. Der Live-Ordner steht seit 2026-12-14 auf `main` (`2d139ff`), Bot dort neu gestartet |
 | Beleg für die Strategie | **Gates nicht bestanden**, siehe `wissen/backtests.md` |
 
-`settings.json` im Repo passt zu diesen Werten (geprüft 2026-12-12 und 2026-12-14). Im Live-Ordner auf dem Mac gibt es keine lokale Änderung an `settings.json`, die Datei entspricht also dem Repo (geprüft 2026-12-14 per `git status`). `.env` und der laufende Prozess wurden nicht geprüft.
+`settings.json` im Repo passt zu diesen Werten (geprüft 2026-12-12 und 2026-12-14). Mac umgestellt auf `settings.local.json` (2026-12-14, leer: keine Abweichungen vom Repo). `settings_trennen.py` meldet „OK“, `ENABLE_LIVE_TRADING` ist dort an, Bot läuft live (`dry_run=False`), gestartet über `Bot-starten.command`. Journal: kein Trade seit 2026-10-16, keine offene Position (geprüft 2026-12-14).
 
 Weiterarbeit ab 2026-12-12 in T3.

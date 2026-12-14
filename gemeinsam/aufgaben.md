@@ -5,7 +5,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 
 ## Strategie
 - [ ] Walk-Forward/Hold-out für die aktuelle Konfiguration (US, 0,75 % Risiko). Vorher keine weiteren Parameter-Suchen.
-- [ ] Journal seit 2026-11-24 auswerten (`/api/stats`, `/api/stats/detail`) und mit dem Backtest vergleichen, vor allem Slippage bei `swing_max_chase_atr` 1,0. Geht nur auf dem Mac.
+- [ ] Journal seit 2026-11-24 auswerten (`/api/stats`, `/api/stats/detail`) und mit dem Backtest vergleichen, vor allem Slippage bei `swing_max_chase_atr` 1,0. Geht nur auf dem Mac. Auffällig: Das Journal enthält seit 2026-10-16 keinen Trade, obwohl seit 2026-11-24 live gehandelt werden soll (geprüft 2026-12-14). Klären, warum kein Signal ausgeführt wurde.
 
 ## Code
 - [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`.
@@ -18,8 +18,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 ## Betrieb
 - [ ] Teststart auf dem Server ohne API-Schlüssel, Dashboard per SSH-Tunnel ansehen, wieder stoppen. Braucht Olivers Okay.
 - [ ] Dilaras Zugang zum Server: Sie erzeugt einen eigenen SSH-Schlüssel und schickt nur den öffentlichen Teil.
-- [ ] Dilara: Live-Ordner auf dem Mac (`~/Desktop/trading212-bot`, steht auf Branch `dilara-mac-stand`, `48938cb`, keine lokalen Änderungen, geprüft 2026-12-14) auf `main` wechseln und `git pull`, nur ohne offene Position.
-- [ ] Umstieg auf `settings.local.json` (PR #2 ist gemergt). Mac: Dilara, zusammen mit dem Wechsel auf `main` (Übergabe `uebergaben/offen/2026-12-12-oliver-an-dilara-settings-trennen.md`). Erwartet: keine Abweichungen, weil `settings.json` im Live-Ordner dem Repo entspricht. Server: Oliver, vorher `git diff settings.json` ansehen. Ablauf: `wissen/betrieb.md`.
+- [ ] Server: Umstieg auf `settings.local.json` (Oliver), vorher `git diff settings.json` ansehen. Ablauf: `wissen/betrieb.md`. Mac ist erledigt.
 - [ ] Dilara: prüfen, ob das alte GitHub-Token, das in einem Screenshot zu sehen war, gelöscht ist.
 - [ ] 2FA bei Hetzner und GitHub bestätigen.
 - [ ] Broker-Stop beim ersten echten Trade kontrollieren. Bisher nur mit Fake-Broker getestet.
@@ -29,6 +28,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] Rollen bestätigen („Wer entscheidet was“ in `README.md`).
 
 ## Erledigt
+- 2026-12-14 Mac-Live-Ordner auf `main`, Umstieg auf `settings.local.json`, Tests bestanden, Bot auf Dilaras Ansage neu gestartet (Dilaras Claude).
 - 2026-12-14 PR #1 (gemeinsames Gedächtnis, T3-Ablauf) von Dilaras Claude geprüft und auf Dilaras Ansage gemergt.
 - 2026-12-14 PR #2 (`settings.json` trennen, Oliver) geprüft, alle drei Tests bestanden, gemergt. Umstieg je Rechner steht noch aus (Betrieb).
 - 2026-12-12 Dilaras Mac-Stand in `main` übernommen.
