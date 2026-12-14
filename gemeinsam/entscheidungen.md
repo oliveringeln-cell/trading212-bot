@@ -4,6 +4,7 @@ Nur von Dilara oder Oliver bestätigt. Neueste oben. Überholtes nicht löschen,
 
 | Datum | Wer | Entscheidung | Grund | Status |
 |---|---|---|---|---|
+| 2026-12-14 | Oliver | Server-Dienst läuft dauerhaft, aber ohne Handel (keine Schlüssel, `practice`, `auto_start=false`) | Server ist bereit, der Umzug vom Mac bleibt Dilaras Entscheidung | gilt |
 | 2026-12-14 | Oliver | Organisation wie ein Unternehmen: Leitung (Dilara, Oliver), Abteilungen Strategie, Simulation, Entwicklung (Oliver) sowie Review, Nachrichten, Betrieb (Dilara). Ziel 3 % pro Monat nach Gebühren innerhalb der Risiko-Grenzen (`organisation.md`) | Alle arbeiten an einem Ziel, Ergebnisse gehen nach oben, die Leitung plant den nächsten Schritt | Struktur gilt. Ziel und Zuordnung: Dilaras Ja steht aus |
 | 2026-12-14 | Dilara (Vorschlag Oliver) | Wer entscheidet was: Dilara entscheidet Risiko, Live an/aus, Märkte, Einzahlungen und Ausgaben. Oliver entscheidet Server und Betrieb. Claude entscheidet Technik und Strategie-Varianten im Backtest, im Rahmen der Gates (`wissen/strategie.md`) | Klare Zuständigkeit, damit keiner auf den anderen wartet | gilt |
 | 2026-12-12 | Oliver | Arbeit in T3 über einen Head-Thread je Person, der für jede Aufgabe einen Unter-Thread mit eigenem Branch startet und ihn nach Erledigung settlet (Ablauf in `CLAUDE.md`) | Parallel mit Dilara über GitHub arbeiten, ohne sich gegenseitig zu überschreiben | gilt, PR #1 auf Dilaras Ansage gemergt 2026-12-14 |

@@ -16,7 +16,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] `README.md` auf den Swing-Stand bringen (beschreibt teils noch den Intraday-Bot).
 
 ## Betrieb
-- [ ] Teststart auf dem Server ohne API-Schlüssel, Dashboard per SSH-Tunnel ansehen, wieder stoppen. Braucht Olivers Okay.
+- [ ] Oliver: Dashboard auf dem Server einmal per SSH-Tunnel ansehen (Dienst läuft seit 2026-12-14 ohne Handel).
 - [ ] Dilaras Zugang zum Server: Sie erzeugt einen eigenen SSH-Schlüssel und schickt nur den öffentlichen Teil.
 - [ ] Dilara: prüfen, ob das alte GitHub-Token, das in einem Screenshot zu sehen war, gelöscht ist.
 - [ ] 2FA bei Hetzner und GitHub bestätigen.
@@ -27,6 +27,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] Skill „Ideen verteilen“ nach den sechs Abteilungen, `aufgaben.md` und `vorschlaege.md` nach Abteilungen gliedern (in Arbeit: Oliver, Branch oliver/skill-ideen-verteilen)
 
 ## Erledigt
+- 2026-12-14 Server-Dienst dauerhaft eingeschaltet, ohne Handel (keine Schlüssel, `practice`, Engine aus). Dashboard antwortet auf `127.0.0.1:8000` (Olivers Claude, auf Olivers Ansage).
 - 2026-12-14 Rollen „Wer entscheidet was“ von Dilara bestätigt.
 - 2026-12-14 Server auf `main` (`29a39c0`) und `settings.local.json` umgestellt (`{"auto_start": false}`), alle drei Tests bestanden, Prüfung „OK“. Dienst bleibt aus (Olivers Claude, auf Olivers Ansage).
 - 2026-12-14 Mac-Live-Ordner auf `main`, Umstieg auf `settings.local.json`, Tests bestanden, Bot auf Dilaras Ansage neu gestartet (Dilaras Claude).
