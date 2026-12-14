@@ -11,6 +11,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 ## Code
 - [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`.
 - [ ] Dashboard-Farben: Dilara möchte Lila statt Pfirsich. Erst prüfen, ob ihr Stand vom 2026-12-12 das schon enthält.
+- [ ] Datenhub auf dem Server: Yahoo blockt den `urllib`-Abruf (HTTP 429). Abruf auf `yfinance` umstellen oder als Fallback nutzen, dann Dienst `tradebot-datahub` wieder einschalten (`wissen/fallen.md`).
 - [ ] Frische-Vertrag im Datenhub: festlegen, wie alt ein Kurs höchstens sein darf.
 - [ ] Standardwerte in `app/config.py` an die Entscheidungen angleichen (siehe `wissen/fallen.md`).
 - [ ] Tägliche Auswertung automatisieren.
