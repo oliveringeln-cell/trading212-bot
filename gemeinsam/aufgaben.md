@@ -24,6 +24,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf in `wissen/betrieb.md`).
 
 ## Zusammenarbeit
+- [ ] Skill „Ideen verteilen“ nach den sechs Abteilungen, `aufgaben.md` und `vorschlaege.md` nach Abteilungen gliedern (in Arbeit: Oliver, Branch oliver/skill-ideen-verteilen)
 
 ## Erledigt
 - 2026-12-14 Rollen „Wer entscheidet was“ von Dilara bestätigt.
