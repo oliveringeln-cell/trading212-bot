@@ -4,6 +4,7 @@ Stand: 2026-12-14 · Wichtigste je Bereich oben. Erledigtes mit Datum nach unten
 Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-12.md`) und die Server-Einrichtung vom 2026-12-12.
 
 ## Strategie
+- [ ] Papier-Simulation: 5 Taktiken parallel ohne echtes Geld auf dem Server, Bericht am 2026-12-15 (in Arbeit: Oliver, Thread „Head of Simulation“, Branch sim/paper)
 - [ ] Walk-Forward/Hold-out für die aktuelle Konfiguration (US, 0,75 % Risiko). Vorher keine weiteren Parameter-Suchen.
 - [ ] Journal seit 2026-11-24 auswerten (`/api/stats`, `/api/stats/detail`) und mit dem Backtest vergleichen, vor allem Slippage bei `swing_max_chase_atr` 1,0. Geht nur auf dem Mac. Auffällig: Das Journal enthält seit 2026-10-16 keinen Trade, obwohl seit 2026-11-24 live gehandelt werden soll (geprüft 2026-12-14). Klären, warum kein Signal ausgeführt wurde.
 
