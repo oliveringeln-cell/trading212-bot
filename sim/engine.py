@@ -60,13 +60,17 @@ class Position:
     extra: dict = field(default_factory=dict)
 
 
-def risk_per_share(entry: float, stop: float) -> float:
+def risk_per_share(entry: float, stop: float, slip: float = SLIPPAGE) -> float:
     """Verlust je Aktie bei Stop, inkl. Slippage und FX auf beiden Seiten."""
-    return entry * (1 + SLIPPAGE) * (1 + FX_FEE) - stop * (1 - SLIPPAGE) * (1 - FX_FEE)
+    return entry * (1 + slip) * (1 + FX_FEE) - stop * (1 - slip) * (1 - FX_FEE)
 
 
 class Account:
-    def __init__(self, capital: float = START_CAPITAL):
+    def __init__(self, capital: float = START_CAPITAL, slippage: float | None = None, executor=None):
+        """executor (optional, sim/lab/ausfuehrung.py): rechnet Kauf- und Verkaufskurse mit Verzoegerung,
+        Spread und Schwankungsaufschlag. Dann entfaellt die pauschale Slippage (slippage = 0)."""
+        self.executor = executor
+        self.slippage = (0.0 if executor is not None else SLIPPAGE) if slippage is None else slippage
         self.start = capital
         self.cash = capital
         self.pos: Optional[Position] = None
@@ -78,7 +82,7 @@ class Account:
         if self.pos is None:
             return self.cash
         px = mark if mark is not None else self.pos.last
-        return self.cash + self.pos.qty * px * (1 - SLIPPAGE) * (1 - FX_FEE)
+        return self.cash + self.pos.qty * px * (1 - self.slippage) * (1 - FX_FEE)
 
     # -- Kauf/Verkauf -----------------------------------------------------
     def size(self, entry: float, stop: float) -> float:
@@ -86,8 +90,8 @@ class Account:
         if entry <= 0 or stop >= entry:
             return 0.0
         eq = self.value()
-        buy_px = entry * (1 + SLIPPAGE)
-        per_share_risk = risk_per_share(entry, stop)
+        buy_px = entry * (1 + self.slippage)
+        per_share_risk = risk_per_share(entry, stop, self.slippage)
         q = min(eq * RISK_PCT / 100 / per_share_risk,
                 eq * MAX_POS_PCT / 100 / buy_px,
                 self.cash * 0.99 / (buy_px * (1 + FX_FEE)))
@@ -97,31 +101,49 @@ class Account:
         return q
 
     def buy(self, sym: str, when: str, entry: float, stop: float, tp: Optional[float] = None, atr: float = 0.0,
-            note: str = "", extra: Optional[dict] = None) -> Optional[Position]:
+            note: str = "", extra: Optional[dict] = None, kind: str = "market") -> Optional[Position]:
+        """kind sagt dem Ausfuehrungsmodell, wie gekauft wird: 'open' (Auftrag zur Eroeffnung),
+        'stop' (Kauf-Stop am Kurs entry ausgeloest), 'signal' (Marktorder nach einem Signal, mit Datenverzoegerung),
+        'market' (Marktorder zum Zeitpunkt when)."""
         if self.pos is not None:
             return None
+        ref = entry
+        if self.executor is not None:
+            px = self.executor.buy(sym, when, kind, entry)
+            entry = ref if px is None else px
+            if stop >= entry:
+                return None
         q = self.size(entry, stop)
         if q <= 0:
             return None
-        cost = q * entry * (1 + SLIPPAGE) * (1 + FX_FEE)
+        cost = q * entry * (1 + self.slippage) * (1 + FX_FEE)
         self.cash -= cost
         self.pos = Position(sym=sym, entry_date=when, entry=entry, qty=q, stop=stop, init_stop=stop,
-                            risk_eur=q * risk_per_share(entry, stop), cost_eur=cost, tp=tp, atr=atr, hi=entry, last=entry,
-                            note=note, extra=dict(extra or {}))
+                            risk_eur=q * risk_per_share(entry, stop, self.slippage), cost_eur=cost, tp=tp, atr=atr,
+                            hi=entry, last=entry, note=note, extra={**(extra or {}), "ref_entry": ref})
         return self.pos
 
-    def sell(self, when: str, px: float, why: str) -> dict:
+    def sell(self, when: str, px: float, why: str, kind: str = "market") -> dict:
+        """kind: 'open' (Verkauf zur Eroeffnung), 'gap' (Broker-Stop bei Kursluecke -> Eroeffnungskurs),
+        'stop' (Broker-Stop ausgeloest), 'limit' (Ziel als Limit, genau zum Kurs), 'market'."""
         p = self.pos
         assert p is not None
-        proceeds = p.qty * px * (1 - SLIPPAGE) * (1 - FX_FEE)
+        ref = px
+        if self.executor is not None:
+            ex = self.executor.sell(p.sym, when, kind, px)
+            px = ref if ex is None else ex
+        proceeds = p.qty * px * (1 - self.slippage) * (1 - FX_FEE)
         self.cash += proceeds
         pnl = proceeds - p.cost_eur
-        fees = p.qty * p.entry * (1 + SLIPPAGE) * FX_FEE + p.qty * px * (1 - SLIPPAGE) * FX_FEE
-        slip = p.qty * p.entry * SLIPPAGE + p.qty * px * SLIPPAGE
+        fees = p.qty * p.entry * (1 + self.slippage) * FX_FEE + p.qty * px * (1 - self.slippage) * FX_FEE
+        ref_in = float(p.extra.get("ref_entry", p.entry))
+        # Ausfuehrungskosten = pauschale Slippage oder (mit Ausfuehrungsmodell) Abstand zum Referenzkurs
+        slip = p.qty * p.entry * self.slippage + p.qty * px * self.slippage + p.qty * ((p.entry - ref_in) + (ref - px))
         t = dict(sym=p.sym, entry_time=p.entry_date, exit_time=when, entry=round(p.entry, 4), exit=round(px, 4),
                  qty=round(p.qty, 4), init_stop=round(p.init_stop, 4), pnl_eur=round(pnl, 4),
                  r=round(pnl / p.risk_eur, 3) if p.risk_eur > 0 else 0.0, fees_eur=round(fees, 4),
-                 slippage_eur=round(slip, 4), bars=p.bars_held, why=why, note=p.note)
+                 slippage_eur=round(slip, 4), bars=p.bars_held, why=why, note=p.note,
+                 ref_entry=round(ref_in, 4), ref_exit=round(ref, 4))
         self.trades.append(t)
         self.pos = None
         return t
@@ -168,22 +190,22 @@ class DailyEngine:
         o, h, l = float(bar["open"]), float(bar["high"]), float(bar["low"])
         if not entering:
             if p.flag_exit:
-                self._close(d, o, p.flag_exit)
+                self._close(d, o, p.flag_exit, "open")
                 return True
             if o <= p.stop:
-                self._close(d, o, "Stop (Gap)")
+                self._close(d, o, "Stop (Gap)", "gap")
                 return True
         if l <= p.stop:
-            self._close(d, p.stop, "Stop")
+            self._close(d, p.stop, "Stop", "stop")
             return True
         if p.tp is not None and h >= p.tp:
-            self._close(d, max(p.tp, o) if not entering else p.tp, "Ziel")
+            self._close(d, max(p.tp, o) if not entering else p.tp, "Ziel", "limit")
             return True
         return False
 
-    def _close(self, d: str, px: float, why: str) -> None:
+    def _close(self, d: str, px: float, why: str, kind: str = "market") -> None:
         sym = self.acc.pos.sym
-        self.acc.sell(d, px, why)
+        self.acc.sell(d, px, why, kind)
         self.last_exit[sym] = d
 
     def _fill(self, d: str, bars: dict) -> None:
@@ -195,18 +217,19 @@ class DailyEngine:
                 continue
             op, hi = float(bar["open"]), float(bar["high"])
             if o.kind == "open":
-                entry = op
+                entry, how = op, "open"
             else:  # Kauf-Stop
                 if hi < o.trigger:
                     continue
                 entry = max(op, o.trigger)
+                how = "open" if op >= o.trigger else "stop"   # Luecke ueber den Trigger -> zur Eroeffnung
             if o.max_entry is not None and entry > o.max_entry:
                 continue
             stop = o.stop if o.stop is not None else entry - float(o.stop_atr) * o.atr
             if stop >= entry:
                 continue
             tp = self.t.target(entry, stop, o)
-            p = self.acc.buy(o.sym, d, entry, stop, tp=tp, atr=o.atr, note=o.note, extra=o.extra)
+            p = self.acc.buy(o.sym, d, entry, stop, tp=tp, atr=o.atr, note=o.note, extra=o.extra, kind=how)
             if p is None:
                 continue
             if not self._exit_checks(d, bar, entering=True):

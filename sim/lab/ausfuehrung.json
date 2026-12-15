@@ -1,0 +1,19 @@
+{
+  "_hinweis": "Parameter des Ausfuehrungsmodells (sim/lab/ausfuehrung.py). Jeder Wert hat eine Begruendung unter _begruendung. Spaeter aus dem Journal einstellen: python -m sim.lab abgleich (nur auf Dilaras Mac).",
+  "verzoegerung_s": 5,
+  "daten_verzoegerung_s": 60,
+  "spread_bps": 4,
+  "spread_faktor_eroeffnung": 3.0,
+  "eroeffnung_minuten": 15,
+  "schwankung_z": 0.5,
+  "stop_schwankung_z": 1.0,
+  "_begruendung": {
+    "verzoegerung_s": "Zeit vom Order-Ticket bis zur Ausfuehrung bei Trading 212 (API-Aufruf, Weiterleitung, Ausfuehrung). Annahme, noch nicht gemessen. Gilt fuer jede Order.",
+    "daten_verzoegerung_s": "Zusaetzliche Zeit, bis der Bot ein Signal ueberhaupt sieht: er fragt alle 60 s ab (poll_interval_seconds) und die Yahoo-Kurse kommen verzoegert. Gilt nur fuer Orders, die erst durch einen Kurs ausgeloest werden (Kauf-Stop, Intraday-Signal), nicht fuer vorher geplante Orders zur Eroeffnung und nicht fuer Broker-Stops (die liegen beim Broker).",
+    "spread_bps": "Geld-Brief-Spanne in Basispunkten (1 bp = 0,01 %) fuer liquide US-Large-Caps im laufenden Handel. Typisch 1-5 bp; 4 bp ist vorsichtig. Der Kaeufer zahlt die halbe Spanne ueber dem Mittelkurs, der Verkaeufer bekommt die halbe Spanne darunter.",
+    "spread_faktor_eroeffnung": "In den ersten Minuten nach 9:30 ET ist die Spanne deutlich breiter (Eroeffnungsauktion, wenig Tiefe). Faktor 3 ist eine vorsichtige Annahme.",
+    "eroeffnung_minuten": "So lange gilt der breitere Eroeffnungs-Spread.",
+    "schwankung_z": "Aufschlag fuer die Kursbewegung waehrend der Verzoegerung: z * sigma_je_Sekunde * Wurzel(Verzoegerung). Sigma kommt aus der Spanne der 1-Minuten-Kerze (ohne Minutendaten: aus der Tageskerze). 0,5 heisst: im Schnitt eine halbe Standardabweichung gegen uns. Mit Minutendaten wird zusaetzlich der echte Kursverlauf in der Kerze genutzt.",
+    "stop_schwankung_z": "Broker-Stops werden zur Marktorder, sobald der Stop beruehrt ist, meist in einer schnellen Abwaertsbewegung. Daher doppelter Aufschlag. Bei einer Kursluecke unter den Stop gilt der Eroeffnungskurs (minus halbe Eroeffnungs-Spanne)."
+  }
+}
