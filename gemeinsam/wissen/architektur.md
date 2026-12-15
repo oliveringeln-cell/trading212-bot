@@ -1,6 +1,6 @@
 # Architektur
 
-Stand: 2026-12-12, aus Dilaras Übergabe · **Lies auch:** `fallen.md` (bekannte Bugs)
+Stand: 2026-12-15 (Simulation und Labor ergänzt), sonst aus Dilaras Übergabe 2026-12-12 · **Lies auch:** `fallen.md` (bekannte Bugs)
 
 ```
 app/            FastAPI-App
@@ -17,8 +17,21 @@ app/            FastAPI-App
   strategy/             swing_pullback.py (aktiv), ema_rsi_macd.py (verworfen)
   static/index.html     Dashboard
 datahub/        Eigener Daten-Prozess: data/datahub.db, 10 Jahre Tageskerzen, Marktkalender (Yahoo, Rückfall Stooq)
-tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings_split.py
-backtest.py, rotation.py     Backtest-Labor
+tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings_split.py, test_sim.py, test_lab.py
+backtest.py, rotation.py     älteres Backtest-Labor (nur Swing)
+sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver/sim-lab, kein Zugriff auf Broker oder .env-Schlüssel des Bots)
+  paper.py              Dauerlauf auf dem Server (Dienst tradebot-sim): 5 Taktiken mit je 1.000 € virtuell, Bericht
+  engine.py             Konto, Kosten, Positionsgröße, Tages-Engine (gemeinsam für Papier, Backtest, Labor)
+  intraday.py           ORB-RVOL auf 5-Minuten-Kerzen
+  tactics.py            Swing-Pullback (nutzt app/strategy/swing_pullback.py), Donchian-55, IBS-Reversal, Gap-Drift
+  backtest.py, metrics.py   historischer Backtest, Kennzahlen, Gates
+  lab/                  Taktik-Labor: python -m sim.lab daten | run <taktik|alle> --daten echt|zufall|beide | abgleich
+    daten.py              Lader: 1-Min.-Kerzen (Alpaca IEX, Rückfall Yahoo), Tageskerzen (Datenhub oder Yahoo), EUR/USD -> data/lab/lab.db
+    ausfuehrung.py/.json  Ausführungsmodell: Verzögerung, Kurs in der Minutenkerze, Spread (zur Eröffnung breiter), Schwankungsaufschlag, Broker-Stop bei Lücke zur Eröffnung
+    zufall.py             Zufallsdaten: Block-Bootstrap, Phasen steigend/fallend/seitwärts, Kurssprünge, per Seed reproduzierbar
+    pruefung.py           Läufe, Walk-Forward, Hold-out, Gates, Vergleichsbericht data/lab/berichte/vergleich-*.md/.csv
+    taktiken.py           Schnittstelle und Verzeichnis der Taktiken (so schließt man neue an)
+    abgleich.py           Ausführungsmodell gegen echte Käufe aus data/journal.db (nur auf dem Mac)
 run.py          Start, Dashboard auf http://127.0.0.1:8000
 settings.json (gemeinsam), settings.local.json (je Rechner, nicht im Repo), watchlist.json ("market": "EU"/"US"), datahub.json
 settings_trennen.py  einmaliger Umstieg auf settings.local.json, zeigt sonst die wirksamen Werte
@@ -28,6 +41,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 ## Datenquellen
 - **Yahoo:** Tageskerzen. Xetra-Kurse untertags rund 15 Minuten verzögert, inoffizielle Schnittstelle.
 - **Trading 212:** Positionskurse in Echtzeit.
+- **Alpaca Market Data (nur Taktik-Labor):** 1-Minuten-Kerzen, kostenloser IEX-Feed (nur Umsätze der Börse IEX: Kurse passen, Volumen klein). Schlüssel `ALPACA_API_KEY_ID` / `ALPACA_API_SECRET_KEY` in der lokalen `.env`, wird nur von `sim/lab/daten.py` gelesen. Entscheidung Oliver 2026-12-15. Ohne Schlüssel Rückfall Yahoo: 1 Minute nur rund 30 Tage, 5 Minuten 60 Tage.
 - **Twelve Data:** im Code angebunden (geprüft 2026-12-12), aber nur aktiv mit `TWELVEDATA_API_KEY` in der `.env`. Prüft US-Käufe gegen den Echtzeitkurs und springt bei Yahoo-Ausfall ein. Ob auf dem Mac ein Schlüssel gesetzt ist, ist offen.
 
 ## Stops
