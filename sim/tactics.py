@@ -148,7 +148,7 @@ class Donchian55:
             d["hh252"] = d["high"].rolling(252, min_periods=200).max()
             d["vol50"] = d["volume"].rolling(50).mean()
             d["ret126"] = d["close"] / d["close"].shift(126) - 1
-            d["ll20"] = d["low"].rolling(20).min()
+            d["ll20"] = d["low"].shift(1).rolling(20).min()   # Tief der 20 Tage VOR heute (sonst greift der Ausstieg nie)
             ind[s] = d
         c = idx["close"]
         self.regime = c > c.rolling(100).mean()

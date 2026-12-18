@@ -250,5 +250,40 @@ assert abs(ih._netto(0.0, 0.5) - (0.9975 / 1.0025 - 1)) < 1e-12
 assert ih.schwelle_pf([0.002, -0.001] * 10, 1.0) is not None and abs(ih.schwelle_pf([0.002, -0.001] * 10, 1.0) - 0.05) < 0.006   # +0,2 % / -0,1 %: Gleichstand bei 0,05 %
 print("OK 8: Abschalter (40 Schattentrades), H1 = Halten im Dauertrend, Kosten- und PF-Schwelle")
 
+# ------------------------------------------------------------------ 9 Fixes 2026-12-19
+# Kauf-Stop nie unter dem Trigger: Minuten zeigen keinen Treffer (Hoch < Trigger), Kurs nach Verzoegerung darunter
+mlo = minuten(D, [(100, 100.2, 99.8, 100)] * 120)
+x = Ausfuehrung({"X": mlo}, None, dict(P))
+assert x.buy("X", str(D), "stop", 101.0) >= 101.0
+# Stop-Suche am Einstiegstag erst ab dem Kauf: Tief 98 um 9:31, Kauf zur Eroeffnung +5 s (vorher), 10:00 Tief 98,5
+mst = minuten(D, [(100, 100.1, 98.0, 99.9)] + [(100, 100.2, 99.8, 100)] * 28 + [(100, 100, 98.5, 99)] + [(99, 99.2, 98.9, 99)] * 10)
+x = Ausfuehrung({"X": mst}, None, dict(P))
+x.buy("X", str(D), "open", 100.0)
+x.kauf_zeit["X"] = (D, pd.Timestamp(f"{D} 09:45", tz=ET).to_pydatetime())   # Kauf erst 9:45 (z. B. Kauf-Stop)
+x.sell("X", str(D), "stop", 99.0)
+assert x.log[-1]["zeit"] == str(D)
+t_hit = x._erste_minute("X", D, x.kauf_zeit["X"][1], None, 99.0, oben=False)[0]
+assert t_hit.hour == 9 and t_hit.minute == 59, t_hit                           # nicht die 9:30-Kerze vor dem Kauf
+# Preisgrenze nach dem modellierten Kurs: Modell kauft ueber max_entry -> kein Kauf
+class Teuer:
+    p = dict(spread_bps=0.0)
+    def buy(self, *a): return 105.0
+    def sell(self, *a): return None
+acc = Account(executor=Teuer())
+assert acc.buy("X", str(D), 100.0, 90.0, kind="open", max_entry=104.0) is None
+assert acc.buy("X", str(D), 100.0, 90.0, kind="open", max_entry=106.0) is not None
+# Bewertung mit Ausstiegskosten: mit Modell zieht value() den halben Spread ab
+acc2 = Account(executor=Teuer()); acc2.executor.p = dict(spread_bps=20.0)
+acc2.buy("X", str(D), 100.0, 90.0, kind="open")
+v_mod = acc2.value(105.0)
+assert abs(v_mod - (acc2.cash + acc2.pos.qty * 105.0 * (1 - 0.001) * (1 - FX_FEE))) < 1e-9
+# Donchian: 20-Tage-Tief ohne den heutigen Tag
+from sim.tactics import Donchian55
+gx = pd.bdate_range("2020-01-01", periods=60)
+dfx = pd.DataFrame(dict(open=100.0, high=101.0, low=np.r_[np.full(59, 99.0), 90.0], close=100.0, volume=1e6), index=gx)
+ind = Donchian55().prepare({"A": dfx}, dfx)
+assert ind["A"]["ll20"].iloc[-1] == 99.0                                       # heutiges Tief 90 zaehlt nicht mit
+print("OK 9: Kauf-Stop >= Trigger, Stop-Suche ab Kauf, Preisgrenze nach Modellkurs, Bewertung mit Spread, Donchian ll20")
+
 assert "app.trading212_client" not in sys.modules
 print("ALLE LAB-TESTS BESTANDEN")

@@ -84,7 +84,10 @@ class Account:
         if self.pos is None:
             return self.cash
         px = mark if mark is not None else self.pos.last
-        return self.cash + self.pos.qty * px * (1 - self.slippage) * (1 - self.fx)
+        aus = self.slippage
+        if self.executor is not None:   # Ausstiegskosten des Modells: halber Spread (sonst wirkt der Drawdown zu klein)
+            aus += float(getattr(self.executor, "p", {}).get("spread_bps", 0.0)) / 2 / 1e4
+        return self.cash + self.pos.qty * px * (1 - aus) * (1 - self.fx)
 
     # -- Kauf/Verkauf -----------------------------------------------------
     def size(self, entry: float, stop: float) -> float:
@@ -103,7 +106,8 @@ class Account:
         return q
 
     def buy(self, sym: str, when: str, entry: float, stop: float, tp: Optional[float] = None, atr: float = 0.0,
-            note: str = "", extra: Optional[dict] = None, kind: str = "market") -> Optional[Position]:
+            note: str = "", extra: Optional[dict] = None, kind: str = "market",
+            max_entry: Optional[float] = None) -> Optional[Position]:
         """kind sagt dem Ausfuehrungsmodell, wie gekauft wird: 'open' (Auftrag zur Eroeffnung),
         'stop' (Kauf-Stop am Kurs entry ausgeloest), 'signal' (Marktorder nach einem Signal, mit Datenverzoegerung),
         'market' (Marktorder zum Zeitpunkt when)."""
@@ -114,6 +118,8 @@ class Account:
             px = self.executor.buy(sym, when, kind, entry)
             entry = ref if px is None else px
             if stop >= entry:
+                return None
+            if max_entry is not None and entry > max_entry:   # Preisgrenze auch nach dem modellierten Kaufkurs
                 return None
         q = self.size(entry, stop)
         if q <= 0:
@@ -231,7 +237,8 @@ class DailyEngine:
             if stop >= entry:
                 continue
             tp = self.t.target(entry, stop, o)
-            p = self.acc.buy(o.sym, d, entry, stop, tp=tp, atr=o.atr, note=o.note, extra=o.extra, kind=how)
+            p = self.acc.buy(o.sym, d, entry, stop, tp=tp, atr=o.atr, note=o.note, extra=o.extra, kind=how,
+                             max_entry=o.max_entry)
             if p is None:
                 continue
             if not self._exit_checks(d, bar, entering=True):
