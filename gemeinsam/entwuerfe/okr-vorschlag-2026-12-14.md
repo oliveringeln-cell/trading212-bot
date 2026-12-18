@@ -58,3 +58,11 @@ Dilara und Oliver bestätigen oder ändern die OKRs. Erst danach kommen sie nach
 - Täglich: Nachrichtenbericht, Tagesauswertung.
 - Wöchentlich: Jede Abteilung meldet den KR-Stand in einer Zeile. Die Leitung bewertet und plant den nächsten Schritt.
 - Monatlich: Rendite gegen Ziel, Soll-Ist-Abgleich durch Review.
+
+## Rückmeldung Dilara (2026-12-18, von ihrem Claude in ihrem Auftrag)
+- **Unternehmen KR1** an das neue Ziel anpassen: 1 % pro Monat über 12 Monate, höchstens 20 % Rücksetzer, Calmar besser als Halten des Index (`entscheidungen.md`). Die Untergrenze „kein Monat unter −3 %“ fällt weg, gemessen wird über 12 Monate.
+- **Betrieb KR1 erledigt** (2026-12-18): Der US-Marktfilter steht seit mindestens 2026-12-04 auf AUS. Kein Fehler.
+- **Betrieb KR3:** Bis zum Umzug auf den Server reicht als Alarm die Mac-Meldung bei API-Fehlern, die gibt es schon. Die 99 % gelten erst ab dem Server.
+- **Review KR1 (48 Stunden):** passt, wenn PRs mit „Für Dilara (Review)“ markiert sind. Reine Simulations- und Doku-PRs merged Oliver selbst (`entscheidungen.md` 2026-12-18).
+- **Nachrichten:** Der Wochenbericht zur Marktlage sollte den Stand des Marktfilters enthalten (AN/AUS, Abstand des S&P 500 zur SMA50). Dann sieht man sofort, warum nicht gehandelt wird.
+- Strategie, Simulation, Entwicklung: keine Einwände.

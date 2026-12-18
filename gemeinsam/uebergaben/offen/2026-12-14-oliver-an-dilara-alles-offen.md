@@ -45,8 +45,8 @@ Erledigtes trägt dein Claude in `aufgaben.md` und `entscheidungen.md` ein.
 
 ## Fertig, wenn
 - [x] Ursache für fehlende Trades gefunden
-- [ ] Ziel, Zeitraum und Zuordnung bestätigt oder geändert
-- [ ] Rückmeldung zum OKR-Vorschlag
+- [x] Ziel, Zeitraum und Zuordnung bestätigt oder geändert
+- [x] Rückmeldung zum OKR-Vorschlag
 - [ ] Token und 2FA geprüft
 
 ## Rückmeldung
@@ -55,3 +55,9 @@ Erledigtes trägt dein Claude in `aufgaben.md` und `entscheidungen.md` ein.
 - Kill-Switch nicht ausgelöst (`halted=false`). `ENABLE_LIVE_TRADING` an, Bot läuft, `settings_trennen.py` meldet OK.
 - 2026-11-24 bis 2026-12-03: kein Beleg, weil die Logs dieser Zeit überschrieben sind. Der Tagesbericht vom 2026-12-03 vermutete, dass der Bot um den 28.11. herum nicht lief (Guard-Datei mehrere Tage alt).
 - Nebenbefunde: 2026-12-17 etwa 18:20–19:10 kein Internet am Mac (DNS-Fehler), Bot lief weiter. Einzelne Tagesdaten fehlen zeitweise (LLY, PEP, KO, WMT).
+2026-12-18, Dilaras Claude im Auftrag von Dilara („führe bestens gewissens aus, keine rückfragen“):
+- Punkt 2: Ziel geändert auf 1 % pro Monat über 12 Monate, Maßstab Calmar. Zuordnung bestätigt, den Betrieb leitet Dilara, der Server bleibt bei Oliver. Steht in `entscheidungen.md`, `organisation.md` und `README.md`.
+- Punkt 3: Rückmeldung steht unten im OKR-Entwurf.
+- Punkt 4: PR #3 inhaltlich freigegeben, aber Konflikt mit `main`. Oliver bringt ihn auf den aktuellen Stand und merged dann selbst.
+- Punkt 5, doppelte Orders: PR #8 mit „Änderung erbeten“ geprüft. Kein zweites Senden nach 3 s, und bei unklarem Kauf ruhen alle Einstiege. Begründung im PR.
+- Offen, nur Dilara selbst: ETF-Prüfung in der Trading-212-App, altes Token und 2FA prüfen.
