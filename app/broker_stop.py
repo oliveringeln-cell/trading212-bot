@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from app.trading212_client import Trading212ApiError
+from app.trading212_client import OrderStatusUnknownError, Trading212ApiError
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,9 @@ class BrokerStopGuard:
         self.orders: dict[str, dict] = self._load()
         self._last_verify = 0.0
         self._last_try: dict[str, float] = {}
+        # Ticker, bei denen das Setzen eines Stops mit unklarem Ausgang endete (Antwort fehlte).
+        # Vor dem naechsten Versuch wird dort erst nach einer schon vorhandenen Stop-Order gesucht.
+        self._unclear: set[str] = set()
 
     # -- Zustand --
     def _load(self) -> dict:
@@ -95,8 +98,17 @@ class BrokerStopGuard:
             if now - self._last_try.get(ticker, 0.0) < 60.0:
                 return "skip"
             self._last_try[ticker] = now
+            if ticker in self._unclear and self._adopt_open_stop(ticker, qty):
+                return "placed"
             replaced = self.cancel(ticker) if rec else False
-            res = self.client.place_stop_order(ticker, -qty, price)
+            try:
+                res = self.client.place_stop_order(ticker, -qty, price)
+            except OrderStatusUnknownError:
+                # Der Stop liegt evtl. schon beim Broker. Beim naechsten Versuch erst nachsehen, statt einen
+                # zweiten Stop zu setzen (_adopt_open_stop). Software-Stop schuetzt weiter.
+                self._unclear.add(ticker)
+                raise
+            self._unclear.discard(ticker)
             if not res.order_id:
                 logger.warning("Broker-Stop fuer %s ohne Order-ID zurueckgekommen: %s", ticker, res.raw)
                 return "error"
@@ -107,3 +119,27 @@ class BrokerStopGuard:
         except Exception:
             logger.warning("Broker-Stop fuer %s fehlgeschlagen - Software-Stop bleibt aktiv.", ticker, exc_info=True)
             return "error"
+
+    def _adopt_open_stop(self, ticker: str, qty: float) -> bool:
+        """Nach einem unklaren Stop-Versuch: Liegt bei Trading 212 schon eine offene Verkaufs-Stop-Order fuer
+        diesen Ticker mit dieser Menge, wird sie uebernommen statt eine zweite zu setzen. True = uebernommen.
+        Wirft bei Abruffehlern weiter (sync faengt das ab und meldet "error", ohne einen Stop zu setzen)."""
+        for o in self.client.get_open_orders() or []:
+            if not isinstance(o, dict) or o.get("ticker") != ticker:
+                continue
+            if str(o.get("type") or "STOP").upper() != "STOP":
+                continue
+            try:
+                if abs(abs(float(o.get("quantity"))) - qty) > 1e-6:
+                    continue
+                stop_price = float(o.get("stopPrice"))
+            except (TypeError, ValueError):
+                continue
+            self.orders[ticker] = {"id": str(o.get("id")), "price": stop_price, "qty": qty, "ts": time.time()}
+            self._save()
+            self._unclear.discard(ticker)
+            logger.warning("Broker-Stop %s fuer %s nach unklarem Versuch beim Broker gefunden und uebernommen.",
+                           o.get("id"), ticker)
+            return True
+        self._unclear.discard(ticker)   # sicher nichts da: normaler neuer Versuch ist erlaubt
+        return False
