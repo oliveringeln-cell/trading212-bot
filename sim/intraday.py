@@ -91,7 +91,7 @@ class IntradayEngine:
         p = self.acc.pos
         if p is not None:
             px = (last_px or {}).get(p.sym, p.last)
-            self.acc.sell(self.last_ts or self.day, px, "Tagesende (Sicherheitsnetz)")
+            self.acc.sell(self.last_ts or self.day, px, "Tagesende (Sicherheitsnetz)", "market")
         self.pending = ""
 
     # -- Opening Range -------------------------------------------------------
@@ -143,7 +143,8 @@ class IntradayEngine:
                 if stop < entry and (entry - stop) / entry <= MAX_STOP:
                     tp = entry + TARGET_R * (entry - stop)
                     p = self.acc.buy(sym, iso, entry, stop, tp=tp, note=f"RVOL {self.orc[sym]['rvol']:.1f}, "
-                                                                     f"Gap {self.orc[sym]['gap'] * 100:.1f} %")
+                                                                     f"Gap {self.orc[sym]['gap'] * 100:.1f} %",
+                                    kind="signal")
                     if p is not None:
                         self._manage(ts, bar, entering=True)
         # 2) offene Position verwalten
@@ -151,7 +152,7 @@ class IntradayEngine:
             bar = self._bar(today, self.acc.pos.sym, ts)
             if bar is not None:
                 if flat:
-                    self.acc.sell(iso, float(bar["open"]), "Tagesende")
+                    self.acc.sell(iso, float(bar["open"]), "Tagesende", "market")
                 else:
                     self.acc.pos.bars_held += 1
                     self._manage(ts, bar, entering=False)
@@ -186,13 +187,13 @@ class IntradayEngine:
         iso = ts.isoformat()
         o, h, l = float(bar["open"]), float(bar["high"]), float(bar["low"])
         if not entering and o <= p.stop:
-            self.acc.sell(iso, o, "Stop (Luecke)")
+            self.acc.sell(iso, o, "Stop (Luecke)", "gap")
             return
         if l <= p.stop:
-            self.acc.sell(iso, p.stop, "Stop")
+            self.acc.sell(iso, p.stop, "Stop", "stop")
             return
         if h >= p.tp:
-            self.acc.sell(iso, max(p.tp, o) if not entering else p.tp, "Ziel 2,5R")
+            self.acc.sell(iso, max(p.tp, o) if not entering else p.tp, "Ziel 2,5R", "limit")
             return
         p.hi = max(p.hi, h)
         if p.hi >= p.entry + BE_R * (p.entry - p.init_stop):
@@ -223,10 +224,14 @@ def split_days(data: dict[str, pd.DataFrame]) -> list[date]:
 def run_intraday_backtest(data: dict[str, pd.DataFrame], account: Account | None = None) -> Account:
     acc = account or Account()
     eng = IntradayEngine(acc)
-    for d in split_days(data):
-        today = {s: _day_of(g, d) for s, g in data.items()}
-        today = {s: g for s, g in today.items() if not g.empty}
-        eng.start_day(d, data)
+    # Tage je Titel einmal aufteilen; start_day braucht nur die letzten 10 Vortage (schneller als alle Daten)
+    je_tag = {s: {d: x for d, x in g.groupby(g.index.date)} for s, g in data.items()}
+    days = split_days(data)
+    for k, d in enumerate(days):
+        today = {s: v[d] for s, v in je_tag.items() if d in v}
+        vor = days[max(0, k - 11):k]
+        hist = {s: pd.concat([v[x] for x in vor if x in v]) for s, v in je_tag.items() if any(x in v for x in vor)}
+        eng.start_day(d, hist)
         eng.on_bars(today)
         eng.end_day({s: float(g["close"].iloc[-1]) for s, g in today.items()})
         acc.equity.append((str(d), round(acc.value(), 4)))
