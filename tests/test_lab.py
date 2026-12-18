@@ -248,7 +248,18 @@ hold = ih.halten(di, "2020-01-01", "2021-12-31", 0.0)
 assert r["investiert_pct"] == 100.0 and abs(r["rendite_pct"] - hold["rendite_pct"]) < 1e-6 and r["trades"] == 0
 assert abs(ih._netto(0.0, 0.5) - (0.9975 / 1.0025 - 1)) < 1e-12
 assert ih.schwelle_pf([0.002, -0.001] * 10, 1.0) is not None and abs(ih.schwelle_pf([0.002, -0.001] * 10, 1.0) - 0.05) < 0.006   # +0,2 % / -0,1 %: Gleichstand bei 0,05 %
-print("OK 8: Abschalter (40 Schattentrades), H1 = Halten im Dauertrend, Kosten- und PF-Schwelle")
+# H3 Turn-of-the-Month: Kauf 5.-letzter Handelstag, Verkauf 3. Handelstag des Folgemonats (zum Schluss)
+gm = pd.bdate_range("2021-01-01", "2021-03-31")
+dm = pd.DataFrame(dict(open=100.0, high=101.0, low=99.0, close=np.arange(len(gm)) + 100.0, volume=1.0), index=gm)
+tm, _ = ih.tom_brutto(dm, "2021-01-01", "2021-03-31")
+assert [(t["ein"], t["aus"]) for t in tm] == [("2021-01-25", "2021-02-03"), ("2021-02-22", "2021-03-03")], tm
+# H1b Band: rein erst ueber 1,04 x SMA200, raus erst unter 0,96 x SMA200 (Ausfuehrung naechste Eroeffnung)
+gb = pd.bdate_range("2019-01-01", periods=260)
+cb = np.r_[np.full(200, 100.0), [103.0, 105.0, 103.0, 97.0, 95.0], np.full(55, 95.0)]
+db = pd.DataFrame(dict(open=cb, high=cb, low=cb, close=cb, volume=1.0), index=gb)
+tb, _ = ih.band_brutto(db, str(gb[0].date()), str(gb[-1].date()))
+assert len(tb) == 1 and tb[0]["ein"] == str(gb[202].date()) and tb[0]["aus"] == str(gb[205].date()), tb
+print("OK 8: Abschalter (40 Schattentrades), H1 = Halten im Dauertrend, Kosten- und PF-Schwelle, H3-Kalender, H1b-Band")
 
 # ------------------------------------------------------------------ 9 Fixes 2026-12-19
 # Kauf-Stop nie unter dem Trigger: Minuten zeigen keinen Treffer (Hoch < Trigger), Kurs nach Verzoegerung darunter

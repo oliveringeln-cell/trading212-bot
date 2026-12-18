@@ -30,6 +30,15 @@ Max-DD <= 25 %, >= 60 % der Kalenderjahre 2012-heute positiv, Hold-out = ungeseh
 Ø Trade >= 50 % des Ø Trades im Training. Halten des Index wird daneben gestellt (kein Gate).
 Achtung Leitungsfrage: Beide Regeln setzen 33-100 % des Kontos ohne Stop bzw. mit weitem Stop ein. Die
 0,75-%-Risiko-Regel gilt hier nicht; das muss ein Mensch entscheiden, bevor so etwas live geht.
+Nachtrag 2026-12-19, vorab fest (Research-Tag `wissen/research-videos-2026-12-18.md`, Raenge 1 und 2), gleiche
+Kosten, gleicher Datensplit, gleiche Gates:
+H3 „Turn-of-the-Month“, nur S&P 500: Kauf zum Schluss am 5.-letzten Handelstag des Monats, Verkauf zum Schluss
+  am 3. Handelstag des Folgemonats, sonst Bargeld. 100 % investiert. Handelstage = Tage mit Indexkerze. Nur Monate,
+  deren Folgemonat schon 3 Handelstage in den Daten hat; Trade zaehlt zu dem Zeitraum, in dem er ganz liegt.
+H1b „SMA200 mit +-4-%-Band“ (Variante der H1-Familie), beide Indizes: Zustand „investiert“ beginnt, wenn der
+  Schluss > 1,04 x SMA200, und endet, wenn der Schluss < 0,96 x SMA200 (dazwischen bleibt der alte Zustand).
+  Entscheidung zum Schluss, Ausfuehrung zur naechsten Eroeffnung, 100 % investiert. Offene Position am Ende eines
+  Zeitraums wird zum letzten Schluss bewertet und als Trade gezaehlt („datenende“).
 Kein Broker, keine Orders, nur Rechnen.
 """
 from __future__ import annotations
@@ -195,6 +204,11 @@ def h2_brutto(d: pd.DataFrame, von: str, bis: str, fuellung: str) -> tuple[list[
 
 def h2(d: pd.DataFrame, von: str, bis: str, c_pct: float, fuellung: str) -> dict:
     trades, x = h2_brutto(d, von, bis, fuellung)
+    return aus_trades(x, trades, c_pct)
+
+
+def aus_trades(x: pd.DataFrame, trades: list[dict], c_pct: float) -> dict:
+    """Konto aus einer Trade-Liste (ein/aus = Datum, ein_px/aus_px, brutto, grund), 100 % investiert."""
     # Kontoverlauf: investiert vom Einstieg bis zum Ausstieg, Bewertung zum Schluss
     cl = x["close"]
     eq = pd.Series(np.nan, index=x.index)
@@ -217,6 +231,53 @@ def h2(d: pd.DataFrame, von: str, bis: str, c_pct: float, fuellung: str) -> dict
     r["brutto_avg_trade_pct"] = round(float(np.mean([t["brutto"] for t in trades]) * 100), 4) if trades else None
     r["gruende"] = pd.Series([t["grund"] for t in trades]).value_counts().to_dict() if trades else {}
     return r
+
+
+def tom_brutto(d: pd.DataFrame, von: str, bis: str) -> tuple[list[dict], pd.DataFrame]:
+    """H3 Turn-of-the-Month: Kauf Schluss 5.-letzter Handelstag, Verkauf Schluss 3. Handelstag des Folgemonats."""
+    x = d[(d.index >= von) & (d.index <= bis)]
+    monate = [g.index for _, g in d.groupby(d.index.to_period("M"))]
+    trades = []
+    for m, n in zip(monate[:-1], monate[1:]):
+        if len(m) < 5 or len(n) < 3:
+            continue
+        ein, aus = m[-5], n[2]
+        if ein < pd.Timestamp(von) or aus > pd.Timestamp(bis):
+            continue
+        e, a = float(d.at[ein, "close"]), float(d.at[aus, "close"])
+        trades.append(dict(ein=str(ein.date()), aus=str(aus.date()), ein_px=e, aus_px=a, brutto=a / e - 1, grund="tom"))
+    return trades, x
+
+
+def band_brutto(d: pd.DataFrame, von: str, bis: str) -> tuple[list[dict], pd.DataFrame]:
+    """H1b SMA200 mit +-4-%-Band, Ausfuehrung zur naechsten Eroeffnung."""
+    c = d["close"].values
+    sma = d["close"].rolling(200).mean().values
+    st, inv = np.zeros(len(d)), False
+    for i in range(len(d)):
+        if sma[i] == sma[i]:
+            if not inv and c[i] > 1.04 * sma[i]:
+                inv = True
+            elif inv and c[i] < 0.96 * sma[i]:
+                inv = False
+        st[i] = inv
+    ziel = pd.Series(st, index=d.index).shift(1).fillna(0)
+    x = d[(d.index >= von) & (d.index <= bis)]
+    z = ziel.loc[x.index].values
+    o = x["open"].values
+    trades, offen = [], None
+    for j in range(len(x)):
+        if z[j] and offen is None:
+            offen = j
+        elif not z[j] and offen is not None:
+            trades.append(dict(ein=str(x.index[offen].date()), aus=str(x.index[j].date()), ein_px=float(o[offen]),
+                               aus_px=float(o[j]), brutto=float(o[j] / o[offen] - 1), grund="band"))
+            offen = None
+    if offen is not None:
+        cl = float(x["close"].iloc[-1])
+        trades.append(dict(ein=str(x.index[offen].date()), aus=str(x.index[-1].date()), ein_px=float(o[offen]),
+                           aus_px=cl, brutto=cl / float(o[offen]) - 1, grund="datenende"))
+    return trades, x
 
 
 def schwelle_pf(brutto: list[float], ziel: float) -> float | None:
@@ -295,7 +356,10 @@ def run(neu: bool = False) -> dict:
                          ("H1 Original (Vergleich)", lambda v, b: _h1_original(d, v, b, c)),
                          ("H2 Dip, Fuellung Schluss (a)", lambda v, b: h2(d, v, b, c, "schluss")),
                          ("H2 Dip, Fuellung Eroeffnung (b)", lambda v, b: h2(d, v, b, c, "eroeffnung")),
+                         ("H1b SMA200-Band", lambda v, b: aus_trades(*band_brutto(d, v, b)[::-1], c)),
                          ("Index halten", lambda v, b: halten(d, v, b, c))]
+            if s == "^GSPC":
+                varianten.insert(-1, ("H3 Turn-of-the-Month", lambda v, b: aus_trades(*tom_brutto(d, v, b)[::-1], c)))
             for vname, f in varianten:
                 tr, un = f(*TRAINING), f(*UNGESEHEN)
                 ges = f(TRAINING[0], UNGESEHEN[1])
@@ -303,9 +367,14 @@ def run(neu: bool = False) -> dict:
                 if not vname.startswith("Index"):
                     z["gates"] = gates(tr, un, ges)
                 res["zeilen"].append(z)
-        for fu, lab in (("schluss", "(a) Schluss"), ("eroeffnung", "(b) Eroeffnung")):
+        quellen = [("H2 (a) Schluss", lambda v, b: h2_brutto(d, v, b, "schluss")[0]),
+                   ("H2 (b) Eroeffnung", lambda v, b: h2_brutto(d, v, b, "eroeffnung")[0]),
+                   ("H1b SMA200-Band", lambda v, b: band_brutto(d, v, b)[0])]
+        if s == "^GSPC":
+            quellen.append(("H3 Turn-of-the-Month", lambda v, b: tom_brutto(d, v, b)[0]))
+        for lab, fq in quellen:
             for v, b, zr in ((*TRAINING, "Training"), (*UNGESEHEN, "ungesehen"), (TRAINING[0], UNGESEHEN[1], "gesamt")):
-                br = [t["brutto"] for t in h2_brutto(d, v, b, fu)[0]]
+                br = [t["brutto"] for t in fq(v, b)]
                 res["schwellen"].append(dict(index=name, fuellung=lab, zeitraum=zr, trades=len(br),
                                              brutto_avg_pct=round(float(np.mean(br)) * 100, 4) if br else None,
                                              pf_brutto=round(pf(br), 2) if br else None,
@@ -331,8 +400,8 @@ def bericht(res: dict) -> tuple:
                  f"{fmt(un['calmar'])} | {ge['trades']} | {fmt(ge.get('pf'))} | "
                  f"{fmt(ge.get('avg_trade_pct'), 3)} % | {fmt(ge['investiert_pct'], 0)} % | "
                  f"{gate_text(z['gates']) if 'gates' in z else '–'} |")
-    L += ["", "H2 Kosten-Schwelle (aus Brutto-Trades):", "",
-          "| Index | Fuellung | Zeitraum | Trades | Ø Trade brutto | PF brutto | PF < 1,0 ab | PF < 1,3 ab |",
+    L += ["", "Kosten-Schwelle (aus Brutto-Trades):", "",
+          "| Index | Variante | Zeitraum | Trades | Ø Trade brutto | PF brutto | PF < 1,0 ab | PF < 1,3 ab |",
           "|---|---|---|---|---|---|---|---|"]
     for s in res["schwellen"]:
         f = lambda x: "schon bei 0" if x is None else ("> 5 %" if x == float("inf") else f"{fmt(x, 3)} %")
