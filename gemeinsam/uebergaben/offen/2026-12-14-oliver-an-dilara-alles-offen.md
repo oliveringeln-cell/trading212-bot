@@ -31,6 +31,8 @@ Ein Überblick über alles, was gerade bei dir liegt, die wichtigste Aufgabe zue
 4. **PR #3 „Skill Ideen verteilen“ prüfen und mergen:** https://github.com/oliveringeln-cell/trading212-bot/pull/3. Review ist deine Abteilung. Bitte vor allem die Umhängung in `aufgaben.md` und `vorschlaege.md` ansehen.
 5. **Papier-Simulation (zur Info):** Oliver hat für heute Nacht 5 Taktiken als Papierhandel auf dem Server beauftragt. Kein echtes Geld, dein Live-Bot bleibt unberührt. Der Bericht kommt am 2026-12-15, später auch ein PR `sim/paper` zum Prüfen.
    - Nachtrag 2026-12-15: PR #4 (`sim/paper`, 5 Taktiken) und PR #5 (`oliver/sim-lab`, Taktik-Labor) warten auf dein Review, erst #4, dann #5: https://github.com/oliveringeln-cell/trading212-bot/pulls. Beide ändern den Live-Bot nicht.
+   - Nachtrag 2026-12-18: Gameplan für das Wochenende in `gemeinsam/entwuerfe/gameplan-3-tage-2026-12-18.md`. Der „Head of Simulation“ baut auf PR #5 auf (gestapelter PR), dein Review bleibt vor jedem Merge nötig.
+   - **Neu, 10 Minuten in der Trading-212-App (Gameplan Aufgabe 3):** Sind EUR-UCITS-ETFs auf S&P 500 und Nasdaq-100 im Invest-Konto handelbar? Welcher Spread tagsüber? Ohne FX-Gebühr? Bruchteile möglich? Ergebnis in `gemeinsam/wissen/strategie.md` unter „Rahmen“. Bis dahin rechnen wir mit 0,1 % je Rundreise (ungeprüft).
 6. **Sicherheit:** Prüfen, ob das alte GitHub-Token aus dem Screenshot gelöscht ist. 2FA bei GitHub bestätigen.
 7. **Später, ohne Eile:**
    - Entscheiden, ob und wann der Bot vom Mac auf den Server umzieht (Ablauf in `wissen/betrieb.md`).
