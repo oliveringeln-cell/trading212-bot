@@ -24,6 +24,11 @@ Stand: 2026-12-12 · Wo der Bot gerade läuft: `../stand.md`
 ## Nicht im Repo
 `settings.local.json`, `.env`, `data/` (Journal, Kerzen, Broker-Stops), `.venv/`, Backups. Jeder Rechner hat also sein eigenes Journal. Die `.env` nie über Git oder Chat weitergeben.
 
+## Kursdaten für das Taktik-Labor (Alpaca)
+- Für 1-Minuten-Kerzen (`python -m sim.lab daten`) reicht ein **Alpaca-Paper-Schlüssel**. Ein Live- oder Brokerkonto ist nicht nötig. Der kostenlose Datenzugang liefert IEX-Kurse.
+- Variablen: `ALPACA_API_KEY_ID` und `ALPACA_API_SECRET_KEY`, nur in die lokale `.env` (Namen in `.env.example`).
+- Ohne Schlüssel nimmt das Labor Yahoo: 1 Minute nur etwa 30 Tage zurück, 5 Minuten etwa 60 Tage.
+
 ## Server `tradebot-1`
 - Hetzner, Nürnberg, Ubuntu 24.04. Adresse und Zugang hat Oliver, sie stehen bewusst nicht hier.
 - Anmeldung nur per SSH-Schlüssel, Root und Passwort gesperrt, Firewall nur SSH offen, automatische Updates mit Neustart um 02:30 UTC.

@@ -23,7 +23,7 @@ Rechnung:
 | Taktik | 0 % | 0,05 % | 0,1 % | 0,25 % | 0,5 % | 1,0 % | PF < 1,0 ab | PF < 1,3 ab |
 |---|---|---|---|---|---|---|---|---|
 | Swing-Pullback (Live) | 1,68 | 1,64 | 1,61 | 1,52 | 1,38 | 1,16 | 1,46 % | 0,68 % |
-| Donchian-55 | 1,53 | 1,51 | 1,49 | 1,43 | 1,34 | 1,18 | 1,74 % | 0,64 % |
+| Donchian-55 (nach Fix 2026-12-19) | 1,49 | 1,47 | 1,45 | 1,39 | 1,31 | 1,15 | 1,63 % | 0,53 % |
 | Gap-Drift | 1,85 | 1,80 | 1,76 | 1,63 | 1,45 | 1,16 | 1,36 % | 0,75 % |
 | IBS-Reversal | 1,25 | 1,19 | 1,13 | 0,96 | 0,73 | 0,41 | 0,22 % | schon bei 0 |
 | ORB-RVOL (12 Trades) | 0,73 | 0,51 | 0,34 | 0,09 | 0,00 | 0,00 | schon bei 0 | schon bei 0 |
@@ -35,7 +35,7 @@ Werte in den Kostenspalten: PF.
 | Taktik | 0,1 %: Ø Monat / DD / Calmar / Gates | 0,5 %: Ø Monat / DD / Calmar / Gates |
 |---|---|---|
 | Swing | 0,21 % / −12,2 % / 0,21 / **bestanden** | 0,14 % / −14,2 % / 0,12 / nein: Walk-Forward |
-| Donchian | 0,15 % / −6,6 % / 0,28 / nein: Trades (83) | 0,10 % / −7,1 % / 0,18 / nein: Trades |
+| Donchian (nach Fix) | 0,14 % / −6,6 % / 0,26 / nein: Trades (85) | 0,10 % / −7,1 % / 0,16 / nein: Trades |
 | Gap-Drift | 0,17 % / −3,9 % / 0,53 / nein: Trades (88), Hold-out | 0,10 % / −4,0 % / 0,31 / nein: Trades, Hold-out |
 | IBS | 0,12 % / −10,3 % / 0,14 / nein: PF, Hold-out | −0,26 % / −28,1 % / −0,11 / nein |
 
@@ -156,3 +156,13 @@ Regel, vorab fest:
 
 ## Befehle
 `python -m sim.lab kosten | zukunft | index | abschalter`. Erklärung in `python -m sim.lab`.
+
+## Nachtrag 2026-12-19: Fixes aus der Prüfung (PR #7)
+- **Donchian:** Das 20-Tage-Tief schloss den heutigen Tag ein, deshalb konnte der Ausstieg „Schluss unter dem 20-Tage-Tief“ nie greifen. Mit dem Fix: 85 statt 83 Trades, PF 1,31 statt 1,34. Die Tabellen oben sind angepasst, die Kurzfassung gilt weiter. Der Zukunftsblick-Test ist weiter bestanden.
+- **Labor-Ausführung:**
+  - Kauf-Stop nie unter dem Trigger.
+  - Preisgrenze auch nach dem modellierten Kaufkurs.
+  - Stop-Suche am Einstiegstag erst ab dem Kauf.
+  - Kontowert mit halbem Spread als Ausstiegskosten.
+  Die Ergebnisse ändern sich nicht sichtbar: Swing +19,5 %, Gap-Drift +14,8 %, IBS −22,3 %, ORB −2,0 %. Minutendaten gibt es nur für die letzten Wochen.
+- **Hinweis ORB (nicht geändert):** Der Breakeven-Stop liegt ohne Kostenpuffer genau auf dem Einstieg (`sim/intraday.py`). Jeder Breakeven-Ausstieg ist deshalb ein kleiner Verlust (Kosten plus Slippage). Wer ORB weiterverfolgt, sollte den Stop auf Einstieg plus Rundreisekosten setzen.
