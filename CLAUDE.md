@@ -65,7 +65,9 @@ Jede Person hat im T3-Projekt `trading212-bot` einen angepinnten **Head-Thread**
 2. **Aufgabe belegen:** in `gemeinsam/aufgaben.md` hinter die Aufgabe `(in Arbeit: <Name>, Branch <branch>)` schreiben, direkt auf `main` committen und pushen. Steht dort schon ein anderer Name: nicht anfangen, erst klären.
 3. **Unter-Thread starten:** ein Thread je Aufgabe, als eigener Worktree ab `origin/main`, Branch `<name>/<thema>` (z. B. `oliver/watchlist-market`). Der Auftrag enthält Stand, Dateien, Regeln und „fertig wenn“. Reine Textänderungen in `gemeinsam/` brauchen keinen Worktree und gehen direkt auf `main`.
 4. **Unter-Thread arbeitet:** nur diese eine Aufgabe. Bei Code vorher und nachher `python tests/test_engine_paths.py` und `python tests/test_swing.py`. Zurückschreiben nach `gemeinsam/README.md`, committen, pushen, Pull Request nach `main`. Letzte Zeile: PR-Link oder Commit, Testergebnis, was offen ist.
-5. **Prüfen und abschließen** im Head: Ergebnis ansehen, der andere schaut über den PR, Merge. Belegung in `aufgaben.md` durch „Erledigt“ mit Datum ersetzen. Dann den Unter-Thread settlen.
+5. **Prüfen und abschließen** im Head: Ergebnis ansehen, der andere schaut über den PR, Merge.
+   Ausnahme seit 2026-12-18: PRs, die nur `sim/`, Tests für `sim/`, `gemeinsam/`, `.gitignore` oder `.env.example` ändern, darf Oliver selbst mergen. Bedingungen: Ein Prüf-Agent hat den PR gelesen, alle Tests sind grün, Oliver hat Ja gesagt. Dilara bekommt eine Zeile zur Info.
+   Alles, was Bot-Code, `settings.json`, Risiko, Server-Dienste oder die harten Regeln berührt, braucht weiter Dilaras Review. Ein Merge nach `sim/paper` landet automatisch auf dem Server (Dienst `tradebot-sim` startet neu). Belegung in `aufgaben.md` durch „Erledigt“ mit Datum ersetzen. Dann den Unter-Thread settlen.
 
 Grenzen für Unter-Threads:
 - Bot starten oder stoppen, Live-Handel, Risikowerte, Server: nie im Unter-Thread. Das bleibt im direkten Gespräch mit dem Menschen (harte Regeln oben).
