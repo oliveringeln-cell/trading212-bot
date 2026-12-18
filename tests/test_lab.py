@@ -169,5 +169,86 @@ assert f5.index[0].minute == 30 and f5.iloc[0].open == 100 and f5.iloc[0].high =
 assert set(TAKTIKEN) == {"swing_pullback", "orb_rvol", "donchian55", "ibs_reversal", "gap_drift"} and len(waehle("alle")) == 5
 print("OK 6: Gates mit Quartals-/Jahresfenstern, Hold-out, Datenbank wiederaufnehmbar, 5-Min.-Kerzen, Taktik-Verzeichnis")
 
+# ------------------------------------------------------------------ 7 Kostenschwelle und Zukunftsblick-Test
+from sim.lab import kosten, zukunft
+k = kosten.konto(0.5)                                         # 0,5 % je Rundreise: je Richtung 0,25 %, keine extra FX
+assert abs(k.slippage - 0.0025) < 1e-12 and k.fx == 0.0
+assert k.buy("X", "2024-01-02", 100.0, 95.0, kind="open") is not None
+t = k.sell("2024-01-03", 100.0, "test", kind="open")
+assert abs(t["pnl_eur"] / (t["qty"] * 100.0) + 0.005) < 1e-5     # flacher Kurs: Verlust = 0,5 % Kosten
+assert Account().fx == FX_FEE                                 # ohne Angabe wie bisher
+
+
+class Sauber:
+    """Kauft zur Eroeffnung, wenn der Schluss ueber dem 5-Tage-Schnitt liegt; Ausstieg nach 3 Tagen."""
+    key, kind, title = "test_sauber", "daily", "Test sauber"
+
+    def prepare(self, data, idx):
+        out = {}
+        for sym, g in data.items():
+            d = g.copy()
+            d["f"] = d["close"] > d["close"].rolling(5).mean()
+            out[sym] = d
+        return out
+
+    def signals(self, dt, ind, engine):
+        r = ind["A"].loc[dt] if dt in ind["A"].index else None
+        if r is None or not bool(r["f"]):
+            return []
+        return [Order(sym="A", kind="open", stop=float(r["close"]) * 0.9, signal_date=str(dt.date()))]
+
+    def on_close(self, p, df, i):
+        if p.bars_held >= 3:
+            p.flag_exit = "zeit"
+
+    def target(self, entry, stop, order):
+        return None
+
+
+class Leck(Sauber):
+    """Wie Sauber, schaut aber auf den Schluss von morgen (shift(-1)): muss auffallen."""
+    key, title = "test_leck", "Test Leck"
+
+    def prepare(self, data, idx):
+        out = super().prepare(data, idx)
+        for d in out.values():
+            d["f"] = d["close"].shift(-1) > d["close"]
+        return out
+
+
+rng = np.random.default_rng(7)
+tg = pd.bdate_range("2020-01-01", periods=400)
+cl = 100 * np.exp(np.cumsum(rng.normal(0.0003, 0.012, len(tg))))
+dd = pd.DataFrame(dict(open=cl * (1 + rng.normal(0, 0.003, len(tg))), close=cl), index=tg)
+dd["high"] = dd[["open", "close"]].max(axis=1) * 1.004
+dd["low"] = dd[["open", "close"]].min(axis=1) * 0.996
+dd["volume"] = 1e6
+r1 = zukunft.pruefe_tag(Sauber, {"A": dd}, dd, "2020-01-10")
+assert r1["ok"] and r1["trades"] > 20 and len(r1["schnitte"]) == 3 and r1["spaetstart"]["ok"], r1
+r2 = zukunft.pruefe_tag(Leck, {"A": dd}, dd, "2020-01-10")
+assert not r2["ok"] and not all(x["gleich"] for x in r2["schnitte"]), r2
+assert 0 <= zukunft.versatz("x") <= 0.1
+print("OK 7: Kosten je Rundreise exakt, Zukunftsblick-Test erkennt shift(-1), saubere Taktik besteht")
+
+# ------------------------------------------------------------------ 8 Abschalter und Index-Hypothesen
+from sim.lab import abschalter, index_hypothesen as ih
+tr = [dict(entry_time=f"2020-{1 + i // 28:02d}-{1 + i % 28:02d}", exit_time=f"2020-{1 + i // 28:02d}-{1 + i % 28:02d}",
+           r=-1.0 if i < 40 else 1.0) for i in range(60)]
+for x in tr:                                                    # Ausstieg am selben Tag zaehlt erst fuer spaetere Einstiege
+    x["exit_time"] = x["exit_time"] + "T15:00"
+an = abschalter.anwenden(tr)
+assert all(an[:40]) and not any(an[40:]), an                  # erst nach 40 geschlossenen Verlusten Pause, Erholung nur im Schatten
+v = abschalter.vergleich(tr)
+assert v["genommen"] == 40 and v["pausiert"]["trades"] == 20
+gx = pd.bdate_range("2019-01-01", periods=600)
+px = pd.Series(np.linspace(100, 200, len(gx)), index=gx)      # stetig steigend: H1 immer voll investiert (ab Tag 201)
+di = pd.DataFrame(dict(open=px, high=px * 1.001, low=px * 0.999, close=px, volume=1.0))
+r = ih.h1(di, "2020-01-01", "2021-12-31", 0.0)
+hold = ih.halten(di, "2020-01-01", "2021-12-31", 0.0)
+assert r["investiert_pct"] == 100.0 and abs(r["rendite_pct"] - hold["rendite_pct"]) < 1e-6 and r["trades"] == 0
+assert abs(ih._netto(0.0, 0.5) - (0.9975 / 1.0025 - 1)) < 1e-12
+assert ih.schwelle_pf([0.002, -0.001] * 10, 1.0) is not None and abs(ih.schwelle_pf([0.002, -0.001] * 10, 1.0) - 0.05) < 0.006   # +0,2 % / -0,1 %: Gleichstand bei 0,05 %
+print("OK 8: Abschalter (40 Schattentrades), H1 = Halten im Dauertrend, Kosten- und PF-Schwelle")
+
 assert "app.trading212_client" not in sys.modules
 print("ALLE LAB-TESTS BESTANDEN")
