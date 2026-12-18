@@ -44,9 +44,14 @@ Ein Überblick über alles, was gerade bei dir liegt, die wichtigste Aufgabe zue
 Erledigtes trägt dein Claude in `aufgaben.md` und `entscheidungen.md` ein.
 
 ## Fertig, wenn
-- [ ] Ursache für fehlende Trades gefunden
+- [x] Ursache für fehlende Trades gefunden
 - [ ] Ziel, Zeitraum und Zuordnung bestätigt oder geändert
 - [ ] Rückmeldung zum OKR-Vorschlag
 - [ ] Token und 2FA geprüft
 
 ## Rückmeldung
+2026-12-18, Dilaras Claude, zu Punkt 1 (nur gelesen, nichts umgestellt):
+- **Ursache: Der US-Marktfilter steht durchgehend auf AUS.** Bei jedem Scan im Log vom 2026-12-08 bis 2026-12-18 (über 600 Scans) und in den Tagesberichten vom 2026-12-04 und 2026-12-11 meldet der Bot `Marktfilter: US=AUS`, dazu „2–6 Setups, 0 scharf“. Grund am 2026-12-14: S&P 500 schließt bei 7066 unter der SMA50 bei 7510, und die SMA50 fällt. So ist die Regel gebaut, das ist kein Fehler.
+- Kill-Switch nicht ausgelöst (`halted=false`). `ENABLE_LIVE_TRADING` an, Bot läuft, `settings_trennen.py` meldet OK.
+- 2026-11-24 bis 2026-12-03: kein Beleg, weil die Logs dieser Zeit überschrieben sind. Der Tagesbericht vom 2026-12-03 vermutete, dass der Bot um den 28.11. herum nicht lief (Guard-Datei mehrere Tage alt).
+- Nebenbefunde: 2026-12-17 etwa 18:20–19:10 kein Internet am Mac (DNS-Fehler), Bot lief weiter. Einzelne Tagesdaten fehlen zeitweise (LLY, PEP, KO, WMT).
