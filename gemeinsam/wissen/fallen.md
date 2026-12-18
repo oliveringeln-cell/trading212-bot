@@ -8,6 +8,7 @@ Stand: 2026-12-12 · Behobenes nicht löschen, sondern mit Datum als behoben mar
 - Einige Trading-212-Ticker neuer Titel sind geraten: `python check_universe.py` (nur lesend).
 
 ## Bekannte Fehler
+- **Mögliche doppelte Orders (gefunden 2026-12-18, nicht live beobachtet):** `_request` in `app/trading212_client.py` wiederholt jede Anfrage bei Verbindungsfehlern (z. B. Timeout) bis zu dreimal, auch POST-Orders (Market, Limit, Stop). Laut Trading-212-API-Doku sind Order-Anfragen nicht gegen Wiederholung geschützt. Kommt die erste Anfrage an, die Antwort aber nicht zurück, kann eine zweite Order entstehen. 429-Wiederholungen sind unkritisch (abgelehnt). Lösung: Orders nie blind wiederholen, sondern erst offene Orders und Positionen abfragen.
 - Speichern der Watchlist im Dashboard verliert das Feld `market`.
 - ~~Das Dashboard schreibt `settings.json` direkt. Danach meldet Git eine lokale Änderung oder einen Konflikt.~~ Im Code behoben, gemergt 2026-12-14 (PR #2): Das Dashboard schreibt nur noch `settings.local.json`. Auf Mac und Server gilt das erst nach Pull und Umstieg, siehe `betrieb.md`. Bis dahin: lokale Änderung an `settings.json` nicht verwerfen, erst ansehen.
 - Löst ein Broker-Stop aus, trägt das Journal den Stop-Preis ein, nicht den echten Verkaufspreis.

@@ -17,10 +17,12 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [x] Hypothese H2 „Dip-Kauf am Index“ (IBS-Regel auf Index-ETF, ohne Hebel), wie H1 (Gameplan, Aufgabe 5) (Erledigt 2026-12-18, Oliver, PR #7, Bericht `wissen/backtest-kostenschwelle-2026-12-19.md`)
 - [x] Abschalter gegen Alpha-Zerfall im Swing-Backtest: pausieren, solange die Summe der letzten 40 Schattentrades negativ ist, je Jahr mit/ohne vergleichen. Kein Eingriff in den Live-Bot (Gameplan, Aufgabe 6) (Erledigt 2026-12-18, Oliver, PR #7, Bericht `wissen/backtest-kostenschwelle-2026-12-19.md`)
 - [x] Leitungsvorlage „Ziel 3 % pro Monat“ als Übergabe an Dilara: ohne Hebel bisher nichts über rund 1,2 % pro Monat, Möglichkeiten und eine Empfehlung (Gameplan, Aufgabe 7) (Erledigt 2026-12-18, Oliver, Übergabe `uebergaben/offen/2026-12-19-oliver-an-dilara-ziel-3-prozent.md`)
+- [ ] Hypothesen aus dem Research-Tag ins Taktik-Labor, nach H1/H2: Turn-of-the-Month auf S&P-500-ETF (Rang 1), SMA200 mit ±4 %-Band, IBS < 0,1 / > 0,9 auf Nasdaq-100-ETF. Regeln in `wissen/research-videos-2026-12-18.md`, vorab fest, mit 0,1 % und 0,5 % Kosten. Exit 1R-Stufen und Pullback-Filter erst mit frischem Hold-out (Variantenlimit Swing)
 - [ ] Walk-Forward/Hold-out für die aktuelle Konfiguration (US, 0,75 % Risiko). Vorher keine weiteren Parameter-Suchen.
 - [ ] Journal seit 2026-11-24 auswerten (`/api/stats`, `/api/stats/detail`) und mit dem Backtest vergleichen, vor allem Slippage bei `swing_max_chase_atr` 1,0. Geht nur auf dem Mac. Auffällig: Das Journal enthält seit 2026-10-16 keinen Trade, obwohl seit 2026-11-24 live gehandelt werden soll (geprüft 2026-12-14). Klären, warum kein Signal ausgeführt wurde.
 
 ## Code
+- [ ] **Doppelte Orders verhindern** (gefunden 2026-12-18, `wissen/fallen.md`): POST-Orders in `app/trading212_client.py` bei Verbindungsfehlern nicht blind wiederholen, sondern erst offene Orders und Positionen prüfen. Betrifft den Live-Bot: Änderung per PR, Neustart nur auf Dilaras Ansage. Wichtigste Code-Aufgabe.
 - [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`.
 - [ ] Dashboard-Farben: Dilara möchte Lila statt Pfirsich. Erst prüfen, ob ihr Stand vom 2026-12-12 das schon enthält.
 - [ ] Datenhub auf dem Server: Yahoo blockt den `urllib`-Abruf (HTTP 429). Abruf auf `yfinance` umstellen oder als Fallback nutzen, dann Dienst `tradebot-datahub` wieder einschalten (`wissen/fallen.md`).
