@@ -7,6 +7,7 @@
   python -m sim.lab kosten [taktik|alle] [--start 2017-01-01]        Kostenschwelle je Taktik
   python -m sim.lab zukunft [taktik|alle] [--start 2017-01-01]       Zukunftsblick-Test (abgeschnittene Daten)
   python -m sim.lab index [--neu]                                     Index-Hypothesen H1/H2 (Regeln im Modul)
+  python -m sim.lab jahr [--neu]                                      alle Kandidaten auf den letzten 12 Monaten
   python -m sim.lab abschalter [--start 2017-01-01]                   Swing mit/ohne Abschalter (40 Schattentrades)
   python -m sim.lab liste                                             angeschlossene Taktiken
   python -m sim.lab abgleich [journal.db]                             Ausfuehrungsmodell gegen echte Kaeufe (Mac)
@@ -40,6 +41,7 @@ def main(argv=None) -> None:
     z = sub.add_parser("zukunft"); z.add_argument("taktik", nargs="?", default="alle")
     z.add_argument("--start", default="2017-01-01")
     ix = sub.add_parser("index"); ix.add_argument("--neu", action="store_true")
+    jr = sub.add_parser("jahr"); jr.add_argument("--neu", action="store_true")
     ab = sub.add_parser("abschalter"); ab.add_argument("--start", default="2017-01-01")
     j = sub.add_parser("abgleich"); j.add_argument("journal", nargs="?")
     x = ap.parse_args(argv)
@@ -84,6 +86,11 @@ def main(argv=None) -> None:
     elif x.cmd == "index":
         from sim.lab import index_hypothesen as ih
         pj, pm = ih.bericht(ih.run(x.neu))
+        print(pm.read_text(encoding="utf-8"))
+        print(f"Bericht: {pm}\nJSON:    {pj}")
+    elif x.cmd == "jahr":
+        from sim.lab import letztes_jahr as lj
+        pj, pm = lj.bericht(lj.run(x.neu))
         print(pm.read_text(encoding="utf-8"))
         print(f"Bericht: {pm}\nJSON:    {pj}")
     elif x.cmd == "abschalter":

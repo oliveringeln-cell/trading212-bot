@@ -13,6 +13,17 @@ from sim.lab.ausfuehrung import Ausfuehrung, lade_parameter, PARKINSON
 from sim.lab import zufall, daten as dl, pruefung
 from sim.lab.taktiken import TAKTIKEN, waehle
 
+# ------------------------------------------------------------------ 10 Letztes Jahr
+from sim.lab import letztes_jahr as lj
+gm = pd.to_datetime(["2026-01-15", "2026-01-30", "2026-02-27", "2026-03-31"])
+m = lj.monate(pd.Series([1000.0, 1100.0, 1210.0, 1089.0], index=gm), 1000.0)
+assert m == {"2026-01": 10.0, "2026-02": 10.0, "2026-03": -10.0}, m
+dfj = pd.DataFrame(dict(open=[100.0, 100, 100], high=[101.0] * 3, low=[99.0] * 3, close=[100.0, 110, 121]),
+                   index=pd.bdate_range("2026-01-05", periods=3))
+eqj = lj._kurve(dfj, [dict(ein="2026-01-06", aus="2026-01-07", ein_px=100.0, aus_px=121.0, brutto=0.21)], 0.0)
+assert list(eqj.round(6)) == [1.0, 1.1, 1.21], list(eqj)
+print("OK 10: Monatsrenditen und Kontokurve fuer den Jahrestest")
+
 assert "app.trading212_client" not in sys.modules
 P = lade_parameter()
 D = date(2024, 3, 18)   # Montag, normaler Handelstag (Winterzeit-Ende in den USA schon vorbei)
