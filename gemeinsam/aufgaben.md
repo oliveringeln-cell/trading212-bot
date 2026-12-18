@@ -22,7 +22,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] Journal seit 2026-11-24 auswerten (`/api/stats`, `/api/stats/detail`) und mit dem Backtest vergleichen, vor allem Slippage bei `swing_max_chase_atr` 1,0. Geht nur auf dem Mac. Auffällig: Das Journal enthält seit 2026-10-16 keinen Trade, obwohl seit 2026-11-24 live gehandelt werden soll (geprüft 2026-12-14). Klären, warum kein Signal ausgeführt wurde.
 
 ## Code
-- [ ] **Doppelte Orders verhindern** (gefunden 2026-12-18, `wissen/fallen.md`): POST-Orders in `app/trading212_client.py` bei Verbindungsfehlern nicht blind wiederholen, sondern erst offene Orders und Positionen prüfen. Betrifft den Live-Bot: Änderung per PR, Neustart nur auf Dilaras Ansage. Wichtigste Code-Aufgabe.
+- [ ] **Doppelte Orders verhindern** (gefunden 2026-12-18, `wissen/fallen.md`): POST-Orders in `app/trading212_client.py` bei Verbindungsfehlern nicht blind wiederholen, sondern erst offene Orders und Positionen prüfen. Betrifft den Live-Bot: Änderung per PR, Neustart nur auf Dilaras Ansage. Wichtigste Code-Aufgabe. (in Arbeit: Oliver, Thread „Doppelte Orders“, Branch oliver/doppelte-orders, seit 2026-12-18)
 - [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`.
 - [ ] Dashboard-Farben: Dilara möchte Lila statt Pfirsich. Erst prüfen, ob ihr Stand vom 2026-12-12 das schon enthält.
 - [ ] Datenhub auf dem Server: Yahoo blockt den `urllib`-Abruf (HTTP 429). Abruf auf `yfinance` umstellen oder als Fallback nutzen, dann Dienst `tradebot-datahub` wieder einschalten (`wissen/fallen.md`).
