@@ -36,7 +36,7 @@ from app.state import BotState, BotStatus
 from app.strategy.base import SignalAction, Strategy
 from app.strategy.ema_rsi_macd import EmaRsiMacdStrategy
 from app.strategy.swing_pullback import SwingPullbackStrategy, SwingSetup
-from app.trading212_client import Trading212ApiError, Trading212Client
+from app.trading212_client import OrderStatusUnknownError, Trading212ApiError, Trading212Client
 
 logger = logging.getLogger("bot_engine")
 
@@ -596,9 +596,31 @@ class BotEngine:
         """Kauft und gibt (order_id, menge, fill_preis, notiz) zurueck - oder None, wenn nichts gekauft wurde.
         'limit': Preisobergrenze = Signalpreis + entry_limit_buffer_pct. Wird nicht in
         entry_fill_timeout_seconds ausgefuehrt (Kurs schon davongelaufen), wird storniert -> kein Einstieg.
-        Faellt bei Fehlern der Limit-Order auf eine Marktorder zurueck. Fill-Preis = echter Durchschnittskurs."""
+        Faellt bei Fehlern der Limit-Order auf eine Marktorder zurueck. Fill-Preis = echter Durchschnittskurs.
+        Ist unklar, ob die Order beim Broker angekommen ist (OrderStatusUnknownError), wird NICHTS
+        nachgekauft und der Ticker bis zum Neustart gesperrt (siehe _order_status_unknown)."""
         if self.dry_run:
             return None, quantity, price, "dry_run"
+        try:
+            return self._buy_inner(t212_ticker, quantity, price, settings)
+        except OrderStatusUnknownError as exc:
+            self._order_status_unknown(t212_ticker, exc, settings)
+            return None
+
+    def _order_status_unknown(self, t212_ticker: str, exc: Exception, settings: dict) -> None:
+        """Kauf-Order mit unklarem Ausgang: Vielleicht liegt beim Broker jetzt eine Position, von der das
+        Journal nichts weiss. Deshalb: keinen neuen Kaufversuch fuer diesen Ticker bis zum Neustart des Bots
+        (sonst koennte im naechsten Durchlauf ein zweiter Kauf folgen) und den Menschen benachrichtigen."""
+        self._no_fill_until[t212_ticker] = float("inf")   # "fuer immer" = bis der Bot neu startet
+        logger.error("Kauf %s: Order-Status unklar (%s). Keine weiteren Kaeufe dieses Tickers bis zum Neustart. "
+                     "Bitte in der Trading-212-App pruefen, ob eine Position/Order besteht.", t212_ticker, exc)
+        notify(f"Trading212-Bot: Kauf {t212_ticker} unklar - bitte prüfen",
+               "Die Antwort von Trading 212 fehlte. Der Bot kauft nicht nach. Bitte in der App nachsehen, "
+               "ob eine Order oder Position besteht. Eine Position dort ist NICHT im Journal und hat keinen Stop.",
+               enabled=settings.get("desktop_notifications_enabled", True))
+
+    def _buy_inner(self, t212_ticker: str, quantity: float, price: float, settings: dict):
+        """Eigentlicher Kauf (siehe _buy). Wirft OrderStatusUnknownError weiter an _buy."""
         if str(settings.get("entry_order_type", "limit")) != "limit":
             order = self.client.place_market_order(t212_ticker, quantity)
             return order.order_id, quantity, self._fill_price(t212_ticker, price), "Marktorder"
@@ -608,6 +630,10 @@ class BotEngine:
         limit_price = round(price * (1 + buffer_pct / 100.0), 2)
         try:
             order = self.client.place_limit_order(t212_ticker, quantity, limit_price)
+        except OrderStatusUnknownError:
+            # Die Limit-Order liegt evtl. schon beim Broker. KEINE Marktorder hinterherschicken,
+            # sonst wird doppelt gekauft. Weiter an _buy, das den Ticker sperrt und Bescheid gibt.
+            raise
         except Trading212ApiError as exc:
             logger.warning("Limit-Order fuer %s abgelehnt (%s) - nutze Marktorder.", t212_ticker, exc)
             order = self.client.place_market_order(t212_ticker, quantity)
@@ -794,6 +820,13 @@ class BotEngine:
                 order = self.client.place_market_order(t212_ticker, -abs(quantity))
                 order_id = order.order_id
                 price, price_source = self._sell_fill_price(order_id, t212_ticker, quantity, cash_before, price)
+            except OrderStatusUnknownError:
+                # Unklar, ob verkauft wurde. Kein sofortiger zweiter Versuch hier. Im naechsten Durchlauf prueft
+                # _manage_swing_trade erst die Broker-Position: Ist sie weg, wird nicht erneut verkauft.
+                notify(f"Trading212-Bot: Verkauf {t212_ticker} unklar - bitte prüfen",
+                       "Die Antwort von Trading 212 fehlte. Der Bot prüft im nächsten Durchlauf die Position.",
+                       enabled=settings.get("desktop_notifications_enabled", True))
+                raise
             except Trading212ApiError as exc:
                 if "selling-equity-not-owned" not in str(exc):
                     raise
