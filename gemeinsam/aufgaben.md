@@ -22,6 +22,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] Journal seit 2026-11-24 auswerten (`/api/stats`, `/api/stats/detail`) und mit dem Backtest vergleichen, vor allem Slippage bei `swing_max_chase_atr` 1,0. Geht nur auf dem Mac. Auffällig: Das Journal enthält seit 2026-10-16 keinen Trade, obwohl seit 2026-11-24 live gehandelt werden soll (geprüft 2026-12-14). Ursache geklärt 2026-12-18: US-Marktfilter seit mindestens 2026-12-04 durchgehend AUS (S&P 500 unter fallender SMA50), siehe Übergabe `2026-12-14-oliver-an-dilara-alles-offen.md`.
 
 ## Code
+- [ ] Kerzen-Archiv (Auftrag Oliver 2026-12-19): ab jetzt selbst Minutenkerzen aufnehmen und in eine eigene Datenbank speichern, damit wir ab hier so genau wie möglich testen können. Alles abrufen, was ohne Schlüssel geht. (in Arbeit: Oliver, Branch oliver/kerzen-archiv)
 - [ ] **Doppelte Orders verhindern** (gefunden 2026-12-18, `wissen/fallen.md`): POST-Orders in `app/trading212_client.py` bei Verbindungsfehlern nicht blind wiederholen, sondern erst offene Orders und Positionen prüfen. Betrifft den Live-Bot: Änderung per PR, Neustart nur auf Dilaras Ansage. Wichtigste Code-Aufgabe. (in Arbeit: Oliver, Thread „Doppelte Orders“, Branch oliver/doppelte-orders, seit 2026-12-18)
 - [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`.
 - [ ] Dashboard-Farben: Dilara möchte Lila statt Pfirsich. Erst prüfen, ob ihr Stand vom 2026-12-12 das schon enthält.
