@@ -51,6 +51,7 @@ class Ausfuehrung:
         tage: Tageskerzen je Titel (Rueckfall ohne Minutendaten)."""
         self.p = params or lade_parameter()
         self.tage = tage or {}
+        self.kauf_zeit: dict[str, tuple] = {}   # Titel -> (Tag, Ausfuehrungszeit des letzten Kaufs)
         self.min: dict[str, dict[date, tuple]] = {}
         for s, g in (minuten or {}).items():
             if g is None or g.empty:
@@ -160,6 +161,9 @@ class Ausfuehrung:
             mid = ref
         sig = self.sigma_s(sym, d, t_aus, ref)
         px = mid * (1 + self._halbspread(d, t_aus) + self.p["schwankung_z"] * sig * math.sqrt(verz))
+        if kind == "stop":
+            px = max(px, ref)   # Kauf-Stop: nie unter dem Trigger, auch ohne Minuten-Treffer oder nach der Verzoegerung
+        self.kauf_zeit[sym] = (d, t_aus)
         self._merke(sym, when, kind, "kauf", ref, px, verz)
         return px
 
@@ -174,7 +178,11 @@ class Ausfuehrung:
             px, verz = ref * (1 - self._halbspread(d, t or oeff)), 0
         elif kind == "stop":
             bis = t + timedelta(minutes=5) if t is not None else None
-            hit = self._erste_minute(sym, d, t or oeff, bis, ref, oben=False)
+            ab = t or oeff
+            kz = self.kauf_zeit.get(sym)
+            if t is None and kz is not None and kz[0] == d:
+                ab = max(ab, kz[1])   # am Einstiegstag erst ab dem tatsaechlichen Kauf suchen
+            hit = self._erste_minute(sym, d, ab, bis, ref, oben=False)
             t_hit = hit[0] if hit else (t or oeff + timedelta(hours=1))     # ohne Minuten: mitten im Handel
             base = min(ref, float(hit[1])) if hit else ref     # Kerze eroeffnet schon unter dem Stop -> Eroeffnung
             sig = self.sigma_s(sym, d, t_hit if hit else t, ref)

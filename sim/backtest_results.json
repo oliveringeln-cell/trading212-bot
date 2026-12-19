@@ -1,8 +1,8 @@
 {
- "created": "2026-12-14",
+ "created": "2026-12-18",
  "start": "2017-01-01",
- "end": "2026-12-11",
- "holdout_start": "2025-12-11",
+ "end": "2026-12-17",
+ "holdout_start": "2025-12-17",
  "universe": 48,
  "costs": "FX 0,15 % + Slippage 0,10 % je Richtung",
  "bias": "Survivorship-Bias: heutige Titel, Werte sind eine Obergrenze",
@@ -10,13 +10,13 @@
   "swing_pullback": {
    "title": "Swing-Pullback (Live-Strategie)",
    "kind": "daily",
-   "period": "2017-01-01 bis 2026-12-11",
+   "period": "2017-01-01 bis 2026-12-17",
    "summary": {
     "trades": 163,
     "final_eur": 1180.46,
     "return_pct": 18.05,
     "max_dd_pct": -14.22,
-    "months": 119.2,
+    "months": 119.4,
     "monthly_pct": 0.139,
     "winrate_pct": 30.7,
     "pf": 1.38,
@@ -45,34 +45,34 @@
     },
     "wf_share": 0.5,
     "wf_ok": false,
-    "holdout_trades": 16,
-    "holdout_pnl_eur": 92.81,
-    "holdout_avg_r": 0.702,
-    "pre_avg_r": 0.083,
-    "holdout_pf": 3.04,
+    "holdout_trades": 15,
+    "holdout_pnl_eur": 100.97,
+    "holdout_avg_r": 0.816,
+    "pre_avg_r": 0.076,
+    "holdout_pf": 3.7,
     "holdout_ok": true,
     "passed": false
    },
    "variants": 1,
-   "seconds": 2.5
+   "seconds": 2.8
   },
   "donchian55": {
    "title": "Donchian-55-Breakout",
    "kind": "daily",
-   "period": "2017-01-01 bis 2026-12-11",
+   "period": "2017-01-01 bis 2026-12-17",
    "summary": {
-    "trades": 83,
-    "final_eur": 1133.31,
-    "return_pct": 13.33,
+    "trades": 85,
+    "final_eur": 1121.88,
+    "return_pct": 12.19,
     "max_dd_pct": -7.07,
-    "months": 119.2,
-    "monthly_pct": 0.105,
-    "winrate_pct": 34.9,
-    "pf": 1.34,
-    "sum_r": 17.98,
-    "avg_r": 0.217,
-    "pnl_eur": 133.31,
-    "fees_eur": 60.93,
+    "months": 119.4,
+    "monthly_pct": 0.096,
+    "winrate_pct": 35.3,
+    "pf": 1.31,
+    "sum_r": 16.62,
+    "avg_r": 0.195,
+    "pnl_eur": 121.88,
+    "fees_eur": 62.17,
     "best_r": 8.22,
     "worst_r": -2.12
    },
@@ -89,33 +89,33 @@
      "2022": 40.1,
      "2023": 5.36,
      "2024": 4.84,
-     "2025": 6.14,
-     "2026": 54.04
+     "2025": -4.75,
+     "2026": 53.5
     },
-    "wf_share": 0.7,
+    "wf_share": 0.6,
     "wf_ok": true,
     "holdout_trades": 11,
-    "holdout_pnl_eur": 46.91,
+    "holdout_pnl_eur": 46.44,
     "holdout_avg_r": 0.538,
-    "pre_avg_r": 0.168,
+    "pre_avg_r": 0.145,
     "holdout_pf": 1.99,
     "holdout_ok": true,
     "passed": false
    },
    "variants": 1,
-   "seconds": 1.8
+   "seconds": 2.0
   },
   "ibs_reversal": {
    "title": "IBS-Reversal (Mean-Reversion)",
    "kind": "daily",
-   "period": "2017-01-01 bis 2026-12-11",
+   "period": "2017-01-01 bis 2026-12-17",
    "summary": {
     "trades": 569,
     "final_eur": 729.95,
     "return_pct": -27.0,
     "max_dd_pct": -28.13,
-    "months": 119.2,
-    "monthly_pct": -0.264,
+    "months": 119.4,
+    "monthly_pct": -0.263,
     "winrate_pct": 51.3,
     "pf": 0.73,
     "sum_r": -41.21,
@@ -152,18 +152,18 @@
     "passed": false
    },
    "variants": 1,
-   "seconds": 2.4
+   "seconds": 2.6
   },
   "gap_drift": {
    "title": "Gap-Drift (Gap-Momentum)",
    "kind": "daily",
-   "period": "2017-01-01 bis 2026-12-11",
+   "period": "2017-01-01 bis 2026-12-17",
    "summary": {
     "trades": 88,
     "final_eur": 1132.21,
     "return_pct": 13.22,
     "max_dd_pct": -4.01,
-    "months": 119.2,
+    "months": 119.4,
     "monthly_pct": 0.104,
     "winrate_pct": 47.7,
     "pf": 1.45,
@@ -201,26 +201,26 @@
     "passed": false
    },
    "variants": 1,
-   "seconds": 3.2
+   "seconds": 3.5
   },
   "orb_rvol": {
    "title": "ORB-RVOL (Intraday 5 Min.)",
    "kind": "intraday",
-   "period": "2026-09-21 bis 2026-12-14",
+   "period": "2026-09-25 bis 2026-12-18",
    "summary": {
-    "trades": 12,
-    "final_eur": 974.23,
-    "return_pct": -2.58,
+    "trades": 15,
+    "final_eur": 991.05,
+    "return_pct": -0.89,
     "max_dd_pct": -2.58,
     "months": 2.8,
-    "monthly_pct": -0.942,
-    "winrate_pct": 0.0,
-    "pf": 0.0,
-    "sum_r": -4.2,
-    "avg_r": -0.35,
-    "pnl_eur": -25.77,
-    "fees_eur": 23.71,
-    "best_r": -0.02,
+    "monthly_pct": -0.325,
+    "winrate_pct": 20.0,
+    "pf": 0.66,
+    "sum_r": -1.67,
+    "avg_r": -0.111,
+    "pnl_eur": -8.95,
+    "fees_eur": 29.94,
+    "best_r": 1.32,
     "worst_r": -0.78
    },
    "gates": {
@@ -229,15 +229,15 @@
     "trades_ok": false,
     "dd_ok": true,
     "years": {
-     "2026": -25.77
+     "2026": -8.95
     },
     "wf_share": 0.0,
     "wf_ok": false,
-    "holdout_trades": 12,
-    "holdout_pnl_eur": -25.77,
-    "holdout_avg_r": -0.35,
+    "holdout_trades": 15,
+    "holdout_pnl_eur": -8.95,
+    "holdout_avg_r": -0.111,
     "pre_avg_r": null,
-    "holdout_pf": 0.0,
+    "holdout_pf": 0.66,
     "holdout_ok": false,
     "passed": false
    },
@@ -245,7 +245,7 @@
   }
  },
  "benchmark": {
-  "sp500_return_pct": 213.0,
-  "sp500_monthly_pct": 0.962
+  "sp500_return_pct": 218.7,
+  "sp500_monthly_pct": 0.975
  }
 }

@@ -4,6 +4,11 @@
   python -m sim.lab bestand                                           was liegt lokal
   python -m sim.lab run <taktik|alle> [--daten echt|zufall|beide] [--laeufe 10] [--seed 1]
                         [--start 2017-01-01] [--verzoegerung S] [--spread BP]
+  python -m sim.lab kosten [taktik|alle] [--start 2017-01-01]        Kostenschwelle je Taktik
+  python -m sim.lab zukunft [taktik|alle] [--start 2017-01-01]       Zukunftsblick-Test (abgeschnittene Daten)
+  python -m sim.lab index [--neu]                                     Index-Hypothesen H1/H2 (Regeln im Modul)
+  python -m sim.lab jahr [--neu]                                      alle Kandidaten auf den letzten 12 Monaten
+  python -m sim.lab abschalter [--start 2017-01-01]                   Swing mit/ohne Abschalter (40 Schattentrades)
   python -m sim.lab liste                                             angeschlossene Taktiken
   python -m sim.lab abgleich [journal.db]                             Ausfuehrungsmodell gegen echte Kaeufe (Mac)
 
@@ -31,6 +36,13 @@ def main(argv=None) -> None:
     r.add_argument("--laeufe", type=int, default=10); r.add_argument("--seed", type=int, default=1)
     r.add_argument("--start", default="2017-01-01"); r.add_argument("--verzoegerung", type=float)
     r.add_argument("--spread", type=float)
+    k = sub.add_parser("kosten"); k.add_argument("taktik", nargs="?", default="alle")
+    k.add_argument("--start", default="2017-01-01")
+    z = sub.add_parser("zukunft"); z.add_argument("taktik", nargs="?", default="alle")
+    z.add_argument("--start", default="2017-01-01")
+    ix = sub.add_parser("index"); ix.add_argument("--neu", action="store_true")
+    jr = sub.add_parser("jahr"); jr.add_argument("--neu", action="store_true")
+    ab = sub.add_parser("abschalter"); ab.add_argument("--start", default="2017-01-01")
     j = sub.add_parser("abgleich"); j.add_argument("journal", nargs="?")
     x = ap.parse_args(argv)
 
@@ -57,6 +69,33 @@ def main(argv=None) -> None:
         pcsv, pmd = pruefung.bericht(zeilen, params, meta)
         print(pmd.read_text(encoding="utf-8"))
         print(f"Bericht: {pmd}\nCSV:     {pcsv}")
+    elif x.cmd == "kosten":
+        from sim.lab import kosten
+        from sim.lab.taktiken import waehle
+        res = kosten.run(waehle(x.taktik), x.start)
+        pj, pm = kosten.bericht(res, x.start)
+        print(pm.read_text(encoding="utf-8"))
+        print(f"Bericht: {pm}\nJSON:    {pj}")
+    elif x.cmd == "zukunft":
+        from sim.lab import zukunft
+        from sim.lab.taktiken import waehle
+        res = zukunft.run(waehle(x.taktik), x.start)
+        print("BESTANDEN" if all(r["ok"] for r in res) else "NICHT BESTANDEN")
+        if not all(r["ok"] for r in res):
+            sys.exit(1)
+    elif x.cmd == "index":
+        from sim.lab import index_hypothesen as ih
+        pj, pm = ih.bericht(ih.run(x.neu))
+        print(pm.read_text(encoding="utf-8"))
+        print(f"Bericht: {pm}\nJSON:    {pj}")
+    elif x.cmd == "jahr":
+        from sim.lab import letztes_jahr as lj
+        pj, pm = lj.bericht(lj.run(x.neu))
+        print(pm.read_text(encoding="utf-8"))
+        print(f"Bericht: {pm}\nJSON:    {pj}")
+    elif x.cmd == "abschalter":
+        from sim.lab import abschalter
+        print(json.dumps(abschalter.run(x.start), indent=1, ensure_ascii=False, default=str))
     elif x.cmd == "abgleich":
         from sim.lab import abgleich
         print(json.dumps(abgleich.auswerten(x.journal), indent=1, ensure_ascii=False, default=str))

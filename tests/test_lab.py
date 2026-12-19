@@ -13,6 +13,17 @@ from sim.lab.ausfuehrung import Ausfuehrung, lade_parameter, PARKINSON
 from sim.lab import zufall, daten as dl, pruefung
 from sim.lab.taktiken import TAKTIKEN, waehle
 
+# ------------------------------------------------------------------ 10 Letztes Jahr
+from sim.lab import letztes_jahr as lj
+gm = pd.to_datetime(["2026-01-15", "2026-01-30", "2026-02-27", "2026-03-31"])
+m = lj.monate(pd.Series([1000.0, 1100.0, 1210.0, 1089.0], index=gm), 1000.0)
+assert m == {"2026-01": 10.0, "2026-02": 10.0, "2026-03": -10.0}, m
+dfj = pd.DataFrame(dict(open=[100.0, 100, 100], high=[101.0] * 3, low=[99.0] * 3, close=[100.0, 110, 121]),
+                   index=pd.bdate_range("2026-01-05", periods=3))
+eqj = lj._kurve(dfj, [dict(ein="2026-01-06", aus="2026-01-07", ein_px=100.0, aus_px=121.0, brutto=0.21)], 0.0)
+assert list(eqj.round(6)) == [1.0, 1.1, 1.21], list(eqj)
+print("OK 10: Monatsrenditen und Kontokurve fuer den Jahrestest")
+
 assert "app.trading212_client" not in sys.modules
 P = lade_parameter()
 D = date(2024, 3, 18)   # Montag, normaler Handelstag (Winterzeit-Ende in den USA schon vorbei)
@@ -168,6 +179,133 @@ f5 = dl.zu_5min(m)
 assert f5.index[0].minute == 30 and f5.iloc[0].open == 100 and f5.iloc[0].high == 101.2 and f5.iloc[0].close == 101
 assert set(TAKTIKEN) == {"swing_pullback", "orb_rvol", "donchian55", "ibs_reversal", "gap_drift"} and len(waehle("alle")) == 5
 print("OK 6: Gates mit Quartals-/Jahresfenstern, Hold-out, Datenbank wiederaufnehmbar, 5-Min.-Kerzen, Taktik-Verzeichnis")
+
+# ------------------------------------------------------------------ 7 Kostenschwelle und Zukunftsblick-Test
+from sim.lab import kosten, zukunft
+k = kosten.konto(0.5)                                         # 0,5 % je Rundreise: je Richtung 0,25 %, keine extra FX
+assert abs(k.slippage - 0.0025) < 1e-12 and k.fx == 0.0
+assert k.buy("X", "2024-01-02", 100.0, 95.0, kind="open") is not None
+t = k.sell("2024-01-03", 100.0, "test", kind="open")
+assert abs(t["pnl_eur"] / (t["qty"] * 100.0) + 0.005) < 1e-5     # flacher Kurs: Verlust = 0,5 % Kosten
+assert Account().fx == FX_FEE                                 # ohne Angabe wie bisher
+
+
+class Sauber:
+    """Kauft zur Eroeffnung, wenn der Schluss ueber dem 5-Tage-Schnitt liegt; Ausstieg nach 3 Tagen."""
+    key, kind, title = "test_sauber", "daily", "Test sauber"
+
+    def prepare(self, data, idx):
+        out = {}
+        for sym, g in data.items():
+            d = g.copy()
+            d["f"] = d["close"] > d["close"].rolling(5).mean()
+            out[sym] = d
+        return out
+
+    def signals(self, dt, ind, engine):
+        r = ind["A"].loc[dt] if dt in ind["A"].index else None
+        if r is None or not bool(r["f"]):
+            return []
+        return [Order(sym="A", kind="open", stop=float(r["close"]) * 0.9, signal_date=str(dt.date()))]
+
+    def on_close(self, p, df, i):
+        if p.bars_held >= 3:
+            p.flag_exit = "zeit"
+
+    def target(self, entry, stop, order):
+        return None
+
+
+class Leck(Sauber):
+    """Wie Sauber, schaut aber auf den Schluss von morgen (shift(-1)): muss auffallen."""
+    key, title = "test_leck", "Test Leck"
+
+    def prepare(self, data, idx):
+        out = super().prepare(data, idx)
+        for d in out.values():
+            d["f"] = d["close"].shift(-1) > d["close"]
+        return out
+
+
+rng = np.random.default_rng(7)
+tg = pd.bdate_range("2020-01-01", periods=400)
+cl = 100 * np.exp(np.cumsum(rng.normal(0.0003, 0.012, len(tg))))
+dd = pd.DataFrame(dict(open=cl * (1 + rng.normal(0, 0.003, len(tg))), close=cl), index=tg)
+dd["high"] = dd[["open", "close"]].max(axis=1) * 1.004
+dd["low"] = dd[["open", "close"]].min(axis=1) * 0.996
+dd["volume"] = 1e6
+r1 = zukunft.pruefe_tag(Sauber, {"A": dd}, dd, "2020-01-10")
+assert r1["ok"] and r1["trades"] > 20 and len(r1["schnitte"]) == 3 and r1["spaetstart"]["ok"], r1
+r2 = zukunft.pruefe_tag(Leck, {"A": dd}, dd, "2020-01-10")
+assert not r2["ok"] and not all(x["gleich"] for x in r2["schnitte"]), r2
+assert 0 <= zukunft.versatz("x") <= 0.1
+print("OK 7: Kosten je Rundreise exakt, Zukunftsblick-Test erkennt shift(-1), saubere Taktik besteht")
+
+# ------------------------------------------------------------------ 8 Abschalter und Index-Hypothesen
+from sim.lab import abschalter, index_hypothesen as ih
+tr = [dict(entry_time=f"2020-{1 + i // 28:02d}-{1 + i % 28:02d}", exit_time=f"2020-{1 + i // 28:02d}-{1 + i % 28:02d}",
+           r=-1.0 if i < 40 else 1.0) for i in range(60)]
+for x in tr:                                                    # Ausstieg am selben Tag zaehlt erst fuer spaetere Einstiege
+    x["exit_time"] = x["exit_time"] + "T15:00"
+an = abschalter.anwenden(tr)
+assert all(an[:40]) and not any(an[40:]), an                  # erst nach 40 geschlossenen Verlusten Pause, Erholung nur im Schatten
+v = abschalter.vergleich(tr)
+assert v["genommen"] == 40 and v["pausiert"]["trades"] == 20
+gx = pd.bdate_range("2019-01-01", periods=600)
+px = pd.Series(np.linspace(100, 200, len(gx)), index=gx)      # stetig steigend: H1 immer voll investiert (ab Tag 201)
+di = pd.DataFrame(dict(open=px, high=px * 1.001, low=px * 0.999, close=px, volume=1.0))
+r = ih.h1(di, "2020-01-01", "2021-12-31", 0.0)
+hold = ih.halten(di, "2020-01-01", "2021-12-31", 0.0)
+assert r["investiert_pct"] == 100.0 and abs(r["rendite_pct"] - hold["rendite_pct"]) < 1e-6 and r["trades"] == 0
+assert abs(ih._netto(0.0, 0.5) - (0.9975 / 1.0025 - 1)) < 1e-12
+assert ih.schwelle_pf([0.002, -0.001] * 10, 1.0) is not None and abs(ih.schwelle_pf([0.002, -0.001] * 10, 1.0) - 0.05) < 0.006   # +0,2 % / -0,1 %: Gleichstand bei 0,05 %
+# H3 Turn-of-the-Month: Kauf 5.-letzter Handelstag, Verkauf 3. Handelstag des Folgemonats (zum Schluss)
+gm = pd.bdate_range("2021-01-01", "2021-03-31")
+dm = pd.DataFrame(dict(open=100.0, high=101.0, low=99.0, close=np.arange(len(gm)) + 100.0, volume=1.0), index=gm)
+tm, _ = ih.tom_brutto(dm, "2021-01-01", "2021-03-31")
+assert [(t["ein"], t["aus"]) for t in tm] == [("2021-01-25", "2021-02-03"), ("2021-02-22", "2021-03-03")], tm
+# H1b Band: rein erst ueber 1,04 x SMA200, raus erst unter 0,96 x SMA200 (Ausfuehrung naechste Eroeffnung)
+gb = pd.bdate_range("2019-01-01", periods=260)
+cb = np.r_[np.full(200, 100.0), [103.0, 105.0, 103.0, 97.0, 95.0], np.full(55, 95.0)]
+db = pd.DataFrame(dict(open=cb, high=cb, low=cb, close=cb, volume=1.0), index=gb)
+tb, _ = ih.band_brutto(db, str(gb[0].date()), str(gb[-1].date()))
+assert len(tb) == 1 and tb[0]["ein"] == str(gb[202].date()) and tb[0]["aus"] == str(gb[205].date()), tb
+print("OK 8: Abschalter (40 Schattentrades), H1 = Halten im Dauertrend, Kosten- und PF-Schwelle, H3-Kalender, H1b-Band")
+
+# ------------------------------------------------------------------ 9 Fixes 2026-12-19
+# Kauf-Stop nie unter dem Trigger: Minuten zeigen keinen Treffer (Hoch < Trigger), Kurs nach Verzoegerung darunter
+mlo = minuten(D, [(100, 100.2, 99.8, 100)] * 120)
+x = Ausfuehrung({"X": mlo}, None, dict(P))
+assert x.buy("X", str(D), "stop", 101.0) >= 101.0
+# Stop-Suche am Einstiegstag erst ab dem Kauf: Tief 98 um 9:31, Kauf zur Eroeffnung +5 s (vorher), 10:00 Tief 98,5
+mst = minuten(D, [(100, 100.1, 98.0, 99.9)] + [(100, 100.2, 99.8, 100)] * 28 + [(100, 100, 98.5, 99)] + [(99, 99.2, 98.9, 99)] * 10)
+x = Ausfuehrung({"X": mst}, None, dict(P))
+x.buy("X", str(D), "open", 100.0)
+x.kauf_zeit["X"] = (D, pd.Timestamp(f"{D} 09:45", tz=ET).to_pydatetime())   # Kauf erst 9:45 (z. B. Kauf-Stop)
+x.sell("X", str(D), "stop", 99.0)
+assert x.log[-1]["zeit"] == str(D)
+t_hit = x._erste_minute("X", D, x.kauf_zeit["X"][1], None, 99.0, oben=False)[0]
+assert t_hit.hour == 9 and t_hit.minute == 59, t_hit                           # nicht die 9:30-Kerze vor dem Kauf
+# Preisgrenze nach dem modellierten Kurs: Modell kauft ueber max_entry -> kein Kauf
+class Teuer:
+    p = dict(spread_bps=0.0)
+    def buy(self, *a): return 105.0
+    def sell(self, *a): return None
+acc = Account(executor=Teuer())
+assert acc.buy("X", str(D), 100.0, 90.0, kind="open", max_entry=104.0) is None
+assert acc.buy("X", str(D), 100.0, 90.0, kind="open", max_entry=106.0) is not None
+# Bewertung mit Ausstiegskosten: mit Modell zieht value() den halben Spread ab
+acc2 = Account(executor=Teuer()); acc2.executor.p = dict(spread_bps=20.0)
+acc2.buy("X", str(D), 100.0, 90.0, kind="open")
+v_mod = acc2.value(105.0)
+assert abs(v_mod - (acc2.cash + acc2.pos.qty * 105.0 * (1 - 0.001) * (1 - FX_FEE))) < 1e-9
+# Donchian: 20-Tage-Tief ohne den heutigen Tag
+from sim.tactics import Donchian55
+gx = pd.bdate_range("2020-01-01", periods=60)
+dfx = pd.DataFrame(dict(open=100.0, high=101.0, low=np.r_[np.full(59, 99.0), 90.0], close=100.0, volume=1e6), index=gx)
+ind = Donchian55().prepare({"A": dfx}, dfx)
+assert ind["A"]["ll20"].iloc[-1] == 99.0                                       # heutiges Tief 90 zaehlt nicht mit
+print("OK 9: Kauf-Stop >= Trigger, Stop-Suche ab Kauf, Preisgrenze nach Modellkurs, Bewertung mit Spread, Donchian ll20")
 
 assert "app.trading212_client" not in sys.modules
 print("ALLE LAB-TESTS BESTANDEN")
