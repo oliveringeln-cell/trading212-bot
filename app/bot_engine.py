@@ -24,6 +24,7 @@ from typing import Optional
 
 import pandas as pd
 
+from app import state_file
 from app.config import JOURNAL_DB_FILE, env_settings
 from app.indicators import add_all_indicators, add_swing_indicators, last_swing_low
 from app.broker_stop import BrokerStopGuard
@@ -109,6 +110,7 @@ class BotEngine:
         # Unklarer Kauf: bis zur Pruefung durch einen Menschen keine neuen Einstiege (siehe _order_unklar_sperre).
         self._order_unklar_ram: Optional[dict] = None     # Kopie im Speicher, falls die Datei nicht schreibbar ist
         self._order_unklar_erinnert = 0.0                 # Zeitpunkt der letzten Erinnerung
+        self._equity_guard_ram: Optional[dict] = None     # Stand des Not-Aus, falls equity_guard.json nicht schreibbar ist
         # Alter der letzten Kerze je Ticker in Minuten (Messung der Datenverzoegerung; Yahoo liefert Xetra ~15 Min. verzoegert).
         self._data_age: dict[str, float] = {}
         # --- Swing-Modus (Tageskerzen) ---
@@ -346,35 +348,60 @@ class BotEngine:
         # (poll_interval_seconds) unsichtbar.
         self._refresh_account_state()
 
+    @staticmethod
+    def _equity_guard_lesen(path) -> Optional[dict]:
+        """Gespeicherter Stand des Not-Aus. Ohne Datei (erster Start oder freigegeben): leerer Stand.
+        None = Datei ist da, aber leer, halb oder unsinnig."""
+        zustand, st = state_file.lesen(path)
+        if zustand == state_file.KAPUTT:
+            return None
+        try:
+            return {**st, "peak": float(st.get("peak") or 0.0), "halted": bool(st.get("halted", False)),
+                    "ts": int(st.get("ts") or 0)}
+        except (TypeError, ValueError):
+            return None
+
     def _equity_kill_halt(self, equity: float, settings: dict) -> bool:
         """Not-Aus: faellt das Eigenkapital um `equity_kill_pct` % unter sein bisheriges Hoch, gibt es KEINE neuen
-        Einstiege mehr (offene Positionen werden weiter verwaltet). Der Zustand wird in data/equity_guard.json
-        gespeichert und bleibt bis zur manuellen Freigabe (Datei loeschen oder "halted" auf false setzen)."""
+        Einstiege mehr (offene Positionen werden weiter verwaltet). Der Zustand steht in data/equity_guard.json und
+        gilt auch nach einem Neustart. Ist die Datei unlesbar, bleibt es im Zweifel gesperrt.
+        Freigabe: Datei loeschen, dann zaehlt das Hoch ab dem heutigen Stand neu. Nur "halted" auf false zu setzen
+        reicht nicht, solange das Konto noch unter der Grenze liegt."""
         pct = float(settings.get("equity_kill_pct", 0.0) or 0.0)
         if pct <= 0 or equity <= 0:
             return False
         path = JOURNAL_DB_FILE.parent / "equity_guard.json"
-        try:
-            st = json.loads(path.read_text()) if path.exists() else {}
-        except Exception:
-            st = {}
-        peak = max(float(st.get("peak", 0.0) or 0.0), equity)
-        halted = bool(st.get("halted", False))
+        st = self._equity_guard_ram or self._equity_guard_lesen(path)
+        kaputt = st is None
+        if kaputt:
+            st = self._equity_guard_lesen(state_file.sicherung(path)) or {"peak": 0.0, "ts": 0}
+            st.update(halted=True, grund="Datei war unlesbar, Sperre zur Sicherheit")
+            logger.error("NOT-AUS: equity_guard.json ist unlesbar - zur Sicherheit keine neuen Einstiege.")
+            notify("Trading212-Bot: Not-Aus-Datei unlesbar",
+                   "Zur Sicherheit kauft der Bot nichts Neues, offene Positionen verwaltet er weiter. "
+                   "Nach der Prüfung data/equity_guard.json löschen.",
+                   enabled=settings.get("desktop_notifications_enabled", True))
+        peak = max(st["peak"], equity)
+        halted, grund = st["halted"], st.get("grund")
         if not halted and equity < peak * (1 - pct / 100.0):
-            halted = True
+            halted, grund = True, f"Konto mehr als {pct:g} % unter dem Hoch"
             logger.warning("NOT-AUS: Eigenkapital %.2f liegt mehr als %.0f %% unter dem Hoch %.2f - keine neuen Einstiege.",
                            equity, pct, peak)
             notify("Trading212-Bot: NOT-AUS", f"Eigenkapital {equity:.2f} (Hoch {peak:.2f}, -{pct:.0f} %). Keine neuen Einstiege.",
                    enabled=settings.get("desktop_notifications_enabled", True))
         new = {"peak": round(peak, 2), "halted": halted, "last_equity": round(equity, 2)}
+        if halted and grund:
+            new["grund"] = grund
         now_ts = int(time.time())
-        new_ts = now_ts if (now_ts - int(st.get("ts", 0) or 0) > 600) else int(st.get("ts", 0) or 0)  # Herzschlag fuer den Tagesbericht
-        new["ts"] = new_ts
-        if new != {k: st.get(k) for k in new}:
+        new["ts"] = now_ts if now_ts - st["ts"] > 600 else st["ts"]      # Herzschlag fuer den Tagesbericht
+        if kaputt or new != {k: st.get(k) for k in new}:
             try:
-                path.write_text(json.dumps(new))
+                state_file.schreiben(path, new)
+                self._equity_guard_ram = None
             except Exception:
-                logger.debug("equity_guard.json nicht schreibbar", exc_info=True)
+                if self._equity_guard_ram is None:
+                    logger.exception("equity_guard.json nicht schreibbar - der Not-Aus gilt nur bis zum Neustart.")
+                self._equity_guard_ram = new
         return halted
 
     def _refresh_account_state(self) -> None:
