@@ -1,6 +1,7 @@
 """Tests für die zweite Runde der Taktik-Suche: Familie D „Geteiltes Konto“, Familie E „Trend je Anlage“, strengere Regel
-für den Zufallsvergleich. Künstliche Daten, kein Netzwerk, keine Datenbank, kein Broker.   Start:  python tests/test_suche2.py"""
-import math, os, pathlib, sys, tempfile, time
+für den Zufallsvergleich, Vergleiche für den Bericht, zweites Programm als Gegenprobe.
+Künstliche Daten, kein Netzwerk, kein Broker.   Start:  python tests/test_suche2.py"""
+import dataclasses, math, os, pathlib, sqlite3, sys, tempfile, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 T0 = time.time()
 TMP = pathlib.Path(tempfile.mkdtemp())
@@ -11,7 +12,7 @@ os.environ["KERZEN_DB"] = str(TMP / "gibt-es-nicht.db")
 import numpy as np
 import pandas as pd
 
-from sim.suche import bausteine as bs, daten, mutation as mu, protokoll, pruefung, rechner, siegel, suche, welten, zufall, zukunft
+from sim.suche import bausteine as bs, daten, gegenprobe, kette, mutation as mu, protokoll, pruefung, rechner, siegel, suche, vergleich, welten, zufall, zukunft
 from sim.suche.welten import Korb
 
 assert "app.trading212_client" not in sys.modules
@@ -227,6 +228,80 @@ s = siegel.lies(D.name)
 assert bs.aus_json(s["taktik"]) == mitte and s["geoeffnet"] is None and s["beleg"]["varianten"] == 18 and s["beleg"]["p_grenze"] == 0.01
 assert befehle.main(["siegel", "öffnen", D.name]) == 2                                      # nicht committet: bleibt zu
 print("OK 6: Neue Familien brauchen p <= 1 % mit 4 Wochen UND p <= 5 % mit 12 Wochen, je mindestens 1.000 Suchen, sonst bleibt das Siegel zu")
+
+# ------------------------------------------------------------------ 7 Vergleiche für den Bericht
+von, bis = pruefung.PRUEFEN
+W, h = bs.gewichte(mitte, etf), bs.schwelle(mitte)
+for j in (2014, 2019):                                                                     # ohne Rundung gleich dem normalen Rechner
+    k = pruefung.konto(W, etf, f"{j}-01-01", f"{j}-12-31", h)
+    x = vergleich.kleines_konto(etf, W, h, 700.0, None, 0.0, jahre=[j])
+    assert abs(x["monat"] - 100 * (k["_konto"][-1] ** (1 / 12) - 1)) < 1e-9 and abs(x["dd"] - k["dd"]) < 1e-9
+    assert x["orders_jahr"] == len(rechner.einfach(etf.welt.on[(s := rechner.zeitraum(etf.welt.tage, f"{j}-01-01", f"{j}-12-31"))], etf.welt.idt[s],
+                                                   pruefung._erste_zeile(W[:s.stop], s.start), h)["auftraege"])
+fein, grob = (vergleich.kleines_konto(etf, W, h, 1000.0, st) for st in (vergleich.STELLEN, dict.fromkeys(vergleich.STELLEN, 0)))
+genau = vergleich.kleines_konto(etf, W, h, 1000.0, None, 0.0)
+assert abs(fein["monat"] - genau["monat"]) < 0.02 and fein["etfs"] > grob["etfs"] and grob["entfallen"] > 0      # Bruchteile reichen, ganze Anteile nicht
+nur_nasdaq = pruefung.fest(etf, [0])
+x = vergleich.kleines_konto(etf, nur_nasdaq, 0.0, 1000.0, dict.fromkeys(vergleich.STELLEN, 0), jahre=[2015])
+assert x["orders_jahr"] == 0 and x["monat"] == 0                                           # ein Anteil kostet mehr, als da ist
+x = vergleich.kleines_konto(etf, W, h, 200.0, ab_betrag=50.0)
+assert x["etfs"] < fein["etfs"] and x["unter_50"] < vergleich.kleines_konto(etf, W, h, 200.0)["unter_50"]        # kleine Ziele fallen weg
+t0 = daten.tag("2015-01-01")
+bsp = {"_konto": np.array([1.1, 1.2, 0.9, 1.0, 1.3, 1.25]), "_tage": t0 + np.arange(6)}
+assert vergleich.tief(bsp) == dict(dd=-25.000000000000007, hoch="2015-01-02", tief="2015-01-03", wieder="2015-01-05") or abs(vergleich.tief(bsp)["dd"] + 25) < 1e-9
+assert [vergleich.tief(bsp)[n] for n in ("hoch", "tief", "wieder")] == ["2015-01-02", "2015-01-03", "2015-01-05"]
+assert np.allclose(vergleich.im_abschnitt(bsp, "2015-01-03", "2015-01-04"), (100 * (1.0 / 1.2 - 1), -25.0))
+v = vergleich.fenster(R, mitte, von, bis)
+assert set(v) == {"D Geteiltes Konto", "Kandidat A", "H1", "Nasdaq halten", "halb Nasdaq, halb US-Anleihen", "feste Mischung aller fünf"}   # nie die Rotation allein
+assert v["D Geteiltes Konto"]["voll"]["monat"] == pruefung.konto(W, etf, von, bis, h)["monat"] and v["Nasdaq halten"]["auftraege"]["zahl"] == 1
+assert abs(v["Kandidat A"]["voll"]["monat"] - pruefung.konto(a_allein, etf, von, bis, 0.10)["monat"]) < 1e-12
+z_ = vergleich.abstand_zum_ziel(R, alle_e[:3], ziel=-100.0)[vergleich.ECHT]
+assert z_[20]["zahl"] == 3 and z_[10]["treffer"] <= z_[15]["treffer"] <= z_[20]["treffer"]
+print("OK 7: Kleines Konto ohne Rundung gleich dem Rechner, ganze Anteile reichen nicht, Vergleiche gleich den Einzelrechnungen")
+
+# ------------------------------------------------------------------ 8 Zweites Programm (kein Import aus dem Werkzeug) gegen das Werkzeug, auf künstlichen Kursen
+quelltext = pathlib.Path(gegenprobe.__file__).read_text(encoding="utf-8")
+assert "from sim" not in quelltext and "import sim" not in quelltext
+
+
+def roh2(symbol):
+    d = roh(symbol)
+    return d.assign(adj=d["close"]) if symbol in ("SXRV.DE", "SXR8.DE") else d              # im Kerzen-Archiv gibt es keinen bereinigten Kurs
+
+
+R2 = daten._baue(roh2, daten.tag("2020-12-31"))
+gegenprobe.DB, gegenprobe.DATEIEN = TMP / "kerzen.db", TMP
+con = sqlite3.connect(gegenprobe.DB)
+con.execute("CREATE TABLE kerzen (symbol TEXT, intervall TEXT, quelle TEXT, ts INTEGER, open REAL, close REAL)")
+for s in ("^NDX", "^GSPC", "^GDAXI", "SXRV.DE", "SXR8.DE"):
+    d = roh2(s)
+    con.executemany("INSERT INTO kerzen VALUES (?, '1d', 'yahoo', ?, ?, ?)", [(s, int(t.timestamp()), float(o), float(c)) for t, o, c in zip(d.index, d["open"], d["close"])])
+con.commit()
+con.close()
+for s in ("EXS1.DE", "4GLD.DE", "IUSM.DE", "XEON.DE"):
+    roh2(s).to_csv(TMP / (s + ".csv.gz"), index_label="datum", compression="gzip")
+lage, etf2 = gegenprobe.Lage("2020-12-31"), Korb(welten.handelswelt(R2))
+assert [str(d) for d in lage.tage] == [str(daten.datum(t).date()) for t in etf2.welt.tage]
+for name, regel, taktik in (("D", gegenprobe.soll_d, {"geteilt": {"anteil": 70, "monate": (6,), "anzahl": 2}, "schwelle": {"punkte": 5}}),
+                            ("E", gegenprobe.soll_e, {"trend_je_anlage": {"laengen": (50, 150, 200), "gewichtung": "risiko"}, "geldmarkt": {}, "schwelle": {"punkte": 2}})):
+    W2, h2 = bs.gewichte(taktik, etf2), bs.schwelle(taktik)
+    a, b, n = gegenprobe.konto(lage, regel, von, bis, h2), pruefung.konto(W2, etf2, von, bis, h2), vergleich.auftraege(W2, etf2, von, bis, h2)
+    assert abs(a["monat"] - b["monat"]) < 1e-9 and abs(a["dd"] - b["dd"]) < 1e-9, (name, a["monat"], b["monat"], a["dd"], b["dd"])
+    assert (a["verkaeufe"], len(a["auftraege"])) == (n["verkaeufe"], n["zahl"]) and a["verkaeufe"] > 50, (name, a["verkaeufe"], len(a["auftraege"]), n["verkaeufe"], n["zahl"])
+gegenprobe.SIEGEL, sys.argv = TMP / "gibt-es-nicht.json", ["gegenprobe.py", "--neu"]
+assert gegenprobe.main() == 2                                                               # ab 2021 nur nach dem Öffnen des Siegels
+print("OK 8: Das zweite Programm kommt für D und E auf dieselben Zahlen, Kurse ab 2021 gibt es dort nur mit geöffnetem Siegel")
+
+# ------------------------------------------------------------------ 9 Ganze Kette (nur Information): tauscht die festen Teile von D nur für eine Rechnung aus
+kette.A = dataclasses.replace(kette.A, raeume=[{"trend": {"laengen": [(20, 50, 100)]}, "schwankung": {"fenster": [40], "ziel": [10, 12]}, "schwelle": {"punkte": [20]}}])
+kette.NUR_ROTATION = dataclasses.replace(kette.NUR_ROTATION, raeume=[{"rotation": {"monate": [(3,)], "anzahl": [1], "filter": ["plus"], "gewichtung": ["risiko"]},
+                                                                      "geldmarkt": {}, "takt": {"takt": ["woche"]}, "schwelle": {"punkte": [5]}}])
+vorher = suche.durchlauf(D, Z, np.random.default_rng(0))["statistik"]
+e = kette.kette(Z, np.random.default_rng(0))
+assert e["teil_a"]["trend"]["laengen"] == (20, 50, 100) and e["teil_rotation"]["takt"]["takt"] == "woche" and e["bester"]["schwelle"]["punkte"] == 10
+assert np.isfinite(e["statistik"]) and e["statistik"] != vorher
+assert bs.KANDIDAT_A["trend"]["laengen"] == (50, 150, 200) and suche.durchlauf(D, Z, np.random.default_rng(0))["statistik"] == vorher
+print("OK 9: Die Kette sucht A und die Rotation auf jedem Markt neu und lässt D danach unverändert")
 
 assert "app.trading212_client" not in sys.modules
 print(f"\nALLE SUCHE-2-TESTS BESTANDEN ({time.time() - T0:.0f} s)")

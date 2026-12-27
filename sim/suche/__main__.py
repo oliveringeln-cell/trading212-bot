@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sim.suche import bericht, daten, protokoll, pruefung, rechner, siegel, suche, zufall, zukunft
+from sim.suche import bericht, daten, protokoll, pruefung, rechner, siegel, suche, vergleich, zufall, zukunft
 from sim.suche.bausteine import aus_json, kurz
 
 H1_SOLL = [("^NDX", "2012-01-01", "2020-12-31", 0.96, -19.1), ("^NDX", "2021-01-01", "2026-12-24", 0.98, -14.7),
@@ -144,7 +144,10 @@ def oeffne(f):
     def rechne(taktik, schluessel):
         R = daten.reihen(schluessel)
         fehler = zukunft.pruefe([taktik], lambda X: [f.handel(X)], R, stichtage=("2023-06-30",))
-        return dict(pruefung.vollbild(f, taktik, R, *pruefung.VERSIEGELT), zukunftsblick="bestanden" if not fehler else fehler)
+        d = dict(pruefung.vollbild(f, taktik, R, *pruefung.VERSIEGELT), zukunftsblick="bestanden" if not fehler else fehler)
+        if "geteilt" in taktik:                     # D zusätzlich neben Kandidat A und halb Nasdaq, halb US-Anleihen, in derselben einen Rechnung
+            d["vergleich"] = vergleich.fenster(R, taktik, *pruefung.VERSIEGELT)
+        return d
     return rechne
 
 
