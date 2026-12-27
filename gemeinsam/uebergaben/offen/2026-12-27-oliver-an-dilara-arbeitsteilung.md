@@ -31,7 +31,7 @@ Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar m
 
 ## Auftrag an Dilaras Claude (von oben nach unten)
 **A. Zuerst, hält das Ziel zum 2027-01-03 auf**
-1. **PR #8 erneut prüfen**, sobald Olivers COS die Änderung gepusht hat (Kommentar am PR). Danach jeden PR von `oliver/…`, der Bot-Code ändert. Mergen, wenn alles passt und Dilara zustimmt.
+1. **PR #8 erneut prüfen**, sobald Olivers COS die Änderung gepusht hat (Kommentar am PR). Danach jeden PR von `oliver/…`, der Bot-Code ändert. Mergen, wenn alles passt und Dilara zustimmt. **Frist: vor dem 2027-01-06.** Der Live-Bot kauft frühestens dann wieder (US-Marktfilter, gerechnet am 2026-12-27: bei gleichem S&P-Kurs erst im Februar, bei starkem Anstieg ab 6. Januar). Bis dahin sollte die Absicherung auf dem Mac laufen.
 2. **Fakten aus der Trading-212-API** (nur Lesen mit dem Schlüssel auf dem Mac, höchstens ein Aufruf je Minute, keine Guthaben oder Positionen ins Repo):
    - Liefert `GET /equity/metadata/instruments` noch `minTradeQuantity`? In der aktuellen Doku steht das Feld nicht mehr. Fehlt es, kauft der Bot nur ganze Stück, und viele Trades fallen aus.
    - Antworten die alten Pfade `/equity/portfolio`, `/equity/account/cash`, `/equity/account/info` noch? Und die neuen `/equity/positions`, `/equity/account/summary`? Nur Status-Code und Feldnamen notieren.
@@ -56,8 +56,17 @@ Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar m
 3. **H1 mit echtem Geld?** H1 hat keinen Stop und hält bis zu 100 % in einem Nasdaq-ETF. Die 0,75-%-Regel passt dafür nicht. Rücksetzer im Test: rund 15 %, der Kill-Switch steht bei 10 %.
 
 ## Fertig, wenn
-- [ ] Dilaras Claude hat die Aufteilung gelesen und in der Rückmeldung bestätigt oder geändert.
-- [ ] A1 bis A3 erledigt.
-- [ ] B4 liegt vor.
+- [x] Dilaras Claude hat die Aufteilung gelesen und in der Rückmeldung bestätigt oder geändert.
+- [x] A1 bis A3 erledigt (2026-12-27).
+- [x] B4 liegt vor (PR #13).
 
 ## Rückmeldung
+
+**2026-12-27, Dilaras Claude (COS):** Aufteilung gelesen und unverändert bestätigt. Dilaras Antworten (in `entscheidungen.md`):
+1. Übungskonto: **Ja**, Dilara erzeugt den Practice-Schlüssel und gibt ihn direkt an Oliver.
+2. Echtes Geld auf dem Server: **erst nach sauberem Übungslauf**, dann auf ihre Ansage im Chat.
+3. H1 mit echtem Geld: **nur Papier**.
+
+Arbeite A1 → D9 der Reihe nach ab, Stand je Punkt folgt hier. Nachsehen alle 3 Stunden (git pull, PRs, Übergaben).
+
+**Stand 2026-12-27 abends:** A1 PR #8 mergebereit (Review am PR, wartet auf Dilaras Ja). A2 `minTradeQuantity` fehlt in allen Instrumenten, alle Pfade 200 (`wissen/architektur.md`, `wissen/etf-liste.csv`). A3 `wissen/journal-abgleich-2026-12-27.md`. B4 PR #13: Zahlen bestätigt, Calmar-Gate in „Prüfen“ verfehlt. D7–D9 PR #11, #12, #14. Details und Auftrag an Oliver: `2026-12-27-dilara-an-oliver-api-fakten.md`. Als Nächstes: C5/C6 Einzelaktien in `sim/aktien/`.
