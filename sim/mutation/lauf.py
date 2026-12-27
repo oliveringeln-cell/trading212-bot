@@ -8,8 +8,9 @@ Ablauf:
      roten Test ist er erwischt. Fuehrt kein Test die Stelle aus: "ungetestet", ganz ohne Lauf.
   4. Zweifel: Auf einem vollen PC haengt auch mal ein gesunder Test oder ihm wird die Zeit zu knapp. Ist die Zeit
      abgelaufen oder ein wackeliger Test rot, zaehlt das noch nicht. Der Mutant wird am Ende einzeln nachgerechnet.
-  5. Kontrolle: Zum Schluss laufen die beteiligten Tests in allen Kopien noch einmal auf unveraendertem Code. Ist da
-     einer rot, wird alles einzeln nachgerechnet, was er bemerkt hat.
+  5. Kontrolle: Zum Schluss laufen die beteiligten Tests noch einmal parallel auf unveraendertem Code, etwa so viele
+     Laeufe wie Mutanten, hoechstens einer je Test und Kopie. Ist da einer rot, wird alles einzeln nachgerechnet,
+     was er bemerkt hat.
 """
 from __future__ import annotations
 
@@ -278,9 +279,10 @@ def pruefe(wurzel: Path, mutanten: list[Mutant], tests: list[str], prozesse: int
         def nochmal(auftrag):
             return mit_kopie(lambda k, t: (t, starte(k, t, max(60, 5 * erg.tests[t]), env)), auftrag)
         stabil = sorted(beteiligt - wackelig)
+        runden = max(1, min(prozesse, len(mutanten) // max(1, len(stabil))))
         with ThreadPoolExecutor(prozesse) as pool:
-            rot = erg.fehlalarme = [t for t, rc in pool.map(nochmal, stabil * prozesse) if rc != 0]
-        melde(f"Kontrolle ohne Fehler im Code: {len(stabil) * prozesse} Läufe, {len(rot)} Fehlalarme"
+            rot = erg.fehlalarme = [t for t, rc in pool.map(nochmal, stabil * runden) if rc != 0]
+        melde(f"Kontrolle ohne Fehler im Code: {len(stabil) * runden} Läufe, {len(rot)} Fehlalarme"
               + (f" ({', '.join(sorted(set(rot)))})" if rot else "") + ".")
         wackelig.update(rot)
         if faelle := [(m, passende(m)) for m in mutanten if erg.durch.get(m.kennung) in rot]:

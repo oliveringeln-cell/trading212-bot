@@ -197,7 +197,7 @@ Ergebnis: Tabelle im Fenster und `data/mutation/ergebnis.md` (nicht im Repo), mi
 </details>
 
 **Ausnahmen:** 88 Fehler zählen nicht mit, weil sie am Verhalten nichts ändern (z. B. „warte 0 Sekunden“ statt „warte nicht“). Jeder steht mit Begründung in `sim/mutation/gleichwertig.json`, alle nur im Geld-Code. Zählt man sie als „überlebt“, sind es dort 93 % statt 99 %. `--ausnahmen-pruefen` testet sie mit: Bei keinem schlägt ein Test an.
-**Fehlalarme:** keine. Am Ende jedes Laufs laufen die beteiligten Tests in allen Kopien noch einmal ohne eingebauten Fehler.
+**Fehlalarme:** keine. Am Ende jedes Laufs laufen die beteiligten Tests noch einmal parallel ohne eingebauten Fehler.
 
 ## Was im Geld-Code offen bleibt
 20 von 1.360 Fehlern, alle ohne Folgen für echtes Geld:
