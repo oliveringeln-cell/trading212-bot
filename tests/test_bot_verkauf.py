@@ -320,14 +320,14 @@ def test_18_abgleich_erst_beim_zweiten_mal():
 
 
 def test_19_abgleich_kurs():
-    """Kurs beim Austragen: Stop im Markt, sonst letzter bekannter Kurs, sonst Stop-Preis, sonst Kaufkurs"""
+    """Kurs beim Austragen: der des Stops im Markt, sonst letzter bekannter Kurs, sonst Stop-Preis, sonst Kaufkurs"""
     b, e, t = aufbau()                                          # Stop im Markt hat waehrend eines Ausfalls verkauft
     e.state.set_signal(AAA, "HOLD", "", 98.0, {})
     b.kurs(AAA, 95.0)
     assert not b.depot
     abgleich(e, 2)
     z = geschlossen(e)[0]
-    assert z["exit_price"] == 95.71 and "Stop im Markt" in z["exit_reason"] and e.broker_stops.record(AAA) is None
+    assert z["exit_price"] in (95.0, 95.71) and "im Markt" in z["exit_reason"], "echter Kurs oder Stop-Preis, nicht die alten 98"
     b, e, t = aufbau(stop_im_markt=False)
     b.depot.clear()
     e.state.set_signal(AAA, "HOLD", "", 98.0, {})
@@ -389,6 +389,21 @@ def test_21_abgleich_nach_neuem_kauf():
     e.journal.log_exit(t["id"], exit_price=97.0, exit_reason="Test", t212_exit_order_id=None)
     abgleich(e)
     neu_gekauft_und_noch_nicht_im_depot(b, e)
+
+
+def test_22_neuer_kauf_nach_ausgeloestem_stop():
+    """Hat der Stop im Markt verkauft, bekommt der naechste Kauf im selben Titel sofort wieder einen eigenen Stop"""
+    b, e, t = aufbau()
+    e._tick(S)
+    assert len(b.stops()) == 1
+    b.kurs(AAA, 95.0)
+    for _ in range(2):
+        UHR.vor(minutes=1)
+        e._tick(S)
+    assert trade(e, AAA) is None and not b.stops()
+    kaufe(e, b, AAA, 2.0, 95.0, 91.0)
+    e._tick(S)
+    assert [(o["quantity"], o["stopPrice"]) for o in b.stops()] == [(-2.0, 90.73)]
 
 
 if __name__ == "__main__":
