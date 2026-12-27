@@ -7,11 +7,12 @@ import numpy as np
 
 from sim.suche import daten, protokoll, pruefung, rechner, siegel
 from sim.suche.bausteine import aus_json, gewichte, kurz, schwelle
-from sim.suche.welten import Korb, anleger_de, anleger_us, einzelmarkt, koerbe, maerkte
+from sim.suche.welten import Korb, Welt, anleger_de, anleger_us, einzelmarkt, koerbe, maerkte, mehrmarkt
 
 GATE_NAMEN = {"calmar": "Calmar besser als Halten", "dd": "Rücksetzer höchstens 20 %", "jahre": "60 % der Jahre im Plus",
               "nachbarn": "Nachbarn mindestens 70 %", "kosten2": "auch bei doppelten Kosten besser", "trades": "genug Trades"}
 DREI = (("Taktik", "taktik"), ("H1", "h1"), ("Halten", "halten"))
+NL = chr(10)
 
 
 def z(x, n=2) -> str:
@@ -85,8 +86,55 @@ def alle_krisen(f, taktik: dict, R: dict) -> list[dict]:
     return out
 
 
+def ganze_geschichte(f, taktik: dict, R: dict) -> list[str]:
+    """Deutscher Anleger 1972 bis 2020 aus Indexdaten: Kennzahlen, halber Einsatz und Kill-Switch über fast 50 Jahre."""
+    k = Korb(anleger_de(R), ohne=() if f.mischung else EIN_MARKT[0][1])
+    von, bis, h, W = daten.datum(k.welt.tage[k.welt.start]), "2020-12-31", schwelle(taktik), gewichte(taktik, k)
+    voll, halb = pruefung.konto(W, k, von, bis, h, f.kosten), pruefung.konto(W, k, von, bis, h, f.kosten, 0.5)
+    voll_nb, halb_nb = (pruefung.konto(W, k, von, bis, h, f.kosten, e, pruefung.NOTBREMSE) for e in (1.0, 0.5))
+    h1 = pruefung.konto(pruefung.h1_gewichte(k), k, von, bis, pruefung.H1_SCHWELLE, f.kosten)
+    halten = pruefung.konto(rechner.halten_gewichte(k), k, von, bis, 0.0, f.kosten)
+    return [f"{NL}**Ganze Geschichte in Euro, {von.year} bis 2020, {'alle Anlagen' if f.mischung else 'nur Nasdaq'} (Nachbau aus Indexdaten)**{NL}", KOPF,
+            zeile("Taktik", voll), zeile("H1", h1), zeile("Halten (alle Anlagen gleich)" if f.mischung else "Halten", halten),
+            zeile("Taktik, Einsatz 50 %", halb), zeile(f"Taktik mit Kill-Switch 10 % ({len(voll_nb['notbremse'])}x ausgelöst)", voll_nb),
+            zeile(f"Einsatz 50 % mit Kill-Switch ({len(halb_nb['notbremse'])}x)", halb_nb)]
+
+
+def ausfuehrung(f, taktik: dict, R: dict) -> list[str]:
+    """Wie empfindlich ist das Ergebnis, wenn später oder zum Schluss gehandelt wird? Nur 2013–2020, echte ETFs."""
+    k = f.handel(R)
+    w, W, h = k.welt, gewichte(taktik, k), schwelle(taktik)
+    zum_schluss = Welt(w.name, w.gruppe, w.tage, w.rollen, w.klassen, w.on * w.idt, np.ones_like(w.idt), w.wert, w.sig, w.start)
+    t = [f"{NL}**Ausführung, 2013–2020**{NL}", "| Handel | Ø Monat | Rücksetzer | Calmar |", "|---|---|---|---|"]
+    for name, korb, X in (("nächste Eröffnung (Regel)", k, W), ("nächster Schluss", Korb(zum_schluss, ohne=k.ohne), W),
+                          ("Eröffnung einen Tag später", k, np.concatenate([W[:1], W[:-1]])), ("Eröffnung zwei Tage später", k, np.concatenate([W[:2], W[:-2]]))):
+        x = pruefung.konto(X, korb, *pruefung.PRUEFEN, h, f.kosten)
+        t.append(f"| {name} | {z(x['monat'])} % | {z(x['dd'], 1)} % | {z(x['calmar'])} |")
+    return t
+
+
+def zweifach(R: dict, gebuehr: float = 0.6) -> daten.Reihe:
+    """Nachbau eines 2x-ETF auf den Nasdaq in Dollar: jeden Tag doppelte Bewegung, minus Geldmarktzins und Gebühr pro Jahr."""
+    n, geld = R["nasdaq"], R["geldmarkt_us"]
+    eroeffnung = n.tr * n.handel / n.close
+    zins = daten._asof(n.tage, geld.tage, geld.close)
+    kosten = zins[1:] / zins[:-1] - 1 + gebuehr / 100 * np.diff(n.tage) / 365
+    c = 100 * np.cumprod(np.concatenate([[1.0], 1 + 2 * (n.tr[1:] / n.tr[:-1] - 1) - kosten]))
+    o = np.concatenate([[100.0], c[:-1] * (1 + 2 * (eroeffnung[1:] / n.tr[:-1] - 1))])
+    return daten.Reihe("nasdaq2x", n.tage, o, c, np.ones(len(c)))
+
+
+def hebel_anhang(f, taktik: dict, R: dict) -> list[str]:
+    """Nur Vorschlag, kein Kandidat: dieselben Signale mit einem 2x-Nasdaq-ETF, rückwärts bis 1972 nachgebaut."""
+    k = Korb(mehrmarkt("2x", "Hebel", [("nasdaq", "aktie", zweifach(R), None, R["nasdaq"])], "1971-02-05"))
+    d = {n: pruefung.paar(f, taktik, k, von, bis, rechner.halten_gewichte(k)) for n, von, bis in
+         (("1972–1999", "1972-06-01", "1999-12-31"), ("2000–2012", "2000-01-01", "2012-12-31"), ("2013–2020", "2013-01-01", "2020-12-31"))}
+    return _paare("Anhang Hebel: 2x-Nasdaq in Dollar, Nachbau", d)
+
+
 # ---------------------------------------------------------------------------
-def text(f, R=None) -> str:
+def text(f, R=None, platz: int | None = None) -> str:
+    """Alles zur gewählten Variante. platz = stattdessen die Variante auf diesem Platz der 20 besten (glatter Wert auf „Lernen“)."""
     e, pr, zu, si = protokoll.lade(f.name, "suche"), protokoll.lade(f.name, "pruefen"), protokoll.lade(f.name, "zufall"), siegel.lies(f.name)
     t = [f"# {f.titel}\n", f.warum + "\n"]
     if e is None:
@@ -94,9 +142,11 @@ def text(f, R=None) -> str:
     t.append(f"Gerechnete Varianten: {protokoll.zaehle(f.name)}. Zukunftsblick-Test: {e['zukunftsblick']}.")
     if pr is None:
         return "\n".join(t + ["Noch nicht geprüft: python -m sim.suche pruefen " + f.name])
-    taktik = aus_json(pr["gewaehlt"])
-    t.append(f"{'Kandidat' if pr['bestanden'] else 'Beste Variante (Gates NICHT bestanden)'}: **{kurz(taktik)}**")
-    t.append(f"Glatter Wert Lernen {z(pr['glatt_lernen'])}, Lernen und Prüfen {z(pr['glatt_gesamt'])}. "
+    x = pr["liste"][platz - 1] if platz else pr
+    taktik = aus_json(x["taktik" if platz else "gewaehlt"])
+    name = f"Platz {platz} auf „Lernen“" if platz else "Kandidat" if pr["bestanden"] else "Beste Variante (Gates NICHT bestanden)"
+    t.append(f"{name}: **{kurz(taktik)}**")
+    t.append(f"Glatter Wert Lernen {z(x['glatt_lernen'])}, Lernen und Prüfen {z(x['glatt_gesamt'])}. "
              f"{pr['zahl_bestanden']} von {len(pr['liste'])} bestehen alle Gates.")
     for n, x in (zu or {}).items():
         t.append(f"Zufallsvergleich ({n}): p = {z(100 * x['p'], 1)} % aus {x['n']} Suchen, Zufall Mitte {z(x['mitte'])}, 95-%-Marke {z(x['p95'])}.")
@@ -107,10 +157,16 @@ def text(f, R=None) -> str:
         t += _paare("Andere Märkte und ETFs, 2013–2020 (Halten = benutzte Anlagen zu gleichen Teilen)", v["weitere"])
     t += _paare("Prüfwelten aus Indexdaten, 2013–2020", v["maerkte"])
     t += _paare("Prüfwelten aus Indexdaten, ab Beginn der Daten bis 2012", pruefung.maerkte_seit_beginn(f, taktik, R, "2012-12-31"))
+    t += ausfuehrung(f, taktik, R)
+    t += ganze_geschichte(f, taktik, R)
     t += _paare("Lange Rechnung nach Zeitabschnitten", langzeit(f, taktik, R))
+    if not f.mischung:
+        t += hebel_anhang(f, taktik, R)
     t += ["\n**Große Einbrüche** (Ergebnis / größter Rücksetzer im Zeitraum)\n", "| Krise | Welt | Taktik | H1 | Halten |", "|---|---|---|---|---|"]
     for x in alle_krisen(f, taktik, R):
         t.append(f"| {x['krise']} | {x['welt']} | " + " | ".join(f"{z(x[a], 1)} % / {z(x[a + '_dd'], 1)} %" for _, a in DREI) + " |")
+    if platz:
+        return "\n".join(t)
     if si is None:
         return "\n".join(t + ["\nSiegel: zu."])
     t.append(f"\nSiegel: festgeschrieben {si['festgeschrieben']}, geöffnet {si['geoeffnet'] or 'nein'}.")

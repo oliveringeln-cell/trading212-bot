@@ -7,7 +7,7 @@
   python -m sim.suche siegel                        Stand aller Siegel
   python -m sim.suche siegel festschreiben <familie>
   python -m sim.suche siegel öffnen <familie>       einmal je Familie, erst nach Commit des Kandidaten
-  python -m sim.suche bericht [<familie>]           alles zu einer Familie als Markdown
+  python -m sim.suche bericht [<familie>] [--platz 1]   alles zu einer Familie als Markdown (--platz: zu einer der 20 besten statt zum Kandidaten)
   python -m sim.suche bericht --grenze              Obergrenze im Rückblick: beste aller gerechneten Varianten je Markt
 
 Familien liegen in sim/suche/familien/. Regeln: gemeinsam/wissen/suchregeln.md
@@ -171,7 +171,7 @@ def _bericht(a):
         print(bericht.grenze_text(liste))
         return 0
     for n in [a.familie] if a.familie else familien():
-        print(bericht.text(suche.lade_familie(n)) + "\n")
+        print(bericht.text(suche.lade_familie(n), platz=a.platz) + "\n")
     return 0
 
 
@@ -195,6 +195,7 @@ def main(argv=None) -> int:
     x.add_argument("familie", nargs="?", choices=familien())
     x = u.add_parser("bericht")
     x.add_argument("familie", nargs="?", choices=familien())
+    x.add_argument("--platz", type=int, choices=range(1, suche.TOP + 1), metavar=f"1..{suche.TOP}")
     x.add_argument("--grenze", action="store_true")
     a = p.parse_args(argv)
     try:

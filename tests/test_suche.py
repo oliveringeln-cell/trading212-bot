@@ -1,6 +1,7 @@
 """Tests für die Taktik-Suche (sim/suche): Rechner, Signale, Zukunftsblick, Bewertung, Mutation, Zufallsmärkte, Siegel.
 Künstliche Daten, kein Netzwerk, keine Datenbank, kein Broker.   Start:  python tests/test_suche.py"""
 import json, os, pathlib, sys, tempfile, time
+from dataclasses import replace
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 T0 = time.time()
 TMP = pathlib.Path(tempfile.mkdtemp())
@@ -11,7 +12,7 @@ os.environ["KERZEN_DB"] = str(TMP / "gibt-es-nicht.db")
 import numpy as np
 import pandas as pd
 
-from sim.suche import bausteine as bs, daten, mutation as mu, pruefung, rechner, siegel, suche, welten, wertung, zufall, zukunft
+from sim.suche import bausteine as bs, bericht, daten, mutation as mu, protokoll, pruefung, rechner, siegel, suche, welten, wertung, zufall, zukunft
 from sim.suche.daten import Reihe, tag
 from sim.suche.welten import Korb
 
@@ -279,7 +280,7 @@ print("OK 8: Zufallsmärkte: gleiche Zeit, gleicher Mittelwert, wiederholbar, ni
 def trendmarkt(seed, trend_):
     """Markt mit langen Auf- und Abwärtsphasen (trend_=True) oder ohne."""
     r = np.random.default_rng(seed)
-    t = pd.bdate_range("1990-01-01", "2020-12-31").to_numpy().astype("datetime64[D]").astype(np.int64)
+    t = pd.bdate_range("2000-01-03", "2020-12-31").to_numpy().astype("datetime64[D]").astype(np.int64)
     phase = np.repeat(r.permutation(np.resize([1.0, 1.0, -1.0], len(t) // 250 + 1)), 250)[:len(t)] * (0.0015 if trend_ else 0.0)
     c = 100 * np.exp(np.cumsum(0.0002 + phase + r.normal(0, 0.009, len(t))))
     return Reihe("sp500", t, np.concatenate([[100.0], c[:-1]]), c, np.ones(len(t)))
@@ -343,6 +344,25 @@ except ZeroDivisionError:
     pass
 assert abgelehnt(siegel.oeffnen, "kaputt", rechne, git_pruefen=False)                       # auch nach einem Absturz kein zweiter Versuch
 print("OK 10: Siegel öffnet nur mit bestandenen Gates, p <= 5 % und Commit, genau einmal")
+
+# ------------------------------------------------------------------ 11 Bericht: spätere Ausführung, Hebel-Nachbau, ganzer Text
+nq, gm, z2 = R["nasdaq"], R["geldmarkt_us"], bericht.zweifach(R)
+i = 5000
+zins = np.interp(nq.tage[i], gm.tage, gm.close) / np.interp(nq.tage[i - 1], gm.tage, gm.close) - 1
+r1, r2 = nq.tr[i] / nq.tr[i - 1] - 1, z2.close[i] / z2.close[i - 1] - 1
+assert abs(r2 - (2 * r1 - zins - 0.006 * (nq.tage[i] - nq.tage[i - 1]) / 365)) < 2e-5       # doppelte Bewegung minus Zins und Gebühr
+assert abs(z2.handel[i] / z2.close[i - 1] - 1 - 2 * (nq.handel[i] / nq.close[i] * nq.tr[i] / nq.tr[i - 1] - 1)) < 1e-12
+t = bericht.ausfuehrung(A, x, R)
+regel = pruefung.gates(A, x, A.handel(R), *pruefung.PRUEFEN)["ergebnis"]
+assert t[3] == f"| nächste Eröffnung (Regel) | {bericht.z(regel['monat'])} % | {bericht.z(regel['dd'], 1)} % | {bericht.z(regel['calmar'])} |" and len(t) == 7
+assert "Noch nicht gerechnet" in bericht.text(A, R)
+protokoll.speichere(A.name, "suche", dict(zukunftsblick="bestanden"))
+protokoll.speichere(A.name, "pruefen", dict(gewaehlt=x, bestanden=True, glatt_lernen=1.0, glatt_gesamt=0.5, zahl_bestanden=1, liste=[0]))
+t = bericht.text(replace(A, welten=lambda X: welten.maerkte(X)[:2]), R)
+for teil in ("**Prüfen 2013–2020", "**Ausführung, 2013–2020**", "**Ganze Geschichte in Euro", "**Lange Rechnung", "**Anhang Hebel", "**Große Einbrüche**", "Siegel: zu."):
+    assert teil in t, teil
+assert not any(j in t for j in ("nan", "2021", "2022", "2023"))                             # nichts aus der versiegelten Zeit
+print("OK 11: Bericht rechnet spätere Ausführung und 2x-Nachbau richtig und zeigt nichts aus der versiegelten Zeit")
 
 assert "app.trading212_client" not in sys.modules
 print(f"\nALLE SUCHE-TESTS BESTANDEN ({time.time() - T0:.0f} s)")
