@@ -91,7 +91,8 @@ class T212:
         self.pos = {}                                 # Ticker -> [Menge, Einstand] (echter Bestand)
         self.sichtbar = {}                            # Ticker -> [Menge, Einstand] (was das Portfolio zeigt)
         self.verzug = 0.0                             # so viele Sekunden hinkt das Portfolio hinterher
-        self.cash = 1000.0
+        self.cash = 1000.0                            # in EUR
+        self.usd = 0.8                                # 1 USD in EUR (alle Titel hier sind in USD)
         self.stellen = {}                             # Ticker -> erlaubte Nachkommastellen (sonst 4 wie bei AAPL_US_EQ)
         self.posts = []                               # jede gesendete Order (auch nicht angekommene)
         self.letzter_post = {}                        # Order-Art -> wann zuletzt (hoechstens 1 Limit- und 1 Stop-Order je 2 s)
@@ -113,7 +114,7 @@ class T212:
         neu = round(m + dq, 6)
         ek = (m * ek + dq * px) / neu if dq > 0 and neu > 0 else ek
         self.pos[t] = [neu, ek]
-        self.cash -= dq * px * 0.8
+        self.cash -= dq * px * self.usd
         stand = [neu, ek]
         if self.verzug > 0:
             Uhr.wecker.append((Uhr.mono + self.verzug, lambda: self.sichtbar.__setitem__(t, stand)))
@@ -177,8 +178,8 @@ class T212:
             return was
         if pfad in self.abgeschaltet:
             return httpx.Response(self.abgeschaltet[pfad], text="")
-        kosten = sum(q * ek * 0.8 for q, ek in self.pos.values())
-        gewinn = sum(q * (self.kurs[t] - ek) * 0.8 for t, (q, ek) in self.pos.items())
+        kosten = sum(q * ek * self.usd for q, ek in self.pos.values())
+        gewinn = sum(q * (self.kurs[t] - ek) * self.usd for t, (q, ek) in self.pos.items())
         if pfad == "/equity/account/cash":
             return httpx.Response(200, json={"free": self.cash, "total": self.cash + kosten + gewinn, "invested": kosten, "ppl": gewinn,
                                              "result": 12.5, "blocked": 0.0, "pieCash": 0.0})
@@ -190,7 +191,7 @@ class T212:
                 "cash": {"availableToTrade": self.cash, "reservedForOrders": 0.0, "inPies": 0.0},
                 "investments": {"currentValue": kosten + gewinn, "totalCost": kosten, "unrealizedProfitLoss": gewinn,
                                 "realizedProfitLoss": 12.5}})
-        depot = [(t, q, ek, self.kurs[t], q * (self.kurs[t] - ek) * 0.8) for t, (q, ek) in self.sichtbar.items() if q > 0]
+        depot = [(t, q, ek, self.kurs[t], q * (self.kurs[t] - ek) * self.usd) for t, (q, ek) in self.sichtbar.items() if q > 0]
         if pfad == "/equity/portfolio":
             return httpx.Response(200, json=[{"ticker": t, "quantity": q, "averagePrice": ek, "currentPrice": k, "ppl": g}
                                              for t, q, ek, k, g in depot])
@@ -199,7 +200,7 @@ class T212:
                 "instrument": {"ticker": t, "name": t, "isin": "US0000000000", "currency": "USD"}, "createdAt": "2026-12-28T15:30:10.123+01:00",
                 "quantity": q, "quantityAvailableForTrading": q - self.reserviert(t), "quantityInPies": 0.0,
                 "averagePricePaid": ek, "currentPrice": k,
-                "walletImpact": {"currency": "EUR", "totalCost": q * ek * 0.8, "currentValue": q * k * 0.8, "unrealizedProfitLoss": g,
+                "walletImpact": {"currency": "EUR", "totalCost": q * ek * self.usd, "currentValue": q * k * self.usd, "unrealizedProfitLoss": g,
                                  "fxImpact": 0.0}} for t, q, ek, k, g in depot])
         if pfad == "/equity/orders":
             return httpx.Response(200, json=[self._json(o) for o in self.offen()])
@@ -241,13 +242,13 @@ class T212:
         if o["quantity"] < 0 and abs(o["quantity"]) > da - self.reserviert(o["ticker"]) + 1e-9:
             return fehler(400, "selling-equity-not-owned", f"Selling more equities than owned, owned: {da:g}")
         if o["quantity"] > 0:                         # der Broker prueft das Geld, offene Kaeufe sind reserviert
-            if o["quantity"] * kurs * 0.8 < 1.0:
-                return fehler(400, "min-quantity-exceeded", f"must trade at least {1 / (kurs * 0.8):.8f}")
+            if o["quantity"] * kurs * self.usd < 1.0:
+                return fehler(400, "min-quantity-exceeded", f"must trade at least {1 / (kurs * self.usd):.8f}")
             if typ == "LIMIT" and o["limitPrice"] < kurs * 0.55:
                 return fehler(400, "price-too-far", "Price is too far from the market price")
-            res = sum((x["quantity"] - x["filledQuantity"]) * (x["limitPrice"] or self.kurs[x["ticker"]]) * 0.8
+            res = sum((x["quantity"] - x["filledQuantity"]) * (x["limitPrice"] or self.kurs[x["ticker"]]) * self.usd
                       for x in self.offen() if x["quantity"] > 0)
-            if o["quantity"] * (o["limitPrice"] or kurs) * 0.8 > self.cash - res + 1e-9:
+            if o["quantity"] * (o["limitPrice"] or kurs) * self.usd > self.cash - res + 1e-9:
                 return fehler(400, "insufficient-free-for-stocks-buy", "Insufficient free funds")
         self.orders.append(o)
         if typ != "STOP":

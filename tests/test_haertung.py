@@ -470,6 +470,17 @@ def test_06d_tagesstart_datei_unlesbar():
     print("OK 6d: Tagesstart unlesbar -> heute keine neuen Einstiege, mit Meldung")
 
 
+# ================================================================ 7) Schrittweiten, die keine Zehnerpotenz sind
+def test_07_stueckzahl_wird_nie_aufgerundet():
+    """Falls Trading 212 wieder eine Schrittweite nennt: Bei 0,05 oder 0,5 wurde aufgerundet, also mehr gekauft als erlaubt."""
+    for menge, schritt, soll in ((1.37, 0.05, 1.35), (1.37, 0.25, 1.25), (1.6, 0.5, 1.5), (0.7, 0.2, 0.6), (7.9, 2.5, 7.5),
+                                 (0.29, 0.01, 0.29), (1.53, 1.0, 1.0), (5.9999, 0.001, 5.999), (0.00012, 0.00001, 0.00012),
+                                 (0.4, 1.0, 0.0), (1234.567, 10.0, 1230.0)):
+        ist = rm.round_quantity_to_step(menge, schritt)
+        assert ist == soll, f"{menge} mit Schritt {schritt} ergibt {ist}, richtig ist {soll}"
+    print("OK 7: Stueckzahl wird bei jeder Schrittweite abgerundet")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)

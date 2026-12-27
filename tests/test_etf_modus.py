@@ -1162,7 +1162,8 @@ def test_55_gleiche_regel_wie_im_papierhandel():
     from sim import zielgewichte as papier
     z = random.Random(11)
     for bot, sim in ((H1Bremse(), papier.H1Bremse()), (H1Drittel(), papier.H1Drittel())):
-        assert (bot.key, bot.titel, bot.signale, bot.etfs, bot.historie, bot.schwelle) ==                (sim.key, sim.titel, sim.signale, sim.etfs, sim.historie, sim.schwelle)
+        for feld in ("key", "titel", "signale", "etfs", "historie", "schwelle"):
+            assert getattr(bot, feld) == getattr(sim, feld), (bot.key, feld)
         ziele = set()
         for _ in range(200):
             c = [100.0]
@@ -1180,6 +1181,21 @@ def test_55_gleiche_regel_wie_im_papierhandel():
             except fehler:
                 pass
     print("OK 55: Bot und Papierhandel rechnen dasselbe Ziel, 400 Zufallsreihen")
+
+
+def test_56_not_aus_mit_kaputtem_journal():
+    """journal.db ist beschaedigt. Vorher brach der Kill-Switch mit einem Fehler ab und verkaufte gar nichts."""
+    for mode, uebrig in (("etf", 1.5), ("swing", 3.16)):      # Swing-Modus: Ob die ETF-Stuecke vom Bot sind, ist nicht sicher
+        w = Welt(); w.tick()
+        w.b._fuelle("hand", TK, 1.5)
+        (w.ordner / "eigene_bestaende.json").write_text(json.dumps({TK: 1.5}), encoding="utf-8")
+        (w.ordner / "journal.db").write_bytes(b"kein Journal mehr " * 500)
+        w.s["strategy_mode"] = mode
+        res = w.e.kill()
+        assert abs(w.broker - uebrig) < 1e-6, (mode, w.broker, res)
+        assert len(res["errors"]) == 1 and "Journal nicht lesbar" in res["errors"][0], res
+        assert (TK in res["errors"][0]) == (mode == "etf") and res["closed_positions"] == ([TK] if mode == "etf" else []), res
+    print("OK 56: Not-Aus mit kaputtem Journal verkauft den ETF-Bestand ohne die bestaetigten eigenen Stuecke")
 
 
 def test_53_order_nur_mit_sperre():

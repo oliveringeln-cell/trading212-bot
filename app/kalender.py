@@ -77,11 +77,15 @@ def us_offen(d: date) -> bool:
     return d.weekday() < 5 and d not in us_feiertage(d.year)
 
 
-def letzter_handelstag_vor(d: date, symbol: str) -> date:
-    """Letzter Handelstag VOR dem Tag d an der Boerse des Yahoo-Symbols (".DE" = Xetra, sonst USA).
-    Dessen Schlusskurs steht fest, wenn Xetra am Morgen von d oeffnet."""
-    offen = xetra_offen if symbol.endswith(".DE") else us_offen
+def vorheriger_handelstag(d: date, offen) -> date:
+    """Letzter Handelstag VOR dem Tag d. `offen` ist der Kalender: xetra_offen oder us_offen."""
     t = d - timedelta(days=1)
     while not offen(t):
         t -= timedelta(days=1)
     return t
+
+
+def letzter_handelstag_vor(d: date, symbol: str) -> date:
+    """Letzter Handelstag VOR dem Tag d an der Boerse des Yahoo-Symbols (".DE" = Xetra, sonst USA).
+    Dessen Schlusskurs steht fest, wenn Xetra am Morgen von d oeffnet."""
+    return vorheriger_handelstag(d, xetra_offen if symbol.endswith(".DE") else us_offen)

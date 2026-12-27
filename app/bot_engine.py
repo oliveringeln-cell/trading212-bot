@@ -32,6 +32,7 @@ from app.config import DEFAULT_SETTINGS, JOURNAL_DB_FILE, env_settings
 from app.indicators import add_all_indicators, add_swing_indicators, last_swing_low
 from app.broker_stop import BrokerStopGuard
 from app.journal import Journal
+from app.kalender import us_offen, vorheriger_handelstag, xetra_offen
 from app.market_data import (DEFAULT_FETCH_TIMEOUT_SECONDS, MarketDataError, fetch_candles, fetch_next_earnings,
                              fetch_twelvedata_quote)
 from app.notifications import notify
@@ -1174,7 +1175,7 @@ class BotEngine:
         # Ab hier liegt eine Order beim Broker. Kein Fehler darf dazu fuehren, dass sie vergessen wird:
         # Entweder wissen wir am Ende sicher "gekauft" oder "nicht gekauft", oder es gilt als unklar.
         # Angenommen heisst noch nicht ausgefuehrt, auch nicht bei einer Marktorder (Handel ausgesetzt, Boerse zu).
-        waited = 0.0
+        beginn, waited = time.monotonic(), 0.0
         while True:
             try:
                 pos = self.client.get_position(t212_ticker)
@@ -1186,7 +1187,7 @@ class BotEngine:
             if waited >= timeout or self._stop_event.is_set():      # beim Kill-Switch nicht weiter warten: stornieren
                 break
             time.sleep(2.0)
-            waited += 2.0
+            waited = max(waited + 2.0, time.monotonic() - beginn)   # auch die Abfragen dauern (hoechstens eine alle 5 s)
 
         storniert = False
         try:
@@ -1339,7 +1340,8 @@ class BotEngine:
             try:
                 delta = self.client.get_account_cash().free - cash_before
                 p = delta / abs(quantity)
-                if p > 0 and fallback > 0 and abs(p / fallback - 1) < 0.03:
+                # Der Erloes steht in Euro da. Bei Dollar-Titeln waere das nahe der Paritaet ein falscher Dollar-Kurs.
+                if p > 0 and fallback > 0 and abs(p / fallback - 1) < 0.03 and not self.client.is_fx_trade(t212_ticker):
                     return p, "kontostand"
             except Exception:
                 pass
@@ -1620,8 +1622,15 @@ class BotEngine:
             if liquidate_all:
                 errors.append(f"Portfolio-Abruf fehlgeschlagen, andere Positionen nicht verkauft: {exc}")
 
+        try:
+            offen = [dict(t) for t in self.journal.get_all_open_trades()]
+        except Exception as exc:      # journal.db beschaedigt oder von einem anderen Programm gesperrt
+            logger.exception("Kill-Switch: Journal nicht lesbar.")
+            offen = self._bot_stuecke_ohne_journal(bestand, settings)
+            errors.append(f"Journal nicht lesbar ({exc}). Verkauft wird nur, was auch ohne Journal sicher dem Bot gehört: "
+                          f"{', '.join(t['ticker'] for t in offen) or 'nichts'}. Bitte in der App prüfen, ob noch etwas liegt.")
         je_titel: dict[str, list[dict]] = {}
-        for trade in [dict(t) for t in self.journal.get_all_open_trades()]:
+        for trade in offen:
             je_titel.setdefault(trade["ticker"], []).append(trade)
         bot_menge = {tk: sum(abs(t["quantity"]) for t in trades) for tk, trades in je_titel.items()}
         for ticker, trades in je_titel.items():
@@ -1671,12 +1680,25 @@ class BotEngine:
                     errors.append(f"{ticker}: Verkauf angenommen, aber noch nicht ausgeführt (Börse zu?). Bitte in der App prüfen.")
                     continue
             for trade in trades:
+                if trade["id"] is None:      # Journal nicht lesbar: Das Austragen holt spaeter der Abgleich nach
+                    continue
                 if self._close_in_journal(trade, ticker, price, "Kill-Switch: Notfall-Liquidation", order_id, settings,
                                           price_source=source) is None:
                     errors.append(f"{ticker}: verkauft, aber noch nicht im Journal geschlossen")
 
         return closed, errors
 
+    def _bot_stuecke_ohne_journal(self, bestand: dict, settings: dict) -> list[dict]:
+        """Kill-Switch bei unlesbarem Journal: Was gehoert sicher dem Bot? Die Titel mit gemerktem Stop im Markt (genau diese
+        Menge) und im ETF-Modus der Bestand im ETF ohne bestaetigte eigene Stuecke. Alles andere koennte ein Mensch gekauft haben."""
+        menge = {tk: float(rec["qty"]) for tk, rec in self.broker_stops.orders.items()}
+        if settings.get("strategy_mode") == "etf":
+            eigene = self._eigene_bestaende(settings)
+            for tk in (settings.get("etf_ticker") or {}).values():
+                if tk in bestand:
+                    menge[tk] = bestand[tk].quantity - eigene.get(tk, 0.0)
+        jetzt = datetime.now(timezone.utc).isoformat()
+        return [{"id": None, "ticker": tk, "quantity": m, "entry_price": 0.0, "entry_time": jetzt} for tk, m in menge.items() if m > 1e-6]
 
     # ==================================================================
     # Swing-Modus (Tageskerzen) - Strategie: app/strategy/swing_pullback.py
@@ -1728,11 +1750,28 @@ class BotEngine:
             return df.iloc[:-1]
         return df
 
+    @staticmethod
+    def _swing_veraltet(df: Optional[pd.DataFrame]) -> Optional[str]:
+        """Fehlen am Ende Tageskerzen? Dann der Grund als Text, sonst None. Erwartet wird mindestens der letzte Handelstag
+        VOR heute, nach Uhr und Kalender der Boerse, von der die Kerzen stammen. Yahoo liefert manchmal tagelang keine
+        neuen Kerzen: Ohne diese Pruefung kauft der Bot auf ein altes Signal. Nach einem ausserordentlichen freien Tag
+        (z. B. Staatstrauer in den USA) kauft er dadurch einen Tag lang nichts, das kostet fast nichts."""
+        if df is None or len(df) == 0:
+            return "keine Tageskerzen"
+        ts = df.index[-1]
+        heute = pd.Timestamp.now(tz=ts.tz) if ts.tzinfo else pd.Timestamp.now()
+        soll = vorheriger_handelstag(heute.date(), us_offen if str(ts.tz) == "America/New_York" else xetra_offen)
+        if ts.date() >= soll:
+            return None
+        return f"Tagesdaten veraltet: letzte Kerze vom {ts:%d.%m.%Y}, erwartet {soll:%d.%m.%Y}"
+
     def _swing_needs_refresh(self, yf_symbol: str, today: str) -> bool:
         att = self._swing_attempt.get(yf_symbol)
         if att is None or att[0] != today:
             return True
-        return (not att[2]) and (time.time() - att[1] > 900)  # Fehlschlag: nach 15 Min. erneut versuchen
+        if att[2] and not self._swing_veraltet(self._swing_daily.get(yf_symbol)):
+            return False
+        return time.time() - att[1] > 900                     # gescheitert oder veraltet: nach 15 Min. erneut versuchen
 
     def _swing_attempted_today(self, yf_symbol: str, today: str) -> bool:
         att = self._swing_attempt.get(yf_symbol)
@@ -1747,10 +1786,13 @@ class BotEngine:
             if df is None or len(df) == 0:
                 raise MarketDataError(f"Keine abgeschlossenen Tageskerzen fuer {yf_symbol}")
             self._swing_daily[yf_symbol] = add_swing_indicators(df, settings)
+            veraltet = self._swing_veraltet(df)
+            if veraltet:
+                raise MarketDataError(veraltet)
             self._swing_attempt[yf_symbol] = (today, time.time(), True)
             return True
         except MarketDataError as exc:
-            logger.warning("Swing: Tagesdaten fuer %s nicht ladbar: %s", yf_symbol, exc)
+            logger.warning("Swing: Tagesdaten fuer %s nicht brauchbar: %s", yf_symbol, exc)
             self._swing_attempt[yf_symbol] = (today, time.time(), False)
             return False
         except Exception:
@@ -1828,6 +1870,9 @@ class BotEngine:
         timeout = int(settings.get("market_data_timeout_seconds", DEFAULT_FETCH_TIMEOUT_SECONDS))
         try:
             df = self._swing_completed_bars(fetch_candles(sym, "1d", "1y", timeout_seconds=timeout))
+            veraltet = self._swing_veraltet(df)
+            if veraltet:
+                raise MarketDataError(veraltet)
             n = int(settings.get("swing_index_sma", 50))
             c = df["close"]
             if len(c) < n + 6:
@@ -2012,13 +2057,18 @@ class BotEngine:
         ranks = self._swing_ranks(universe)
         regimes = {m: self._swing_regime_ok(m, settings) for m in {e.get("market", _DEFAULT_MARKET) for e in universe}}
         candidates: list[tuple[float, dict, SwingSetup]] = []
-        n_setups = 0
+        n_setups = n_veraltet = 0
         for e in universe:
             sym, t212 = e["yf_symbol"], e["t212_ticker"]
             market = e.get("market", _DEFAULT_MARKET)
             df = self._swing_daily.get(sym)
             if df is None or len(df) == 0:
                 self.state.set_signal(t212, "ERROR", "Keine Tagesdaten (Yahoo)", 0.0, {})
+                continue
+            veraltet = self._swing_veraltet(df)               # auch Kerzen von gestern, wenn der Abruf heute gescheitert ist
+            if veraltet:
+                self.state.set_signal(t212, "SKIP", veraltet, 0.0, {})
+                n_veraltet += 1
                 continue
             try:
                 setup = strat.evaluate(df)
@@ -2059,8 +2109,8 @@ class BotEngine:
 
         if time.time() - self._swing_last_summary > 600:
             self._swing_last_summary = time.time()
-            logger.info("Swing-Scan: %d Symbole, %d Setups, %d scharf | Marktfilter: %s | offene Positionen %d/%d",
-                        len(universe), n_setups, len(candidates),
+            logger.info("Swing-Scan: %d Symbole (%d mit veralteten Tagesdaten), %d Setups, %d scharf | Marktfilter: %s | "
+                        "offene Positionen %d/%d", len(universe), n_veraltet, n_setups, len(candidates),
                         "; ".join(f"{m}={'AN' if ok else 'AUS'}" for m, (ok, _) in regimes.items()),
                         open_count, max_open)
 
@@ -2251,7 +2301,7 @@ class BotEngine:
             self._swing_refresh_daily(sym, settings)
         att = self._swing_attempt.get(sym)
         df = self._swing_daily.get(sym)
-        if not att or att[0] != today or not att[2] or df is None:
+        if not att or att[0] != today or not att[2] or self._swing_veraltet(df):
             return
         tz = (_MARKET_SCHEDULES.get(market) or {}).get("timezone") or timezone.utc
         try:

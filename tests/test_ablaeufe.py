@@ -4,10 +4,14 @@ Echter Client, echte Engine, nur Trading 212 ist nachgebaut (tests/nachbau_t212.
 Start:  python tests/test_ablaeufe.py             alle Tests
         python tests/test_ablaeufe.py test_n01    nur Tests, deren Name so beginnt"""
 import contextlib, json, os, sqlite3, sys, threading, time
+from types import SimpleNamespace
+
+import pandas as pd
 
 from nachbau_t212 import (A, B, ECHTES_SLEEP, KURS, MELDUNGEN, SET, WL, Absturz, Uhr, be, bot, broker, gesperrt, im_journal, iso,
                           journal, kerzen, letzter_trade, tick)
 from app.config import load_json, load_settings
+from app.kalender import us_offen, vorheriger_handelstag
 from app.state import BotStatus
 from app.trading212_client import OrderStatusUnknownError, Trading212ApiError, order_ausgang
 
@@ -1450,6 +1454,182 @@ def test_p14g_kill_mit_einer_kaputten_zahl():
     (o / "settings.local.json").write_text("{", encoding="utf-8")
     assert e.kill() == {"closed_positions": [], "errors": []}
     print("OK P14g: Kill-Switch mit fehlerhaften Einstellungen -> verkauft und bucht richtig")
+
+
+def test_p14h_kill_mit_kaputtem_journal():
+    """journal.db ist beschaedigt. Vorher brach der Kill-Switch mit einem Fehler ab und verkaufte gar nichts."""
+    for alles in (False, True):
+        b, e, o = gekauft(eigene_stuecke=2.0)              # 2 Stueck desselben Titels gehoeren einem Menschen
+        journal_ok = (o / "journal.db").read_bytes()
+        (o / "journal.db").write_bytes(b"kein Journal mehr " * 500)
+        MELDUNGEN.clear()
+        r = e.kill(liquidate_all=alles)
+        assert A in r["closed_positions"] and any("Journal nicht lesbar" in f for f in r["errors"]), r
+        assert round(b.bestand(A), 6) == (0.0 if alles else 2.0), "verkauft werden soll genau die Menge des Bots"
+        assert not b.stops() and any("Journal nicht lesbar" in m[1] for m in MELDUNGEN), MELDUNGEN
+        assert not any("Journal-Fehler" in m[0] for m in MELDUNGEN), "eine Meldung genuegt"
+        (o / "journal.db").write_bytes(journal_ok)         # Sicherung eingespielt: der Abgleich traegt den Verkauf nach
+        e._verkauf_unklar.clear()
+        neu, _ = bot(b, o)
+        neu.pause()                                        # hier geht es nur um den Abgleich, nicht um neue Kaeufe
+        for _ in range(3):
+            assert tick(neu) == "ok"
+        assert not journal(neu) and letzter_trade(neu)["exit_price_source"] == "broker", "der Abgleich traegt den Verkauf nach"
+        assert round(b.bestand(A), 6) == (0.0 if alles else 2.0), "und verkauft dabei nichts mehr"
+    print("OK P14h: Kill-Switch mit kaputtem Journal -> verkauft die Bot-Stuecke mit Stop im Markt, meldet den Rest")
+
+
+# ================================================================ Kleine Fehler aus PR #17 (Nr. 19 und 23)
+def test_p19_kauf_order_wartet_nur_so_lange_wie_eingestellt():
+    """entry_fill_timeout_seconds = 20. Gezaehlt wurden nur die Pausen, nicht die Abfragen: Die Order lag fast eine Minute im Markt."""
+    b = broker(); e, o = bot(b, wl=NUR_A)
+    b.fuellplan = lambda x: []
+    zeiten = {}
+    b.bei_post = lambda x: zeiten.setdefault("kauf", Uhr.mono) and None
+    b.bei_delete = lambda x, n: zeiten.setdefault("storno", Uhr.mono) and None
+    tick(e)
+    dauer = zeiten["storno"] - zeiten["kauf"]
+    assert 18 <= dauer <= 28, f"die Order lag {dauer:.0f} Sekunden im Markt"
+    assert not journal(e) and b.bestand(A) == 0
+    print(f"OK P19: Kauf-Order wird nach {dauer:.0f} Sekunden storniert (eingestellt sind 20)")
+
+
+def test_p23_euro_und_dollar_fast_gleich():
+    """1 USD = 0,98 EUR, und die Order-Historie ist gerade nicht abrufbar. Dann schaetzt der Bot den Verkaufskurs aus dem
+    Kontostand. Der ist in Euro: Im Journal stand ein um 2 % falscher Dollar-Kurs."""
+    b, e, o = gekauft()
+    b.usd = 0.98
+    b.bei_get = lambda pfad, n: "502" if pfad == "/equity/history/orders" else None
+    b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+    for _ in range(3):
+        tick(e)
+    z = letzter_trade(e)
+    assert not journal(e) and b.bestand(A) == 0 and len(b.verkaeufe()) == 1
+    assert z["exit_price"] == b.kurs[A], f"verkauft zu {b.kurs[A]} USD, im Journal steht {z['exit_price']:.2f} ({z['exit_price_source']})"
+    print("OK P23: Kontostand in Euro gilt nicht als Dollar-Kurs, auch wenn beide fast gleich viel wert sind")
+
+
+# ================================================================ Punkt 20) Yahoo liefert keine neuen Tageskerzen
+def kerzen_bis(ziel, nur=None):
+    """Wie `kerzen`, aber die letzte Tageskerze ist die vom Tag `ziel` (nur fuer das Symbol `nur`, ohne Angabe fuer alle)."""
+    def abruf(sym, tf, period=None, timeout_seconds=20):
+        df = kerzen(sym, tf, period, timeout_seconds)
+        if tf == "1d" and sym != "EURUSD=X" and nur in (None, sym):
+            df.index = pd.bdate_range(end=ziel, periods=len(df)).tz_localize("America/New_York")
+        return df
+    return abruf
+
+
+def us_handelstag(zurueck):
+    """0 = der letzte Handelstag vor heute (dessen Kerze muss da sein), 1 = der davor, ..."""
+    tag = pd.Timestamp.now(tz="America/New_York").date()
+    for _ in range(zurueck + 1):
+        tag = vorheriger_handelstag(tag, us_offen)
+    return tag
+
+
+def test_p20a_kein_kauf_auf_ein_altes_signal():
+    b = broker(); e, o = bot(b, wl=NUR_A)
+    abrufe = []
+    alt = kerzen_bis(us_handelstag(9))
+    be.fetch_candles = lambda sym, tf, *a, **k: (abrufe.append(sym) if tf == "1d" else None) or alt(sym, tf, *a, **k)
+    for _ in range(10):
+        assert tick(e) == "ok"
+    s = e.state.last_signals[A]
+    assert not b.kaeufe(), "gekauft auf eine Signalkerze, die fast zwei Wochen alt ist"
+    assert s["action"] == "SKIP" and "veraltet" in s["reason"] and f"{us_handelstag(0):%d.%m.%Y}" in s["reason"], s
+    assert abrufe.count("AAA") == 1, f"erst nach 15 Minuten wieder fragen, nicht {abrufe.count('AAA')} Mal in 10 Minuten"
+    be.fetch_candles = kerzen_bis(us_handelstag(0))
+    for _ in range(8):
+        tick(e)
+    assert len(b.kaeufe()) == 1 and im_journal(e) == b.bestand(A) > 0, "Yahoo liefert wieder: jetzt darf gekauft werden"
+    print("OK P20a: Tageskerzen fast zwei Wochen alt -> kein Kauf, Grund im Dashboard, nach 15 Minuten neuer Versuch")
+
+
+def test_p20b_ein_tag_zu_wenig_ist_schon_zu_alt():
+    for zurueck, kaeufe in ((0, 1), (1, 0)):
+        b = broker(); e, o = bot(b, wl=NUR_A)
+        be.fetch_candles = kerzen_bis(us_handelstag(zurueck), nur="AAA")
+        tick(e)
+        assert len(b.kaeufe()) == kaeufe, f"letzte Kerze {zurueck} Handelstage zu alt: {len(b.kaeufe())} Kaeufe"
+    print("OK P20b: letzte Kerze vom letzten Handelstag -> Kauf, vom Handelstag davor -> kein Kauf")
+
+
+def test_p20c_abruf_scheitert_und_nur_alte_kerzen_im_speicher():
+    """Der Bot laeuft tagelang durch. Heute scheitert der Abruf, im Speicher liegen noch die Kerzen von gestern."""
+    b = broker(); e, o = bot(b, wl=NUR_A)
+    be.fetch_candles = kerzen_bis(us_handelstag(1), nur="AAA")
+    e._swing_refresh_daily("AAA", SET)
+
+    def gestoert(sym, tf, *a, **k):
+        if tf == "1d" and sym == "AAA":
+            raise be.MarketDataError("Yahoo antwortet nicht")
+        return kerzen(sym, tf, *a, **k)
+    be.fetch_candles = gestoert
+    for _ in range(20):
+        assert tick(e) == "ok"
+    assert e._swing_daily["AAA"] is not None and not b.kaeufe(), "gekauft auf das Signal von vorgestern"
+    print("OK P20c: Abruf gescheitert, nur Kerzen vom Vortag im Speicher -> kein Kauf")
+
+
+def test_p20d_alter_index_schaltet_den_marktfilter_aus():
+    b = broker(); e, o = bot(b, wl=NUR_A)
+    be.fetch_candles = kerzen_bis(us_handelstag(1), nur="^GSPC")
+    tick(e)
+    s = e.state.last_signals[A]
+    assert not b.kaeufe() and "Marktfilter AUS" in s["reason"] and "veraltet" in s["reason"], s
+    be.fetch_candles = kerzen
+    for _ in range(6):
+        tick(e)
+    assert len(b.kaeufe()) == 1, "Index wieder aktuell: jetzt darf gekauft werden"
+    print("OK P20d: Index-Kerzen veraltet -> Marktfilter aus, kein Kauf, nach 5 Minuten neuer Versuch")
+
+
+def test_p20e_kein_trend_ausstieg_auf_alten_kerzen():
+    """Die Pruefung laeuft einmal am Tag. Auf alten Kerzen darf sie weder verkaufen noch als erledigt gelten."""
+    b = broker(); e, o = bot(b, wl=NUR_A)
+    tick(e)
+    assert im_journal(e) == b.bestand(A) > 0
+    gefragt = []
+    e._get_swing_strategy(SET).trend_exit = lambda df, entry_date=None: gefragt.append(1) or (True, "Schluss unter EMA", {})
+    e._swing_attempt.clear(); e._swing_exit_checked.clear()
+    be.fetch_candles = kerzen_bis(us_handelstag(1), nur="AAA")
+    for _ in range(5):
+        assert tick(e) == "ok"
+    assert not gefragt and b.bestand(A) > 0, "Trend-Ausstieg auf alten Kerzen entschieden"
+    assert len(b.stops()) == 1, "der Stop im Markt schuetzt weiter"
+    be.fetch_candles = kerzen
+    for _ in range(15):
+        tick(e)
+    assert gefragt and b.bestand(A) == 0 and not journal(e), "Kerzen wieder aktuell: Ausstieg noch am selben Tag nachholen"
+    print("OK P20e: Trend-Ausstieg wartet auf aktuelle Kerzen und wird am selben Tag nachgeholt, der Stop bleibt liegen")
+
+
+def test_p20f_feiertage_und_uhren():
+    """(Zeitzone der Kerzen, Uhrzeit dort, letzte Kerze, ist das zu alt?)"""
+    ny, de = "America/New_York", "Europe/Berlin"
+    faelle = [(ny, "2026-12-28 10:00", "2026-12-24", False),      # Freitag 25.12. war frei
+              (ny, "2026-12-28 10:00", "2026-12-23", True),
+              (de, "2026-12-28 10:00", "2026-12-23", False),      # Xetra war vom 24. bis 27.12. zu
+              (de, "2026-12-28 10:00", "2026-12-22", True),
+              (ny, "2026-12-28 20:00", "2026-12-24", False),      # in Berlin ist schon der 29., in New York noch nicht
+              (ny, "2026-12-29 00:01", "2026-12-24", True),
+              (ny, "2026-04-07 10:00", "2026-04-02", True),       # Ostermontag handelt New York
+              (de, "2026-04-07 10:00", "2026-04-02", False),      # Xetra nicht
+              (ny, "2026-07-06 10:00", "2026-07-02", False),      # 4. Juli faellt auf Samstag, Freitag ist frei
+              (ny, "2026-07-03 10:00", "2026-07-02", False),      # am Feiertag selbst
+              (de, "2026-06-15 18:00", "2026-06-15", False)]      # die Kerze von heute ist schon da
+    echt = be.pd
+    try:
+        for tz, uhr, kerze, zu_alt in faelle:
+            jetzt = pd.Timestamp(uhr, tz=tz)
+            be.pd = SimpleNamespace(DataFrame=pd.DataFrame, Timestamp=SimpleNamespace(now=lambda tz=None: jetzt.tz_convert(tz)))
+            df = pd.DataFrame({"close": [1.0]}, index=pd.DatetimeIndex([kerze]).tz_localize(tz))
+            assert bool(be.BotEngine._swing_veraltet(df)) == zu_alt, (tz, uhr, kerze, be.BotEngine._swing_veraltet(df))
+    finally:
+        be.pd = echt
+    assert be.BotEngine._swing_veraltet(None) and be.BotEngine._swing_veraltet(pd.DataFrame()), "gar keine Kerzen gilt als veraltet"
+    print("OK P20f: Wochenenden, Feiertage (USA und Xetra) und Zeitzonen machen aktuelle Kerzen nicht alt")
 
 
 if __name__ == "__main__":

@@ -55,9 +55,9 @@ Gilt erst nach Merge, Update und Neustart auf dem jeweiligen Rechner. Alles mit 
 - Der Gewinn in EUR nutzt einen einzigen Wechselkurs. Was EUR/USD zwischen Kauf und Verkauf macht, fehlt darin.
 - „Heute realisiert“ zählt nach UTC-Datum, nicht nach Berliner Zeit.
 - Ist nur der Kontostand nicht abrufbar, fällt der ganze Durchlauf aus. Der Stop im Markt schützt weiter.
-- Alte Tageskerzen gelten als frisch: Liefert Yahoo nur Kerzen bis vor zwei Wochen, oder scheitert der Abruf heute, kauft der Bot auf ein altes Signal (PR #17, Fehler 20).
-- Nennt Trading 212 wieder eine Schrittweite wie 0,05 oder 0,5, kann die Stückzahl aufgerundet werden (PR #17, Fehler 18). Heute ohne Wirkung, das Feld fehlt bei allen Titeln.
-- Sind EUR und USD fast gleich viel wert und ist die Order-Historie nicht abrufbar, steht der Verkaufskurs in EUR im Journal (PR #17, Fehler 23).
+- **Behoben (2026-12-27):** Alte Tageskerzen galten als frisch. Lieferte Yahoo nur Kerzen bis vor zwei Wochen, oder scheiterte der Abruf heute, kaufte der Bot auf ein altes Signal (PR #17, Fehler 20). Jetzt muss die letzte Kerze mindestens vom letzten Handelstag der Börse sein (`app/kalender.py`), sonst kein Kauf, Marktfilter aus, neuer Versuch nach 15 Minuten. Preis dafür: Nach einem außerordentlichen freien Tag (Staatstrauer in den USA) kauft der Bot einen Tag lang nichts.
+- **Behoben (2026-12-27):** Bei einer Schrittweite wie 0,05 oder 0,5 wurde die Stückzahl aufgerundet (PR #17, Fehler 18). Eine Kauf-Order lag fast eine Minute im Markt statt der eingestellten 20 Sekunden (Fehler 19). Bei EUR und USD fast gleich viel wert stand der Verkaufskurs in EUR im Journal (Fehler 23).
+- **Behoben (2026-12-27):** Mit beschädigtem oder gesperrtem `journal.db` brach der Kill-Switch ab und verkaufte nichts. Jetzt verkauft er, was sicher dem Bot gehört: Titel mit gemerktem Stop im Markt, im ETF-Modus den ETF ohne bestätigte eigene Stücke. Den Rest meldet er. Das Austragen holt der Abgleich nach, sobald das Journal wieder lesbar ist.
 
 ## Restrisiken
 - Ein Stop löst als Market-Order aus. Bei Kurssprüngen, vor allem über Nacht, kann der Verkauf deutlich schlechter sein.
