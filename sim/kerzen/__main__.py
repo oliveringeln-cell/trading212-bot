@@ -1,4 +1,4 @@
-"""Kerzen-Archiv. Befehle: holen | bestand  (Details in sim/kerzen/archiv.py)"""
+"""Kerzen-Archiv. Befehle: holen [--voll] | bestand  (Details in sim/kerzen/archiv.py)"""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,7 @@ def main(argv: list[str]) -> None:
     from sim.kerzen import archiv
     cmd = argv[0] if argv else ""
     if cmd == "holen":
-        print(json.dumps(archiv.holen(), indent=1, ensure_ascii=False))
+        print(json.dumps(archiv.holen(voll="--voll" in argv), indent=1, ensure_ascii=False))
     elif cmd == "bestand":
         print(json.dumps(archiv.bestand(), indent=1, ensure_ascii=False))
     else:
