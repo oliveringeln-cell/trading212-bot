@@ -438,8 +438,9 @@ class Broker:
         o = self.offen.get(oid)
         if o is None:                               # auch wenn sie inzwischen ausgeführt wurde
             raise Abgelehnt(404, "entity-not-found", "Order not found")
-        if o.ausgeloest is not None:
-            raise Abgelehnt(400, "order-already-triggered")
+        if o.ausgeloest is not None:                # laut API-Doku: angenommen, aber ohne Wirkung, sie wird gerade ausgeführt
+            self.log("Broker", "storno_zu_spaet", o.ticker, f"{o.kurz()} wird gerade ausgeführt, Storno wirkt nicht mehr")
+            return o
         if not o.kauf:
             self._gesperrt.append((self.uhr.jetzt + 0.5, o.ticker, o.rest))   # Freigabe dauert einen Moment
         self._beende(o, "CANCELLED", f"storniert ({wer})", self.uhr.jetzt)

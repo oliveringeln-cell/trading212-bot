@@ -6,6 +6,8 @@ dabei. Weil höchstens eine Position offen sein darf, zieht eine einzige Abweich
 from __future__ import annotations
 
 import datetime as dt
+import json
+from bisect import bisect_right
 from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,7 +44,6 @@ class Vergleich:
     def __init__(self, erg: dict, db: Optional[str], app: Optional[str]):
         m = umgebung.lade_app(app)
         self.s = m.config.load_shared_settings()
-        import json
         wl = json.loads((m.ordner / "watchlist.json").read_text(encoding="utf-8"))
         symbole = [e["yf_symbol"] for e in wl if e.get("market", "US") == "US"]
         self.erg = erg
@@ -175,7 +176,6 @@ class Vergleich:
                     gesamt_pct=100 * (ret_b - ret_e), ein_diff_pct=100 * ein, aus_diff_pct=100 * aus, tage=tage, warum=warum)
 
     def _handelstage(self, a: int, b: int) -> int:
-        from bisect import bisect_right
         return bisect_right(self.K.tage, b) - bisect_right(self.K.tage, a)
 
 
@@ -231,10 +231,10 @@ def _text(v: Vergleich, erg: dict, zeilen: list[dict], teile: list[dict]) -> str
         z += ["", f"## Dieselben Trades im Detail ({len(teile)})", "",
               "Mittlerer Unterschied je Trade in Prozent des Einsatzes (minus = der Bot steht schlechter da):", "",
               "| Teil | je Trade |", "|---|---|",
-              f"| Kaufkurs (Bot wartet 30 Minuten, dann Limit) | {fmt(mittel['einstieg_pct'], 2, ' %')} |",
-              f"| Ausstieg (Zeitpunkt und Kurs) | {fmt(mittel['ausstieg_pct'], 2, ' %')} |",
+              f"| Kaufkurs (Bot wartet 30 Minuten, dann Limit), samt Spanne und Rutscher | {fmt(mittel['einstieg_pct'], 2, ' %')} |",
+              f"| Ausstieg (Zeitpunkt und Kurs), samt Spanne und Rutscher | {fmt(mittel['ausstieg_pct'], 2, ' %')} |",
               f"| Währung EUR/USD während der Haltezeit | {fmt(mittel['waehrung_pct'], 2, ' %')} |",
-              f"| Kosten (Backtest rechnet pauschal 0,10 % Rutscher je Richtung) | {fmt(mittel['kosten_pct'], 2, ' %')} |",
+              f"| Gebühren (im Backtest steckt hier zusätzlich ein pauschaler Rutscher von 0,10 % je Richtung) | {fmt(mittel['kosten_pct'], 2, ' %')} |",
               f"| **zusammen** | **{fmt(mittel['gesamt_pct'], 2, ' %')}** |", "",
               "| Ausstieg | Anzahl | Summe R Backtest | Summe R Bot |", "|---|---|---|---|"]
         gr = defaultdict(lambda: [0, 0.0, 0.0])

@@ -7,6 +7,7 @@
   python -m sim.replay eichung
 
 Alle Befehle kennen --app <Ordner>: prüft den Bot-Code aus einem anderen Checkout, z. B. einem Pull Request.
+Mit --bruchteile kauft der Bot Teile von Aktien wie gedacht. Ohne den Schalter kauft er wie an der echten API von heute nur ganze.
 Ausgaben: data/replay/<Name>_<Zeit>/ (liegt nicht im Repo).
 """
 from __future__ import annotations

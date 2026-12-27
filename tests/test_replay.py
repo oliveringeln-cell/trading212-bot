@@ -167,6 +167,9 @@ assert o.status == "NEW"
 u.stelle(ny("2025-03-04", 9, 31)); br.bis(u.jetzt)
 assert o.status == "FILLED" and o.fills[0].ts == ny("2025-03-04", 9, 30)
 s = br.nimm_order("STOP", "AAA_US_EQ", -1, stop=95.0, gueltig="GOOD_TILL_CANCEL")
+u.stelle(ny("2025-03-05", 9, 30) + 0.2); br.bis(u.jetzt)
+br.storniere(s.id)                                                            # Stop wird gerade ausgeführt: Storno wirkt nicht mehr
+assert s.ausgeloest and s.id in br.offen
 u.stelle(ny("2025-03-05", 9, 31)); br.bis(u.jetzt)
 assert s.status == "FILLED" and 79.9 < s.schnitt < 80.0, s                    # nicht 95!
 print("OK 3: Broker: Gebühr, Spanne, Währung, Limit, Stop mit Kurslücke, Warteschlange nachts, reservierte Stücke, Verfall")
