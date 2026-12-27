@@ -2,6 +2,7 @@
 Echte Engine und echter Client vor einem nachgebauten Broker (tests/bot_hilfen.py). Kein Netz, kein Konto.
 Start:  python tests/test_bot_risiko.py   (aus dem Projektordner, venv aktiv)"""
 import json
+import threading
 
 from bot_hilfen import S, UHR, Broker, Kurse, alle, be, bot, gemeldet, kaufe, kaufsignal, kerzen, nah, trade
 
@@ -281,6 +282,7 @@ def test_15_kill_switch_stoppt_kaeufe():
 def test_16_pause():
     """Pause: keine Kaeufe, der Status bleibt PAUSED. Nach dem Fortsetzen wird wieder gekauft"""
     x = kaufsignal()
+    x.e._thread = threading.current_thread()                    # als liefe die Schleife: Pausieren geht nur, wenn der Bot laeuft
     x.e.pause()
     x.e._tick(x.st)
     assert not x.b.gesendet and x.e.state.status == BotStatus.PAUSED
