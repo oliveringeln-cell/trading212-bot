@@ -130,7 +130,7 @@ muss test "$(marke)" = 0
 bot starten >/dev/null
 darf_nicht "läuft" bot einspielen < "$W/data.tar"
 bot stoppen
-darf_nicht "" bot einspielen < "$W/schlecht.tar"
+darf_nicht "nicht heil angekommen" bot einspielen < "$W/schlecht.tar"
 bot einspielen < "$W/data.tar"
 muss test "$(marke)" = 1
 muss test "$(sudo ls $BASIS/papierkorb | wc -l)" = 2

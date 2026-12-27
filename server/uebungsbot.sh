@@ -83,6 +83,14 @@ hochfahren() {                          # startet und wartet auf einen Durchlauf
   return 1
 }
 
+in_den_korb() {                         # $1 = Name. Gibt einen Platz im Papierkorb aus, den es noch nicht gibt
+  als mkdir -p "$KORB"
+  local platz nr=1
+  platz="$KORB/$1-$(date +%Y%m%d-%H%M%S)"
+  while sudo test -e "$platz"; do nr=$((nr + 1)); platz="${platz%_*}_$nr"; done
+  echo "$platz"
+}
+
 protokoll() { sudo journalctl -u "$DIENST" -n "${1:-25}" --no-pager -o cat; }
 
 pruefordner_weg() {
@@ -132,13 +140,12 @@ einspielen() {
   da
   if laeuft; then stop "Der Übungs-Bot läuft. Erst: stoppen"; fi
   [ ! -t 0 ] || stop "Die Daten kommen aus der Eingabe: einspielen < DATEI.tar"
-  als mkdir -p "$KORB"
-  if sudo test -d "$ZIEL/data"; then als mv "$ZIEL/data" "$KORB/uebungsbot-data-$(date +%Y%m%d-%H%M%S)"; fi
+  local alt befund
+  if sudo test -d "$ZIEL/data"; then alt=$(in_den_korb data); als mv "$ZIEL/data" "$alt"; sag "Die bisherigen Daten liegen in $alt"; fi
   als mkdir "$ZIEL/data"
   als tar -x -f - -C "$ZIEL/data" --no-same-owner --no-same-permissions
-  local befund
-  befund=$(bot_python -c "import sqlite3; d = sqlite3.connect('file:data/journal.db?mode=ro', uri=True); print(d.execute('pragma integrity_check').fetchone()[0], d.execute('select count(*) from trades').fetchone()[0])")
-  [ "${befund% *}" = ok ] || stop "Das Journal ist beschädigt angekommen: $befund. Die alten Daten liegen in $KORB"
+  befund=$(bot_python 2>/dev/null -c "import sqlite3; d = sqlite3.connect('file:data/journal.db?mode=ro', uri=True); print(d.execute('pragma integrity_check').fetchone()[0], d.execute('select count(*) from trades').fetchone()[0])") || befund="nicht lesbar"
+  [ "${befund% *}" = ok ] || stop "Das Journal ist nicht heil angekommen ($befund). Bitte noch einmal einspielen."
   sag "Übernommen, Journal in Ordnung (${befund#* } Einträge)"
 }
 
@@ -207,9 +214,8 @@ entfernen() {
   stoppen
   sudo rm -f "/etc/systemd/system/$DIENST.service"     # nur die Kopie, das Original liegt im Ordner
   sudo systemctl daemon-reload
-  als mkdir -p "$KORB"
   local weg
-  weg="$KORB/uebungsbot-$(date +%Y%m%d-%H%M%S)"
+  weg=$(in_den_korb uebungsbot)
   als git -C "$KLON" worktree move "$ZIEL" "$weg"
   sag "Verschoben nach $weg (samt Journal und Zugangsdaten)"
 }
