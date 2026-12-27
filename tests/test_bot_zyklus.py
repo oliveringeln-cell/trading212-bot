@@ -149,7 +149,7 @@ def test_09_kaputter_datensatz():
     """Ist ein Datensatz nicht auswertbar, steht das im Dashboard und die anderen Titel laufen weiter"""
     x = kaufsignal(ALLE_RAENGE, namen=("AAA", "BBB"))
     x.e._swing_attempt["AAA"] = (x.e._today_str(), UHR.jetzt, True)
-    x.e._swing_daily["AAA"] = pd.DataFrame({"close": [1.0] * 70})
+    x.e._swing_daily["AAA"] = kerzen([1.0] * 70)[["close"]]                # aktuell, aber ohne Hoch, Tief und Indikatoren
     assert lauf(x) == [BBB] and anzeige(x)[0] == "ERROR" and "Bewertung fehlgeschlagen" in anzeige(x)[1] and preis(x) == 0.0
 
 

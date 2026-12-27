@@ -335,11 +335,27 @@ def ohne_abfragepausen(e: be.BotEngine) -> None:
 
 # ================================================================ Kurse
 def kerzen(schluss: list, spanne: float = 0.02, bis: str = "", zone=NEW_YORK) -> pd.DataFrame:
-    """Tageskerzen bis `bis` (sonst bis gestern). spanne = Abstand Tief/Hoch zum Schlusskurs (0.02 = 2 %)."""
-    ende = pd.Timestamp(bis) if bis else pd.Timestamp(UHR.wann(zone).date()) - pd.Timedelta(days=1)
-    tage = pd.bdate_range(end=ende, periods=len(schluss)).tz_localize(zone)
-    c = pd.Series([float(x) for x in schluss], index=tage)
-    return pd.DataFrame({"open": c, "high": c * (1 + spanne), "low": c * (1 - spanne), "close": c, "volume": 1e6})
+    """Tageskerzen bis `bis` (sonst bis gestern, siehe _bis_gestern). spanne = Abstand Tief/Hoch zum Schlusskurs (0.02 = 2 %)."""
+    c = pd.Series([float(x) for x in schluss], index=_tage(bis or _gestern(zone), len(schluss), zone))
+    d = pd.DataFrame({"open": c, "high": c * (1 + spanne), "low": c * (1 - spanne), "close": c, "volume": 1e6})
+    d.attrs["laeuft_mit"] = None if bis else zone
+    return d
+
+
+def _tage(ende, anzahl: int, zone) -> pd.DatetimeIndex:
+    return pd.bdate_range(end=pd.Timestamp(ende), periods=anzahl).tz_localize(zone)
+
+
+def _gestern(zone) -> date:
+    return UHR.wann(zone).date() - timedelta(days=1)
+
+
+def _bis_gestern(d: pd.DataFrame) -> pd.DataFrame:
+    """Kerzen ohne festes Ende laufen mit der Uhr mit: Stellt ein Test sie einen Tag weiter, gibt es auch bei Yahoo eine Kerze mehr."""
+    d = d.copy()
+    if d.attrs.get("laeuft_mit"):
+        d.index = _tage(_gestern(d.attrs["laeuft_mit"]), len(d), d.attrs["laeuft_mit"])
+    return d
 
 
 class Kurse:
@@ -366,7 +382,7 @@ class Kurse:
     def fetch_candles(self, symbol, timeframe, lookback_period=None, timeout_seconds=20):
         self.abrufe.append((timeframe, symbol))
         if timeframe == "1d":
-            return self._oder_fehler(self.tage.get(symbol), symbol).copy()
+            return _bis_gestern(self._oder_fehler(self.tage.get(symbol), symbol))
         kurs, alter = self._oder_fehler(self.jetzt.get(symbol), symbol)
         zeit = pd.DatetimeIndex([pd.Timestamp(UHR.jetzt - alter * 60 - x, unit="s", tz="UTC") for x in (300, 0)])
         return pd.DataFrame({"open": kurs, "high": kurs, "low": kurs, "close": [kurs * 0.9, kurs], "volume": 1.0}, index=zeit)
