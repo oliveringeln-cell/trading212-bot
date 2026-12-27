@@ -278,7 +278,7 @@ def test_04c_alles_verkaufen_verkauft_die_bot_position_nur_einmal():
     offener_trade(e)
     erg = e.kill(liquidate_all=True)
     assert sorted(o[1:] for o in b.verkaeufe()) == [(T, -10.0), (T, -5.0), ("MSFT_US_EQ", -3.0)], b.verkaeufe()
-    assert not erg["errors"], erg
+    assert len(erg["errors"]) == 1 and "noch nicht ausgeführt" in erg["errors"][0], erg       # Boerse zu: gesendet, nicht verkauft
     print("OK 4c: 'Alles verkaufen' verkauft jedes Stueck genau einmal, auch von Hand gekaufte im selben Titel")
 
 

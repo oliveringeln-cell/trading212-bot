@@ -480,6 +480,188 @@ def test_n09b_kauf_ausgefuehrt_depot_hinkt_hinterher():
     print("OK N9b: Depot hinkt hinterher -> der Kauf steht trotzdem mit echtem Kurs im Journal")
 
 
+# ================================================================ N4) Unklarer Verkauf
+def verkaufs_posts(b):
+    """Alle gesendeten Verkaeufe (ohne Stops), auch solche, die nie angekommen sind."""
+    return [x for x in b.posts if x["quantity"] < 0 and x["type"] == "MARKET"]
+
+
+def gekauft(eigene_stuecke=0.0, **wie):
+    """Bot hat A gekauft. Wahlweise haelt ein Mensch zusaetzlich eigene Stuecke desselben Titels."""
+    b = broker(); e, o = bot(b, wl=NUR_A, **wie); tick(e)
+    assert im_journal(e) == b.bestand(A) > 0
+    if eigene_stuecke:
+        b.von_hand_kaufen(A, eigene_stuecke); eigene(o, {A: eigene_stuecke})
+    MELDUNGEN.clear()
+    return b, e, o
+
+
+def unter_den_stop(b, e):
+    b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+
+
+def test_n04a_unklarer_verkauf_wartet_noch():
+    """Der Verkauf kommt an, die Antwort fehlt, das Netz ist 80 s weg, die Order wartet (Handel ausgesetzt). Vorher ging im
+    naechsten Durchlauf ein zweiter Verkauf raus. Haelt ein Mensch Stuecke desselben Titels, wurden auch die verkauft."""
+    for eigene_stuecke in (0.0, 1.53):
+        for neustart in (False, True):
+            b, e, o = gekauft(eigene_stuecke)
+            netz = {"zurueck": 0.0}
+
+            def post(x):
+                if x["type"] == "MARKET" and not netz["zurueck"]:
+                    netz["zurueck"] = Uhr.mono + 80.0
+                    return "timeout"
+            b.bei_post = post
+            b.bei_get = lambda pfad, n: "timeout" if Uhr.mono < netz["zurueck"] else None
+            b.fuellplan = lambda x: [(400.0, abs(x["quantity"]))]
+            unter_den_stop(b, e)
+            tick(e)
+            if neustart:
+                e, _ = bot(b, o, wl=NUR_A)
+            for _ in range(2):
+                tick(e)
+            wo = f"eigene Stuecke {eigene_stuecke:g}, Neustart {neustart}"
+            assert len(verkaufs_posts(b)) == 1, f"{wo}: {len(verkaufs_posts(b))} Verkaeufe gesendet"
+            assert len(journal(e)) == 1, f"{wo}: noch nicht verkauft, also bleibt der Trade offen"
+            for _ in range(7):
+                tick(e)
+            assert b.bestand(A) == eigene_stuecke and len(verkaufs_posts(b)) == 1, f"{wo}: Bestand {b.bestand(A)}"
+            assert not journal(e), f"{wo}: verkauft, aber im Journal noch offen"
+    print("OK N4a: unklarer Verkauf wartet noch beim Broker -> kein zweiter, eigene Stuecke bleiben unberuehrt")
+
+
+def test_n04b_unklarer_verkauf_kam_nie_an():
+    """Der Trade bleibt offen und der naechste Durchlauf verkauft. Auch eine Luecke in den Tests von PR #8."""
+    b, e, o = gekauft()
+    b.bei_post = lambda x: "weg" if x["type"] == "MARKET" and len(verkaufs_posts(b)) == 1 else None
+    unter_den_stop(b, e)
+    tick(e)
+    assert len(journal(e)) == 1 and b.bestand(A) > 0, "unklar heisst nicht verkauft: der Trade bleibt offen"
+    assert titel_der_meldungen() == [f"Trading212-Bot: Verkauf {A} unklar - bitte prüfen"], MELDUNGEN
+    tick(e)
+    assert b.bestand(A) == 0 and not journal(e) and len(b.verkaeufe()) == 1
+    assert letzter_trade(e)["exit_price_source"] == "broker" and letzter_trade(e)["exit_reason"].startswith("Stop-Loss")
+    print("OK N4b: unklarer Verkauf kam nie an -> Trade bleibt offen, der naechste Durchlauf verkauft")
+
+
+def test_n04c_verkauft_aber_das_depot_hinkt_hinterher():
+    """Die Order-Historie kennt den Verkauf schon, das Depot zeigt noch den alten Bestand (samt eigener Stuecke)."""
+    for neustart in (False, True):
+        b, e, o = gekauft(1.53)
+        weg = {"bis": 0.0}
+
+        def post(x):
+            if x["type"] == "MARKET":
+                weg["bis"] = Uhr.mono + 80.0
+                return "timeout"
+        b.bei_post = post
+        b.bei_get = lambda pfad, n: "connect" if Uhr.mono < weg["bis"] else None
+        b.verzug = 300.0
+        unter_den_stop(b, e)
+        tick(e)
+        if neustart:
+            e, _ = bot(b, o, wl=NUR_A)
+        for _ in range(3):
+            tick(e)
+        assert b.bestand(A) == 1.53 and len(verkaufs_posts(b)) == 1, f"Bestand {b.bestand(A)}, {len(verkaufs_posts(b))} Verkaeufe"
+        t = letzter_trade(e)
+        assert not journal(e) and t["exit_price"] == b.kurs[A] and t["exit_price_source"] == "broker", t
+    # Gegenprobe: gleich danach derselbe Titel mit derselben Menge. Der alte Verkauf darf nicht fuer den neuen Trade gelten.
+    b, e, o = gekauft()
+    alt = journal(e)[0]
+    unter_den_stop(b, e)
+    tick(e, pause=0)
+    assert not journal(e)
+    b.von_hand_kaufen(A, alt["quantity"])
+    e.journal.log_entry(ticker=A, yf_symbol="AAA", quantity=alt["quantity"], entry_price=100.0, entry_reason="neu", stop_loss=99.0,
+                        take_profit=200.0, t212_entry_order_id="1", entry_time=alt["entry_time"])
+    assert e._verkauf_lage(journal(e)[0], A) == ("frei", None)
+    print("OK N4c: laut Historie schon verkauft -> kein zweiter Verkauf, Journal mit echtem Kurs geschlossen")
+
+
+def test_n04d_nachsehen_klappt_nicht():
+    """Offene Orders nicht abrufbar. Nach einem unklaren Verkauf: nichts senden. Sonst: trotzdem verkaufen, denn ein
+    Stop-Loss darf nicht an einer Abfrage scheitern."""
+    b, e, o = gekauft()
+    b.bei_get = lambda pfad, n: "502" if pfad == "/equity/orders" else None
+    unter_den_stop(b, e)
+    tick(e)
+    assert b.bestand(A) == 0 and not journal(e), "ohne Hinweis auf einen frueheren Verkauf wird verkauft"
+
+    b, e, o = gekauft()
+    b.bei_get = lambda pfad, n: "502" if pfad == "/equity/orders" else None
+    b.bei_post = lambda x: "timeout" if x["type"] == "MARKET" else None
+    b.fuellplan = lambda x: [(300.0, abs(x["quantity"]))]
+    unter_den_stop(b, e)
+    for _ in range(3):
+        tick(e)
+    assert len(verkaufs_posts(b)) == 1 and len(journal(e)) == 1, "nach einem unklaren Verkauf erst wieder senden, wenn man nachsehen kann"
+    print("OK N4d: offene Orders nicht abrufbar -> nach unklarem Verkauf warten, sonst trotzdem verkaufen")
+
+
+def test_n09c_verkauf_wartet_oder_wird_verworfen():
+    """Der Broker nimmt den Verkauf an, fuehrt ihn aber nicht aus. Vorher stand sofort "verkauft" im Journal, der Stop im
+    Markt war storniert, und die Position lag unbeaufsichtigt weiter da."""
+    b, e, o = gekauft()                               # a) wird nach 20 s verworfen
+    b.fuellplan = lambda x: [] if len(verkaufs_posts(b)) == 1 else [(0.5, abs(x["quantity"]))]
+    b.bei_post = lambda x: (Uhr.wecker.append((Uhr.mono + 20.0, lambda: x.update(status="REJECTED")))
+                            if x["type"] == "MARKET" and len(verkaufs_posts(b)) == 1 else None)
+    unter_den_stop(b, e)
+    tick(e)
+    assert len(journal(e)) == 1, "angenommen ist nicht ausgefuehrt: der Trade muss offen bleiben"
+    assert titel_der_meldungen() == [f"Trading212-Bot: Verkauf {A} wartet"], MELDUNGEN
+    tick(e)
+    assert b.bestand(A) == 0 and not journal(e) and len(verkaufs_posts(b)) == 2, "verworfen ist eindeutig: neu verkaufen"
+    assert letzter_trade(e)["exit_price_source"] == "broker"
+
+    b, e, o = gekauft()                               # b) verworfen, und der Kurs hat sich erholt: Stop muss wieder in den Markt
+    b.fuellplan = lambda x: []
+    b.bei_post = lambda x: Uhr.wecker.append((Uhr.mono + 20.0, lambda: x.update(status="REJECTED"))) if x["type"] == "MARKET" else None
+    unter_den_stop(b, e)
+    tick(e)
+    b.kurs[A] = KURS[A]
+    tick(e); tick(e)
+    assert len(journal(e)) == 1 and len(b.stops()) == 1 and len(verkaufs_posts(b)) == 1, "Position da, also auch ein Stop"
+
+    for eigene_stuecke in (0.0, 1.53):                # c) Handel 5 Minuten ausgesetzt
+        b, e, o = gekauft(eigene_stuecke)
+        b.fuellplan = lambda x: [(300.0, abs(x["quantity"]))]
+        unter_den_stop(b, e)
+        for _ in range(4):
+            tick(e)
+            assert len(journal(e)) == 1 and len(verkaufs_posts(b)) == 1, "wartet: offen lassen, nichts nachsenden"
+        for _ in range(4):
+            tick(e)
+        assert b.bestand(A) == eigene_stuecke and not journal(e) and len(verkaufs_posts(b)) == 1
+        assert titel_der_meldungen().count(f"Trading212-Bot: Verkauf {A} wartet") == 1, MELDUNGEN
+    print("OK N9c: Verkauf angenommen, aber nicht ausgefuehrt -> Trade bleibt offen, kein zweiter Verkauf, Stop kommt zurueck")
+
+
+def test_n09d_kill_switch_verkauf_wartet():
+    """Kill-Switch bei geschlossener Boerse: Die Verkaufs-Order liegt bis zur Eroeffnung beim Broker."""
+    b, e, o = gekauft()
+    b.fuellplan = lambda x: [(600.0, abs(x["quantity"]))]
+    r = e.kill()
+    assert r["closed_positions"] == [] and "noch nicht ausgeführt" in r["errors"][0], r
+    assert len(journal(e)) == 1, "erst verkauft, dann im Journal schliessen"
+    r = e.kill()                                      # noch einmal gedrueckt
+    assert len(verkaufs_posts(b)) == 1 and "schon unterwegs" in r["errors"][0], r
+    Uhr.vor(700)
+    e, _ = bot(b, o, wl=NUR_A)
+    tick(e); tick(e)
+    assert b.bestand(A) == 0 and not journal(e)
+    b, e, o = gekauft(1.53)                           # Netz wackelt, und der Mensch drueckt zweimal
+    b.bei_post = lambda x: "timeout"
+    b.bei_get = lambda pfad, n: "502" if pfad == "/equity/orders" else None
+    b.fuellplan = lambda x: [(100.0, abs(x["quantity"]))]
+    e.kill()
+    r = e.kill()
+    Uhr.vor(200)
+    assert len(verkaufs_posts(b)) == 1 and b.bestand(A) == 1.53 and "schon unterwegs" in r["errors"][0], (b.bestand(A), r)
+    print("OK N9d: Kill-Switch, Verkauf wartet -> ehrlich gemeldet, Journal erst zu, wenn wirklich verkauft")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     for name, fn in list(globals().items()):

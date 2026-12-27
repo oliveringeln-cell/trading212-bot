@@ -23,7 +23,7 @@ import re
 import time
 from datetime import datetime, timezone
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Collection, Optional
 
 import httpx
 
@@ -529,10 +529,13 @@ class Trading212Client:
 
 
 def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[str] = None, menge: float = 0.0,
-                  seit: float = 0.0, bis: float = float("inf")) -> Optional[OrderAusgang]:
+                  seit: float = 0.0, bis: float = float("inf"), nur_ausgefuehrt: bool = False,
+                  ohne: Collection[str] = ()) -> Optional[OrderAusgang]:
     """Sieht in der Order-Historie nach, was aus einer Order geworden ist. Gesucht wird ueber die Order-ID. Ist keine
     bekannt, dann ueber Titel, bestellte Menge (+ Kauf, - Verkauf) und den Zeitraum, in dem sie angelegt wurde.
     None = steht (noch) nicht als erledigt in der Historie. Das heisst NICHT, dass nichts passiert ist.
+    nur_ausgefuehrt: stornierte und abgelehnte Orders ueberspringen (z. B. ersetzte Stops derselben Menge).
+    ohne: Order-IDs, die nicht gemeint sein koennen (gehoeren schon zu einem anderen Trade).
     Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
     history = client.get_order_history(limit=50)
     items = history.get("items", history.get("data")) if isinstance(history, dict) else history
@@ -555,6 +558,8 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
         stueck = zahl(order.get("filledQuantity")) or zahl(fill.get("quantity")) or 0.0
         if not stueck and status == "FILLED":
             stueck = zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
+        if (nur_ausgefuehrt and not stueck) or str(order.get("id")) in ohne:
+            continue
         if stueck or status in ("CANCELLED", "REJECTED"):
             return OrderAusgang(str(order.get("id")), abs(stueck), item)
         return None
