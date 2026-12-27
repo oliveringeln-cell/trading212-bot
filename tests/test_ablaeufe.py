@@ -662,6 +662,19 @@ def test_n09d_kill_switch_verkauf_wartet():
     print("OK N9d: Kill-Switch, Verkauf wartet -> ehrlich gemeldet, Journal erst zu, wenn wirklich verkauft")
 
 
+def test_n09e_trend_ausstieg_wird_nachgeholt():
+    """Der Trend-Ausstieg wird einmal am Tag geprueft. Scheitert der Verkauf dann am Netz, wurde er erst am naechsten Tag wiederholt."""
+    b, e, o = gekauft()
+    e._get_swing_strategy(SET).trend_exit = lambda df, entry_date=None: (True, "Schluss unter EMA", {})
+    b.bei_post = lambda x: "connect_timeout" if x["type"] == "MARKET" and len(verkaufs_posts(b)) == 1 else None
+    tick(e)
+    assert b.bestand(A) > 0 and len(journal(e)) == 1
+    tick(e)
+    assert b.bestand(A) == 0 and not journal(e), "Verkauf ging nicht raus, also im naechsten Durchlauf noch einmal"
+    assert letzter_trade(e)["exit_reason"].startswith("Swing-Exit")
+    print("OK N9e: Trend-Ausstieg am Netz gescheitert -> naechster Durchlauf holt ihn nach")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     for name, fn in list(globals().items()):

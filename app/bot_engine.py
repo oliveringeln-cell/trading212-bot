@@ -1997,6 +1997,5 @@ class BotEngine:
         except Exception:
             entry_date = None
         should, why, _ = strat.trend_exit(df, entry_date=entry_date)
-        self._swing_exit_checked[trade["id"]] = today
-        if should:
-            self._exit_position(trade, t212, live, f"Swing-Exit: {why}", settings, signal_price=live)
+        if not should or self._exit_position(trade, t212, live, f"Swing-Exit: {why}", settings, signal_price=live):
+            self._swing_exit_checked[trade["id"]] = today      # erst jetzt: ein gescheiterter Verkauf wird sonst nicht nachgeholt
