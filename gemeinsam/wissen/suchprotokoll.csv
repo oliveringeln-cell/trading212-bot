@@ -1,0 +1,12 @@
+datum;wer;familie;idee;varianten;kosten_pct_rundreise;kandidat;ergebnis_pruefen;zufall_p;siegel_geoeffnet;ergebnis_versiegelt;urteil
+2026-11-24;Dilara;Swing-Pullback;Rücksetzer im Aufwärtstrend kaufen (US-Aktien);36;0,5;live-Einstellung;PF 1,38;;ja;Ø 0,14 %/Monat über 2017-2026;Gates verfehlt, läuft live
+2026-11-24;Dilara;Momentum-Rotation Aktien;stärkste Titel halten;;0,5;;+3 bis +5 %/Jahr, unter Halten;;ja;;verworfen
+2026-12-14;Oliver;Donchian-55;Ausbruch über 55-Tage-Hoch;2;0,5;Donchian-55;PF 1,31;;ja;zu wenige Trades;Gates verfehlt, Papier
+2026-12-14;Oliver;IBS-Reversal Aktien;schwacher Schluss dreht am nächsten Tag;1;0,5;IBS;PF 0,73;;ja;;verworfen
+2026-12-14;Oliver;Gap-Drift;Kurslücke nach oben läuft weiter;1;0,5;Gap-Drift;PF 1,45;;ja;zu wenige Trades;Gates verfehlt, Papier
+2026-12-14;Oliver;ORB Intraday;Ausbruch aus der Eröffnungsspanne;4;0,5;ORB-RVOL;PF unter 1;;ja;;verworfen
+2026-12-15;Oliver;VWAP-Rückkehr Intraday;Rückkehr zum Durchschnittskurs;2;0,5;VWAP;PF 0,12;;ja;;verworfen
+2026-12-18;Oliver;Index-Trend;H1: je ein Drittel über SMA50/150/200;1;0,1;H1 Nasdaq-100;Training 2012-2020 bestanden;;ja;0,98 %/Monat, DD -15 %, Calmar 0,85 (Halten 0,38);bester Kandidat, Papier erlaubt
+2026-12-18;Oliver;Index-Trend;H1b: SMA200 mit 4-%-Band;1;0,1;H1b Nasdaq-100;;;ja;0,96 %/Monat, DD -18 %, Calmar 0,70;zu wenige Trades
+2026-12-18;Oliver;Index-Dip-Kauf;H2: IBS unter 0,2 am Index;2;0,1;;;;ja;-0,17 bis +0,39 %/Monat;verworfen
+2026-12-19;Oliver;Turn-of-the-Month;H3: Monatswechsel im S&P 500;1;0,1;H3;0,50 %/Monat, DD -10 %;;ja;0,28 %/Monat, DD -16 %, Calmar 0,21;allein kein Kandidat
