@@ -22,5 +22,6 @@ FAMILIE = Familie(
     raeume=[RAUM],                                     # 6 x 5 x 6 x 3 = 540 Varianten
     welten=maerkte,
     handel=lambda R: handel_einzeln(R, "nasdaq"),
-    weitere={"S&P 500 (SXR8.DE)": lambda R: handel_einzeln(R, "sp500"), "DAX (EXS1.DE)": lambda R: handel_einzeln(R, "dax")},
+    weitere={"S&P 500 (SXR8.DE)": lambda R: handel_einzeln(R, "sp500"), "DAX (EXS1.DE)": lambda R: handel_einzeln(R, "dax"),
+             "Anhang Hebel: Nasdaq 2x (LQQ.PA), nur Vorschlag": lambda R: handel_einzeln(R, "nasdaq", "LQQ.PA")},
 )

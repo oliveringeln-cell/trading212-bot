@@ -8,6 +8,7 @@
   python -m sim.suche siegel festschreiben <familie>
   python -m sim.suche siegel öffnen <familie>       einmal je Familie, erst nach Commit des Kandidaten
   python -m sim.suche bericht [<familie>]           alles zu einer Familie als Markdown
+  python -m sim.suche bericht --grenze              Obergrenze im Rückblick: beste aller gerechneten Varianten je Markt
 
 Familien liegen in sim/suche/familien/. Regeln: gemeinsam/wissen/suchregeln.md
 """
@@ -163,6 +164,12 @@ def _siegel(a):
 
 
 def _bericht(a):
+    if a.grenze:
+        t = bericht.alle_varianten(familien())
+        liste = bericht.grenze(daten.reihen(), t)
+        protokoll.speichere("alle", "grenze", liste)
+        print(bericht.grenze_text(liste))
+        return 0
     for n in [a.familie] if a.familie else familien():
         print(bericht.text(suche.lade_familie(n)) + "\n")
     return 0
@@ -186,7 +193,9 @@ def main(argv=None) -> int:
     x = u.add_parser("siegel")
     x.add_argument("schritt", nargs="?", choices=["festschreiben", "öffnen", "oeffnen"])
     x.add_argument("familie", nargs="?", choices=familien())
-    u.add_parser("bericht").add_argument("familie", nargs="?", choices=familien())
+    x = u.add_parser("bericht")
+    x.add_argument("familie", nargs="?", choices=familien())
+    x.add_argument("--grenze", action="store_true")
     a = p.parse_args(argv)
     try:
         return {"daten": _daten, "suche": _suche, "pruefen": _pruefen, "zufall": _zufall, "siegel": _siegel, "bericht": _bericht}[a.befehl](a)

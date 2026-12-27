@@ -52,6 +52,8 @@ FEHLERTAGE = {
 }
 # Erst ab hier brauchbar (davor bei Yahoo in Dollar statt Euro)
 START_AB = {"SXRV.DE": "2010-11-02", "SXR8.DE": "2010-11-02"}
+# Aktienteilung, die Yahoo nicht zurückgerechnet hat: (erster Tag mit neuem Kurs, Teiler)
+TEILUNG = {"LQQ.PA": ("2015-01-02", 200.0)}
 
 # Geschätzte Dividendenrendite in % pro Jahr: (gilt ab, Satz). Aus dem Kopf bzw. gängigen Übersichten, gerundet.
 DIV_SCHAETZUNG = {
@@ -106,6 +108,9 @@ def _sauber(symbol: str, d: pd.DataFrame) -> pd.DataFrame:
     d = d[~d.index.duplicated(keep="last")].copy()
     if symbol in START_AB:
         d = d[d.index >= START_AB[symbol]].copy()
+    if symbol in TEILUNG:
+        ab, teiler = TEILUNG[symbol]
+        d.loc[d.index < ab, [c for c in ("open", "high", "low", "close", "adj") if c in d]] /= teiler
     for f in FEHLERTAGE.get(symbol, []):
         i = d.index.get_indexer([pd.Timestamp(f)])[0]
         if 0 < i < len(d) - 1:
@@ -330,12 +335,12 @@ def pruefbericht() -> list[dict]:
 def technik_nach_siegel() -> list[dict]:
     """Nur Technik der versiegelten Zeit: Zahl der Tage, Lücken, Sprünge. Keine Kurse, keine Ergebnisse."""
     out = []
-    for s in ("^NDX", "^GSPC", "^GDAXI", "SXRV.DE", "SXR8.DE", "EXS1.DE", "4GLD.DE", "IUSM.DE", "EUNH.DE", "XEON.DE"):
+    for s in ("^NDX", "^GSPC", "^GDAXI", "SXRV.DE", "SXR8.DE", "EXS1.DE", "4GLD.DE", "IUSM.DE", "EUNH.DE", "XEON.DE", "LQQ.PA"):
         d = quellen.lies_forschung(s)
         d = d[d.index >= SIEGEL_AB]
         r = np.log(d["close"].where(d["close"] > 0)).diff().abs()
         lu = d.index.to_series().diff().dt.days
         out.append(dict(reihe=s, tage=len(d), bis=str(d.index[-1].date()), leer=int((~(d["close"] > 0)).sum()),
                         eroeffnung_leer=int((~(d["open"] > 0)).sum()), luecken_ueber_7_tage=int((lu > 7).sum()),
-                        spruenge_ueber_12_prozent=int((r > 0.12).sum())))
+                        spruenge_ueber_12_prozent=int((r > 0.12).sum()), spruenge_ueber_30_prozent=int((r > 0.30).sum())))
     return out

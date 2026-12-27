@@ -180,6 +180,7 @@ def handelswelt(R: dict[str, Reihe], anleihen: str = "IUSM.DE", europa: str = "E
 EINZEL_ETF = {"nasdaq": "SXRV.DE", "sp500": "SXR8.DE", "dax": "EXS1.DE"}
 
 
-def handel_einzeln(R: dict[str, Reihe], markt: str) -> Korb:
+def handel_einzeln(R: dict[str, Reihe], markt: str, etf: str | None = None) -> Korb:
     """Nur ein Aktien-ETF in Euro, Signal vom Index."""
-    return Korb(mehrmarkt("ETF " + markt, "Euro-ETF", [(markt, "aktie", R[EINZEL_ETF[markt]], None, R[markt])], "2010-11-02", start=1))
+    etf = etf or EINZEL_ETF[markt]
+    return Korb(mehrmarkt("ETF " + markt, "Euro-ETF", [(markt, "aktie", R[etf], None, R[markt])], "2010-11-02", start=1))

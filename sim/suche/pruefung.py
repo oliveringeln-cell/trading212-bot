@@ -111,17 +111,18 @@ def zusatz(f, taktik: dict, korb: Korb, von, bis) -> dict:
 
 
 def krisen(taktik: dict, korb: Korb, kosten: float = rechner.KOSTEN, liste=KRISEN) -> list[dict]:
-    """Ergebnis in den großen Einbrüchen, aus einem durchlaufenden Konto (die Regel war vorher schon investiert)."""
+    """Ergebnis in den großen Einbrüchen, aus durchlaufenden Konten (die Regel war vorher schon investiert)."""
     w = korb.welt
-    E, _, _ = rechner.lauf(w.on[:, None], w.idt[:, None], gewichte(taktik, korb)[:, None, None], schwelle(taktik), kosten)
-    H, _, _ = rechner.lauf(w.on[:, None], w.idt[:, None], rechner.halten_gewichte(korb)[:, None, None], 0.0, kosten)
+    verlauf = {}
+    for n, W, h in (("taktik", gewichte(taktik, korb), schwelle(taktik)), ("h1", h1_gewichte(korb), H1_SCHWELLE), ("halten", rechner.halten_gewichte(korb), 0.0)):
+        verlauf[n] = rechner.lauf(w.on[:, None], w.idt[:, None], W[:, None, None], h, kosten)[0][:, 0, 0]
     out = []
     for name, von, bis in liste:
         s = rechner.zeitraum(w.tage, von, bis)
         if s.start < max(w.start, 1) or s.stop - s.start < 20 or w.tage[s.stop - 1] < tag(bis) - 40:
             continue
         z = dict(krise=name)
-        for n, e in (("taktik", E[:, 0, 0]), ("halten", H[:, 0, 0])):
+        for n, e in verlauf.items():
             x = e[s.start - 1:s.stop]
             z[n] = 100 * float(x[-1] / x[0] - 1)
             z[n + "_dd"] = 100 * float((x / np.maximum.accumulate(x) - 1).min())
@@ -147,8 +148,10 @@ def monatsstaende(k: dict) -> dict:
     return {a: round(float(b), 5) for a, b in zip(m, k["_konto"])}          # der letzte Tag des Monats gewinnt
 
 
-def _paar(f, taktik, korb, von, bis, massstab) -> dict:
+def paar(f, taktik, korb, von, bis, massstab) -> dict:
+    """Taktik, H1 und Vergleichsmaßstab in derselben Welt und Zeit."""
     return dict(taktik=ohne_verlauf(konto(gewichte(taktik, korb), korb, von, bis, schwelle(taktik), f.kosten)),
+                h1=ohne_verlauf(konto(h1_gewichte(korb), korb, von, bis, H1_SCHWELLE, f.kosten)),
                 halten=ohne_verlauf(konto(massstab, korb, von, bis, 0.0, f.kosten)))
 
 
@@ -157,7 +160,7 @@ def maerkte_seit_beginn(f, taktik: dict, R: dict, bis) -> dict:
     out = {}
     for k in f.welten(R):
         von = datum(k.welt.tage[k.welt.start])
-        out[f"{k.name} ab {von.year}"] = _paar(f, taktik, k, von, bis, rechner.halten_gewichte(k))
+        out[f"{k.name} ab {von.year}"] = paar(f, taktik, k, von, bis, rechner.halten_gewichte(k))
     return out
 
 
@@ -173,11 +176,11 @@ def vollbild(f, taktik: dict, R: dict, von, bis) -> dict:
     weitere, maerkte = {}, {}
     for name, bau in f.weitere.items():
         k = bau(R)
-        weitere[name] = _paar(f, taktik, k, von, bis, fest(k, nutzt(taktik, k)))
+        weitere[name] = paar(f, taktik, k, von, bis, fest(k, nutzt(taktik, k)))
     for k in f.welten(R):
         s = rechner.zeitraum(k.welt.tage, von, bis)
         if s.stop - s.start > 250 and s.start >= max(k.welt.start, 1):
-            maerkte[k.name] = _paar(f, taktik, k, von, bis, rechner.halten_gewichte(k))
+            maerkte[k.name] = paar(f, taktik, k, von, bis, rechner.halten_gewichte(k))
     return dict(gates=gates(f, taktik, korb, von, bis), h1=ohne_verlauf(konten["h1"]), halten=ohne_verlauf(konten["halten"]),
                 mischung=ohne_verlauf(konten["mischung"]) if "mischung" in konten else None, zusatz=zusatz(f, taktik, korb, von, bis),
                 weitere=weitere, maerkte=maerkte, krisen=krisen(taktik, korb, f.kosten),
