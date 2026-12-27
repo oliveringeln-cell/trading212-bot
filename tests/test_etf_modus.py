@@ -12,7 +12,7 @@ import pandas as pd
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 import app.bot_engine as be
-from app import etf_modus as em
+from app import etf_modus as em, journal, risk_manager
 from app.config import DEFAULT_SETTINGS
 from app.kalender import letzter_handelstag_vor, us_feiertage, us_offen, xetra_offen, xetra_schluss
 from app.market_data import MarketDataError
@@ -47,7 +47,7 @@ class FakeDatetime(datetime):
         return Uhr.jetzt.astimezone(tz) if tz else Uhr.jetzt.replace(tzinfo=None)
 
 
-be.datetime = FakeDatetime
+be.datetime = journal.datetime = risk_manager.datetime = FakeDatetime
 be.time.time = lambda: Uhr.jetzt.timestamp()
 be.time.sleep = Uhr.weiter
 
@@ -1135,6 +1135,25 @@ def test_52_nachkommastellen_bekannt():
     c._stellen[TK] = 3                                        # aus einer Ablehnung gelernt: geht vor
     assert c.menge_abrunden(TK, -0.123456789) == -0.123
     print("OK 52: SXRV startet mit 5 Nachkommastellen, Gelerntes geht vor")
+
+
+def test_54_grenzen_ueber_mehrere_tage():
+    """Tagesgrenze: Kaeufe ruhen nur an diesem Tag. Not-Aus: Sie ruhen, bis ein Mensch die Datei loescht."""
+    for grenze in ("daily_drawdown_limit_pct", "equity_kill_pct"):
+        w = Welt(etf_einsatz_pct=100.0, **{grenze: 3.0}); w.tick()
+        assert w.orders == [3.33]
+        Boerse.lage = "hoch"; w.am("2027-01-13 09:00")                              # vor dem Handel: Startwert des Tages
+        Boerse.kurs = 88.0; w.am("2027-01-13 10:00", 3)                             # Konto 4 % im Minus
+        assert w.orders == [3.33] and "Käufe ruhen" in w.e.state.last_signals[TK]["reason"], (grenze, w.orders)
+        w.neustart(); w.tick(2)
+        assert w.orders == [3.33], (grenze, "nach einem Neustart gilt die Grenze weiter")
+        w.am("2027-01-14 10:00", 2)
+        if grenze == "equity_kill_pct":
+            assert w.orders == [3.33], "Not-Aus gilt auch am naechsten Tag"
+            (w.ordner / "equity_guard.json").unlink(); w.am("2027-01-15 10:00", 2)
+        assert len(w.orders) == 2 and w.orders[1] > 6, (grenze, w.orders)
+        w.gleich()
+    print("OK 54: Tagesgrenze gilt einen Tag, der Not-Aus bis zur Freigabe")
 
 
 def test_53_order_nur_mit_sperre():
