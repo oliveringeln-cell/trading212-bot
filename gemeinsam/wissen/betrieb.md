@@ -35,9 +35,12 @@ Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das ni
 | „Kauf nicht möglich“ | In `data/` lässt sich nichts speichern (Platte voll, keine Rechte). Dann kauft der Bot nichts | Ursache beheben |
 | „Journal nicht beschreibbar“ | Gekauft ist, aber `data/journal.db` ist gerade gesperrt (in einem anderen Programm offen, Platte voll) | Anderes Programm schließen. Der Bot trägt den Kauf nach |
 
+Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo liefert für den Titel (oder den Index) keine Kerze vom letzten Handelstag. Der Bot kauft dann nicht und fragt alle 15 Minuten neu. Steht das bei allen Titeln länger als einen Tag: Yahoo ist gestört, oder die Börse hatte einen außerordentlichen freien Tag.
+
 ## Kill-Switch-Knopf
 - Stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt.
 - Nennt die Antwort Fehler („läuft noch“, „ungeklärt“, „noch nicht ausgeführt“, „schon unterwegs“, „Stop ließ sich nicht stornieren“): in der App nachsehen und dort zu Ende bringen. Nach dem Kill läuft kein Bot mehr, der später noch aufräumt.
+- Ist `data/journal.db` beschädigt oder gesperrt, verkauft er nur, was sicher dem Bot gehört: Titel mit Stop im Markt, im ETF-Modus den ETF ohne deine bestätigten Stücke. Die Meldung „Journal nicht lesbar“ nennt sie. Den Rest in der App verkaufen.
 - **Er gilt nur, bis das Programm neu startet.** Mit `auto_start: true` handelt der Bot nach einem Neustart des Rechners oder des Start-Skripts wieder. Soll er aus bleiben: Start-Skript beenden oder `{"auto_start": false}` in `settings.local.json`.
 - Steht nach einem schnellen Start im Dashboard „Nicht gestartet: Der alte Durchlauf läuft noch“: nach einer Minute noch einmal starten.
 
@@ -92,7 +95,7 @@ Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das ni
 ## Server `tradebot-1`
 - Hetzner, Nürnberg, Ubuntu 24.04. Adresse und Zugang hat Oliver, sie stehen bewusst nicht hier.
 - Anmeldung nur per SSH-Schlüssel, Root und Passwort gesperrt, Firewall nur SSH offen, automatische Updates mit Neustart um 02:30 UTC.
-- Bot in `/opt/tradebot/trading212-bot`, Benutzer `tradebot`, Dienst `tradebot.service` (ausgeschaltet).
+- Bot in `/opt/tradebot/trading212-bot`, Benutzer `tradebot`, Dienst `tradebot.service` (läuft seit 2026-12-14 ohne Handel, siehe `../stand.md`).
 - Das Dashboard ist nur über einen SSH-Tunnel erreichbar, nie offen ins Internet stellen.
 - Der Server darf das Repo nur lesen.
 - `auto_start=false` steht seit 2026-12-14 in `settings.local.json`. `settings.json` entspricht dem Repo, `skip-worktree` ist aufgehoben.
