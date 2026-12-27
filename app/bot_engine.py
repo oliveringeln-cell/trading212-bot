@@ -39,6 +39,7 @@ from app.risk_manager import RiskManager
 from app.state import BotState, BotStatus
 from app.strategy.base import SignalAction, Strategy
 from app.strategy.ema_rsi_macd import EmaRsiMacdStrategy
+from app.strategy.etf_ziel import ist_etf_trade
 from app.strategy.swing_pullback import SwingPullbackStrategy, SwingSetup
 from app.trading212_client import (OrderAusgang, OrderNotSentError, OrderStatusUnknownError, Trading212ApiError,
                                    Trading212Client, order_ausgang, zahl)
@@ -155,6 +156,8 @@ class BotEngine:
         self._earnings_warned: set = set()                            # (Trade-ID, Datum): Warnung bei offener Position schon gesendet
         self._swing_last_summary = 0.0
         self._fx_cache: dict[str, tuple[str, float]] = {}              # Waehrungspaar -> (Datum, Instrument->Konto-Faktor)
+        self._etf = None                                               # ETF-Modus (app/etf_modus.py), erst bei Bedarf angelegt
+        self._etf_warnung = ""                                         # Tag der letzten Warnung "ETF-Bestand ohne Verwaltung"
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -242,10 +245,11 @@ class BotEngine:
     def _kill_kauf_klaeren(self, settings: dict) -> list[str]:
         """Kill-Switch mitten in einem Kauf: offene Kauf-Order stornieren und nachsehen, ob doch gekauft wurde. Ein gefundener
         Kauf steht danach im Journal und wird mitverkauft. Rueckgabe: Text, falls es ungeklaert bleibt."""
+        offen = self._etf_modus().not_aus(settings)      # eine ETF-Order klaert der ETF-Modus selbst
         for versuch in range(4):
             info = self._order_unklar_lesen()
-            if self.dry_run or not info or info.get("art") == "bestand":
-                return []
+            if self.dry_run or not info or info.get("art") == "bestand" or (offen and not isinstance(info.get("kauf"), dict)):
+                return offen
             if versuch == 3 or not isinstance(info.get("kauf"), dict):
                 break
             if versuch:
@@ -254,7 +258,7 @@ class BotEngine:
                 self._kauf_nachsehen(self.client.get_portfolio(), settings)
             except Exception:
                 logger.warning("Kill-Switch: Depot nicht abrufbar, der letzte Kauf ist noch ungeklaert.", exc_info=True)
-        return [f"Der Kauf von {info.get('ticker', '?')} ist ungeklärt. Bitte in der App prüfen, ob dort Stücke oder eine Order liegen."]
+        return offen + [f"Der Kauf von {info.get('ticker', '?')} ist ungeklärt. Bitte in der App prüfen, ob dort Stücke oder eine Order liegen."]
 
     def _kill_stops_pruefen(self) -> list[str]:
         """Nach dem Notverkauf laeuft kein Bot mehr, der einen liegengebliebenen Stop spaeter noch stornieren koennte."""
@@ -422,7 +426,16 @@ class BotEngine:
         trading_paused = self._bestand_pruefen(positions, settings) or trading_paused
         trading_paused = self._order_unklar_sperre(settings, positions) or trading_paused
 
-        if str(settings.get("strategy_mode", "intraday")) == "swing":
+        modus = str(settings.get("strategy_mode", "intraday"))
+        if modus == "etf":
+            # Eine alte Swing-Position wird weiter mit Stop verwaltet, aber nicht mehr neu eroeffnet.
+            if any(not ist_etf_trade(t) for t in self.journal.get_all_open_trades()):
+                self._tick_swing(settings, positions, equity, cash.free, True)
+            self._etf_modus().tick(settings, positions, cash.free, trading_paused)
+            self._refresh_account_state()
+            return
+        self._etf_bestand_warnung(settings)
+        if modus == "swing":
             self._tick_swing(settings, positions, equity, cash.free, trading_paused)
             self._refresh_account_state()
             return
@@ -509,6 +522,25 @@ class BotEngine:
                     "ts": int(st.get("ts") or 0)}
         except (TypeError, ValueError):
             return None
+
+    def _etf_modus(self):
+        """Verwalter des ETF-Modus. Der Import steht hier, weil app/etf_modus.py selbst dieses Modul benutzt."""
+        if self._etf is None:
+            from app.etf_modus import EtfModus
+            self._etf = EtfModus(self)
+        return self._etf
+
+    def _etf_bestand_warnung(self, settings: dict) -> None:
+        """Der Bot laeuft in einem anderen Modus, haelt aber noch ETF-Anteile (oder eine ETF-Order ist noch ungeklaert):
+        Niemand kuemmert sich darum. Einmal am Tag melden."""
+        if self._etf_warnung == self._today_str() or not (any(ist_etf_trade(t) for t in self.journal.get_all_open_trades())
+                                                          or self._etf_modus().offene_order_text()):
+            return
+        self._etf_warnung = self._today_str()
+        logger.warning("ETF-Anteile im Journal, aber strategy_mode ist nicht 'etf': Sie werden nicht verwaltet.")
+        notify("Trading212-Bot: ETF-Anteile ohne Verwaltung", "strategy_mode steht nicht auf „etf“. Die ETF-Anteile bleiben "
+               "liegen, bis der Modus zurückgestellt oder von Hand verkauft wird.",
+               enabled=settings.get("desktop_notifications_enabled", True))
 
     def _equity_kill_halt(self, equity: float, settings: dict) -> bool:
         """Not-Aus: faellt das Eigenkapital um `equity_kill_pct` % unter sein bisheriges Hoch, gibt es KEINE neuen
@@ -1510,7 +1542,8 @@ class BotEngine:
         if self.dry_run:
             return
         held = {p.ticker for p in positions if abs(p.quantity) > 0}
-        open_trades = [dict(t) for t in self.journal.get_all_open_trades()]
+        # ETF-Bestaende prueft app/etf_modus.py selbst (mehrere Eintraege je Ticker, Teilverkaeufe)
+        open_trades = [dict(t) for t in self.journal.get_all_open_trades() if not ist_etf_trade(t)]
         open_tickers = {t["ticker"] for t in open_trades}
         for tk in list(self._missing_counts):
             if tk not in open_tickers or tk in held:
@@ -1575,9 +1608,10 @@ class BotEngine:
 
     def _liquidate_positions(self, liquidate_all: bool, settings: dict) -> tuple[list[str], list[str]]:
         """Notverkauf (Kill-Switch). Erst alle Verkaeufe senden, dann erst buchen: Kein Problem mit Kurs, Wechselkurs
-        oder Journal darf einen Verkauf verzoegern oder verhindern."""
+        oder Journal darf einen Verkauf verzoegern oder verhindern.
+        Je Titel geht EINE Order raus, auch wenn das Journal mehrere Eintraege dafuer hat (ETF-Modus: einer je Kauf)."""
         closed, errors = [], []
-        verkauft: list[tuple[dict, float, Optional[str]]] = []
+        verkauft: list[tuple[list[dict], float, Optional[str]]] = []
         try:
             bestand = {p.ticker: p for p in self.client.get_portfolio()}      # Stand VOR den Verkaeufen
         except Exception as exc:
@@ -1586,22 +1620,25 @@ class BotEngine:
             if liquidate_all:
                 errors.append(f"Portfolio-Abruf fehlgeschlagen, andere Positionen nicht verkauft: {exc}")
 
-        bot_menge: dict[str, float] = {}
+        je_titel: dict[str, list[dict]] = {}
         for trade in [dict(t) for t in self.journal.get_all_open_trades()]:
-            ticker, menge = trade["ticker"], abs(trade["quantity"])
-            bot_menge[ticker] = bot_menge.get(ticker, 0.0) + menge
+            je_titel.setdefault(trade["ticker"], []).append(trade)
+        bot_menge = {tk: sum(abs(t["quantity"]) for t in trades) for tk, trades in je_titel.items()}
+        for ticker, trades in je_titel.items():
+            menge = bot_menge[ticker]
             try:
                 order_id = None
                 if not self.dry_run:
                     self.broker_stops.cancel(ticker)
-                    lage, ausgang = self._verkauf_lage(trade, ticker)
+                    # Ein frueherer Verkauf der ganzen Menge kann erst nach dem letzten Kauf gewesen sein.
+                    lage, ausgang = self._verkauf_lage({**max(trades, key=lambda t: t["entry_time"]), "quantity": menge}, ticker)
                     if lage == "wartet":
                         errors.append(f"{ticker}: Ein Verkauf ist schon unterwegs, es wurde kein zweiter gesendet. Bitte in der App prüfen.")
                         continue
                     # ohne Order-ID: Position war schon weg
                     order_id = ausgang.order_id if lage == "verkauft" else self._verkaufen(ticker, menge)[0]
-                price = (bestand[ticker].current_price if ticker in bestand else 0.0) or trade["entry_price"]
-                verkauft.append((trade, price, order_id))
+                price = (bestand[ticker].current_price if ticker in bestand else 0.0) or trades[-1]["entry_price"]
+                verkauft.append((trades, price, order_id))
                 closed.append(ticker)
             except Exception as exc:
                 if isinstance(exc, OrderStatusUnknownError):      # falls der Knopf noch einmal gedrueckt wird
@@ -1624,18 +1661,19 @@ class BotEngine:
                 except Exception as exc:
                     errors.append(f"{pos.ticker}: {exc}")
 
-        for trade, price, order_id in verkauft:
-            ticker, source = trade["ticker"], None
+        for trades, price, order_id in verkauft:
+            ticker, source = trades[0]["ticker"], None
             if order_id:
-                price, source = self._sell_fill_price(order_id, ticker, trade["quantity"], None, price)
+                price, source = self._sell_fill_price(order_id, ticker, bot_menge[ticker], None, price)
                 if source == "schaetzung" and self._noch_im_depot(ticker, settings):
                     self._verkauf_unklar[ticker] = {"order_id": order_id, "zeit": time.time(), "grund": "Kill-Switch: Notfall-Liquidation"}
                     closed.remove(ticker)
                     errors.append(f"{ticker}: Verkauf angenommen, aber noch nicht ausgeführt (Börse zu?). Bitte in der App prüfen.")
                     continue
-            if self._close_in_journal(trade, ticker, price, "Kill-Switch: Notfall-Liquidation", order_id, settings,
-                                      price_source=source) is None:
-                errors.append(f"{ticker}: verkauft, aber noch nicht im Journal geschlossen")
+            for trade in trades:
+                if self._close_in_journal(trade, ticker, price, "Kill-Switch: Notfall-Liquidation", order_id, settings,
+                                          price_source=source) is None:
+                    errors.append(f"{ticker}: verkauft, aber noch nicht im Journal geschlossen")
 
         return closed, errors
 
@@ -1919,6 +1957,8 @@ class BotEngine:
 
         # 1) Offene Trades zuerst: Stops und Ausstiege haben Vorrang vor allem anderen
         for trade in [dict(t) for t in self.journal.get_all_open_trades()]:
+            if ist_etf_trade(trade):
+                continue   # hat keinen Stop und keinen Trend-Exit, darum kuemmert sich nur der ETF-Modus
             try:
                 self._manage_swing_trade(trade, by_t212.get(trade["ticker"]), positions_by_ticker, settings, strat)
             except (Trading212ApiError, MarketDataError) as exc:

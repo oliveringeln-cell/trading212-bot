@@ -325,15 +325,17 @@ class Trading212Client:
         return set(self._instruments_cache.keys())
 
     STELLEN_UNBEKANNT = 2
+    # Am Uebungskonto gemessen (2026-12-27). Beim Nasdaq-ETF (rund 1.500 Euro je Stueck) waeren 0,01 Stueck schon 15 Euro.
+    STELLEN_GEMESSEN = {"SXRVd_EQ": 5, "AAPL_US_EQ": 4, "SXR8d_EQ": 4, "EQQQm_EQ": 4, "XNASd_EQ": 3}
 
     def erlaubte_stellen(self, ticker: str) -> int:
         """So viele Nachkommastellen darf die Stueckzahl dieses Titels haben. Trading 212 nennt die Zahl nicht vorab, sondern nur
-        im Fehler, wenn eine Order zu genau war (gemessen 2026-12-27: SXRVd_EQ 5, AAPL_US_EQ 4, XNASd_EQ 3). _place_order lernt
-        sie daraus und merkt sie in data/stueckelung.json. Unbekannt: 2 (0,01 Stueck)."""
+        im Fehler, wenn eine Order zu genau war. _place_order lernt sie daraus und merkt sie in data/stueckelung.json. Das
+        Gelernte geht vor. Sonst gilt STELLEN_GEMESSEN, und wenn der Titel dort fehlt: 2 (0,01 Stueck)."""
         if self._stellen is None:
             inhalt = state_file.lesen(self.stueckelung_datei)[1] if self.stueckelung_datei else {}
             self._stellen = {tk: n for tk, n in inhalt.items() if type(n) is int and 0 <= n <= 8}      # Unlesbares neu lernen
-        return self._stellen.get(ticker, self.STELLEN_UNBEKANNT)
+        return self._stellen.get(ticker, self.STELLEN_GEMESSEN.get(ticker, self.STELLEN_UNBEKANNT))
 
     def menge_abrunden(self, ticker: str, menge: float) -> float:
         """Stueckzahl auf die erlaubten Stellen ABrunden (Richtung null, das Vorzeichen bleibt)."""
