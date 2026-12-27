@@ -1,0 +1,346 @@
+"""Tests für den Replay (sim/replay/). Künstliche Kurse, keine Datenbank, kein Netz, kein Broker.
+Start:  python tests/test_replay.py   (aus dem Projektordner, rund 20 Sekunden)"""
+import datetime as dt
+import pathlib
+import socket
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except AttributeError:
+    pass
+
+import httpx
+import numpy as np
+import pandas as pd
+
+from sim.replay import stoerungen, umgebung
+from sim.replay.broker import BASIS_URL, Abgelehnt, Broker
+from sim.replay.kurse import NY, Kalender, Kurse, Tagesverlauf, erzeuge_verlauf
+from sim.replay.lauf import Plan, Replay
+from sim.replay.uhr import Neustart, Uhr, Zeitersatz
+from sim.replay.zukunft import orders_bis
+
+T_START = time.time()
+m = umgebung.lade_app()
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="replay_test_"))
+
+
+def ny(tag: str, stunde: int, minute: int = 0, sekunde: int = 0) -> float:
+    d = dt.date.fromisoformat(tag)
+    return dt.datetime(d.year, d.month, d.day, stunde, minute, sekunde, tzinfo=NY).timestamp()
+
+
+def fehlercode(fn) -> str:
+    try:
+        fn()
+    except Abgelehnt as exc:
+        return exc.code
+    return "angenommen"
+
+
+# ------------------------------------------------------------------ 1 Uhr
+uhr = Uhr(ny("2025-03-07", 10), zone="Europe/Berlin")
+echt = (m.bot_engine.datetime, m.bot_engine.time, m.bot_engine.pd, m.journal.datetime)
+with Zeitersatz(uhr):
+    b = m.bot_engine
+    assert b.datetime.now(dt.timezone.utc).isoformat() == "2025-03-07T15:00:00+00:00"
+    assert b.datetime.now().isoformat() == "2025-03-07T16:00:00"                 # Ortszeit des Rechners (Berlin)
+    assert b.pd.Timestamp.now(tz="America/New_York").hour == 10
+    assert isinstance(b.datetime.now(), dt.datetime) and b.pd.Timestamp("2024-01-02").year == 2024
+    t0, m0 = b.time.time(), b.time.monotonic()
+    b.time.sleep(90)                                                              # wartet nicht, stellt die Uhr
+    assert b.time.time() - t0 == 90 and b.time.monotonic() - m0 == 90
+    b.time.sleep(8 * 3600 + 59 * 60)                                              # nach New Yorker Mitternacht
+    assert b.datetime.now().date().isoformat() == "2025-03-08"
+assert (m.bot_engine.datetime, m.bot_engine.time, m.bot_engine.pd, m.journal.datetime) == echt     # alles zurück
+folge = []
+uhr.wecker(uhr.jetzt + 20, lambda: folge.append(("b", uhr.jetzt)))
+uhr.wecker(uhr.jetzt + 10, lambda: folge.append(("a", uhr.jetzt)))
+start = uhr.jetzt
+uhr.sleep(60)
+assert folge == [("a", start + 10), ("b", start + 20)] and uhr.jetzt == start + 60
+try:
+    try:
+        raise Neustart(5, "Test")
+    except Exception:                                                             # so fängt der Bot Fehler ab
+        raise AssertionError("Ein Neustart darf nicht wie ein normaler Fehler abgefangen werden")
+except Neustart:
+    pass
+print("OK 1: künstliche Uhr ersetzt alle Zeit-Aufrufe in app/, Wecker in richtiger Reihenfolge, danach alles wie vorher")
+
+# ------------------------------------------------------------------ 2 Tagesverläufe
+rng = np.random.default_rng(1)
+for i in range(400):
+    o, c = 100 * np.exp(rng.normal(0, 0.02, 2))
+    h, l = max(o, c) * (1 + abs(rng.normal(0, 0.01))), min(o, c) * (1 - abs(rng.normal(0, 0.01)))
+    if i % 5 == 0:
+        l = o                                                                     # Eröffnung = Tief
+    if i % 7 == 0:
+        h = max(o, c)                                                             # Schluss oder Eröffnung = Hoch
+    l = min(l, o, c)
+    n = (78, 42, 12, 6, 2)[i % 5]
+    p = erzeuge_verlauf(o, h, l, c, n, np.random.default_rng(i))
+    assert p.shape == (n, 4) and p[0, 0] == o and p[-1, 3] == c and p.max() == h and p.min() == l, (i, o, h, l, c)
+    assert (p == erzeuge_verlauf(o, h, l, c, n, np.random.default_rng(i))).all()   # gleicher Startwert, gleicher Verlauf
+    q = erzeuge_verlauf(o, h, l, c, 78, np.random.default_rng(i), zuerst="tief").ravel()
+    assert o == h or q.argmin() < q.argmax(), i                                   # vorsichtiger Modus: erst das Tief
+assert (erzeuge_verlauf(5, 5, 5, 5, 78, rng) == 5).all()
+K = Kalender([dt.date(2024, 11, 27).toordinal(), dt.date(2024, 11, 29).toordinal(), dt.date(2024, 12, 2).toordinal()])
+assert K.sitzung(ny("2024-11-28", 11)) is None                                     # Thanksgiving
+assert K.sitzung(ny("2024-11-29", 12, 59)) and K.sitzung(ny("2024-11-29", 13, 1)) is None      # halber Tag
+assert K.letzter_fertiger(ny("2024-11-29", 13, 1)) == dt.date(2024, 11, 29).toordinal()
+print("OK 2: erzeugte Verläufe treffen Eröffnung, Hoch, Tief und Schluss exakt, Feiertage und halbe Tage stimmen")
+
+# ------------------------------------------------------------------ 3 Broker
+WL = [{"t212_ticker": "AAA_US_EQ", "yf_symbol": "AAA", "name": "Test A", "market": "US"},
+      {"t212_ticker": "BBB_US_EQ", "yf_symbol": "BBB", "name": "Test B", "market": "US"}]
+TAGE = [dt.date(2025, 3, d).toordinal() for d in (3, 4, 5, 6, 7)]
+
+
+def markt(kerzen, **mehr):
+    """Kleiner Markt: kerzen = [(o, h, l, c), …] für AAA, dazu ein ruhiger Titel. EUR/USD fest 1,25."""
+    a = np.array([[t, *k, 1e6] for t, k in zip(TAGE, kerzen)], dtype=float)
+    ruhig = np.array([[t, 50, 50, 50, 50, 1e6] for t in TAGE], dtype=float)
+    fx = np.array([[t, 1.25, 1.25, 1.25, 1.25, 0] for t in TAGE], dtype=float)
+    u = Uhr(ny("2025-03-03", 10))
+    k = Kurse(u, {"^GSPC": ruhig, "AAA": a, "BBB": ruhig, "EURUSD=X": fx}, preise_strecken=False)
+    return u, k, Broker(u, k, WL, kapital=1000.0, **mehr)
+
+
+def linie(k, tag_nr, *punkte):
+    """Legt den Verlauf eines Tages fest: Kurse gleichmäßig über den Tag verteilt."""
+    T = k.titel["AAA"]
+    x = np.interp(np.arange(312), np.linspace(0, 311, len(punkte)), punkte).reshape(78, 4)
+    k._umbau[("AAA", T.tage[tag_nr])] = Tagesverlauf(T.auf[tag_nr], x, "test")
+    k._strecke.clear()
+
+
+ruhe = [(100, 100, 100, 100)] * 5
+# Marktorder: Spanne 4 Basispunkte, Gebühr 0,15 %, Umrechnung mit 1,25
+u, k, br = markt(ruhe)
+br.nimm_order("MARKET", "AAA_US_EQ", 2)
+u.sleep(5); br.bis(u.jetzt)
+soll = 2 * 100 * 1.0002 / 1.25
+assert abs(br.bargeld - (1000 - soll * 1.0015)) < 1e-9 and br.pos["AAA_US_EQ"].menge == 2
+# Verkaufs-Stop reserviert die Stücke, zweiter Verkauf wird abgelehnt, nach dem Storno geht er
+stop = br.nimm_order("STOP", "AAA_US_EQ", -2, stop=95.0, gueltig="GOOD_TILL_CANCEL")
+assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", -2)) == "selling-equity-not-owned"
+br.storniere(stop.id)
+assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", -2)) == "selling-equity-not-owned"      # Freigabe dauert kurz
+u.sleep(3)
+br.nimm_order("MARKET", "AAA_US_EQ", -2)
+u.sleep(3); br.bis(u.jetzt)
+assert not br.pos and abs(br.episoden[0].pnl - (br.bargeld - 1000)) < 1e-9 and br.bargeld < 1000
+assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", -1)) == "selling-equity-not-owned"
+assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", 100)) == "insufficient-free-for-stocks-buy"
+assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", 0.00015)) == "min-quantity-exceeded"
+# Limit: erst wenn der Kurs weit genug fällt, nie teurer. DAY verfällt um Mitternacht New York
+u, k, br = markt([(100, 100, 90, 100)] + ruhe[1:])
+linie(k, 0, 100, 100, 90, 100)
+o = br.nimm_order("LIMIT", "AAA_US_EQ", 1, limit=95.0)
+u.stelle(ny("2025-03-03", 11)); br.bis(u.jetzt)
+assert o.status == "NEW"
+u.stelle(ny("2025-03-03", 16)); br.bis(u.jetzt)
+assert o.status == "FILLED" and o.schnitt <= 95.0 and o.schnitt > 94.9
+o = br.nimm_order("LIMIT", "AAA_US_EQ", 1, limit=50.0)
+u.stelle(ny("2025-03-04", 23)); br.bis(u.jetzt)
+assert o.id in br.offen                                                       # nach Börsenschluss gesendet: gilt für Dienstag
+u.stelle(ny("2025-03-05", 1)); br.bis(u.jetzt)
+assert o.status == "CANCELLED"
+# Nachts gesendete Marktorder wartet auf die Eröffnung. Kurslücke unter den Stop: Ausführung zur Eröffnung, nicht zum Stop
+u, k, br = markt([(100, 100, 100, 100), (100, 100, 100, 100), (80, 80, 80, 80), (80, 80, 80, 80), (80, 80, 80, 80)])
+u.stelle(ny("2025-03-03", 20))
+o = br.nimm_order("MARKET", "AAA_US_EQ", 1)
+u.stelle(ny("2025-03-04", 9, 29)); br.bis(u.jetzt)
+assert o.status == "NEW"
+u.stelle(ny("2025-03-04", 9, 31)); br.bis(u.jetzt)
+assert o.status == "FILLED" and o.fills[0].ts == ny("2025-03-04", 9, 30)
+s = br.nimm_order("STOP", "AAA_US_EQ", -1, stop=95.0, gueltig="GOOD_TILL_CANCEL")
+u.stelle(ny("2025-03-05", 9, 31)); br.bis(u.jetzt)
+assert s.status == "FILLED" and 79.9 < s.schnitt < 80.0, s                    # nicht 95!
+print("OK 3: Broker: Gebühr, Spanne, Währung, Limit, Stop mit Kurslücke, Warteschlange nachts, reservierte Stücke, Verfall")
+
+# ------------------------------------------------------------------ 4 HTTP-Schnittstelle mit dem echten Client
+u, k, br = markt(ruhe)
+with Zeitersatz(u, {id(httpx): umgebung._ModulErsatz(httpx, Client=lambda *a, **kw: httpx.Client(*a, transport=httpx.MockTransport(br.http), **kw))}):
+    c = m.trading212_client.Trading212Client("x", "y", BASIS_URL)
+    assert c.get_account_cash().total == 1000.0 and c.get_account_currency() == "EUR"
+    assert c.get_min_trade_quantity("AAA_US_EQ") == 0.001
+    r = c.place_limit_order("AAA_US_EQ", 1.5, 101.0)
+    assert r.order_id == str(max(br.orders)) and r.raw["side"] == "BUY" and r.raw["type"] == "LIMIT" and r.raw["createdAt"].endswith("Z")
+    u.sleep(3)
+    pos = c.get_position("AAA_US_EQ")
+    assert pos.quantity == 1.5 and abs(pos.average_price - 100.02) < 1e-6
+    st = c.place_stop_order("AAA_US_EQ", -1.5, 97.0)
+    assert [x["id"] for x in c.get_open_orders()] == [int(st.order_id)] and br.offen[int(st.order_id)].verfall is None
+    try:
+        c.place_market_order("AAA_US_EQ", -1.5)
+        raise AssertionError("Verkauf trotz reservierter Stücke")
+    except m.trading212_client.Trading212ApiError as exc:
+        assert "selling-equity-not-owned" in str(exc)
+    c.cancel_order(st.order_id)
+    u.sleep(2)
+    v = c.place_market_order("AAA_US_EQ", -1.5)
+    u.sleep(3)
+    h = c.get_order_history(limit=5)["items"][0]
+    assert str(h["order"]["id"]) == v.order_id and h["order"]["side"] == "SELL" and abs(h["fill"]["price"] - 99.98) < 1e-6
+    assert h["fill"]["walletImpact"]["netValue"] > 0 and m.bot_engine.BotEngine._extract_fill_price(h) == h["fill"]["price"]
+    # Rate-Limit: zwei Abfragen der Orderliste in derselben Sekunde -> 429 mit Zeitpunkt der Freigabe
+    u.sleep(10)
+    a1, a2 = (br.bearbeite("GET", "/equity/orders", {}, {}) for _ in range(2))
+    assert a1[0] == 200 and a2[0] == 429 and int(a2[2]["x-ratelimit-reset"]) >= u.jetzt
+print("OK 4: der echte Trading212Client arbeitet unverändert mit der nachgebauten Schnittstelle, auch Rate-Limits")
+
+# ------------------------------------------------------------------ Künstlicher Markt für ganze Läufe
+VON, BIS = "2025-02-03", "2025-02-28"
+WATCHLIST = [{"t212_ticker": f"T{i}_US_EQ", "yf_symbol": f"T{i}", "name": f"Titel {i}", "market": "US"} for i in range(8)]
+
+
+def kunstmarkt(bis: str = "2025-04-30") -> dict:
+    """Acht Titel, die mit dem Markt steigen und zwischendurch zurückfallen. Startwert 3 gibt vier Käufe im Februar."""
+    r = np.random.default_rng(3)
+    tage, d = [], dt.date(2024, 1, 2)
+    while d <= dt.date(2025, 4, 30):
+        if d.weekday() < 5 and d != dt.date(2025, 2, 17):                         # 17.2.2025: Börsenfeiertag
+            tage.append(d.toordinal())
+        d += dt.timedelta(days=1)
+    n = len(tage)
+    index = r.normal(0.0008, 0.004, n)
+
+    def reihe(start, rendite, spanne):
+        c = start * np.exp(np.cumsum(rendite))
+        o = np.concatenate([[start], c[:-1]]) * (1 + r.normal(0, 0.003, n))
+        h, l = np.maximum(o, c) * (1 + abs(r.normal(0, spanne, n))), np.minimum(o, c) * (1 - abs(r.normal(0, spanne, n)))
+        return np.column_stack([tage, o, h, l, c, np.full(n, 1e6)])
+    out = {"^GSPC": reihe(5000, index, 0.003), "EURUSD=X": reihe(1.05, r.normal(0, 0.004, n), 0.002)}
+    for i in range(8):
+        out[f"T{i}"] = reihe(60 + 20 * i, index + r.normal(0.0012, 0.021, n), 0.012)
+    ende = dt.date.fromisoformat(bis).toordinal()
+    return {s: a[a[:, 0] <= ende] for s, a in out.items()}
+
+
+nummer = [0]
+
+
+def replay(takt=600, tage=None, vorher=None, **mehr):
+    """Ein ganzer Lauf des echten Bots. Durchlauf alle 5 oder 10 Minuten statt jede Minute, damit der Test schnell bleibt."""
+    nummer[0] += 1
+    plan = dict(von=VON, bis=BIS, ordner=str(TMP / f"lauf{nummer[0]}"), einstellungen={"poll_interval_seconds": takt})
+    plan["einstellungen"].update(mehr.pop("einstellungen", {}))
+    r = Replay(Plan(**{**plan, **mehr}), daten={"tage": tage or kunstmarkt()}, watchlist=WATCHLIST)
+    if vorher:
+        vorher(r)
+    return r, r.laufe()
+
+
+def schwere(e) -> set:
+    return {v["regel"] for v in e["verstoesse"] if v["schwere"] == "hoch"}
+
+
+# ------------------------------------------------------------------ 5 Ganzer Lauf
+netz = socket.create_connection
+r1, e1 = replay(takt=300)
+assert len(e1["trades"]) >= 3 and e1["abbruch"] is None and r1.neustarts == 0, e1["trades"]
+assert not schwere(e1), e1["verstoesse"]                                          # ohne Störung kein schwerer Verstoß
+fertig = [t for t in e1["trades"] if not t["offen"]]
+assert abs(sum(t["pnl_eur"] for t in fertig) - (r1.broker.bargeld - 1000 + sum(-f.eur for p in r1.broker._offene_episode.values()
+                                                                             for f in p.fills))) < 1e-3
+assert all(t["journal_pnl"] is not None for t in fertig) and len(e1["konto"]) == 19          # 20 Werktage, 1 Feiertag
+assert not any(o["zeit"].startswith("2025-02-17") for o in e1["orders"])                      # Feiertag: keine Order
+assert socket.create_connection is netz                                           # Netzsperre wieder aufgehoben
+_, e2 = replay(takt=300)
+assert e1["fingerabdruck"] == e2["fingerabdruck"] and e1["trades"] == e2["trades"] and e1["konto"] == e2["konto"]
+_, e3 = replay(takt=300, startwert=1)
+assert e3["fingerabdruck"] != e1["fingerabdruck"]                                 # anderer Startwert, andere Tagesverläufe
+print(f"OK 5: ganzer Lauf mit dem echten Bot ({len(e1['trades'])} Trades), zweimal gerechnet gleich, kein schwerer Verstoß")
+
+# ------------------------------------------------------------------ 6 Abkürzungen ändern nichts
+_, kurz = replay()
+_, lang = replay(gedaechtnis=False)
+assert kurz["fingerabdruck"] == lang["fingerabdruck"]
+print("OK 6: das Gedächtnis für Bewertungen ändert keine einzige Order")
+
+# ------------------------------------------------------------------ 7 Zukunftsblick
+stichtag, mittag = "2025-02-13", ny("2025-02-13", 12)
+_, ab = replay(bis=stichtag, tage=kunstmarkt(stichtag))                          # Kurse enden mit dem Stichtag
+davor = orders_bis(kurz, ny(stichtag, 17))
+assert len(davor) >= 3 and davor == orders_bis(ab, ny(stichtag, 17)), (len(davor), len(orders_bis(ab, 9e18)))
+_, anders = replay(zukunft_anders_ab=mittag)                                      # ab mittags läuft alles anders weiter
+assert orders_bis(kurz, mittag) == orders_bis(anders, mittag) and kurz["fingerabdruck"] != anders["fingerabdruck"]
+k1, k2 = Kurse(Uhr(mittag), kunstmarkt()), Kurse(Uhr(mittag), kunstmarkt())
+for s in k2.titel:
+    k2.schock(s, mittag + 20, 1.3)
+for sym in ("T1", "^GSPC"):
+    x, y = k1.fetch_candles(sym, "1d", "1y"), k2.fetch_candles(sym, "1d", "1y")
+    pd.testing.assert_frame_equal(x, y)
+    voll = k1.titel[sym].werte[k1.titel[sym].tage.index(dt.date.fromisoformat(stichtag).toordinal())]
+    assert x.index[-1].date().isoformat() == stichtag and x["volume"].iloc[-1] < voll[4]       # laufende Kerze ist unfertig
+    assert x["high"].iloc[-1] <= voll[1] and x["low"].iloc[-1] >= voll[2]
+    pd.testing.assert_frame_equal(k1.fetch_candles(sym, "5m", "1d"), k2.fetch_candles(sym, "5m", "1d"))
+print("OK 7: Zukunftsblick: abgeschnittene oder veränderte Zukunft ändert keine Order davor")
+
+# ------------------------------------------------------------------ 8 Der Prüfer findet eingebaute Fehler
+Guard, Client, Risiko, Engine = m.broker_stop.BrokerStopGuard, m.trading212_client.Trading212Client, m.risk_manager.RiskManager, m.bot_engine.BotEngine
+
+
+def mit_fehler(klasse, name, ersatz, **mehr) -> set:
+    """Baut absichtlich einen Fehler in den Bot ein (nur für diesen Lauf)."""
+    echt = getattr(klasse, name)
+    setattr(klasse, name, ersatz(echt))
+    try:
+        return {v["regel"] for v in replay(bis="2025-02-14", **mehr)[1]["verstoesse"]}
+    finally:
+        setattr(klasse, name, echt)
+
+
+def groesse_mal_drei(echt):
+    def f(self, **k):
+        s = echt(self, **k)
+        s.quantity = round(s.quantity * 3, 3)
+        return s
+    return f
+
+
+def kauft_doppelt(echt):
+    def f(self, ticker, menge, preis, *a, **k):
+        echt(self, ticker, menge, preis, *a, **k)
+        return echt(self, ticker, menge, preis, *a, **k)
+    return f
+
+
+assert "position_ohne_stop" in mit_fehler(Guard, "sync", lambda echt: lambda self, *a, **k: "ok")
+assert "risiko_zu_hoch" in mit_fehler(Risiko, "calculate_swing_position_size", groesse_mal_drei)
+assert "doppelte_order" in mit_fehler(Client, "place_limit_order", kauft_doppelt)
+assert "kauf_trotz_marktfilter" in mit_fehler(Engine, "_swing_regime_ok", lambda echt: lambda self, *a: (True, "immer an"),
+                                              tage={**kunstmarkt(), "^GSPC": kunstmarkt()["^GSPC"] * [1, *[-1] * 4, 1] + [0, *[12000] * 4, 0]})
+assert "ausnahme" in mit_fehler(Risiko, "check_daily_drawdown", lambda echt: lambda self, eq: 1 / 0)
+print("OK 8: der Prüfer meldet eingebaute Fehler (kein Stop, zu viel Risiko, doppelter Kauf, Marktfilter, Programmfehler)")
+
+# ------------------------------------------------------------------ 9 Neustart und Störungen
+kauf = e1["trades"][0]["ts_ein"]
+
+
+def neustart_mit_position(r):
+    def aus():
+        assert r.broker.pos and r.laeuft
+        raise Neustart(1800, "Test")
+    r.uhr.wecker(kurz["trades"][0]["ts_ein"] + 7200, aus)
+
+
+r9, e9 = replay(vorher=neustart_mit_position)
+assert r9.neustarts == 1 and not schwere(e9), e9["verstoesse"]                    # Journal und Stop überleben den Neustart
+assert [t["titel"] for t in e9["trades"]][:1] == [t["titel"] for t in kurz["trades"]][:1]
+for art in ("antwort_verloren", "gemischt"):
+    st = dict(bis="2025-02-14", stoerung={"art": art, "startwert": 5}, nachlauf_tage=4)
+    (ra, a), (rb, b2) = replay(**st), replay(**st)
+    assert a["fingerabdruck"] == b2["fingerabdruck"] and a["verstoesse"] == b2["verstoesse"]    # Störungen sind wiederholbar
+    assert sum(a["stoerungen"]["ausgeloest"].values()) > 0
+assert set(stoerungen._MISCHBAR) < set(stoerungen.ARTEN)
+print("OK 9: Neustart mit offener Position übersteht der Bot, Störungen sind mit demselben Startwert genau wiederholbar")
+
+print(f"\nAlle Replay-Tests bestanden ({time.time() - T_START:.0f} s)")
