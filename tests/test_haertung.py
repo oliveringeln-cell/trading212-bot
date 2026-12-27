@@ -199,6 +199,20 @@ def test_02b_unsinnige_stop_datei_blockiert_nicht_den_verkauf():
     print("OK 2b: Stop-Datei leer/halb/unsinnig -> vorhandener Stop wird beim Broker gefunden, Verkauf geht")
 
 
+def test_02c_kurz_nach_dem_einschalten_des_rechners():
+    """Die interne Uhr zaehlt ab dem Einschalten. Startet der Bot gleich mit, hielt er "vor 40 s" fuer "gerade erst geprueft"."""
+    ordner, b = ordner_neu(), FakeBroker()
+    b.halten(T, 10.0, 100.0, 110.0)
+    e = bot(b, ordner)
+    e.broker_stops.orders[T] = {"id": "weg", "price": 95.71, "qty": 10.0}      # diesen Stop gibt es beim Broker nicht mehr
+    echt, time.monotonic = time.monotonic, lambda: 40.0
+    try:
+        assert e.broker_stops.sync(T, 10.0, 96.0, 110.0) == "placed" and len(b.offen) == 1, "Position ohne Stop im Markt"
+    finally:
+        time.monotonic = echt
+    print("OK 2c: Rechner gerade erst gestartet -> fehlender Stop wird trotzdem sofort bemerkt und gesetzt")
+
+
 # ================================================================ 3) Wechselkurs nach einem Neustart
 def test_03a_usd_gewinn_nach_neustart_in_euro():
     ordner, b = ordner_neu(), FakeBroker()

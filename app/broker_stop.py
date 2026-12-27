@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from app import state_file
+from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ class BrokerStopGuard:
         self.client = client
         self.file = Path(state_file)
         self.orders: dict[str, dict] = self._load()
-        self._last_verify = 0.0
+        self._last_verify = float("-inf")
         self._last_try: dict[str, float] = {}
 
     # -- Zustand --
@@ -102,7 +103,7 @@ class BrokerStopGuard:
             if rec and abs(rec["qty"] - qty) < 1e-6 and price <= rec["price"] * (1 + min_raise_pct / 100.0):
                 return "ok"
             now = time.monotonic()
-            if now - self._last_try.get(ticker, 0.0) < 60.0:
+            if now - self._last_try.get(ticker, float("-inf")) < 60.0:
                 return "skip"
             self._last_try[ticker] = now
             # Kein Stop gemerkt? Dann erst beim Broker nachsehen, ob doch schon einer liegt: nach einem unklaren
@@ -113,7 +114,16 @@ class BrokerStopGuard:
             if rec and not replaced:
                 # Der alte liegt noch im Markt ("error") oder hat gerade ausgeloest ("skip"): keinen zweiten daneben setzen.
                 return "error" if ticker in self.orders else "skip"
-            res = self.client.place_stop_order(ticker, -qty, price)   # unklarer Ausgang -> "error", Suche beim naechsten Versuch
+            try:
+                res = self.client.place_stop_order(ticker, -qty, price)
+            except (OrderStatusUnknownError, OrderNotSentError):      # unklar: nie sofort neu senden, erst beim naechsten Mal suchen
+                raise
+            except Trading212ApiError as exc:
+                # Eindeutig abgelehnt, z. B. weil das Storno beim Broker noch nicht durch ist. Es liegt also nichts im Markt.
+                # Genau ein sofortiger zweiter Versuch, sonst waere die Position eine Minute lang ungeschuetzt.
+                logger.warning("Broker-Stop fuer %s abgelehnt (%s) - ein zweiter Versuch.", ticker, exc)
+                time.sleep(3.0)
+                res = self.client.place_stop_order(ticker, -qty, price)
             if not res.order_id:
                 logger.warning("Broker-Stop fuer %s ohne Order-ID zurueckgekommen: %s", ticker, res.raw)
                 return "error"

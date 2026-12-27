@@ -698,6 +698,38 @@ def test_n11_kein_zweiter_stop_neben_dem_alten():
     print("OK N11: alter Stop nicht stornierbar -> kein zweiter daneben, spaeter ersetzt")
 
 
+def test_p11_nach_dem_storno_sofort_neuer_versuch():
+    """Zwischen Storno und neuem Stop ist die Position im Markt ungeschuetzt. Wird der neue abgelehnt, kam der naechste Versuch
+    erst eine Minute spaeter. Eindeutig abgelehnt heisst: ein sofortiger zweiter Versuch ist keine doppelte Order."""
+    stop_posts = lambda b: [x for x in b.posts if x["type"] == "STOP"]
+    b, e, o = gekauft()
+    b.bei_post = lambda x: "abgelehnt" if len(stop_posts(b)) == 2 else None
+    kurs_steigt(b, e)
+    tick(e, pause=0)
+    assert len(b.stops()) == 1 and len(stop_posts(b)) == 3, f"{len(b.stops())} Stops nach dem Durchlauf"
+
+    b, e, o = gekauft()                               # dauerhaft abgelehnt: ein zweiter Versuch, nicht mehr
+    b.bei_post = lambda x: "abgelehnt" if x["type"] == "STOP" else None
+    kurs_steigt(b, e)
+    tick(e, pause=0)
+    assert len(stop_posts(b)) == 3 and not b.stops()
+
+    b, e, o = gekauft(1.53)                           # Antwort fehlt: Der Stop kann liegen, also auf keinen Fall sofort noch einer
+    weg = {"bis": 0.0}
+
+    def post(x):
+        if len(stop_posts(b)) == 2:
+            weg["bis"] = Uhr.mono + 50.0
+            return "timeout"
+    b.bei_post = post
+    b.bei_get = lambda pfad, n: "connect" if Uhr.mono < weg["bis"] else None
+    kurs_steigt(b, e)
+    for _ in range(3):
+        tick(e)
+    assert len(stop_posts(b)) == 2 and len(b.stops()) == 1, f"{len(stop_posts(b))} Stops gesendet, {len(b.stops())} aktiv"
+    print("OK P11: neuer Stop abgelehnt -> sofort ein zweiter Versuch, bei unklarem Ausgang nie")
+
+
 def test_n07a_storno_scheitert_beim_ausstieg():
     """Der Stop laesst sich 90 s lang nicht stornieren, die Stuecke bleiben reserviert."""
     b = broker(); e, o = bot(b); tick(e)
