@@ -307,5 +307,25 @@ assert np.isfinite(e["statistik"]) and e["statistik"] != vorher
 assert bs.KANDIDAT_A["trend"]["laengen"] == (50, 150, 200) and suche.durchlauf(D, Z, np.random.default_rng(0))["statistik"] == vorher
 print("OK 9: Die Kette sucht A und die Rotation auf jedem Markt neu und lässt D danach unverändert")
 
+# ------------------------------------------------------------------ 10 Der ganze Weg durchs Siegel einmal auf künstlichen Kursen, damit der echte Lauf nicht mittendrin abstürzt
+d = siegel.oeffnen(D.name, befehle.oeffne(D), git_pruefen=False)
+gelesen = siegel.lies(D.name)                                                               # steht vollständig und lesbar in der Datei
+assert gelesen["geoeffnet"] and gelesen["ergebnis"] == __import__("json").loads(__import__("json").dumps(d["ergebnis"]))
+e = gelesen["ergebnis"]
+assert e["zukunftsblick"] == "bestanden" and e["gates"]["von"] >= "2021-01-01" and e["bis"] == "2023-12-29"
+assert e["vergleich"]["D Geteiltes Konto"]["voll"]["monat"] == e["gates"]["ergebnis"]["monat"] and set(e["vergleich"]) == set(v)
+assert e["vergleich"]["D Geteiltes Konto"]["halb"]["monat"] == e["zusatz"]["einsatz_50"]["monat"] and e["vergleich"]["H1"]["voll"]["dd"] == e["h1"]["dd"]
+protokoll.speichere(D.name, "suche", dict(zukunftsblick="bestanden"))
+protokoll.speichere(D.name, "zufall", {n: dict(x, mitte=0.0, p95=0.0) for n, x in gut.items()})
+protokoll.speichere(D.name, "pruefen", dict(protokoll.lade(D.name, "pruefen"), liste=[1], zahl_bestanden=1))
+assert "Versiegelte Zeit ab 2021" in befehle.bericht.text(D, R)
+for nochmal in (lambda: siegel.oeffnen(D.name, befehle.oeffne(D), git_pruefen=False), lambda: siegel.festschreiben(D.name, mitte, gelesen["beleg"])):
+    try:
+        nochmal()
+        raise AssertionError("zweites Mal erlaubt")
+    except siegel.SiegelFehler:
+        pass
+print("OK 10: Siegel von D auf künstlichen Kursen geöffnet, Ergebnis vollständig gespeichert, ein zweites Mal ist gesperrt")
+
 assert "app.trading212_client" not in sys.modules
 print(f"\nALLE SUCHE-2-TESTS BESTANDEN ({time.time() - T0:.0f} s)")

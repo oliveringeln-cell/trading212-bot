@@ -2,9 +2,53 @@
 
 Stand: 2026-12-27 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md`
 
-**Diese Fassung wurde vor der ersten Rechnung committet.** Hier steht nur, was vorab festgelegt ist. Ergebnisse folgen.
+**Zwischenstand vor dem Öffnen des Siegels von D.** Fertig sind: Regeltext von D und alles, was vorab festgelegt war (ganz unten, unverändert). Der Bericht folgt.
 
-## Vorab festgelegt (vor der ersten Rechnung)
+## Regeltext Kandidat D („Geteiltes Konto“: 70 % nach A, 30 % Rotation)
+
+Nur Kauf, kein Hebel, kein Stop. Gehandelt werden sechs Euro-ETFs an Xetra: **SXRV.DE** (Nasdaq-100), **SXR8.DE** (S&P 500), **EXS1.DE** (DAX), **4GLD.DE** (Gold), **IUSM.DE** (US-Staatsanleihen, 7 bis 10 Jahre) und **XEON.DE** (Geldmarkt in Euro).
+
+**Begriffe**
+- *Handelstag:* ein Tag, an dem die ersten fünf ETFs alle einen Schlusskurs haben. Alle Tageszahlen unten zählen nur solche Tage.
+- *Wert* eines ETF: Schlusskurs mit wieder angelegten Ausschüttungen (bei Yahoo „Adj Close“). Das macht nur bei IUSM einen Unterschied.
+- *Davor* heißt immer: bis zum letzten Schluss vor dem Handelstag, nie ein Kurs vom selben Tag.
+
+**Teil A, 70 % des Kontos, an jedem Handelstag**
+1. Soll A = a × min(1, 20 / s), genau wie im Regeltext von Kandidat A (`taktik-suche-1.md`, Schritte 1 bis 3, aus dem Index `^NDX`). Dieser Teil liegt im Nasdaq oder ist bar.
+
+**Teil Rotation, 30 % des Kontos, nur am ersten Handelstag jedes Monats** (bis zum nächsten Monat gilt die Entscheidung weiter)
+
+2. Stärke je ETF (ohne XEON) = Wert am letzten Handelstag davor / Wert 126 Handelstage früher − 1.
+3. Zugelassen ist ein ETF nur, wenn sein letzter Wert davor strikt über dem Durchschnitt seiner letzten 200 Werte liegt (der letzte zählt mit).
+4. Die zwei stärksten zugelassenen ETFs bekommen je einen Platz. Ein Platz = 15 % des Kontos.
+5. Bleibt ein Platz frei: Geldmarkt (XEON), wenn dessen Wert über die letzten 63 Handelstage um mehr als 0,1 % gestiegen ist, sonst bar.
+
+**Zusammen:** Soll Nasdaq = 0,7 × Soll A, dazu 15 %, falls der Nasdaq einen Platz hat. Bei allen anderen ETFs ist das Soll ihr Platz.
+
+**An jedem Handelstag zur Eröffnung**
+
+6. Ist = Wert der Anteile geteilt durch den Kontowert, beides zum Eröffnungskurs.
+7. Je ETF: Ist das Soll 0, alles verkaufen. Sonst nur handeln, wenn Soll und Ist mehr als 5 Prozentpunkte auseinanderliegen, dann genau auf Soll.
+8. Erst alle Verkäufe, dann die Käufe. Reicht das Geld nicht, werden alle Käufe im gleichen Verhältnis gekürzt.
+9. Gibt es keinen frischen Eröffnungskurs (leer oder genau der Vortagesschluss), zum Schlusskurs dieses Tages handeln.
+
+Kosten und übrige Annahmen wie bei A. **Halber Einsatz:** alle Soll-Werte halbieren, Schwelle 2,5 statt 5 Punkte.
+
+**Prüfpunkte für den Nachbau**
+
+| Handelstag (ETF-Schluss davor) | Soll A | Stärke der zugelassenen ETFs | Soll |
+|---|---|---|---|
+| 2013-01-02 (2012-12-28) | 33,3 % | EXS1 18,5 % | SXRV 23,3 %, EXS1 15 %, Rest bar |
+| 2020-03-02 (2020-02-28) | 45,5 % | SXRV 11,2 %, IUSM 4,2 %, 4GLD 4,0 % | SXRV 46,8 %, IUSM 15 %, Rest bar |
+| 2020-04-01 (2020-03-31) | 0 % | IUSM 8,8 %, 4GLD 7,6 % | IUSM 15 %, 4GLD 15 %, Rest bar |
+| 2020-12-01 (2020-11-30) | 84,6 % | SXRV 17,2 %, SXR8 7,0 %, EXS1 3,2 % | SXRV 74,2 %, SXR8 15 %, Rest bar |
+
+- Start am 2020-01-02 mit leerem Konto: SXRV 85 %, SXR8 15 %. Dann 02-03 SXR8 auf 0 und 4GLD auf 15 %, 02-25 SXRV auf 74,7 %, 02-26 auf 53,4 %, 03-02 auf 46,8 % (dazu 4GLD auf 0, IUSM auf 15 %), 03-03 SXRV auf 42,3 %, 03-10 auf 15 %, 03-11 auf 33,8 %, 03-12 auf 15 %, 04-01 auf 0 (dazu 4GLD auf 15 %). Im ganzen Jahr 53 Aufträge.
+- 2013-01-02 bis 2020-12-30: 1,036 % pro Monat, Rücksetzer −15,07 %, 153 Verkäufe, 312 Aufträge.
+
+Diese Zahlen stammen aus dem zweiten Programm `sim/suche/gegenprobe.py`. Es ist nur nach diesem Text geschrieben, benutzt nichts aus dem Werkzeug und liest Nasdaq und S&P 500 aus dem Kerzen-Archiv statt aus den Forschungsdateien. Es trifft das Werkzeug genau.
+
+## Vorab festgelegt (vor der ersten Rechnung, Commit `6719ff9`)
 
 **Frage:** Gibt es eine bessere Taktik als Kandidat A („H1 mit Schwankungs-Bremse“)? Ziel des Nutzers: 1 % pro Monat bei höchstens 10 bis 15 % Rücksetzer.
 

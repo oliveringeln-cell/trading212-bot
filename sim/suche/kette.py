@@ -1,6 +1,6 @@
 """Die ganze Kette hinter Familie D auf Zufallsmärkten. Nur Information, vorab angemeldet in gemeinsam/wissen/taktik-suche-2.md.
 
-  python -m sim.suche.kette [--n 1000] [--prozesse 10]
+  python -m sim.suche.kette zufall|zusatzprobe [--n 1000] [--prozesse 10]      4-Wochen- oder 12-Wochen-Stücke
 
 Der Zufallsvergleich von D zählt nur die 18 neuen Varianten. Die beiden Teile von D sind aber schon vorher ausgesucht worden, aus
 540 und 216 Varianten und auf denselben Kursen. Hier läuft deshalb auf jedem Zufallsmarkt alles von vorn:
@@ -54,23 +54,22 @@ def main(argv=None) -> int:
     from concurrent.futures import ProcessPoolExecutor
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(prog="python -m sim.suche.kette")
+    p.add_argument("art", choices=list(zufall.ART))
     p.add_argument("--n", type=int, default=1000)
     p.add_argument("--prozesse", type=int, default=10)
     x = p.parse_args(argv)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-    echt = protokoll.lade(D.name, "pruefen")["glatt_gesamt"]
-    out, t0 = protokoll.lade(D.name, "kette") or {}, time.time()
+    echt, name, t0 = protokoll.lade(D.name, "pruefen")["glatt_gesamt"], f"kette_{x.art}", time.time()
+    da = (protokoll.lade(D.name, name) or {}).get("laeufe", [])                 # nach einem Abbruch geht es hier weiter
     with ProcessPoolExecutor(min(x.prozesse, 20)) as ex:
-        for art in zufall.ART:
-            da = out.get(art, {}).get("laeufe", [])
-            for e in ex.map(_ein_lauf, [(k, art) for k in range(len(da), x.n)], chunksize=1):
-                da.append(e)
-                if len(da) % max(x.n // 10, 1) == 0:
-                    s = np.array([y["statistik"] for y in da])
-                    out[art] = dict(p=zufall.p_wert(echt, s), n=len(s), echt=echt, mitte=float(np.median(s)), p95=float(np.quantile(s, 0.95)), hoechster=float(s.max()), laeufe=da)
-                    protokoll.speichere(D.name, "kette", out)
-                    print(f"  ganze Kette, {art}: {len(s)}/{x.n}  echt {echt:.2f}, Zufall Mitte {np.median(s):.2f}, 95-%-Marke {np.quantile(s, 0.95):.2f}, "
-                          f"höchster {s.max():.2f}, p = {100 * out[art]['p']:.2f} %  ({time.time() - t0:.0f} s)", flush=True)
+        for e in ex.map(_ein_lauf, [(k, x.art) for k in range(len(da), x.n)], chunksize=1):
+            da.append(e)
+            if len(da) % max(x.n // 10, 1) == 0:
+                s = np.array([y["statistik"] for y in da])
+                d = dict(p=zufall.p_wert(echt, s), n=len(s), echt=echt, mitte=float(np.median(s)), p95=float(np.quantile(s, 0.95)), hoechster=float(s.max()), laeufe=da)
+                protokoll.speichere(D.name, name, d)
+                print(f"  ganze Kette, {x.art}: {len(s)}/{x.n}  echt {echt:.2f}, Zufall Mitte {d['mitte']:.2f}, 95-%-Marke {d['p95']:.2f}, "
+                      f"höchster {d['hoechster']:.2f}, p = {100 * d['p']:.2f} %  ({time.time() - t0:.0f} s)", flush=True)
     return 0
 
 
