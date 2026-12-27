@@ -135,7 +135,7 @@ DEFAULT_SETTINGS = {
     # "swing"    = Tages-Swing: Pullback im Aufwaertstrend auf TAGESKERZEN (neu, siehe app/strategy/swing_pullback.py)
     # "intraday" = bisherige 5-Minuten-Strategie (EMA/RSI/MACD)
     "strategy_mode": "swing",
-    "swing_allowed_markets": ["EU", "US"],     # eigener Schalter (unabhaengig von allowed_markets der Intraday-Strategie)
+    "swing_allowed_markets": ["US"],           # eigener Schalter (unabhaengig von allowed_markets der Intraday-Strategie). Nur US: Dilara 2026-11-24
     "swing_index_symbols": {"EU": "^GDAXI", "US": "^GSPC"},  # Marktfilter-Index je Markt (Yahoo-Symbol)
     "swing_market_filter_enabled": True,       # nur kaufen, wenn der Index ueber seiner steigenden SMA liegt
     "swing_index_sma": 50,
@@ -147,9 +147,9 @@ DEFAULT_SETTINGS = {
     "swing_rs_top_pct": 40.0,                  # nur das staerkste X % des Universums (je Markt)
     "swing_min_adr_pct": 1.5,                  # mittlere Tagesspanne mindestens X %
     "swing_min_adr_pct_by_market": {"US": 3.0},  # strengere ADR-Grenze je Markt (EU bleibt bei swing_min_adr_pct)
-    "swing_broker_stop_enabled": False,        # Stop-Order bei Trading212 (GTC) zusaetzlich zum Software-Stop
+    "swing_broker_stop_enabled": True,         # Stop-Order bei Trading212 (GTC) zusaetzlich zum Software-Stop (wie settings.json)
     "swing_broker_stop_offset_pct": 0.3,       # Broker-Stop liegt x % unter dem Software-Stop
-    "equity_kill_pct": 15.0,                   # Not-Aus: Eigenkapital faellt um x % unter sein Hoch -> keine neuen Einstiege bis manuelle Freigabe (0 = aus)
+    "equity_kill_pct": 10.0,                   # Dilara 2026-12-07. Not-Aus: Eigenkapital faellt um x % unter sein Hoch -> keine neuen Einstiege bis manuelle Freigabe (0 = aus)
     "twelvedata_daily_budget": 700,            # max. Twelve-Data-Abrufe pro Tag (Gratis-Limit 800); danach nur Yahoo
     "twelvedata_max_per_minute": 7,            # Gratis-Limit 8/Min
     "swing_earnings_filter_enabled": True,     # kein Einstieg kurz vor Quartalszahlen (Termine von Yahoo, nicht immer vollstaendig)
@@ -165,8 +165,8 @@ DEFAULT_SETTINGS = {
     "swing_max_stop_atr": 2.5,                 # Stop weiter weg = kein Trade
     "swing_stop_buffer_atr": 0.1,
     "swing_min_stop_fee_ratio": 5.0,           # Stopabstand in % muss mind. X-fach die Rundtrip-Gebuehr sein
-    "swing_risk_per_trade_pct": 0.75,
-    "swing_max_open_positions": 3,
+    "swing_risk_per_trade_pct": 0.75,          # Dilara 2026-12-07
+    "swing_max_open_positions": 1,             # Dilara 2026-11-24
     "swing_max_position_pct": 40.0,            # eine Position hoechstens X % vom Eigenkapital
     "swing_min_order_value": 2.0,              # Mindest-Ordergroesse in Kontowaehrung
     "swing_breakeven_r": 1.0,                  # ab X R im Plus: Stop auf Einstieg + Puffer
