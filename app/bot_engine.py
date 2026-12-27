@@ -18,6 +18,7 @@ import bisect
 import functools
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -27,7 +28,7 @@ from typing import Optional
 import pandas as pd
 
 from app import state_file
-from app.config import JOURNAL_DB_FILE, env_settings
+from app.config import DEFAULT_SETTINGS, JOURNAL_DB_FILE, env_settings
 from app.indicators import add_all_indicators, add_swing_indicators, last_swing_low
 from app.broker_stop import BrokerStopGuard
 from app.journal import Journal
@@ -135,6 +136,8 @@ class BotEngine:
         self._verkauf_unklar: dict[str, dict] = {}
         self._equity_guard_ram: Optional[dict] = None     # Stand des Not-Aus, falls equity_guard.json nicht schreibbar ist
         self._selten_gemeldet: dict[str, float] = {}      # Meldungen, die sonst jede Minute kaemen (siehe _notify_selten)
+        self._settings_gut: Optional[dict] = None         # letzter gueltiger Stand der Einstellungen (siehe _einstellungen)
+        self._settings_fehler: Optional[str] = None       # gesetzt = Einstellungen fehlerhaft, keine neuen Einstiege
         # Alter der letzten Kerze je Ticker in Minuten (Messung der Datenverzoegerung; Yahoo liefert Xetra ~15 Min. verzoegert).
         self._data_age: dict[str, float] = {}
         # --- Swing-Modus (Tageskerzen) ---
@@ -212,7 +215,7 @@ class BotEngine:
         self.state.update(status=BotStatus.STOPPED)
 
         try:
-            settings = self.settings_getter()
+            settings = self._einstellungen()
         except Exception:      # kaputte settings.json darf den Notverkauf nicht verhindern: zuletzt gelesene Werte nehmen
             logger.exception("Kill-Switch: Einstellungen nicht lesbar, nutze die zuletzt gelesenen.")
             settings = self.risk_manager.settings
@@ -294,10 +297,11 @@ class BotEngine:
         while not self._stop_event.is_set():
             settings, fehler = {}, None
             try:
-                settings = self.settings_getter()
+                settings = self._einstellungen()
                 self.risk_manager.settings = settings
                 self._tick(settings)
                 self._consecutive_tick_errors = 0
+                fehler = self._settings_fehler
             except Trading212ApiError as exc:
                 logger.exception("Trading212-API-Fehler im Bot-Loop")
                 fehler = str(exc)
@@ -319,7 +323,7 @@ class BotEngine:
                        enabled=settings.get("desktop_notifications_enabled", True))
 
             self.state.touch_loop(fehler)
-            interval = max(5, int(settings.get("poll_interval_seconds", interval)))
+            interval = min(max(5, int(settings.get("poll_interval_seconds", interval))), 86400)      # sehr grosse Werte: wait() wirft
             self._stop_event.wait(interval)
         if self._kill_nachholen:      # Ein haengender Kauf wurde erst nach dem Notverkauf fertig: jetzt mitverkaufen
             try:
@@ -327,6 +331,49 @@ class BotEngine:
             except Exception:
                 logger.exception("Notverkauf nach dem Kill-Switch gescheitert.")
         self.state.update(status=BotStatus.STOPPED)      # der letzte Durchlauf kann nach dem Kill noch RUNNING gesetzt haben
+
+    def _einstellungen(self) -> dict:
+        """Liest die Einstellungen neu. Ist eine Datei unlesbar (Tippfehler, Konflikt nach git pull) oder steht in einem Zahlenfeld
+        keine Zahl, gilt dafuer der letzte gueltige Stand: Offene Trades brauchen ihre Stops weiter. Neue Einstiege gibt es erst
+        wieder, wenn der Fehler behoben ist. Wirft nur, wenn es noch gar keinen gueltigen Stand gibt."""
+        gut, fehler = self._settings_gut, None
+        try:
+            settings = dict(self.settings_getter())
+            for name, standard in DEFAULT_SETTINGS.items():
+                wert = settings.get(name, standard)
+                if type(standard) in (int, float) and (type(wert) not in (int, float) or not math.isfinite(wert)):
+                    fehler = f"{name} muss eine Zahl sein, dort steht {wert!r}"
+                    settings[name] = (gut or DEFAULT_SETTINGS).get(name, standard)
+        except Exception as exc:
+            if gut is None:
+                raise
+            settings, fehler = gut, str(exc)
+        self._settings_gut, self._settings_fehler = settings, None
+        if fehler:
+            self._settings_fehler = (f"settings.json oder settings.local.json ist fehlerhaft ({fehler}). Offene Trades werden mit den "
+                                     f"letzten gültigen Werten verwaltet. Neue Einstiege gibt es erst wieder, wenn das behoben ist.")
+            logger.error(self._settings_fehler)
+            self._notify_selten("settings", "Trading212-Bot: Einstellungen fehlerhaft", self._settings_fehler, settings, 6 * 3600)
+        return settings
+
+    def _watchlist_lesen(self, settings: dict) -> list[dict]:
+        """Die Watchlist ohne unvollstaendige Eintraege. Unlesbar: leere Liste. Dann gibt es keine Einstiege, aber die offenen
+        Trades werden weiter verwaltet, denn dafuer reicht das Journal."""
+        try:
+            alle = self.watchlist_getter()
+            if not isinstance(alle, list):
+                raise ValueError("keine Liste")
+        except Exception as exc:
+            alle, gut, fehler = [], [], f"unlesbar ({exc})"
+        else:
+            gut = [e for e in alle if isinstance(e, dict) and e.get("t212_ticker") and e.get("yf_symbol")]
+            fehler = f"{len(alle) - len(gut)} Einträge ohne t212_ticker oder yf_symbol" if len(gut) < len(alle) else None
+        if fehler:
+            logger.error("watchlist.json: %s", fehler)
+            self._notify_selten("watchlist", "Trading212-Bot: Watchlist fehlerhaft",
+                                f"watchlist.json: {fehler}. Betroffene Titel kauft der Bot nicht, offene Trades verwaltet er weiter.",
+                                settings, 6 * 3600)
+        return gut
 
     def _tick(self, settings: dict) -> None:
         cash = self.client.get_account_cash()
@@ -370,7 +417,7 @@ class BotEngine:
             if not self._pause_event.is_set():
                 self.state.update(status=BotStatus.RUNNING)
 
-        trading_paused = daily_limit_hit or self._pause_event.is_set()
+        trading_paused = daily_limit_hit or self._pause_event.is_set() or self._settings_fehler is not None
         trading_paused = self._equity_kill_halt(equity, settings) or trading_paused
         trading_paused = self._bestand_pruefen(positions, settings) or trading_paused
         trading_paused = self._order_unklar_sperre(settings, positions) or trading_paused
@@ -1864,7 +1911,7 @@ class BotEngine:
     # ------------------------------------------------------------------
     def _tick_swing(self, settings: dict, positions: list, equity: float, free_cash: float,
                     trading_paused: bool) -> None:
-        watchlist = self.watchlist_getter()
+        watchlist = self._watchlist_lesen(settings)
         by_t212 = {e["t212_ticker"]: e for e in watchlist}
         positions_by_ticker = {p.ticker: p for p in positions}
         today = self._today_str()
@@ -1893,6 +1940,8 @@ class BotEngine:
             except Exception:
                 logger.exception("Swing: Earnings-Pruefung fuer offenen Trade %s fehlgeschlagen", trade["ticker"])
 
+        if not watchlist:
+            return
         # 2) Universum und Tagesdaten (schrittweise, damit der Zyklus kurz bleibt)
         allowed = list(settings.get("swing_allowed_markets") or ["EU", "US"])
         self._swing_validate_tickers(watchlist, settings)

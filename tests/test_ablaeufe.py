@@ -1331,6 +1331,66 @@ def mit_dateien(kaufen=True, wl=WL):
     return b, e, o
 
 
+KONFLIKT = '{\n<<<<<<< HEAD\n  "swing_risk_per_trade_pct": 0.75,\n=======\n  "swing_risk_per_trade_pct": 0.5,\n>>>>>>> origin/main\n}'
+
+
+def test_p14a_einstellungen_kaputt():
+    """git pull mit Konflikt in settings.json, oder ein Tippfehler von Hand. Vorher fiel damit jeder Durchlauf ganz aus: Der Stop
+    des offenen Trades wurde nicht mehr geprueft, und eine Meldung kam jede Minute."""
+    for datei, inhalt, stichwort in (("settings.json", KONFLIKT, "line 2"), ("settings.json", "", "line 1"),
+                                     ("settings.local.json", '{"swing_trail_atr": 3,0}', "line 1"),
+                                     ("settings.local.json", '{"swing_trail_atr": "3,0"}', "swing_trail_atr"),
+                                     ("settings.local.json", '{"swing_breakeven_r": null}', "swing_breakeven_r")):
+        b, e, o = mit_dateien()
+        (o / datei).write_text(inhalt, encoding="utf-8")
+        unter_den_stop(b, e)
+        schleife(e, 5)
+        assert not journal(e) and b.bestand(A) == 0, f"{datei} {inhalt[:28]!r}: Kurs unter dem Stop, aber nicht verkauft"
+        assert len(b.kaeufe()) == 1, "mit fehlerhaften Einstellungen wird nichts Neues gekauft"
+        hinweise = [m for m in MELDUNGEN if "Einstellungen" in m[0]]
+        assert len(hinweise) == 1 and stichwort in hinweise[0][1], (len(MELDUNGEN), hinweise)
+        assert stichwort in (e.state.last_error or ""), f"im Dashboard steht: {e.state.last_error}"
+        (o / datei).write_text(json.dumps(SET), encoding="utf-8")
+        schleife(e, 2)
+        assert [x["ticker"] for x in b.kaeufe()] == [A, B] and e.state.last_error is None, "nach der Korrektur geht es von selbst weiter"
+    print("OK P14a: Einstellungen fehlerhaft -> offene Trades laufen mit den letzten gueltigen Werten weiter, keine neuen Einstiege")
+
+
+def test_p14b_neustart_mit_einer_kaputten_zahl():
+    """Beim Start gibt es noch keinen letzten gueltigen Stand. Der offene Trade braucht seinen Stop trotzdem."""
+    b, e, o = mit_dateien()
+    e2, _ = bot(b, o)
+    e2.settings_getter, e2.watchlist_getter = e.settings_getter, e.watchlist_getter
+    (o / "settings.local.json").write_text('{"swing_trail_atr": "3,0", "poll_interval_seconds": "60 s"}', encoding="utf-8")
+    unter_den_stop(b, e2)
+    schleife(e2, 3)
+    assert not journal(e2) and b.bestand(A) == 0 and len(b.kaeufe()) == 1, "Kurs unter dem Stop, aber nicht verkauft"
+
+    (o / "settings.local.json").write_text("{", encoding="utf-8")      # gar nichts lesbar: kein Handel, aber der Thread lebt
+    e3, _ = bot(b, o)
+    e3.settings_getter = e.settings_getter
+    posts = len(b.posts)
+    assert len(schleife(e3, 3)) == 3 and len(b.posts) == posts and "line 1" in e3.state.last_error, e3.state.last_error
+    print("OK P14b: Neustart mit einer kaputten Zahl -> dafuer gilt der Standardwert, der Stop wird geprueft")
+
+
+def test_p14c_watchlist_kaputt():
+    for inhalt in ("", KONFLIKT, "null", '{"a": 1}', '["AAA_US_EQ"]', '[{"name": "Eintrag ohne Ticker"}]'):
+        b, e, o = mit_dateien()
+        (o / "watchlist.json").write_text(inhalt, encoding="utf-8")
+        unter_den_stop(b, e)
+        schleife(e, 5)
+        assert not journal(e) and b.bestand(A) == 0, f"watchlist.json {inhalt[:28]!r}: Kurs unter dem Stop, aber nicht verkauft"
+        assert len(b.kaeufe()) == 1 and len([m for m in MELDUNGEN if "Watchlist" in m[0]]) == 1, MELDUNGEN
+        (o / "watchlist.json").write_text(json.dumps(WL), encoding="utf-8")
+        schleife(e, 2)
+        assert [x["ticker"] for x in b.kaeufe()] == [A, B]
+    b, e, o = mit_dateien(kaufen=False, wl=[{"name": "Eintrag ohne Ticker"}, *WL])
+    schleife(e, 2)
+    assert im_journal(e) == b.bestand(A) == 1.53, "ein kaputter Eintrag darf die anderen nicht aufhalten"
+    print("OK P14c: Watchlist fehlerhaft -> offene Trades laufen weiter. Nur ein Eintrag fehlerhaft -> der wird uebersprungen")
+
+
 def test_p14d_nachgezogener_stop_nicht_speicherbar():
     """Das Journal ist gerade nicht beschreibbar (Datenbank gesperrt, Platte voll), waehrend der Stop nachgezogen wird."""
     b, e, o = gekauft()
@@ -1356,6 +1416,16 @@ def test_p14d_nachgezogener_stop_nicht_speicherbar():
     print("OK P14d: Stop nicht speicherbar -> er gilt trotzdem, auch im Markt")
 
 
+def test_p14e_unsinnige_pause_beendet_den_bot_nicht():
+    for wert in ('"schnell"', "null", "1000000000000", "Infinity", "-5"):
+        b, e, o = mit_dateien()
+        (o / "settings.local.json").write_text('{"poll_interval_seconds": %s}' % wert, encoding="utf-8")
+        pausen = schleife(e, 3)
+        assert len(pausen) == 3 and all(5 <= p <= 86400 for p in pausen), (wert, pausen)
+        assert im_journal(e) == 1.53
+    print("OK P14e: unsinniger Wert bei poll_interval_seconds -> der Bot laeuft weiter")
+
+
 def test_p14f_fehler_bleibt_im_dashboard_sichtbar():
     b, e, o = mit_dateien()
     b.bei_get = lambda pfad, n: "502" if pfad == "/equity/portfolio" else None
@@ -1365,6 +1435,17 @@ def test_p14f_fehler_bleibt_im_dashboard_sichtbar():
     schleife(e)
     assert e.state.last_error is None
     print("OK P14f: ein Fehler im Durchlauf bleibt im Dashboard stehen, bis ein Durchlauf klappt")
+
+
+def test_p14g_kill_mit_einer_kaputten_zahl():
+    """Die Gebuehr steht als Text in den Einstellungen. Der Notverkauf ging schon vorher raus, der Trade blieb aber im Journal offen."""
+    b, e, o = mit_dateien()
+    (o / "settings.local.json").write_text('{"fx_fee_pct": "0,15"}', encoding="utf-8")
+    r = e.kill()
+    assert r == {"closed_positions": [A], "errors": []} and b.bestand(A) == 0 and not journal(e), r
+    (o / "settings.local.json").write_text("{", encoding="utf-8")
+    assert e.kill() == {"closed_positions": [], "errors": []}
+    print("OK P14g: Kill-Switch mit fehlerhaften Einstellungen -> verkauft und bucht richtig")
 
 
 if __name__ == "__main__":
