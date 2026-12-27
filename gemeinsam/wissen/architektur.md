@@ -12,12 +12,16 @@ app/            FastAPI-App
   journal.py            SQLite-Journal (data/journal.db), Kennzahlen
   market_data.py        Yahoo (yfinance), Twelve Data, Earnings-Termine
   notifications.py      Meldungen (macOS), zusätzlich data/notifications.jsonl
-  trading212_client.py  Trading-212-API (Orders, Positionen, Metadaten, Stop-Order)
+  trading212_client.py  Trading-212-API (Orders, Positionen, Metadaten, Stop-Order), kennt alte und neue Pfade
+  state_file.py         Merk-Dateien in data/ unteilbar schreiben, „fehlt“ und „kaputt“ unterscheiden
   config.py, schemas.py Standardwerte und Einstellungs-Schema
   strategy/             swing_pullback.py (aktiv), ema_rsi_macd.py (verworfen)
   static/index.html     Dashboard
 datahub/        Eigener Daten-Prozess: data/datahub.db, 10 Jahre Tageskerzen, Marktkalender (Yahoo, Rückfall Stooq)
 tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings_split.py, test_sim.py, test_lab.py
+  test_ablaeufe.py      ganze Abläufe: Absturz, Neustart, Netzausfall, Kill-Switch. Dazu test_haertung.py, test_doppelte_orders.py
+  test_trading212_api.py    was Trading 212 wirklich antwortet (gemessen 2026-12-27), test_marktdaten_prozess.py: Kursabruf
+  nachbau_t212.py       nachgebautes Trading 212 mit virtueller Uhr, für neue Tests von Abläufen. fake_broker.py: einfacher Ersatz
 backtest.py, rotation.py     älteres Backtest-Labor (nur Swing)
 sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver/sim-lab, kein Zugriff auf Broker oder .env-Schlüssel des Bots)
   paper.py              Dauerlauf auf dem Server (Dienst tradebot-sim): 5 Taktiken mit je 1.000 € virtuell, Bericht
