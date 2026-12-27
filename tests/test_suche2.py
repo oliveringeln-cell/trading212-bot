@@ -255,6 +255,21 @@ v = vergleich.fenster(R, mitte, von, bis)
 assert set(v) == {"D Geteiltes Konto", "Kandidat A", "H1", "Nasdaq halten", "halb Nasdaq, halb US-Anleihen", "feste Mischung aller fünf"}   # nie die Rotation allein
 assert v["D Geteiltes Konto"]["voll"]["monat"] == pruefung.konto(W, etf, von, bis, h)["monat"] and v["Nasdaq halten"]["auftraege"]["zahl"] == 1
 assert abs(v["Kandidat A"]["voll"]["monat"] - pruefung.konto(a_allein, etf, von, bis, 0.10)["monat"]) < 1e-12
+x = vergleich.handelszeit(W, etf, von, bis, h)                                             # später handeln: von Hand mit der langsamen Schleife
+s = rechner.zeitraum(etf.welt.tage, von, bis)
+for name, on, idt, X in (("eroeffnung", etf.welt.on[s], etf.welt.idt[s], W[s]), ("schluss", etf.welt.on[s] * etf.welt.idt[s], np.ones_like(etf.welt.idt[s]), W[s]),
+                         ("tag_spaeter", etf.welt.on[s], etf.welt.idt[s], W[s.start - 1:s.stop - 1])):
+    e = rechner.einfach(on, idt, X, h)["konto"]
+    assert np.allclose(e, x[name]["_konto"], rtol=1e-12), name
+assert v["D Geteiltes Konto"]["zum_schluss"]["monat"] == x["schluss"]["monat"] != x["tag_spaeter"]["monat"] == v["D Geteiltes Konto"]["einen_tag_spaeter"]["monat"]
+assert len(v["Kandidat A"]["verlauf"]) == 96 and list(v["Kandidat A"]["verlauf"])[0] == "2013-01"                          # jedes Konto mit allen Monatsständen
+x = vergleich.startmonate(etf, mitte, "2011-01", "2018-01", bis)
+assert x["zahl"] == len(x["je_start"]) == 85 and x["gate_doppelte_kosten"] <= x["gate"] <= x["gegen_halten"]
+tor = pruefung.gates(D, mitte, etf, von, bis)                                              # Start 2013-01 = genau die Zahlen des Gates
+assert x["je_start"]["2013-01"] == [pruefung._calmar(tor["ergebnis"]), pruefung._calmar(tor["doppelte_kosten"]), pruefung._calmar(tor["massstab"]["halten"]), pruefung._calmar(tor["massstab"]["mischung"])]
+assert x["gate"] == sum(a > max(b, c) for a, _, b, c in x["je_start"].values()) and vergleich.startmonate(etf, mitte, "2019-06", "2020-06", bis)["zahl"] < 13      # unter einem Jahr zählt nicht
+y = vergleich.nachbarn_ueber_halten(D, mitte, etf, von, bis)
+assert y["zahl"] == len(D.nachbarn(mitte)) == 5 and y["besser"] == sum(n["calmar"] > max(x["je_start"]["2013-01"][2:]) for n in tor["nachbarn"])
 x = vergleich.anderer_tag(R, mitte, (0, 10))
 assert x[vergleich.ECHT, 0]["monat"] == v["D Geteiltes Konto"]["voll"]["monat"] != x[vergleich.ECHT, 10]["monat"]      # 0 Tage verschoben = D selbst
 x = vergleich.gegen_a(R, vergleich.A)[vergleich.ECHT]
@@ -300,6 +315,15 @@ print("OK 8: Das zweite Programm kommt für D und E auf dieselben Zahlen, Kurse 
 kette.A = dataclasses.replace(kette.A, raeume=[{"trend": {"laengen": [(20, 50, 100)]}, "schwankung": {"fenster": [40], "ziel": [10, 12]}, "schwelle": {"punkte": [20]}}])
 kette.NUR_ROTATION = dataclasses.replace(kette.NUR_ROTATION, raeume=[{"rotation": {"monate": [(3,)], "anzahl": [1], "filter": ["plus"], "gewichtung": ["risiko"]},
                                                                       "geldmarkt": {}, "takt": {"takt": ["woche"]}, "schwelle": {"punkte": [5]}}])
+# Gates für alle Varianten auf einmal = einzeln gerechnet. Damit auch welche bestehen, fallen die Anlagen in einer Welt unter allen Durchschnitten jeden Tag um 0,3 % mehr
+w, ueber = etf.welt, bs.gewichte({"trend_je_anlage": {"laengen": (50, 150, 200), "gewichtung": "gleich"}, "schwelle": {"punkte": 2}}, etf) > 0
+hart = Korb(welten.Welt("ohne Trend geht es abwärts", "", w.tage, w.rollen, w.klassen, w.on, w.idt * (1 - 0.003 * ~ueber), w.wert, w.sig, 1))
+gezaehlt = []
+for f, alle, k in ((D, alle_d, hart), (E, alle_e, etf)):
+    x = kette.bestehen(f, k, von, bis)
+    assert x == [pruefung.gates(f, t, k, von, bis)["bestanden"] for t in alle], f.name
+    gezaehlt.append(sum(x))
+assert 0 < gezaehlt[0] < 18, gezaehlt                                                      # bestandene und verfehlte Fälle dabei
 vorher = suche.durchlauf(D, Z, np.random.default_rng(0))["statistik"]
 e = kette.kette(Z, np.random.default_rng(0))
 assert e["teil_a"]["trend"]["laengen"] == (20, 50, 100) and e["teil_rotation"]["takt"]["takt"] == "woche" and e["bester"]["schwelle"]["punkte"] == 10
@@ -315,6 +339,10 @@ e = gelesen["ergebnis"]
 assert e["zukunftsblick"] == "bestanden" and e["gates"]["von"] >= "2021-01-01" and e["bis"] == "2023-12-29"
 assert e["vergleich"]["D Geteiltes Konto"]["voll"]["monat"] == e["gates"]["ergebnis"]["monat"] and set(e["vergleich"]) == set(v)
 assert e["vergleich"]["D Geteiltes Konto"]["halb"]["monat"] == e["zusatz"]["einsatz_50"]["monat"] and e["vergleich"]["H1"]["voll"]["dd"] == e["h1"]["dd"]
+x = welten.handelswelt(daten._baue(roh, daten.tag("2100-01-01"))).tage                      # nur Starts, nach denen noch mindestens 250 Handelstage kommen
+soll = [str(m) for m in np.arange(np.datetime64("2021-01"), np.datetime64("2024-02")) if (x >= daten.tag(f"{m}-01")).sum() >= 250]
+assert list(e["startmonate"]["je_start"]) == soll and e["startmonate"]["zahl"] == len(soll) > 20
+assert list(e["anderer_tag"]) == ["1", "6", "11", "16"] and e["anderer_tag"]["1"]["monat"] == e["gates"]["ergebnis"]["monat"]
 protokoll.speichere(D.name, "suche", dict(zukunftsblick="bestanden"))
 protokoll.speichere(D.name, "zufall", {n: dict(x, mitte=0.0, p95=0.0) for n, x in gut.items()})
 protokoll.speichere(D.name, "pruefen", dict(protokoll.lade(D.name, "pruefen"), liste=[1], zahl_bestanden=1))

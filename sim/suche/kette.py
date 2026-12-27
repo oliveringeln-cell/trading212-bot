@@ -1,13 +1,18 @@
-"""Die ganze Kette hinter Familie D auf Zufallsmärkten. Nur Information, vorab angemeldet in gemeinsam/wissen/taktik-suche-2.md.
+"""Zwei Zusatzfragen auf Zufallsmärkten, beide nur Information.
 
-  python -m sim.suche.kette zufall|zusatzprobe [--n 1000] [--prozesse 10]      4-Wochen- oder 12-Wochen-Stücke
+  python -m sim.suche.kette zufall|zusatzprobe [--n 1000] [--prozesse 10]      ganze Kette, 4-Wochen- oder 12-Wochen-Stücke
+  python -m sim.suche.kette gates [--n 1000] [--prozesse 10]                   wie oft besteht irgendeine Variante alle Gates?
 
+**Ganze Kette hinter Familie D**, vorab angemeldet in gemeinsam/wissen/taktik-suche-2.md.
 Der Zufallsvergleich von D zählt nur die 18 neuen Varianten. Die beiden Teile von D sind aber schon vorher ausgesucht worden, aus
 540 und 216 Varianten und auf denselben Kursen. Hier läuft deshalb auf jedem Zufallsmarkt alles von vorn:
   1. Familie A, alle 540 Varianten: die beste nach der normalen Auswahlregel wird der Teil „A“
   2. Rotation, alle 216 Varianten: Filter, Gewichtung und Takt der besten auf „Lernen“ (so standen sie auch für D fest)
   3. Familie D mit diesen beiden Teilen, 18 Varianten, Handelsschwelle = die halbe Schwelle des gefundenen A
 Verglichen wird der beste glatte Wert aus Schritt 3 mit dem echten Kandidaten D. Es sind dieselben Zufallsmärkte wie bei D.
+
+**Gates auf Zufallsmärkten**, nicht vorab angemeldet, angeregt durch die Prüfung von Suche 1: Wie viel ist es wert, dass eine
+Variante alle sechs Gates besteht? Gerechnet auf dem Euro-Korb aus Indexdaten 2013 bis 2020, für beide Familien.
 """
 from __future__ import annotations
 
@@ -19,10 +24,13 @@ from dataclasses import replace
 
 import numpy as np
 
-from sim.suche import bausteine, daten, protokoll, suche, zufall
+from sim.suche import bausteine, daten, protokoll, pruefung, rechner, suche, zufall
 from sim.suche.familien.geteiltes_konto import FAMILIE as D
 from sim.suche.familien.rotation import FAMILIE as B, ROTATION
+from sim.suche.familien.trend_je_anlage import FAMILIE as E
 from sim.suche.familien.trend_schwankung import FAMILIE as A
+from sim.suche.mutation import raster
+from sim.suche.welten import Korb, anleger_de
 
 NUR_ROTATION = replace(B, raeume=[ROTATION])
 
@@ -50,15 +58,62 @@ def _ein_lauf(auftrag):
     return dict(nummer=nummer, **kette(zufall._Q[art].mische(rng), rng))
 
 
+# ---------------------------------------------------------------------------
+def bestehen(f, korb: Korb, von, bis) -> list[bool]:
+    """Welche Varianten von f bestehen alle sechs Gates? Dieselben Regeln wie pruefung.gates, nur alle Varianten auf einmal gerechnet."""
+    alle = [t for r in f.raeume for t in raster(r)]
+    nr = {bausteine.schluessel(t): i for i, t in enumerate(alle)}
+    w, s, ks = korb.welt, rechner.zeitraum(korb.welt.tage, von, bis), bausteine.nutzt(alle[0], korb)
+    assert all(bausteine.nutzt(t, korb) == ks for t in alle)                    # ein Maßstab für alle
+    W = np.stack([pruefung._erste_zeile(bausteine.gewichte(t, korb)[:s.stop], s.start) for t in alle], axis=1)[:, None]
+    h = np.array([bausteine.schwelle(t) for t in alle])
+    (e1, _, verkauft), (e2, _, _) = (rechner.lauf(w.on[s][:, None], w.idt[s][:, None], W, h, x * f.kosten) for x in (1, 2))
+    k1, k2 = ([rechner.kennzahlen(e[:, 0, i], w.tage[s]) for i in range(len(alle))] for e in (e1, e2))
+    ziel = max(pruefung._calmar(pruefung.konto(pruefung.fest(korb, x), korb, von, bis, 0.0, f.kosten)) for x in ([korb.kern], ks))
+    c = np.array([pruefung._calmar(k) for k in k1])
+    nachbar = np.array([min(c[nr[bausteine.schluessel(n)]] for n in f.nachbarn(t)) for t in alle])
+    return [bool(c[i] > ziel and k1[i]["dd"] >= -20.0 and k1[i]["jahre_plus"] >= 0.60 and c[i] > 0 and nachbar[i] >= 0.70 * c[i]
+                 and pruefung._calmar(k2[i]) > ziel and verkauft[0, i] >= f.min_trades) for i in range(len(alle))]
+
+
+def _gates_lauf(auftrag):
+    nummer, art = auftrag
+    if art not in zufall._Q:
+        zufall._Q[art] = zufall.Quelle(daten.reihen(), art)
+    rng = np.random.default_rng([suche.SAAT, nummer, list(zufall.ART).index(art)])
+    k = Korb(anleger_de(zufall._Q[art].mische(rng)))
+    return {f.name: sum(bestehen(f, k, *pruefung.PRUEFEN)) for f in (D, E)}
+
+
+def gates_auf_zufall(n: int, prozesse: int) -> dict:
+    """Familie -> echte Zahl der bestandenen Varianten auf demselben Korb und, je Art, in wie vielen Zufallsmärkten mindestens eine besteht."""
+    from concurrent.futures import ProcessPoolExecutor
+    k = Korb(anleger_de(daten.reihen()))
+    out = {f.name: {"echt": sum(bestehen(f, k, *pruefung.PRUEFEN))} for f in (D, E)}
+    with ProcessPoolExecutor(min(prozesse, 20)) as ex:
+        for art in zufall.ART:
+            x = list(ex.map(_gates_lauf, [(i, art) for i in range(n)], chunksize=5))
+            for f in out:
+                y = np.array([z[f] for z in x])
+                out[f][art] = dict(n=n, mindestens_eine=int((y > 0).sum()), im_mittel=float(y.mean()))
+                print(f"  {f}, {art}: in {(y > 0).sum()} von {n} Zufallsmärkten besteht mindestens eine Variante alle Gates, im Mittel {y.mean():.2f} "
+                      f"(echt, gleicher Korb: {out[f]['echt']})", flush=True)
+    protokoll.speichere("alle", "gates_zufall", out)
+    return out
+
+
 def main(argv=None) -> int:
     from concurrent.futures import ProcessPoolExecutor
     sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(prog="python -m sim.suche.kette")
-    p.add_argument("art", choices=list(zufall.ART))
+    p.add_argument("art", choices=[*zufall.ART, "gates"])
     p.add_argument("--n", type=int, default=1000)
     p.add_argument("--prozesse", type=int, default=10)
     x = p.parse_args(argv)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    if x.art == "gates":
+        gates_auf_zufall(x.n, x.prozesse)
+        return 0
     echt, name, t0 = protokoll.lade(D.name, "pruefen")["glatt_gesamt"], f"kette_{x.art}", time.time()
     da = (protokoll.lade(D.name, name) or {}).get("laeufe", [])                 # nach einem Abbruch geht es hier weiter
     with ProcessPoolExecutor(min(x.prozesse, 20)) as ex:

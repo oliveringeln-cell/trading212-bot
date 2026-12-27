@@ -13,9 +13,9 @@ import sys
 import numpy as np
 
 from sim.suche import daten, protokoll, pruefung, rechner
-from sim.suche.bausteine import KANDIDAT_A, aus_json, entscheidungstage, fortschreiben, gewichte, kurz, rotation_teil, schwelle
+from sim.suche.bausteine import KANDIDAT_A, aus_json, entscheidungstage, fortschreiben, gewichte, kurz, nutzt, rotation_teil, schwelle
 from sim.suche.bericht import z
-from sim.suche.welten import Korb, anleger_de, handelswelt
+from sim.suche.welten import Korb, Welt, anleger_de, handelswelt
 
 A = {**KANDIDAT_A, "schwelle": {"punkte": 10}}
 GANZ = "1972–2020, Nachbau"
@@ -142,15 +142,52 @@ def kleines_konto(korb: Korb, W, h: float, start: float, stellen: dict | None = 
                 entfallen=entfallen, etfs=gehalten / n_tage)
 
 
+# ---------------------------------------------------------------------------
+# Pflichtangaben aus suchregeln.md („Dazu immer in den Bericht“)
+def zum_schluss(korb: Korb) -> Korb:
+    """Dieselbe Welt, gehandelt wird aber erst zum Schluss desselben Tages statt zur Eröffnung."""
+    w = korb.welt
+    return Korb(Welt(w.name, w.gruppe, w.tage, w.rollen, w.klassen, w.on * w.idt, np.ones_like(w.idt), w.wert, w.sig, w.start), ohne=korb.ohne)
+
+
+def handelszeit(W, korb: Korb, von, bis, h: float) -> dict:
+    """Was kostet Unpünktlichkeit? Eröffnung (die Regel), Schluss desselben Tages, Eröffnung einen Tag später."""
+    return dict(eroeffnung=pruefung.konto(W, korb, von, bis, h), schluss=pruefung.konto(W, zum_schluss(korb), von, bis, h),
+                tag_spaeter=pruefung.konto(np.concatenate([W[:1], W[:-1]]), korb, von, bis, h))
+
+
+def startmonate(korb: Korb, taktik: dict, erster: str, letzter: str, bis, kosten: float = rechner.KOSTEN) -> dict:
+    """Hängt das Calmar-Gate am Startmonat? Jeder Monat ist einmal der Anfang, das Ende bleibt gleich. Verglichen wird wie im
+    Gate: Nasdaq halten und, bei mehreren Anlagen, zusätzlich die feste Mischung der benutzten Anlagen."""
+    W, h, ks = gewichte(taktik, korb), schwelle(taktik), nutzt(taktik, korb)
+    rechnungen = [(W, h, kosten), (W, h, 2 * kosten), (pruefung.fest(korb, [korb.kern]), 0.0, kosten)] + ([(pruefung.fest(korb, ks), 0.0, kosten)] if len(ks) > 1 else [])
+    je = {}
+    for m in np.arange(np.datetime64(erster, "M"), np.datetime64(letzter, "M") + 1):
+        s = rechner.zeitraum(korb.welt.tage, f"{m}-01", bis)
+        if s.stop - s.start >= 250:                                                 # unter einem Jahr sagt ein Calmar nichts
+            je[str(m)] = [float(pruefung._calmar(pruefung.konto(X, korb, f"{m}-01", bis, a, b))) for X, a, b in rechnungen]
+    x = np.array(list(je.values())).reshape(len(je), len(rechnungen))
+    return dict(zahl=len(x), gegen_halten=int((x[:, 0] > x[:, 2]).sum()), gate=int((x[:, 0] > x[:, 2:].max(1)).sum()), gate_doppelte_kosten=int((x[:, 1] > x[:, 2:].max(1)).sum()),
+                je_start=je)
+
+
+def nachbarn_ueber_halten(f, taktik: dict, korb: Korb, von, bis) -> dict:
+    """Wie viele direkte Nachbarn schlagen selbst den Nasdaq und die feste Mischung?"""
+    g = pruefung.gates(f, taktik, korb, von, bis)
+    ziel = max(pruefung._calmar(x) for x in g["massstab"].values())
+    return dict(zahl=len(g["nachbarn"]), besser=sum(n["calmar"] > ziel for n in g["nachbarn"]), ziel=ziel, liste=g["nachbarn"])
+
+
 def fenster(R: dict, taktik: dict, von, bis) -> dict:
     """D neben allen Vergleichen in einem Zeitraum mit echten ETFs. Läuft auch einmal beim Öffnen des Siegels von D mit. Die
     Rotation allein fehlt hier mit Absicht: Sie gehört zu Familie B, und deren Siegel bleibt zu."""
     k, out = Korb(handelswelt(R)), {}
     for name, (W, h) in teilnehmer(k, {"D Geteiltes Konto": taktik}).items():
-        voll, halb = (pruefung.konto(W, k, von, bis, h, einsatz=x) for x in (1.0, 0.5))
-        spaeter = pruefung.konto(np.concatenate([W[:1], W[:-1]]), k, von, bis, h)
-        out[name] = dict(voll=pruefung.ohne_verlauf(voll), halb=pruefung.ohne_verlauf(halb), einen_tag_spaeter=pruefung.ohne_verlauf(spaeter), tief=tief(voll),
-                         auftraege={x: y for x, y in auftraege(W, k, von, bis, h).items() if x != "konto"})
+        x = handelszeit(W, k, von, bis, h)
+        voll, halb = x["eroeffnung"], pruefung.konto(W, k, von, bis, h, einsatz=0.5)
+        out[name] = dict(voll=pruefung.ohne_verlauf(voll), halb=pruefung.ohne_verlauf(halb), zum_schluss=pruefung.ohne_verlauf(x["schluss"]),
+                         einen_tag_spaeter=pruefung.ohne_verlauf(x["tag_spaeter"]), tief=tief(voll), verlauf=pruefung.monatsstaende(voll),
+                         auftraege={a: b for a, b in auftraege(W, k, von, bis, h).items() if a != "konto"})
     return out
 
 
@@ -163,11 +200,11 @@ def gegen_a(R: dict, taktik: dict) -> dict:
     return out
 
 
-def anderer_tag(R: dict, taktik: dict, verschoben=(0, 5, 10, 15)) -> dict:
+def anderer_tag(R: dict, taktik: dict, verschoben=(0, 5, 10, 15), zeiten: dict | None = None) -> dict:
     """Hängt D daran, dass die Rotation genau am ersten Handelstag des Monats entscheidet? Nur zur Einordnung, keine Auswahl."""
     a, r = taktik["geteilt"]["anteil"] / 100, {b: x for b, x in rotation_teil(taktik["geteilt"]).items() if b != "takt"}
     out = {}
-    for name, (k, von, bis) in zeitraeume(R).items():
+    for name, (k, von, bis) in (zeiten or zeitraeume(R)).items():
         taeglich, erster = gewichte(r, k), np.flatnonzero(entscheidungstage(k.welt, "monat"))
         for n in verschoben:
             X = np.full_like(taeglich, np.nan)
@@ -189,6 +226,27 @@ def abstand_zum_ziel(R: dict, taktiken: list[dict], ziel: float = 1.0) -> dict:
 
 
 # ---------------------------------------------------------------------------
+def pflichtangaben(R: dict, D: dict, E: dict) -> list[str]:
+    """Startmonate, Nachbarn und Handelszeit für D, E und zum Vergleich A. Dazu 2013–2019, also ohne den Corona-Absturz."""
+    from sim.suche import suche
+    k, von, bis = zeitraeume(R)[ECHT]
+    drei = {"D": (D, "geteiltes_konto"), "E": (E, "trend_je_anlage"), "A": (A, "trend_schwankung")}
+    t = [f"\n**Handelszeit, {ECHT}** (Ø Monat / größter Rücksetzer / Calmar)\n", "| | Eröffnung (Regel) | Schluss desselben Tages | Eröffnung einen Tag später |", "|---|---|---|---|"]
+    for n, (x, _) in drei.items():
+        t.append(f"| {n} | " + " | ".join(f"{z(y['monat'])} % / {z(y['dd'], 1)} % / {z(y['calmar'])}" for y in handelszeit(gewichte(x, k), k, von, bis, schwelle(x)).values()) + " |")
+    t += ["\n**Startmonate, Januar 2011 bis Januar 2018, Ende immer Dezember 2020**\n", "| | Startmonate | Calmar besser als Nasdaq halten | Gate hält (auch gegen die feste Mischung) | auch bei doppelten Kosten |", "|---|---|---|---|---|"]
+    s = {n: startmonate(k, x, "2011-01", "2018-01", bis) for n, (x, _) in drei.items()}
+    for n, y in s.items():
+        t.append(f"| {n} | {y['zahl']} | {y['gegen_halten']} | {y['gate']} | {y['gate_doppelte_kosten']} |")
+    t += ["\nCalmar bei Start im Januar, D / Nasdaq halten / feste Mischung: " + ", ".join(f"{j}: {z(x[0])} / {z(x[2])} / {z(x[3])}" for j in range(2011, 2019) for x in [s["D"]["je_start"][f"{j}-01"]]) + "."]
+    t += ["Nachbarn, die selbst Nasdaq halten und die feste Mischung schlagen: " + "; ".join(
+        "{} {} von {} ({})".format(n, y["besser"], y["zahl"], ", ".join(z(v["calmar"]) for v in y["liste"])) for n, (x, f) in drei.items()
+        for y in [nachbarn_ueber_halten(suche.lade_familie(f), x, k, von, bis)]) + "."]
+    x = fenster(R, D, von, "2019-12-31")
+    t += ["Nur bis Ende 2019 (ohne Corona-Absturz): " + "; ".join(f"{n} {z(y['voll']['monat'])} % / {z(y['voll']['dd'], 1)} % / {z(y['voll']['calmar'])}" for n, y in x.items()) + "."]
+    return t
+
+
 def text(R: dict, D: dict, E: dict) -> str:
     """Alle Tabellen als Markdown. D und E: die gewählten Varianten."""
     t = [f"D: {kurz(D)}", f"E: {kurz(E)}"]
@@ -220,6 +278,7 @@ def text(R: dict, D: dict, E: dict) -> str:
     x = anderer_tag(R, D)
     for n in dict.fromkeys(n for _, n in x):
         t.append(f"| {n + 1}. | " + " | ".join(f"{z(x[a, n]['monat'])} % / {z(x[a, n]['dd'], 1)} % / {z(x[a, n]['calmar'])}" for a in (ECHT, GANZ)) + " |")
+    t += pflichtangaben(R, D, E)
     k = zeitraeume(R)[ECHT][0]
     t += ["\n**Kleines Konto, 2013–2020, jedes Jahr neu mit diesem Betrag** (Ø Monat / größter Rücksetzer im Jahr)\n",
           "| Taktik | Konto | gerechnet | mit Bruchteilen, ab 1 € | nichts unter 50 € kaufen | nur ganze Anteile | Tage mit einer Position unter 50 € | mit zwei oder mehr |", "|---|---|---|---|---|---|---|---|"]

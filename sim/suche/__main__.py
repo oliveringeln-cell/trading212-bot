@@ -145,8 +145,11 @@ def oeffne(f):
         R = daten.reihen(schluessel)
         fehler = zukunft.pruefe([taktik], lambda X: [f.handel(X)], R, stichtage=("2023-06-30",))
         d = dict(pruefung.vollbild(f, taktik, R, *pruefung.VERSIEGELT), zukunftsblick="bestanden" if not fehler else fehler)
-        if "geteilt" in taktik:                     # D zusätzlich neben Kandidat A und halb Nasdaq, halb US-Anleihen, in derselben einen Rechnung
-            d["vergleich"] = vergleich.fenster(R, taktik, *pruefung.VERSIEGELT)
+        if "geteilt" in taktik:                     # alles, was der Bericht zu D braucht, in derselben einen Rechnung: ein zweites Mal gibt es nicht
+            k, (von, bis) = f.handel(R), pruefung.VERSIEGELT
+            d["vergleich"] = vergleich.fenster(R, taktik, von, bis)
+            d["startmonate"] = vergleich.startmonate(k, taktik, "2021-01", "2024-01", bis)
+            d["anderer_tag"] = {str(n + 1): pruefung.ohne_verlauf(x) for (_, n), x in vergleich.anderer_tag(R, taktik, zeiten={"neu": (k, von, bis)}).items()}
         return d
     return rechne
 
