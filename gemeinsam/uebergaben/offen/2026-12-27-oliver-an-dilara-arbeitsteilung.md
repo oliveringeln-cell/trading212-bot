@@ -31,7 +31,7 @@ Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar m
 
 ## Auftrag an Dilaras Claude (von oben nach unten)
 **A. Zuerst, hält das Ziel zum 2027-01-03 auf**
-1. **PR #8 erneut prüfen**, sobald Olivers COS die Änderung gepusht hat (Kommentar am PR). Danach jeden PR von `oliver/…`, der Bot-Code ändert. Mergen, wenn alles passt und Dilara zustimmt.
+1. **PR #8 erneut prüfen**, sobald Olivers COS die Änderung gepusht hat (Kommentar am PR). Danach jeden PR von `oliver/…`, der Bot-Code ändert. Mergen, wenn alles passt und Dilara zustimmt. **Frist: vor dem 2027-01-06.** Der Live-Bot kauft frühestens dann wieder (US-Marktfilter, gerechnet am 2026-12-27: bei gleichem S&P-Kurs erst im Februar, bei starkem Anstieg ab 6. Januar). Bis dahin sollte die Absicherung auf dem Mac laufen.
 2. **Fakten aus der Trading-212-API** (nur Lesen mit dem Schlüssel auf dem Mac, höchstens ein Aufruf je Minute, keine Guthaben oder Positionen ins Repo):
    - Liefert `GET /equity/metadata/instruments` noch `minTradeQuantity`? In der aktuellen Doku steht das Feld nicht mehr. Fehlt es, kauft der Bot nur ganze Stück, und viele Trades fallen aus.
    - Antworten die alten Pfade `/equity/portfolio`, `/equity/account/cash`, `/equity/account/info` noch? Und die neuen `/equity/positions`, `/equity/account/summary`? Nur Status-Code und Feldnamen notieren.
