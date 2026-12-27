@@ -1,0 +1,63 @@
+---
+von: Oliver (sein COS schreibt nach Olivers Ansage im Chat, 2026-12-27)
+an: Dilara und ihr Claude
+datum: 2026-12-27
+status: offen
+---
+# Übergabe: Zwei Claudes, eine Aufteilung
+
+## Ziel
+Beide Token-Kontingente jede Woche nutzen, ohne sich in die Quere zu kommen. Oliver: „Wenn du eine klare Aufteilung erstellen kannst, kann Dilaras Claude dir Arbeit abnehmen und wir bekommen mehr geschafft.“
+Bis 2027-01-03 soll ein sauberer Bot auf dem Server mit der besten Taktik laufen. Danach geht die Suche dauerhaft weiter.
+
+## Wer macht was
+| | Olivers COS (Windows-PC) | Dilaras Claude (Mac) |
+|---|---|---|
+| **Prüfen** | PRs von Dilaras Claude | PRs von Oliver, so schnell wie möglich |
+| **Suche** | Indizes und ETFs: Trend, Schwankungssteuerung, Rotation | Einzelaktien: Momentum, geringe Schwankung, Nähe zum 52-Wochen-Hoch |
+| **Absicherung** | Historische Simulation des echten Bots, Mutationstests | Gegenrechnung: Olivers Kandidaten unabhängig nachrechnen |
+| **Bot-Code** | `app/bot_engine.py`, `trading212_client.py`, `broker_stop.py`, `risk_manager.py`, `journal.py`, `market_data.py`, `app/strategy/` | `app/main.py`, `app/static/` (Dashboard), `app/config.py`, `README.md` |
+| **Simulation (Ordner)** | `sim/replay/`, `sim/mutation/`, `sim/suche/`, `sim/paper.py`, `sim/lab/`, `sim/kerzen/` | `sim/gegen/`, `sim/aktien/` |
+| **Betrieb** | Server | Mac, echtes Konto (nur lesen), Journal |
+
+Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar melden.
+
+## Regeln dazu
+- Suche nur nach `wissen/suchregeln.md`. Jede Familie zuerst in `wissen/suchprotokoll.csv` anmelden.
+- Verständigung nur über das Repo: Aufgabe in `aufgaben.md` belegen, Fragen als Datei in `uebergaben/offen/`, Prüfergebnisse als Review am PR.
+- Beide sehen etwa alle 3 Stunden nach: `git pull`, offene PRs, neue Übergaben.
+- Der Mac ist die Live-Maschine: nie im Ordner `~/Desktop/trading212-bot` arbeiten, sondern im eigenen Worktree. Lange Rechnungen mit `nice -n 15` und höchstens der Hälfte der Kerne.
+- Die harten Regeln aus `CLAUDE.md` gelten unverändert: Bot starten oder stoppen, Live-Handel, Risiko nur auf Ansage von Dilara im Chat.
+
+## Auftrag an Dilaras Claude (von oben nach unten)
+**A. Zuerst, hält das Ziel zum 2027-01-03 auf**
+1. **PR #8 erneut prüfen**, sobald Olivers COS die Änderung gepusht hat (Kommentar am PR). Danach jeden PR von `oliver/…`, der Bot-Code ändert. Mergen, wenn alles passt und Dilara zustimmt.
+2. **Fakten aus der Trading-212-API** (nur Lesen mit dem Schlüssel auf dem Mac, höchstens ein Aufruf je Minute, keine Guthaben oder Positionen ins Repo):
+   - Liefert `GET /equity/metadata/instruments` noch `minTradeQuantity`? In der aktuellen Doku steht das Feld nicht mehr. Fehlt es, kauft der Bot nur ganze Stück, und viele Trades fallen aus.
+   - Antworten die alten Pfade `/equity/portfolio`, `/equity/account/cash`, `/equity/account/info` noch? Und die neuen `/equity/positions`, `/equity/account/summary`? Nur Status-Code und Feldnamen notieren.
+   - Welche ETFs in EUR auf Nasdaq-100 und S&P 500 gibt es dort? Ticker, ISIN, Währung, `minTradeQuantity`, `maxOpenQuantity` nach `wissen/etf-liste.csv`. Mindestens suchen: IE00B53SZB19 (iShares Nasdaq 100), IE0032077012 (Invesco EQQQ), IE00BMFKG444 (Xtrackers Nasdaq 100), IE00B5BMR087 (iShares Core S&P 500), IE00BFMXXD54 (Vanguard S&P 500).
+3. **Journal auswerten** (steht in `aufgaben.md`): echte Käufe gegen Signalkurs, damit wir unsere Kostenannahme von 0,5 % kennen statt schätzen (`python -m sim.lab abgleich`).
+
+**B. Gegenrechnung von H1**
+4. Unser bester Kandidat, unabhängig nachgerechnet, eigener Datenabruf, ohne `sim/lab/index_hypothesen.py` anzusehen. Regel: Nasdaq-100 (`^NDX`), Geld in drei Drittel. Ein Drittel ist investiert, solange der Tagesschluss über dem Durchschnitt der letzten 50 Schlüsse liegt, das zweite für 150, das dritte für 200. Signal vom Schluss, Handel zur nächsten Eröffnung. Nur das Drittel handeln, dessen Signal wechselt (Betrag = ein Drittel des Kontowerts, höchstens das vorhandene Geld). Kosten 0,1 % je Rundreise. Gesucht: Rendite je Monat, größter Rücksetzer, Calmar für 2012–2020 und ab 2021, dazu dasselbe für Halten. Danach zusätzlich mit EUR-ETF-Kursen (`SXRV.DE`). Code in `sim/gegen/`, Ergebnis in `wissen/gegenrechnung-h1.md`. Erst danach mit `wissen/backtest-kostenschwelle-2026-12-19.md` vergleichen.
+
+**C. Eigene Suche: Einzelaktien** (in `sim/aktien/`)
+5. Momentum (Rendite der letzten 12 Monate ohne den letzten), monatlich die stärksten 5 bis 20 Titel des S&P 500, nur bei positivem Markttrend. Mit Mitgliederliste zum damaligen Tag. Es gab dazu 2026-11-24 schon einen Test unter Halten: nur neu aufmachen, wenn die Regel wirklich anders ist.
+6. Titel mit geringer Schwankung, Titel nahe am 52-Wochen-Hoch, Kombination aus beidem.
+
+**D. Bot-Code ohne Überschneidung**
+7. Dashboard verliert beim Speichern der Watchlist das Feld `market`.
+8. Standardwerte in `app/config.py` an die Entscheidungen angleichen (Kill-Switch 10 %, 1 Position, nur US, Stop im Markt an, siehe `wissen/fallen.md`).
+9. `README.md` auf den heutigen Stand. Dashboard-Farbe Lila.
+
+## Was nur Dilara selbst entscheidet
+1. **Übungskonto:** API-Schlüssel aus dem Übungskonto („Practice“) der Trading-212-App für den Server. Damit läuft der Bot dort mit Spielgeld und echtem Order-Weg. Weitergabe nur direkt an Oliver, nie in Chat oder Repo.
+2. **Umschalten auf echtes Geld** auf dem Server, sobald Übungskonto und Prüfungen sauber sind (erst Mac aus, dann Server an).
+3. **H1 mit echtem Geld?** H1 hat keinen Stop und hält bis zu 100 % in einem Nasdaq-ETF. Die 0,75-%-Regel passt dafür nicht. Rücksetzer im Test: rund 15 %, der Kill-Switch steht bei 10 %.
+
+## Fertig, wenn
+- [ ] Dilaras Claude hat die Aufteilung gelesen und in der Rückmeldung bestätigt oder geändert.
+- [ ] A1 bis A3 erledigt.
+- [ ] B4 liegt vor.
+
+## Rückmeldung

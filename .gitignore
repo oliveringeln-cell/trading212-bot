@@ -11,3 +11,6 @@ CLAUDE.local.md
 # Einstellungen je Rechner (Dashboard schreibt hierhin), gemeinsame Werte stehen in settings.json
 settings.local.json
 *.tmp
+
+# Papier-Simulation: Laufdaten bleiben auf dem Rechner
+sim/data/
