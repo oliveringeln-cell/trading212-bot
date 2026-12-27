@@ -18,6 +18,7 @@ import bisect
 import functools
 import json
 import logging
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -1365,7 +1366,9 @@ class BotEngine:
                 if "selling-equity-not-owned" not in str(exc):
                     raise
                 pos = self.client.get_position(t212_ticker)     # nicht abrufbar -> Fehler, also Trade offen lassen
-                if pos is None or pos.quantity <= 0:
+                laut_fehler = re.search(r"owned: ?(\d+(?:\.\d+)?)", str(exc))      # der Broker nennt den Bestand
+                da = max(pos.quantity if pos is not None else 0.0, float(laut_fehler[1]) if laut_fehler else 0.0)
+                if da <= 0:
                     return None, 0.0
                 if versuch == 2:
                     raise Trading212ApiError(
@@ -1373,7 +1376,7 @@ class BotEngine:
                         f"Die Stücke sind vermutlich für eine andere Order reserviert.", exc.status_code) from exc
                 logger.warning("Verkauf %s abgelehnt, die Position ist aber noch da: Stop stornieren, ein neuer Versuch.", t212_ticker)
                 self.broker_stops.release(t212_ticker, quantity)
-                menge = min(menge, pos.quantity)                # ein Mensch hat evtl. schon einen Teil verkauft
+                menge = min(menge, da)                          # ein Mensch hat evtl. schon einen Teil verkauft
 
     @_einzeln
     def _exit_position(self, open_trade, t212_ticker: str, price: float, reason: str, settings: dict,

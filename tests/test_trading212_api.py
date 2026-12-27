@@ -153,6 +153,26 @@ def test_a2_menge_abgelehnt_ist_eindeutig():
     print("OK A2: Menge abgelehnt -> sicher nichts gekauft, keine Sperre, keine Marktorder hinterher")
 
 
+def test_a3_verkauf_abgelehnt_wie_viel_ist_noch_da():
+    """`selling-equity-not-owned` nennt den Bestand. owned: 0 und leeres Depot: weg. Mehr als 0: Der Trade bleibt offen, auch
+    wenn das Depot die Position gerade nicht zeigt."""
+    for besitz in ("0", "1.53"):
+        b = broker(); e, o = bot(b, wl=NUR_A); tick(e)
+        t = journal(e)[0]
+        MELDUNGEN.clear()
+
+        def bei_post(x):
+            if x["type"] == "MARKET":
+                b.sichtbar.clear()
+                return fehler(400, "selling-equity-not-owned", f"Selling more equities than owned, owned: {besitz}")
+        b.bei_post = bei_post
+        b.kurs[A] = t["stop_loss"] - 0.01
+        tick(e)
+        assert bool(journal(e)) == (besitz != "0"), f"owned: {besitz}, Trade offen: {bool(journal(e))}"
+    assert MELDUNGEN and "klappt nicht" in MELDUNGEN[-1][0], MELDUNGEN
+    print("OK A3: owned: 0 -> Trade geschlossen, owned: 1.53 -> Trade bleibt offen, mit Meldung")
+
+
 # ================================================================ Zeitformate
 def test_z1_abgeschnittene_sekunden_in_der_historie():
     """In der Historie fehlen die Sekundenbruchteile, dort steht die Order also bis zu 1 s "zu frueh"."""
