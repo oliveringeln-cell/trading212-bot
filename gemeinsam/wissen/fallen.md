@@ -55,6 +55,9 @@ Gilt erst nach Merge, Update und Neustart auf dem jeweiligen Rechner. Alles mit 
 - Der Gewinn in EUR nutzt einen einzigen Wechselkurs. Was EUR/USD zwischen Kauf und Verkauf macht, fehlt darin.
 - „Heute realisiert“ zählt nach UTC-Datum, nicht nach Berliner Zeit.
 - Ist nur der Kontostand nicht abrufbar, fällt der ganze Durchlauf aus. Der Stop im Markt schützt weiter.
+- Alte Tageskerzen gelten als frisch: Liefert Yahoo nur Kerzen bis vor zwei Wochen, oder scheitert der Abruf heute, kauft der Bot auf ein altes Signal (PR #17, Fehler 20).
+- Nennt Trading 212 wieder eine Schrittweite wie 0,05 oder 0,5, kann die Stückzahl aufgerundet werden (PR #17, Fehler 18). Heute ohne Wirkung, das Feld fehlt bei allen Titeln.
+- Sind EUR und USD fast gleich viel wert und ist die Order-Historie nicht abrufbar, steht der Verkaufskurs in EUR im Journal (PR #17, Fehler 23).
 
 ## Restrisiken
 - Ein Stop löst als Market-Order aus. Bei Kurssprüngen, vor allem über Nacht, kann der Verkauf deutlich schlechter sein.
