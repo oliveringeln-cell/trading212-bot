@@ -304,6 +304,10 @@ v = pruefung.vollbild(mini, e["bester"], RM, *pruefung.PRUEFEN)
 assert set(tor["gates"]) == {"calmar", "dd", "jahre", "nachbarn", "kosten2", "trades"} and v["gates"]["ergebnis"] == tor["ergebnis"]
 assert abs(v["zusatz"]["einsatz_50"]["dd"]) < abs(tor["ergebnis"]["dd"]) and len(v["verlauf"]["taktik"]) == 96
 json.dumps(v)
+ruhig = {m: 1.01 ** (i + 1) * (0.995 if i % 5 == 4 else 1) for i, m in enumerate(v["verlauf"]["halten"])}
+s_ = pruefung.vorsprung(dict(v["verlauf"], taktik=ruhig), "halten")                        # 1 % jeden Monat, fast ohne Rücksetzer
+gleich = pruefung.vorsprung(dict(v["verlauf"], taktik=v["verlauf"]["halten"]), "halten")
+assert s_["dd"] > 0.99 and s_["calmar"] > 0.99 and gleich["calmar"] == gleich["rendite"] == 0
 print(f"OK 9: Ganzer Ablauf im Kleinen: eingebauter Trend p = {100 * p[True]:.0f} %, Markt ohne Trend p = {100 * p[False]:.0f} %")
 
 # ------------------------------------------------------------------ 10 Siegel: genau ein Blick

@@ -46,6 +46,10 @@ def _tafel(titel: str, v: dict) -> list[str]:
              f"{tor['ergebnis']['tage']} (H1: {v['h1']['tage_ueber_10_unter']}). Depot am letzten Tag: "
              + (", ".join(f"{r} {z(100 * w, 0)} %" for r, w in x["heute"].items() if w) or "alles bar") + ".")
     t.append("Je Jahr: " + ", ".join(f"{j} {z(r, 1)} %" for j, r in tor["ergebnis"]["je_jahr"].items()) + ".")
+    s = {n: pruefung.vorsprung(v["verlauf"], a) for n, a in DREI[1:]}
+    t.append("Wie sicher ist der Vorsprung? Monate neu gewürfelt: " + "; ".join(
+        f"gegen {n} mehr Rendite in {z(100 * x['rendite'], 0)} %, kleinerer Rücksetzer in {z(100 * x['dd'], 0)} %, besserer Calmar in {z(100 * x['calmar'], 0)} % der Fälle "
+        f"(Calmar an Monatsenden {z(x['calmar_monatsenden'])} gegen {z(x['calmar_monatsenden_gegen'])})" for n, x in s.items()) + ".")
     return t
 
 

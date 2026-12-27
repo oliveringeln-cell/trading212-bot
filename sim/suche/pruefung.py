@@ -148,6 +148,24 @@ def monatsstaende(k: dict) -> dict:
     return {a: round(float(b), 5) for a, b in zip(m, k["_konto"])}          # der letzte Tag des Monats gewinnt
 
 
+def vorsprung(verlauf: dict, gegen: str, laeufe: int = 20000, stueck: int = 3) -> dict:
+    """Wie sicher ist der Vorsprung? Die Monate werden in 3-Monats-Stücken neu zusammengewürfelt, für beide Konten gleich.
+    Ergebnis: Anteil der Fälle, in denen die Taktik vorn liegt. Rücksetzer hier nur an Monatsenden gemessen."""
+    rng = np.random.default_rng(1)
+    T = len(verlauf["taktik"])
+    i = (rng.integers(0, T, (-(-T // stueck), 1, laeufe)) + np.arange(stueck)[None, :, None]).reshape(-1, laeufe)[:T] % T
+    k = {}
+    for n in ("taktik", gegen):
+        e = np.array([1.0, *verlauf[n].values()])
+        for art, r in (("echt", (e[1:] / e[:-1])[:, None]), ("gewuerfelt", (e[1:] / e[:-1])[i])):
+            x = np.concatenate([np.ones((1, r.shape[1])), np.cumprod(r, axis=0)])
+            jahr, dd = x[-1] ** (12 / T) - 1, (1 - x / np.maximum.accumulate(x, axis=0)).max(0)
+            k[n, art] = jahr, dd, jahr / np.maximum(dd, 1e-9)
+    a, b = k["taktik", "gewuerfelt"], k[gegen, "gewuerfelt"]
+    return dict(rendite=float((a[0] > b[0]).mean()), dd=float((a[1] < b[1]).mean()), calmar=float((a[2] > b[2]).mean()),
+                calmar_monatsenden=float(k["taktik", "echt"][2][0]), calmar_monatsenden_gegen=float(k[gegen, "echt"][2][0]))
+
+
 def paar(f, taktik, korb, von, bis, massstab) -> dict:
     """Taktik, H1 und Vergleichsmaßstab in derselben Welt und Zeit."""
     return dict(taktik=ohne_verlauf(konto(gewichte(taktik, korb), korb, von, bis, schwelle(taktik), f.kosten)),
