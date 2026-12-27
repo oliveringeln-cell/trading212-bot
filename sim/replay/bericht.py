@@ -158,8 +158,10 @@ def kennzahl_zeile(k: dict) -> str:
 
 def bericht_text(erg: dict, titel: str) -> str:
     k = erg["kennzahlen"]
+    anders = ", ".join(f"{n} = {w}" for n, w in (erg.get("einstellungen") or {}).items())
     z = [f"# {titel}", "", f"Zeitraum {erg['von']} bis {erg['bis']}, Start {erg['kapital']:.0f} €. "
-         f"Fingerabdruck `{erg['fingerabdruck']}` (gleicher Code = gleiche Orders).", "", f"**{kennzahl_zeile(k)}.**", "",
+         f"Fingerabdruck `{erg['fingerabdruck']}` (gleicher Code = gleiche Orders).",
+         f"Bot-Code: {erg.get('code') or 'unbekannt'}. Abweichende Einstellungen: {anders or 'keine'}.", "", f"**{kennzahl_zeile(k)}.**", "",
          "| Jahr | Rendite | Trades | Gewinner |", "|---|---|---|---|"]
     z += [f"| {j['jahr']} | {fmt(j['rendite'], 1, ' %')} | {j['trades']} | {j['gewinner']} |"
           for j in jahrestabelle(erg["konto"], erg["trades"], erg["kapital"])]
@@ -172,6 +174,25 @@ def bericht_text(erg: dict, titel: str) -> str:
         s = sum(t["pnl_eur"] for t in erg["trades"] if t["grund"].startswith(g))
         z.append(f"| {g} | {n} | {fmt(s)} |")
     return "\n".join(z) + "\n"
+
+
+def streuung_text(ergebnisse: list[dict], titel: str) -> str:
+    """Derselbe Zeitraum mit verschiedenen Startwerten: So stark hängt das Ergebnis von den erzeugten Tagesverläufen ab."""
+    e0 = ergebnisse[0]
+    anders = ", ".join(f"{n} = {w}" for n, w in (e0.get("einstellungen") or {}).items())
+    felder = [("Trades", "trades", 0, ""), ("Treffer", "winrate_pct", 0, " %"), ("PF", "pf", 2, ""), ("Ø R", "avg_r", 2, ""),
+              ("Rendite", "return_pct", 1, " %"), ("größter Rücksetzer", "max_dd_pct", 1, " %")]
+    z = [f"# {titel}: {len(ergebnisse)} Startwerte", "",
+         f"Bot-Code: {e0.get('code') or 'unbekannt'}. Abweichende Einstellungen: {anders or 'keine'}.", "",
+         "| Startwert | " + " | ".join(f[0] for f in felder) + " | schwere Verstöße | Fingerabdruck |", "|---" * (len(felder) + 3) + "|"]
+    for e in ergebnisse:
+        k = e["kennzahlen"]
+        z.append(f"| {e['startwert']} | " + " | ".join(fmt(k.get(f), nd, einh) for _, f, nd, einh in felder)
+                 + f" | {sum(v['schwere'] == 'hoch' for v in e['verstoesse'])} | `{e['fingerabdruck']}` |")
+    for name, fn in (("Mittel", lambda x: sum(x) / len(x)), ("kleinster Wert", min), ("größter Wert", max)):
+        spalten = [fmt(fn([e["kennzahlen"].get(f) or 0.0 for e in ergebnisse]), nd, einh) for _, f, nd, einh in felder]
+        z.append(f"| **{name}** | " + " | ".join(spalten) + " | | |")
+    return "\n".join(z) + "\n\nJeder Lauf einzeln: Unterordner `startwert_<Nummer>`.\n"
 
 
 def verstoss_tabelle(vs: list[dict]) -> list[str]:

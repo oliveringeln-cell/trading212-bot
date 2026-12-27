@@ -46,10 +46,11 @@ class Plan:
     startwert: int = 0                            # Startwert für erzeugte Tagesverläufe
     zone: str = "Europe/Berlin"                   # Zeitzone des Rechners, auf dem der Bot läuft
     vorsichtig: bool = False                      # nach dem Kauf kommt zuerst das Tagestief
+    fein: bool = True                             # echte 5m- und 1h-Kerzen benutzen, wo es sie gibt
     springen: bool = True
     nacht_min: float = 12.0
     schritt: float = 0.001                        # kleinste Stückzahl beim Broker
-    schritt_melden: bool = True                   # steht minTradeQuantity im Instrumenten-Verzeichnis?
+    schritt_melden: bool = True                   # minTradeQuantity im Verzeichnis? Die echte API liefert es nicht mehr
     spanne_bp: float = 4.0
     twelvedata: bool = False
     kill_freigabe_tage: Optional[int] = None      # Mensch gibt den Kill-Switch nach n Tagen frei (None: nie)
@@ -96,6 +97,9 @@ class Replay:
         self.uhr = Uhr(start, self.ende, plan.zone)
         # Gemeinsame Einstellungen des geprüften Bot-Stands. settings.local.json (dieser Rechner) zählt nicht.
         self.einstellungen = dict(einstellungen if einstellungen is not None else self.m.config.load_shared_settings())
+        fremd = sorted(set(plan.einstellungen) - set(self.einstellungen))
+        if fremd:
+            raise ValueError(f"Diese Einstellung kennt der Bot nicht: {', '.join(fremd)}")
         self.einstellungen.update(plan.einstellungen)
         maerkte = list(self.einstellungen.get("swing_allowed_markets") or [])
         if self.einstellungen.get("strategy_mode") != "swing" or maerkte != ["US"]:
@@ -107,7 +111,7 @@ class Replay:
         if daten is not None:
             self.kurse = Kurse(self.uhr, **daten, lauf_ab=von, **mehr)
         else:
-            self.kurse = Kurse.aus_archiv(self.uhr, us, von, bis, plan.db, **mehr)
+            self.kurse = Kurse.aus_archiv(self.uhr, us, von, bis, plan.db, fein=plan.fein, **mehr)
         self.broker = Broker(self.uhr, self.kurse, [e for e in self.watchlist if e.get("market", "US") == "US"]
                              + [e for e in self.watchlist if e.get("market", "US") != "US"], kapital=plan.kapital,
                              spanne_bp=plan.spanne_bp, schritt=plan.schritt, schritt_melden=plan.schritt_melden)

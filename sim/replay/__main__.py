@@ -20,6 +20,7 @@ from pathlib import Path
 
 from sim.metrics import fmt
 from sim.replay import bericht, stoerungen
+from sim.replay.umgebung import code_stand
 from sim.replay.lauf import MAX_PROZESSE, Plan, dauer_text, jahre, parallel, plan_kopie
 from sim.replay.pruefer import REGELN
 
@@ -44,8 +45,10 @@ def _gemeinsam(p: argparse.ArgumentParser) -> None:
     p.add_argument("--prozesse", type=int, default=MAX_PROZESSE, help=f"höchstens {MAX_PROZESSE}")
     p.add_argument("--name", help="Name des Ausgabe-Ordners")
     p.add_argument("--spanne", type=float, default=4.0, help="Abstand Geld/Brief in Basispunkten")
-    p.add_argument("--ganze-stuecke", action="store_true",
-                   help="Trading 212 meldet keine Mindestmenge: der Bot kauft dann nur ganze Aktien")
+    p.add_argument("--setze", action="append", default=[], metavar="NAME=WERT",
+                   help="Einstellung nur für diesen Lauf ändern, z. B. --setze swing_entry_delay_min=5 (mehrfach möglich)")
+    p.add_argument("--ohne-mindestmenge", action="store_true",
+                   help="minTradeQuantity fehlt wie in der echten API (geprüft 2026-12-27): der Bot kauft dann nur ganze Aktien")
 
 
 def _zeitraum(p: argparse.ArgumentParser) -> None:
@@ -59,15 +62,25 @@ def _lauf_optionen(p: argparse.ArgumentParser) -> None:
     p.add_argument("--kill", choices=["wie-eingestellt", "aus"], default="wie-eingestellt", help="Kill-Switch 10 %% unter dem Hoch")
     p.add_argument("--freigabe-tage", type=int, help="ein Mensch gibt den Kill-Switch nach so vielen Tagen frei")
     p.add_argument("--vorsichtig", action="store_true", help="nach jedem Kauf kommt zuerst das Tagestief")
+    p.add_argument("--nur-tageskerzen", action="store_true",
+                   help="echte 5m- und 1h-Kerzen weglassen (Gegenprobe: taugen die erzeugten Tagesverläufe?)")
     p.add_argument("--durchgehend-wach", action="store_true", help="auch nachts jede Minute ein Durchlauf (sehr langsam)")
     p.add_argument("--ohne-gedaechtnis", action="store_true", help="jede Bewertung neu rechnen (langsam, nur zur Kontrolle)")
 
 
 def grundplan(a, ordner: Path) -> Plan:
     neu = {"equity_kill_pct": 0} if getattr(a, "kill", "") == "aus" else {}
+    for x in a.setze:
+        name, _, wert = x.partition("=")
+        try:
+            neu[name.strip()] = json.loads(wert)
+        except ValueError:
+            neu[name.strip()] = wert
+    def an(name: str) -> bool:
+        return bool(getattr(a, name, False))
     return Plan(von=a.von, bis=a.bis, ordner=str(ordner), app=a.app, db=a.db, kapital=a.kapital, startwert=a.startwert,
-                vorsichtig=getattr(a, "vorsichtig", False), springen=not getattr(a, "durchgehend_wach", False),
-                gedaechtnis=not getattr(a, "ohne_gedaechtnis", False), spanne_bp=a.spanne, schritt_melden=not a.ganze_stuecke,
+                vorsichtig=an("vorsichtig"), fein=not an("nur_tageskerzen"), springen=not an("durchgehend_wach"),
+                gedaechtnis=not an("ohne_gedaechtnis"), spanne_bp=a.spanne, schritt_melden=not a.ohne_mindestmenge,
                 kill_freigabe_tage=getattr(a, "freigabe_tage", None), einstellungen=neu)
 
 
@@ -80,36 +93,50 @@ def _pruefe_fehler(ergebnisse: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------------------
-def rechne_lauf(a, ordner: Path) -> dict:
-    """Rechnet den Zeitraum, je Jahr ein Prozess oder am Stück."""
+def rechne_lauf(a, ordner: Path) -> list[dict]:
+    """Rechnet den Zeitraum, je Jahr ein Prozess oder am Stück. Ein Ergebnis je Startwert (Standard: nur einer)."""
     grund, t0 = grundplan(a, ordner), time.time()
     teile = [(a.von, a.bis)] if a.am_stueck else jahre(a.von, a.bis)
-    plaene = [plan_kopie(grund, von=v, bis=b, ordner=str(ordner / v[:4]), name=v[:4]) for v, b in teile]
+    werte = [a.startwert + i for i in range(getattr(a, "startwerte", 1))]
+    plaene = [plan_kopie(grund, von=v, bis=b, startwert=w, name=v[:4], ordner=str(lauf_ordner(ordner, werte, w) / v[:4]))
+              for w in werte for v, b in teile]
 
     def melden(i, e):
         if "fehler" not in e:
             print(f"  {e['von']} bis {e['bis']}: {bericht.kennzahl_zeile(e['kennzahlen'])} ({e['takte']} Durchläufe, "
                   f"{dauer_text(e['sekunden'])})", flush=True)
-    teil_ergebnisse = parallel(plaene, a.prozesse, melden)
-    _pruefe_fehler(teil_ergebnisse)
-    erg = bericht.verkette(teil_ergebnisse)
-    erg["sekunden"] = round(time.time() - t0, 1)
-    erg["abbrueche"] = [e["abbruch"] for e in teil_ergebnisse if e["abbruch"]]
-    return erg
+    alle = parallel(plaene, a.prozesse, melden)
+    _pruefe_fehler(alle)
+    ergebnisse = []
+    for i, w in enumerate(werte):
+        stuecke = alle[i * len(teile):(i + 1) * len(teile)]
+        erg = bericht.verkette(stuecke)
+        erg.update(startwert=w, sekunden=round(time.time() - t0, 1), abbrueche=[e["abbruch"] for e in stuecke if e["abbruch"]],
+                   code=code_stand(a.app), einstellungen=grund.einstellungen)
+        ergebnisse.append(erg)
+    return ergebnisse
+
+
+def lauf_ordner(ordner: Path, werte: list[int], wert: int) -> Path:
+    return ordner / f"startwert_{wert}" if len(werte) > 1 else ordner
 
 
 def befehl_lauf(a) -> int:
     ordner = neuer_ordner(a.name or "lauf")
     print(f"Der echte Bot-Code läuft von {a.von} bis {a.bis}. Ausgabe: {ordner}", flush=True)
-    erg = rechne_lauf(a, ordner)
-    bericht.schreibe(ordner, erg, f"Replay {a.von} bis {a.bis}")
+    ergebnisse = rechne_lauf(a, ordner)
+    werte = [e["startwert"] for e in ergebnisse]
+    for erg in ergebnisse:
+        bericht.schreibe(lauf_ordner(ordner, werte, erg["startwert"]), erg, f"Replay {a.von} bis {a.bis}")
+    if len(werte) > 1:
+        (ordner / "bericht.md").write_text(bericht.streuung_text(ergebnisse, f"Replay {a.von} bis {a.bis}"), encoding="utf-8")
     print("\n" + (ordner / "bericht.md").read_text(encoding="utf-8"))
     if a.zweimal:
         print("Zweiter Durchgang zur Kontrolle ...", flush=True)
         zweit = rechne_lauf(a, ordner / "zweiter_durchgang")
-        gleich = zweit["fingerabdruck"] == erg["fingerabdruck"] and zweit["konto"] == erg["konto"]
+        gleich = all(x["fingerabdruck"] == y["fingerabdruck"] and x["konto"] == y["konto"] for x, y in zip(ergebnisse, zweit))
         print(f"Zweimal gerechnet: {'GLEICH' if gleich else 'UNTERSCHIEDLICH'} "
-              f"({erg['fingerabdruck']} / {zweit['fingerabdruck']})")
+              f"({ergebnisse[0]['fingerabdruck']} / {zweit[0]['fingerabdruck']})")
         return 0 if gleich else 1
     return 0
 
@@ -127,8 +154,9 @@ def befehl_stoerung(a) -> int:
     for i in range(a.laeufe):
         nr = a.startwert + i
         art = arten[nr % len(arten)]
-        plaene.append(plan_kopie(grund, name=f"{art}-{nr}", ordner=str(ordner / f"{art}-{nr}"), startwert=nr,
-                                 **stoerungen.lauf_daten(nr, art, tage)))
+        daten = stoerungen.lauf_daten(nr, art, tage)
+        daten["einstellungen"].update(grund.einstellungen)
+        plaene.append(plan_kopie(grund, name=f"{art}-{nr}", ordner=str(ordner / f"{art}-{nr}"), startwert=nr, **daten))
     fertig = [0]
 
     def melden(i, e):
@@ -137,12 +165,12 @@ def befehl_stoerung(a) -> int:
             print(f"  {fertig[0]} von {len(plaene)} fertig", flush=True)
     ergebnisse = parallel(plaene, a.prozesse, melden)
     _pruefe_fehler(ergebnisse)
-    zeilen, alle = [], []
+    zeilen, alle, woher = [], [], f" --app {a.app}" if a.app else ""
     for e in ergebnisse:
         st = e["stoerungen"]
         for v in e["verstoesse"]:
             alle.append({**v, "lauf": e["name"], "art": st["art"],
-                         "befehl": f"python -m sim.replay stoerung --art {st['art']} --startwert {e['name'].rsplit('-', 1)[1]} --laeufe 1 --zeige"})
+                         "befehl": f"python -m sim.replay stoerung --art {st['art']} --startwert {e['name'].rsplit('-', 1)[1]} --laeufe 1 --zeige{woher}"})
         zeilen.append(dict(lauf=e["name"], art=st["art"], von=e["von"], trades=len(e["trades"]), neustarts=e["neustarts"],
                            stoerungen=sum(st["ausgeloest"].values()), hoch=sum(v["schwere"] == "hoch" for v in e["verstoesse"]),
                            verstoesse=len(e["verstoesse"]), abbruch=e["abbruch"] or "", fingerabdruck=e["fingerabdruck"]))
@@ -150,9 +178,9 @@ def befehl_stoerung(a) -> int:
     bericht.schreibe_csv(ordner / "verstoesse.csv", alle, ["lauf", "schwere", "regel", "zeit", "titel", "dauer_min", "gemeldet",
                                                           "text", "befehl"])
     (ordner / "verstoesse.json").write_text(json.dumps(alle, ensure_ascii=False, indent=1), encoding="utf-8")
-    kopf = dict(app=a.app or "", startwert=a.startwert, laeufe=a.laeufe, arten=arten, zeilen=zeilen)
+    kopf = dict(app=a.app or "", code=code_stand(a.app), startwert=a.startwert, laeufe=a.laeufe, arten=arten, zeilen=zeilen)
     (ordner / "laeufe.json").write_text(json.dumps(kopf, ensure_ascii=False, indent=1), encoding="utf-8")
-    text = stoerungs_bericht(zeilen, alle)
+    text = stoerungs_bericht(zeilen, alle, kopf["code"])
     if a.gegen:
         text += "\n" + gegen_bericht(Path(a.gegen), alle, zeilen)
     (ordner / "bericht.md").write_text(text, encoding="utf-8")
@@ -165,9 +193,9 @@ def befehl_stoerung(a) -> int:
     return 0
 
 
-def stoerungs_bericht(zeilen: list[dict], alle: list[dict]) -> str:
+def stoerungs_bericht(zeilen: list[dict], alle: list[dict], code: str) -> str:
     """Tabelle: je Störungsart, wie viele Läufe einen Verstoß hatten und welchen."""
-    z = [f"# Störungsläufe ({len(zeilen)})", "",
+    z = [f"# Störungsläufe ({len(zeilen)})", "", f"Bot-Code: {code}.", "",
          "Gezählt werden Läufe mit mindestens einem Verstoß. „gemeldet“: Der Bot hat selbst um Hilfe gerufen.", "",
          "| Störungsart | Läufe | mit Käufen | ohne schweren Verstoß | schwere Verstöße (Läufe) |", "|---|---|---|---|---|"]
     je_lauf = defaultdict(set)
@@ -195,7 +223,7 @@ def gegen_bericht(ordner: Path, alle: list[dict], zeilen: list[dict]) -> str:
     alt = json.loads((ordner / "verstoesse.json").read_text(encoding="utf-8"))
     gemeinsam = {r["lauf"] for r in kopf["zeilen"]} & {r["lauf"] for r in zeilen}
     z = [f"## Gegenüberstellung ({len(gemeinsam)} gleiche Läufe)", "",
-         f"Vorher: `{ordner.name}`. Gezählt sind Läufe mit dem Verstoß, in Klammern: davon vom Bot gemeldet.", "",
+         f"Vorher: {kopf.get('code') or ordner.name}. Gezählt sind Läufe mit dem Verstoß, in Klammern: davon vom Bot gemeldet.", "",
          "| Schwere | Regel | vorher | jetzt |", "|---|---|---|---|"]
 
     def zaehle(vs, regel):
@@ -236,7 +264,7 @@ def befehl_vergleich(a) -> int:
     else:
         print("Rechne zuerst den Replay (Kill-Switch aus, wie im Tages-Backtest) ...", flush=True)
         a.kill = "aus"
-        erg = rechne_lauf(a, ordner / "replay")
+        erg = rechne_lauf(a, ordner / "replay")[0]
         bericht.schreibe(ordner / "replay", erg, f"Replay {a.von} bis {a.bis} ohne Kill-Switch")
     text = vergleich.vergleiche(erg, ordner, a.db, a.app)
     print("\n" + text)
@@ -253,6 +281,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("lauf", help="der echte Bot über einen Zeitraum")
     _gemeinsam(p), _zeitraum(p), _lauf_optionen(p)
     p.add_argument("--zweimal", action="store_true", help="zweimal rechnen und prüfen, ob beide Läufe gleich sind")
+    p.add_argument("--startwerte", type=int, default=1, help="so viele Läufe mit verschiedenen erzeugten Tagesverläufen, dazu die Streuung")
     p.set_defaults(fn=befehl_lauf)
     p = sub.add_parser("stoerung", help="viele kurze Läufe mit Störungen")
     _gemeinsam(p), _zeitraum(p)

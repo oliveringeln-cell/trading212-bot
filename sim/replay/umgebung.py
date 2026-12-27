@@ -11,6 +11,7 @@ import os
 import pathlib
 import socket
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from collections import deque
@@ -93,6 +94,21 @@ def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
     if m.config.env_settings.t212_api_key or m.config.env_settings.is_live:
         raise RuntimeError("Der Bot hat Zugangsdaten geladen. Der Replay läuft nur ohne.")
     return m
+
+
+def code_stand(app_ordner: Optional[str] = None) -> str:
+    """Welcher Bot-Code wurde geprüft? Ordnername und Git-Stand, für den Kopf jedes Berichts."""
+    ordner = Path(app_ordner or EIGENER_ORDNER).resolve()
+
+    def git(*a) -> str:
+        r = subprocess.run(["git", "--no-optional-locks", "-C", str(ordner), *a], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return r.stdout.strip() if r.returncode == 0 else ""
+    try:
+        stand = git("log", "-1", "--format=%h vom %cs")
+        zweig, lokal = git("rev-parse", "--abbrev-ref", "HEAD"), git("status", "--porcelain", "--", "app", "settings.json", "watchlist.json")
+    except OSError:
+        stand = zweig = lokal = ""
+    return f"`{ordner.name}`, Branch {zweig}, Commit {stand}" + (" mit lokalen Änderungen" if lokal else "") if stand else f"`{ordner}`"
 
 
 # ---------------------------------------------------------------------------

@@ -459,8 +459,8 @@ class Broker:
         def eintrag(ticker, name, waehrung):
             e = {"ticker": ticker, "type": "STOCK", "workingScheduleId": 71, "isin": "US0000000000",
                  "currencyCode": waehrung, "name": name, "shortName": ticker.split("_")[0],
-                 "maxOpenQuantity": 100000.0, "addedOn": "2018-07-12T07:10:11.000+03:00"}
-            if self.schritt_melden:
+                 "maxOpenQuantity": 100000.0, "addedOn": "2018-07-12T07:10:11.000+03:00", "extendedHours": True}
+            if self.schritt_melden:                 # fehlt in der echten API (geprüft 2026-12-27, wissen/architektur.md)
                 e["minTradeQuantity"] = self.schritt
             return e
         liste = [eintrag(e["t212_ticker"], e.get("name", ""), "USD" if e.get("market", "US") == "US" else "EUR")
