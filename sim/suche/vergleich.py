@@ -162,7 +162,7 @@ def startmonate(korb: Korb, taktik: dict, erster: str, letzter: str, bis, kosten
     W, h, ks = gewichte(taktik, korb), schwelle(taktik), nutzt(taktik, korb)
     rechnungen = [(W, h, kosten), (W, h, 2 * kosten), (pruefung.fest(korb, [korb.kern]), 0.0, kosten)] + ([(pruefung.fest(korb, ks), 0.0, kosten)] if len(ks) > 1 else [])
     je = {}
-    for m in np.arange(np.datetime64(erster, "M"), np.datetime64(letzter, "M") + 1):
+    for m in np.arange(np.datetime64(erster, "M"), np.datetime64(letzter, "M") + np.timedelta64(1, "M")):
         s = rechner.zeitraum(korb.welt.tage, f"{m}-01", bis)
         if s.stop - s.start >= 250:                                                 # unter einem Jahr sagt ein Calmar nichts
             je[str(m)] = [float(pruefung._calmar(pruefung.konto(X, korb, f"{m}-01", bis, a, b))) for X, a, b in rechnungen]
