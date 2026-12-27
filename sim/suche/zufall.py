@@ -23,6 +23,8 @@ p-Wert = Anteil der Zufalls-Suchen, deren bester Fund mindestens so gut ist wie 
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from sim.suche.daten import SIEGEL_AB, Reihe, tag
@@ -143,14 +145,20 @@ def _ein_lauf(auftrag):
     return dict(nummer=nummer, statistik=e["statistik"], lernen=e["bester_lernwert"], varianten=e["varianten"], bester=e["bester"])
 
 
-def laeufe(familie: str, n: int, art: str = "zufall", prozesse: int = 10, ab: int = 0, melde=print) -> list[dict]:
+def laeufe(familie: str, n: int, art: str = "zufall", prozesse: int = 10, ab: int = 0, melde=print, sichern=None) -> list[dict]:
+    """n Zufalls-Suchen mit den Nummern ab, ab + 1, ... Gleiche Nummer = gleicher Zufallsmarkt, auch nach einem Neustart.
+    sichern(liste) wird nach jedem Zehntel mit allem gerufen, was bis dahin fertig ist."""
     from concurrent.futures import ProcessPoolExecutor
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")              # wird nicht gebraucht und kostet sonst je Prozess rund 0,7 GB
     out = []
     with ProcessPoolExecutor(min(int(prozesse), 10)) as ex:
         for i, r in enumerate(ex.map(_ein_lauf, [(familie, k, art) for k in range(ab, ab + n)], chunksize=1)):
             out.append(r)
-            if melde and (i + 1) % max(n // 10, 1) == 0:
-                melde(f"  {familie} {art}: {i + 1}/{n}")
+            if (i + 1) % max(n // 10, 1) == 0:
+                if sichern:
+                    sichern(out)
+                if melde:
+                    melde(f"  {familie} {art}: {i + 1}/{n}")
     return out
 
 

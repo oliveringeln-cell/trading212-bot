@@ -362,11 +362,46 @@ assert t[3] == f"| nächste Eröffnung (Regel) | {bericht.z(regel['monat'])} % |
 assert "Noch nicht gerechnet" in bericht.text(A, R)
 protokoll.speichere(A.name, "suche", dict(zukunftsblick="bestanden"))
 protokoll.speichere(A.name, "pruefen", dict(gewaehlt=x, bestanden=True, glatt_lernen=1.0, glatt_gesamt=0.5, zahl_bestanden=1, liste=[0]))
+protokoll.speichere(A.name, "zufall", dict(zusatzprobe=dict(p=0.2, n=500, mitte=-2.0, p95=-0.8)))
 t = bericht.text(replace(A, welten=lambda X: welten.maerkte(X)[:2]), R)
-for teil in ("**Prüfen 2013–2020", "**Ausführung, 2013–2020**", "**Ganze Geschichte in Euro", "**Lange Rechnung", "**Anhang Hebel", "**Große Einbrüche**", "Siegel: zu."):
+for teil in ("Zufallsvergleich (zusatzprobe): p = 20,0 % aus 500 Suchen", "**Prüfen 2013–2020", "**Ausführung, 2013–2020**", "**Ganze Geschichte in Euro", "**Lange Rechnung", "**Anhang Hebel", "**Große Einbrüche**", "Siegel: zu."):
     assert teil in t, teil
 assert not any(j in t for j in ("nan", "2021", "2022", "2023"))                             # nichts aus der versiegelten Zeit
 print("OK 11: Bericht rechnet spätere Ausführung und 2x-Nachbau richtig und zeigt nichts aus der versiegelten Zeit")
+
+# ------------------------------------------------------------------ 12 Zufallsvergleich: Abbruch kostet höchstens ein Zehntel
+from sim.suche import __main__ as befehle
+gerechnet, echte_laeufe = [], zufall.laeufe
+
+
+def wackelig(familie, n, art, prozesse, ab=0, melde=None, sichern=None):
+    """Wie zufall.laeufe, aber ohne Prozesse. Bricht beim ersten Mal nach 12 von 20 Suchen ab."""
+    out = []
+    for i in range(n):
+        if len(gerechnet) == 12 and ab == 0:
+            raise MemoryError
+        gerechnet.append(ab + i)
+        out.append(dict(nummer=ab + i, statistik=float(ab + i), lernen=0.0, varianten=1, bester=x))
+        if (i + 1) % 2 == 0:
+            sichern(out)
+    return out
+
+
+zufall.laeufe = wackelig
+befehl = ["zufall", A.name, "--n", "20"]
+try:
+    befehle.main(befehl)
+    raise AssertionError("Abbruch nicht gemeldet")
+except MemoryError:
+    pass
+assert "zufall" not in protokoll.lade(A.name, "zufall") and len(protokoll.lade(A.name, "zufall_teil")["zufall"]) == 12    # nichts Halbes als Ergebnis
+assert befehle.main(befehl) == 0 and gerechnet == list(range(20))                           # weiter bei Nummer 12, nichts doppelt
+z_ = protokoll.lade(A.name, "zufall")["zufall"]
+assert z_["n"] == 20 and [l["nummer"] for l in z_["laeufe"]] == list(range(20)) and z_["p"] == 20 / 21                # 19 von 20 sind mindestens 0,5
+assert befehle.main(befehl) == 0 and len(gerechnet) == 20                                   # fertig heißt fertig
+assert protokoll.lade(A.name, "zufall")["zusatzprobe"]["n"] == 500                            # der andere Vergleich bleibt stehen
+zufall.laeufe = echte_laeufe
+print("OK 12: Zufallsvergleich geht nach einem Abbruch weiter, ein halber Vergleich gilt nie als Ergebnis")
 
 assert "app.trading212_client" not in sys.modules
 print(f"\nALLE SUCHE-TESTS BESTANDEN ({time.time() - T0:.0f} s)")

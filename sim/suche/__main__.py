@@ -110,11 +110,15 @@ def _zufall(a):
         print(f"Erst prüfen: python -m sim.suche pruefen {f.name}")
         return 1
     name = "zusatzprobe" if a.zusatzprobe else "zufall"
-    alle = protokoll.lade(f.name, "zufall") or {}
-    da = alle.get(name, {}).get("laeufe", [])
+    # Zwischenstand in eigener Datei: Nach einem Abbruch geht es dort weiter, ein halber Vergleich sieht aber nie fertig aus
+    teil = protokoll.lade(f.name, "zufall_teil") or {}
+    da = max((protokoll.lade(f.name, "zufall") or {}).get(name, {}).get("laeufe", []), teil.get(name, []), key=len)
     t0 = time.time()
     if len(da) < a.n:
-        da = da + zufall.laeufe(f.name, a.n - len(da), name, a.prozesse, ab=len(da), melde=lambda s: print(s, f"({time.time() - t0:.0f} s)", flush=True))
+        if da:
+            print(f"  {len(da)} Suchen sind schon gerechnet, es fehlen {a.n - len(da)}", flush=True)
+        da = da + zufall.laeufe(f.name, a.n - len(da), name, a.prozesse, ab=len(da), melde=lambda s: print(s, f"({time.time() - t0:.0f} s)", flush=True),
+                                sichern=lambda neu: protokoll.speichere(f.name, "zufall_teil", {**teil, name: da + neu}))
     s = np.array([x["statistik"] for x in da])
     p = zufall.p_wert(pr["glatt_gesamt"], s)
     alle = protokoll.lade(f.name, "zufall") or {}

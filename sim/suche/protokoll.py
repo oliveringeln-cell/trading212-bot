@@ -2,7 +2,7 @@
 
 Ablage: data/suche/<familie>/ (nicht im Repo, Pfad über die Umgebungsvariable SUCHE_DIR änderbar)
   varianten.csv   eine Zeile je gerechneter Variante, wird nur verlängert
-  *.json          Zwischenergebnisse der Schritte suche, pruefen, zufall
+  *.json          Ergebnisse der Schritte suche, pruefen, zufall (zufall_teil = Zwischenstand eines laufenden Vergleichs)
 Zum Zählen gilt: verschiedene Varianten über alle Läufe. Wer dieselbe Suche zweimal startet, zählt sie nicht doppelt.
 """
 from __future__ import annotations
@@ -46,8 +46,11 @@ def zaehle(familie: str) -> int:
 
 
 def speichere(familie: str, name: str, d) -> Path:
+    """Erst daneben schreiben, dann umbenennen: Ein Absturz beim Schreiben macht die alte Datei nicht kaputt."""
     p = ordner(familie) / f"{name}.json"
-    p.write_text(json.dumps(d, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
+    neu = p.with_suffix(".neu")
+    neu.write_text(json.dumps(d, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
+    os.replace(neu, p)
     return p
 
 
