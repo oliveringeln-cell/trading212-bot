@@ -5,8 +5,10 @@ Start:  python tests/test_trading212_api.py [Namensanfang]"""
 import json, pathlib, sqlite3, sys, tempfile
 from datetime import datetime, timezone
 
-from nachbau_t212 import (A, KURS, MELDUNGEN, SET, WL, Uhr, bot, broker, fehler, gesperrt, im_journal, iso, journal, letzter_trade, tick,
-                          time)
+import httpx
+
+from nachbau_t212 import (A, ALTE_PFADE, KURS, MELDUNGEN, NEUE_PFADE, SET, WL, Uhr, bot, broker, fehler, gesperrt, im_journal, iso, journal,
+                          letzter_trade, tick, time)
 from app.trading212_client import OrderStatusUnknownError, Trading212ApiError
 
 NUR_A = WL[:1]
@@ -193,6 +195,81 @@ def test_z1_abgeschnittene_sekunden_in_der_historie():
     t = letzter_trade(e)
     assert (t["status"], t["exit_price"], t["exit_price_source"]) == ("closed", 130.0, "broker"), t
     print("OK Z1: Orders werden trotz abgeschnittener Sekunden wiedergefunden")
+
+
+# ================================================================ Umbenannte Abfragen: alte und neue Fassung der Schnittstelle
+def test_p1_nur_noch_die_neuen_pfade():
+    """Trading 212 schaltet /equity/portfolio und /equity/account/* ab. Kauf, Stop und Verkauf muessen weiterlaufen."""
+    for code in (404, 410):
+        b = broker(); b.abgeschaltet = {p: code for p in ALTE_PFADE}
+        e, o = bot(b, wl=NUR_A)
+        r = tick(e)
+        assert r == "ok" and im_journal(e) == b.bestand(A) == 1.53 and len(b.stops()) == 1, (code, r, mengen(b))
+        assert e.client.get_account_currency() == "EUR" and abs(e.state.account_cash["free"] - b.cash) < 1e-6
+        b.kurs[A] = journal(e)[0]["stop_loss"] - 0.01
+        tick(e)
+        assert not journal(e) and b.bestand(A) == 0 and letzter_trade(e)["exit_price"] == b.kurs[A]
+        assert [b.zaehler[("GET", p)] for p in ALTE_PFADE] == [1, 1, 1], b.zaehler
+    print("OK P1: gibt es die alten Pfade nicht mehr (404 oder 410), laeuft alles ueber die neuen. Gefragt wird nur einmal")
+
+
+def test_p2_beide_fassungen_sagen_dasselbe():
+    ergebnis = []
+    for weg in (NEUE_PFADE, ALTE_PFADE):
+        b = broker(); b.von_hand_kaufen(A, 2.0); b.kurs[A] += 10.0
+        b.abgeschaltet = {p: 404 for p in weg}
+        c = client(b)
+        g, p, info = c.get_account_cash(), c.get_position(A), c.get_account_info()
+        ergebnis.append([[round(x, 6) for x in (g.free, g.total, g.invested, g.ppl, g.result, p.quantity, p.average_price, p.current_price, p.ppl)],
+                         p.ticker, info["currencyCode"]])
+        assert g.ppl == p.ppl == 16.0 and g.result == 12.5 and p.average_price == KURS[A] and p.current_price == KURS[A] + 10.0
+        assert abs(g.free + g.invested + g.ppl - g.total) < 1e-6
+    assert ergebnis[0] == ergebnis[1], ergebnis
+    print("OK P2: Kontostand, Gewinn, Einstand und Waehrung sind in beiden Fassungen gleich")
+
+
+def test_p3_umschalten_mitten_im_trade():
+    b = broker(); e, o = bot(b, wl=NUR_A); tick(e)
+    assert im_journal(e) == 1.53
+    for weg in (ALTE_PFADE, NEUE_PFADE, ALTE_PFADE):  # der gemerkte Pfad faellt spaeter auch aus: wieder der andere
+        b.abgeschaltet = {p: 404 for p in weg}
+        for _ in range(2):
+            assert tick(e) == "ok" and im_journal(e) == b.bestand(A) == 1.53 and len(b.stops()) == 1
+    b.abgeschaltet = {p: 404 for p in ALTE_PFADE + NEUE_PFADE}
+    for _ in range(5):                                # gar keine Auskunft: nichts tun, vor allem den Trade nicht schliessen
+        assert "404" in tick(e)
+    assert len(b.posts) == 2 and im_journal(e) == 1.53
+    b.abgeschaltet = {}
+    assert tick(e) == "ok" and im_journal(e) == 1.53
+    print("OK P3: Wechsel im laufenden Trade, auch zurueck. Gibt es keinen der Pfade, bleibt alles, wie es ist")
+
+
+def test_p4_andere_fehler_schalten_nicht_um():
+    for was in ("502", "timeout", httpx.Response(401, text=""), httpx.Response(403, text="")):
+        b = broker(); c = client(b)
+        b.bei_get = lambda pfad, n: was if pfad in ALTE_PFADE else None
+        for abfrage in (c.get_account_cash, c.get_portfolio, c.get_account_info):
+            try:
+                abfrage()
+                raise SystemExit(f"{was}: der Fehler wurde verschluckt")
+            except Trading212ApiError:
+                pass
+        assert not any(pfad in NEUE_PFADE for _, pfad in b.zaehler), b.zaehler
+    print("OK P4: nur 404 und 410 heissen \"gibt es nicht mehr\", jeder andere Fehler bleibt ein Fehler")
+
+
+def test_p5_unlesbares_depot_heisst_nicht_verkauft():
+    """Kommt statt der Positionen eine leere oder fremde Antwort, darf der Bot den Trade nicht als "Position weg" schliessen."""
+    for inhalt in (b"", b"{}", b'[{"quantity": 1.53, "currentPrice": 124.3}]', b'[{"ticker": "AAA_US_EQ", "currentPrice": 124.3}]',
+                   b'[{"instrument": {"ticker": "AAA_US_EQ"}, "quantity": null}]'):
+        b = broker(); e, o = bot(b, wl=NUR_A); tick(e)
+        b.bei_get = lambda pfad, n: httpx.Response(200, content=inhalt) if pfad == "/equity/portfolio" else None
+        for _ in range(6):
+            tick(e)
+        assert im_journal(e) == b.bestand(A) == 1.53 and len(b.posts) == 2, f"Antwort {inhalt}: im Journal {im_journal(e)}, im Depot 1.53"
+        b.bei_get = lambda pfad, n: None
+        assert tick(e) == "ok" and im_journal(e) == 1.53
+    print("OK P5: eine unlesbare Antwort zaehlt nicht als leeres Depot")
 
 
 if __name__ == "__main__":

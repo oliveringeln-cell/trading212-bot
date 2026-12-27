@@ -121,6 +121,7 @@ class Trading212Client:
         self._instruments_cache_ts: float = 0.0
         self._account_currency: Optional[str] = None
         self._last_call: dict[str, float] = {}
+        self._pfad: dict[str, str] = {}      # welcher Pfad zuletzt geantwortet hat (siehe _abfrage)
         # Gelernte Nachkommastellen je Titel (siehe erlaubte_stellen). Die Datei setzt BotEngine: data/stueckelung.json.
         self.stueckelung_datei: Optional[Path] = None      # None = nur im Speicher
         self._stellen: Optional[dict[str, int]] = None
@@ -148,9 +149,10 @@ class Trading212Client:
         - Serverfehler (408, 5xx): Nur Stornos werden wiederholt, denn zweimal stornieren schadet nicht.
         """
         last_exc: Exception | None = None
-        # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, portfolio und offene Orders 1/5 s, sonst 1/1 s)
+        # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, Kontostand neu, Positionen und offene Orders 1/5 s, sonst 1/1 s)
         if method.upper() == "GET":
-            gap = 2.2 if path.endswith("/account/cash") else 5.2 if path.endswith(("/portfolio", "/equity/orders")) else 1.1
+            gap = (2.2 if path.endswith("/account/cash")
+                   else 5.2 if path.endswith(("/portfolio", "/positions", "/account/summary", "/equity/orders")) else 1.1)
             last = self._last_call.get(path, 0.0)
             now = time.monotonic()
             if now - last < gap:
@@ -218,6 +220,25 @@ class Trading212Client:
             raise OrderNotSentError(f"Order nicht angenommen: {max_retries}x Rate-Limit (HTTP 429)", status_code=429)
         raise Trading212ApiError(f"Request fehlgeschlagen nach {max_retries} Versuchen: {last_exc}")
 
+    # Trading 212 hat diese Abfragen umbenannt. Am 2026-12-27 antworteten beide Fassungen, die Doku nennt nur noch die neue.
+    NEUER_PFAD = {"/equity/portfolio": "/equity/positions", "/equity/account/cash": "/equity/account/summary",
+                  "/equity/account/info": "/equity/account/summary"}
+
+    def _abfrage(self, alt: str) -> Any:
+        """Fragt den alten Pfad. Gibt es ihn nicht mehr (HTTP 404 oder 410), dann den neuen. Welcher geantwortet hat, wird gemerkt
+        und beim naechsten Mal zuerst gefragt. Jeder andere Fehler geht unveraendert an den Aufrufer."""
+        erst = self._pfad.get(alt, alt)
+        try:
+            return self._request("GET", erst)
+        except Trading212ApiError as exc:
+            if exc.status_code not in (404, 410):
+                raise
+        dann = self.NEUER_PFAD[alt] if erst == alt else alt
+        data = self._request("GET", dann)
+        logger.warning("%s gibt es bei Trading 212 nicht mehr, ab jetzt %s.", erst, dann)
+        self._pfad[alt] = dann
+        return data
+
     def close(self) -> None:
         self._client.close()
 
@@ -225,32 +246,40 @@ class Trading212Client:
     # Account
     # ------------------------------------------------------------------
     def get_account_cash(self) -> AccountCash:
-        data = self._request("GET", "/equity/account/cash") or {}
-        return AccountCash(
-            free=float(data.get("free", 0.0)),
-            total=float(data.get("total", 0.0)),
-            invested=float(data.get("invested", 0.0)),
-            ppl=float(data.get("ppl", 0.0)),
-            result=float(data.get("result", 0.0)),
-            raw=data,
-        )
+        data = self._abfrage("/equity/account/cash") or {}
+        werte = data
+        if isinstance(data.get("cash"), dict):      # neue Fassung
+            depot = data.get("investments") or {}
+            werte = {"free": data["cash"].get("availableToTrade"), "total": data.get("totalValue"), "invested": depot.get("totalCost"),
+                     "ppl": depot.get("unrealizedProfitLoss"), "result": depot.get("realizedProfitLoss")}
+        return AccountCash(raw=data, **{feld: zahl(werte.get(feld)) or 0.0 for feld in ("free", "total", "invested", "ppl", "result")})
 
     def get_account_info(self) -> dict:
-        return self._request("GET", "/equity/account/info") or {}
+        data = self._abfrage("/equity/account/info") or {}
+        return data if "currencyCode" in data else {**data, "currencyCode": data.get("currency")}      # neue Fassung: "currency"
 
     # ------------------------------------------------------------------
     # Portfolio / Positionen
     # ------------------------------------------------------------------
     def get_portfolio(self) -> list[Position]:
-        data = self._request("GET", "/equity/portfolio") or []
+        """Alle Positionen im Depot. Ist die Antwort leer oder unlesbar, gibt es einen Fehler statt einer leeren Liste:
+        Sonst hielte der Bot seine Position fuer verkauft und wuerde sie nicht mehr verwalten."""
+        data = self._abfrage("/equity/portfolio")
+        if not isinstance(data, list):
+            raise Trading212ApiError(f"Positionen in unbekanntem Format: {str(data)[:200]}")
         positions = []
         for item in data:
+            ticker = item.get("ticker") or (item.get("instrument") or {}).get("ticker")      # neue Fassung: unter "instrument"
+            menge = zahl(item.get("quantity"))
+            if not ticker or menge is None:
+                raise Trading212ApiError(f"Position ohne Titel oder Stueckzahl: {str(item)[:200]}")
+            wirkung = item.get("walletImpact") or {}
             positions.append(Position(
-                ticker=item.get("ticker", ""),
-                quantity=float(item.get("quantity", 0.0)),
-                average_price=float(item.get("averagePrice", 0.0)),
-                current_price=float(item.get("currentPrice", 0.0)),
-                ppl=float(item.get("ppl", 0.0)),
+                ticker=ticker,
+                quantity=menge,
+                average_price=zahl(item.get("averagePrice", item.get("averagePricePaid"))) or 0.0,
+                current_price=zahl(item.get("currentPrice")) or 0.0,
+                ppl=zahl(item.get("ppl", wirkung.get("unrealizedProfitLoss"))) or 0.0,
                 raw=item,
             ))
         return positions

@@ -2,7 +2,7 @@
 (httpx.MockTransport, kein Netz, kein Konto, kein Schluessel). Entstanden bei der Pruefung von PR #8.
 Wird von test_ablaeufe.py benutzt (selbst kein Test).
 Felder, Zeitformate und Fehlertexte sind die echten, gemessen am 2026-12-27 im Uebungskonto. Nur `fill` (ausgefuehrte
-Orders) ist noch nach der Doku nachgebaut.
+Orders) und die Felder von /equity/positions sind noch nach der Doku nachgebaut.
 
 Die Uhr ist virtuell: time.sleep() laesst nur die virtuelle Zeit laufen. So lassen sich Ablaeufe ueber Minuten in
 Sekunden durchspielen, samt Ereignissen, die nebenher passieren (Order wird nach 12 s ausgefuehrt)."""
@@ -67,6 +67,11 @@ def nachkommastellen(menge):
     return max(0, -Decimal(repr(menge)).normalize().as_tuple().exponent)
 
 
+# Diese Abfragen gibt es doppelt. Am 2026-12-27 antworteten beide Fassungen, die Doku nennt nur noch die neue.
+ALTE_PFADE = ("/equity/portfolio", "/equity/account/cash", "/equity/account/info")
+NEUE_PFADE = ("/equity/positions", "/equity/account/summary")
+
+
 class Absturz(BaseException):
     """Der Prozess stirbt (Strg+C, Fenster zu, Stromausfall): laeuft an jedem `except Exception` vorbei."""
 
@@ -77,7 +82,7 @@ class T212:
       bei_post(order)       -> "timeout" (kam an, Antwort fehlt) | "weg" (kam nie an) | "408" | "504" | "connect" |
                                "connect_timeout" | "pool_timeout" | "abgelehnt" | eine fertige Antwort (siehe fehler)
       bei_delete(order, n)  -> "timeout" | "502" | "408" | "zu_spaet" (200, die Order wird trotzdem ausgefuehrt)
-      bei_get(pfad, n)      -> "timeout" | "502" | "connect"
+      bei_get(pfad, n)      -> "timeout" | "502" | "connect" | eine fertige Antwort
       fuellplan(order)      -> [(nach_sekunden, menge), ...]"""
 
     def __init__(self, kurs):
@@ -92,6 +97,7 @@ class T212:
         self.letzter_post = {}                        # Order-Art -> wann zuletzt (hoechstens 1 Limit- und 1 Stop-Order je 2 s)
         self.nid = 5000
         self.zaehler = {}
+        self.abgeschaltet = {}                        # Pfad -> HTTP-Code (404 oder 410): Den gibt es nicht mehr
         self.bei_post = lambda o: None
         self.bei_delete = lambda o, n: None
         self.bei_get = lambda pfad, n: None
@@ -167,14 +173,34 @@ class T212:
             raise httpx.ConnectError("[Errno 8] nodename nor servname provided", request=req)
         if was == "502":
             return httpx.Response(502, text="Bad Gateway")
+        if isinstance(was, httpx.Response):
+            return was
+        if pfad in self.abgeschaltet:
+            return httpx.Response(self.abgeschaltet[pfad], text="")
+        kosten = sum(q * ek * 0.8 for q, ek in self.pos.values())
+        gewinn = sum(q * (self.kurs[t] - ek) * 0.8 for t, (q, ek) in self.pos.items())
         if pfad == "/equity/account/cash":
-            inv = sum(q * self.kurs[t] * 0.8 for t, (q, _) in self.pos.items())
-            return httpx.Response(200, json={"free": self.cash, "total": self.cash + inv, "invested": inv, "ppl": 0.0, "result": 0.0})
+            return httpx.Response(200, json={"free": self.cash, "total": self.cash + kosten + gewinn, "invested": kosten, "ppl": gewinn,
+                                             "result": 12.5, "blocked": 0.0, "pieCash": 0.0})
         if pfad == "/equity/account/info":
             return httpx.Response(200, json={"currencyCode": "EUR", "id": 1})
+        if pfad == "/equity/account/summary":
+            return httpx.Response(200, json={
+                "id": 1, "currency": "EUR", "totalValue": self.cash + kosten + gewinn,
+                "cash": {"availableToTrade": self.cash, "reservedForOrders": 0.0, "inPies": 0.0},
+                "investments": {"currentValue": kosten + gewinn, "totalCost": kosten, "unrealizedProfitLoss": gewinn,
+                                "realizedProfitLoss": 12.5}})
+        depot = [(t, q, ek, self.kurs[t], q * (self.kurs[t] - ek) * 0.8) for t, (q, ek) in self.sichtbar.items() if q > 0]
         if pfad == "/equity/portfolio":
-            return httpx.Response(200, json=[{"ticker": t, "quantity": q, "averagePrice": ek, "currentPrice": self.kurs[t], "ppl": 0.0}
-                                             for t, (q, ek) in self.sichtbar.items() if q > 0])
+            return httpx.Response(200, json=[{"ticker": t, "quantity": q, "averagePrice": ek, "currentPrice": k, "ppl": g}
+                                             for t, q, ek, k, g in depot])
+        if pfad == "/equity/positions":
+            return httpx.Response(200, json=[{
+                "instrument": {"ticker": t, "name": t, "isin": "US0000000000", "currency": "USD"}, "createdAt": "2026-12-28T15:30:10.123+01:00",
+                "quantity": q, "quantityAvailableForTrading": q - self.reserviert(t), "quantityInPies": 0.0,
+                "averagePricePaid": ek, "currentPrice": k,
+                "walletImpact": {"currency": "EUR", "totalCost": q * ek * 0.8, "currentValue": q * k * 0.8, "unrealizedProfitLoss": g,
+                                 "fxImpact": 0.0}} for t, q, ek, k, g in depot])
         if pfad == "/equity/orders":
             return httpx.Response(200, json=[self._json(o) for o in self.offen()])
         if pfad == "/equity/history/orders":
