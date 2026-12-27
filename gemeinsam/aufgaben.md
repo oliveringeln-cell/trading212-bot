@@ -8,6 +8,8 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [x] Skill „Ideen verteilen“ nach den sechs Abteilungen, `aufgaben.md` und `vorschlaege.md` nach Abteilungen gliedern (Erledigt 2026-12-27, Oliver, PR #3)
 
 ## Strategie
+- [ ] **Gegenrechnung H1** unabhängig (Auftrag B4 aus `uebergaben/offen/2026-12-27-oliver-an-dilara-arbeitsteilung.md`), Code `sim/gegen/`, Ergebnis `wissen/gegenrechnung-h1.md` (in Arbeit: Dilaras Claude, Branch dilara/gegen-h1)
+- [ ] **Fakten aus der Trading-212-API** (A2: `minTradeQuantity`, alte/neue Pfade, EUR-ETFs nach `wissen/etf-liste.csv`) (in Arbeit: Dilaras Claude)
 - [x] Hypothese H1 „Index-Trend in Dritteln“ (S&P 500, Nasdaq-100, je ein Drittel über SMA50/150/200, Regel aus Video `wissen/video-uJOXkz3qgw8.md`), vorab fest, Kosten wie EUR-ETF und 0,5 %, gegen Halten. Nur wenn die Kosten-Schwelle das nahelegt (Gameplan, Aufgabe 4) (Erledigt 2026-12-18, Oliver, PR #7, Bericht `wissen/backtest-kostenschwelle-2026-12-19.md`)
 - [x] Hypothese H2 „Dip-Kauf am Index“ (IBS-Regel auf Index-ETF, ohne Hebel), wie H1 (Gameplan, Aufgabe 5) (Erledigt 2026-12-18, Oliver, PR #7, Bericht `wissen/backtest-kostenschwelle-2026-12-19.md`)
 - [ ] Hypothesen aus dem Research-Tag ins Taktik-Labor, nach H1/H2: Turn-of-the-Month auf S&P-500-ETF (Rang 1), SMA200 mit ±4 %-Band, IBS < 0,1 / > 0,9 auf Nasdaq-100-ETF. Regeln in `wissen/research-videos-2026-12-18.md`, vorab fest, mit 0,1 % und 0,5 % Kosten. Exit 1R-Stufen und Pullback-Filter erst mit frischem Hold-out (Variantenlimit Swing)
@@ -35,16 +37,16 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [ ] **Mutationstests** (Auftrag Oliver 2026-12-27): absichtlich kleine Fehler in den Bot-Code einbauen und prüfen, ob unsere Tests sie finden. Überlebt ein Fehler, fehlt ein Test. Ziel: Order-, Stop-, Risiko- und Kill-Switch-Code. (in Arbeit: Oliver, COS-Thread, Branch oliver/mutation)
 - [ ] **Bot-Härtung**: beim Lesen gefundene mögliche Fehler nachstellen und beheben (Kill-Switch bei kaputter Datei, Wechselkurs nach Neustart im Journal, Tagesverlust nach Neustart, Blockade beim Kursabruf). PR mit Tests, Review durch Dilara. (in Arbeit: Oliver, COS-Thread, Branch oliver/bot-haertung)
 - [ ] **Doppelte Orders verhindern** (gefunden 2026-12-18, `wissen/fallen.md`): POST-Orders in `app/trading212_client.py` bei Verbindungsfehlern nicht blind wiederholen, sondern erst offene Orders und Positionen prüfen. Betrifft den Live-Bot: Änderung per PR, Neustart nur auf Dilaras Ansage. Wichtigste Code-Aufgabe. (in Arbeit: Oliver, Thread „Doppelte Orders“, Branch oliver/doppelte-orders, seit 2026-12-18)
-- [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`.
+- [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`. (in Arbeit: Dilaras Claude, Branch dilara/watchlist-market)
 - [ ] Dashboard-Farben: Dilara möchte Lila statt Pfirsich. Erst prüfen, ob ihr Stand vom 2026-12-12 das schon enthält.
 - [ ] Datenhub auf dem Server: Yahoo blockt den `urllib`-Abruf (HTTP 429). Abruf auf `yfinance` umstellen oder als Fallback nutzen, dann Dienst `tradebot-datahub` wieder einschalten (`wissen/fallen.md`).
 - [ ] Frische-Vertrag im Datenhub: festlegen, wie alt ein Kurs höchstens sein darf.
-- [ ] Standardwerte in `app/config.py` an die Entscheidungen angleichen (siehe `wissen/fallen.md`).
+- [ ] Standardwerte in `app/config.py` an die Entscheidungen angleichen (siehe `wissen/fallen.md`). (in Arbeit: Dilaras Claude, Branch dilara/config-standardwerte)
 - [ ] Tägliche Auswertung automatisieren.
-- [ ] `README.md` auf den Swing-Stand bringen (beschreibt teils noch den Intraday-Bot).
+- [ ] `README.md` auf den Swing-Stand bringen (beschreibt teils noch den Intraday-Bot). Zusammen mit Dashboard-Farbe Lila (in Arbeit: Dilaras Claude, Branch dilara/readme-lila)
 
 ## Review
-- noch nichts
+- [ ] PR #8 (doppelte Orders) erneut prüfen nach `4816c94` (in Arbeit: Dilaras Claude)
 
 ## Nachrichten
 - noch nichts
