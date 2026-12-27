@@ -1156,6 +1156,32 @@ def test_54_grenzen_ueber_mehrere_tage():
     print("OK 54: Tagesgrenze gilt einen Tag, der Not-Aus bis zur Freigabe")
 
 
+def test_55_gleiche_regel_wie_im_papierhandel():
+    """Bot (app/strategy/etf_ziel.py) und Papierhandel (sim/zielgewichte.py) haben je eine eigene Fassung der Regel, damit der Bot
+    nichts aus sim/ braucht. Aendert jemand nur eine davon, schlaegt dieser Test an."""
+    from sim import zielgewichte as papier
+    z = random.Random(11)
+    for bot, sim in ((H1Bremse(), papier.H1Bremse()), (H1Drittel(), papier.H1Drittel())):
+        assert (bot.key, bot.titel, bot.signale, bot.etfs, bot.historie, bot.schwelle) ==                (sim.key, sim.titel, sim.signale, sim.etfs, sim.historie, sim.schwelle)
+        ziele = set()
+        for _ in range(200):
+            c = [100.0]
+            for _ in range(z.choice([199, 200, 250])):
+                c.append(c[-1] * math.exp(z.gauss(0.0003, z.choice([0.005, 0.02]))))
+            schluss = {NDX: pd.Series(c)}
+            assert bot.ziel(schluss) == sim.ziel(schluss), (bot.key, c[-3:])
+            ziele.add(round(bot.ziel(schluss)[0][ETF], 2))
+        assert len(ziele) >= (4 if bot.key == "h1_nasdaq" else 30), ziele
+        zu_kurz = {NDX: pd.Series([100.0] * 199)}
+        for t, fehler in ((bot, ZuWenigDaten), (sim, papier.ZuWenigDaten)):
+            try:
+                t.ziel(zu_kurz)
+                raise AssertionError("ZuWenigDaten erwartet")
+            except fehler:
+                pass
+    print("OK 55: Bot und Papierhandel rechnen dasselbe Ziel, 400 Zufallsreihen")
+
+
 def test_53_order_nur_mit_sperre():
     """Senden und Klaeren geschieht immer unter der gemeinsamen Order-Sperre. Sonst koennte der Kill-Switch dazwischenkommen."""
     w = Welt(); gesperrt = {"place_market_order": [], "get_open_orders": []}

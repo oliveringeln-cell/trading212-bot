@@ -6,16 +6,18 @@ Stand: 2026-12-27 (Trading-212-API im Übungskonto gemessen), sonst aus Dilaras 
 app/            FastAPI-App
   main.py               Server, Endpunkte (/api/start, /api/stats, /api/stats/detail), auto_start, Log data/bot.log
   bot_engine.py         Engine/Loop (_tick, _tick_swing), Order-Pfade, Journal-Abgleich, Kill-Switch
+  etf_modus.py          ETF-Modus (strategy_mode = "etf"): einmal am Tag den ETF-Anteil auf das Ziel der Taktik stellen (`etf-modus.md`)
   broker_stop.py        BrokerStopGuard: Stop-Orders im Markt (seit 2026-12-07)
   risk_manager.py       Positionsgröße, Trailing/Breakeven, Cash-Deckel
   indicators.py         Indikatoren, Swing-Lows, Marktstruktur
   journal.py            SQLite-Journal (data/journal.db), Kennzahlen
+  kalender.py           Handelstage: Xetra und US-Börsen
   market_data.py        Yahoo (yfinance), Twelve Data, Earnings-Termine
   notifications.py      Meldungen (macOS), zusätzlich data/notifications.jsonl
   trading212_client.py  Trading-212-API (Orders, Positionen, Metadaten, Stop-Order), kennt alte und neue Pfade
   state_file.py         Merk-Dateien in data/ unteilbar schreiben, „fehlt“ und „kaputt“ unterscheiden
   config.py, schemas.py Standardwerte und Einstellungs-Schema
-  strategy/             swing_pullback.py (aktiv), ema_rsi_macd.py (verworfen)
+  strategy/             swing_pullback.py (aktiv), etf_ziel.py (Taktiken für den ETF-Modus), ema_rsi_macd.py (verworfen)
   static/index.html     Dashboard
 datahub/        Eigener Daten-Prozess: data/datahub.db, 10 Jahre Tageskerzen, Marktkalender (Yahoo, Rückfall Stooq)
 tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings_split.py, test_sim.py, test_lab.py
