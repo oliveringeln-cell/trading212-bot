@@ -198,6 +198,8 @@ def erzeuge_verlauf(o: float, h: float, l: float, c: float, n: int, rng, zuerst:
         v[:e1] += (op - v[0]) * (1 - j[:e1] / e1)
     if e2 < m:                                                 # ... und nach dem zweiten
         v[e2 + 1:] += (cp - v[m]) * (j[e2 + 1:] - e2) / (m - e2)
+    if zuerst is not None:                                     # auf dem Weg zum ersten Extrem kein Ausflug zum anderen
+        v[:e1] = np.minimum(v[:e1], op) if zuerst == "tief" else np.maximum(v[:e1], op)
     p = l + np.clip(v, 0.0, 1.0) * r
     e1, e2 = max(e1, 1), min(e2, m - 1)
     if e1 >= e2:                                               # nur bei winzigen Abschnitten möglich
@@ -305,8 +307,13 @@ class Tagesverlauf:
 
 
 # ---------------------------------------------------------------------------
+def _stufe(kurs: float) -> float:
+    """Kleinster glatter Faktor, der den Kurs auf mindestens 30 $ bringt."""
+    return float(next((f for f in _STUFEN if kurs * f >= 30.0), _STUFEN[-1]))
+
+
 class _Titel:
-    __slots__ = ("symbol", "tage", "auf", "zu", "roh", "mult", "werte", "idx", "faktor", "tz", "tz_name")
+    __slots__ = ("symbol", "tage", "auf", "zu", "roh", "mult", "werte", "idx", "faktor", "strecken", "tz", "tz_name")
 
 
 class Kurse:
@@ -377,12 +384,12 @@ class Kurse:
             return None
         # Sehr kleine, split-bereinigte Altkurse (z. B. NVDA 2017: 2,60 $) strecken: Der Bot rundet Limit und
         # Stop auf Cent. Damals stand der Kurs bei rund 100 $, das Runden war also harmlos. In Prozent ändert
-        # die Streckung nichts.
+        # die Streckung nichts. Maßstab ist nur der letzte Kurs VOR dem Lauf, nie ein späterer.
+        T.strecken = strecken and sym not in (self.fx, self.index)
         T.faktor = 1.0
-        if strecken and sym not in (self.fx, self.index):
-            im_lauf = a[a[:, 0] >= ab - 5]
-            tief = float((im_lauf if len(im_lauf) else a)[:, 4].min())
-            T.faktor = float(next((f for f in _STUFEN if tief * f >= 20.0), _STUFEN[-1]))
+        if T.strecken:
+            vorher = np.flatnonzero(a[:, 0] < ab)
+            T.faktor = _stufe(float(a[vorher[-1], 4] if len(vorher) else a[0, 1]))
         T.roh = a[:, 1:6].copy()
         T.mult = np.full(len(a), T.faktor)
         T.werte = T.roh.copy()
@@ -526,6 +533,23 @@ class Kurse:
             if key[0] == sym:
                 v.preise = [p / verhaeltnis for p in v.preise]
         self._vergiss(sym, 0)
+
+    def neu_strecken(self, sym: str) -> bool:
+        """Ist der gestreckte Kurs inzwischen sehr klein oder sehr groß? Dann neuer Faktor nach dem letzten Kurs.
+        Wirkt wie ein Aktiensplit, deshalb nur aufrufen, wenn der Titel weder Position noch Order hat."""
+        T = self.titel[sym]
+        k = bisect_right(T.zu, self.uhr.jetzt) - 1
+        if not T.strecken or k < 0:
+            return False
+        kurs = float(T.werte[k, 3])
+        if kurs >= 15.0 and (kurs <= 400.0 or T.faktor == 1.0):
+            return False
+        neu = _stufe(kurs / T.faktor)
+        if neu == T.faktor:
+            return False
+        self.split(sym, T.faktor / neu)
+        T.faktor = neu
+        return True
 
     def _vergiss(self, sym: str, ab_tag: int) -> None:
         for key in [x for x in self._cache if x[0] == sym and x[1] >= ab_tag]:

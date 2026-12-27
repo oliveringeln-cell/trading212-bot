@@ -40,18 +40,25 @@ def trades_liste(r) -> list[dict]:
             pnl, gebuehr, aus, ende = pnl + wert * (1 - b.gebuehr), gebuehr + wert * b.gebuehr, kurs, r.uhr.jetzt
         stop = float(j["initial_stop_loss"]) if j else None
         risiko = (ein * (1 + b.gebuehr) - stop * (1 - b.gebuehr)) * menge / fx if stop and stop < ein else None
-        t = r.kurse.titel[ep.sym]
+        f = ep.faktor
         out.append(dict(
             titel=ep.sym, ticker=ep.ticker, einstieg=zeit(ep.beginn), ausstieg=zeit(ende),
-            kurs_ein=round(ein / t.faktor, 4), kurs_aus=round(aus * ep.split / t.faktor, 4), menge=round(menge * t.faktor, 6),
-            stop=round(stop / t.faktor, 4) if stop else None,
-            signal=round(j["signal_price"] / t.faktor, 4) if j and j["signal_price"] else None,
+            kurs_ein=round(ein / f, 4), kurs_aus=round(aus * ep.split / f, 4), menge=round(menge * f, 6),
+            stop=round(stop / f, 4) if stop else None,
+            signal=round(j["signal_price"] / f, 4) if j and j["signal_price"] else None,
             grund=_grund(j, offen), pnl_eur=round(pnl, 4), r=round(pnl / risiko, 3) if risiko else 0.0,
             gebuehr_eur=round(gebuehr, 4), spanne_eur=round(spanne, 4),
             wert_eur=round(ein * menge / fx, 2), fx_ein=round(fx, 5), fx_aus=round(ep.fills[-1].fx, 5),
             journal_pnl=round(j["pnl_abs"], 4) if j and j["pnl_abs"] is not None else None,
             preisquelle=(j or {}).get("exit_price_source") or "", offen=offen, ts_ein=ep.beginn, ts_aus=ende))
     return out
+
+
+def orders_liste(r) -> list[dict]:
+    """Alle angenommenen Orders in der Reihenfolge, in der sie beim Broker ankamen."""
+    return [dict(zeit=zeit(o.erstellt), ts=round(o.erstellt, 3), titel=o.ticker, art=o.art, menge=o.menge, limit=o.limit, stop=o.stop,
+                 von=o.herkunft, status=o.status, kurs=round(o.schnitt, 4) or None, ende=zeit(o.beendet), nr=o.id)
+            for o in r.broker.orders.values()]
 
 
 def _grund(j, offen: bool) -> str:
@@ -64,7 +71,7 @@ def _grund(j, offen: bool) -> str:
 
 def auswerten(r) -> dict:
     trades = trades_liste(r)
-    return dict(name=r.plan.name, von=r.plan.von, bis=r.plan.bis, kapital=r.plan.kapital, trades=trades, konto=r.konto,
+    return dict(name=r.plan.name, von=r.plan.von, bis=r.plan.bis, kapital=r.plan.kapital, trades=trades, konto=r.konto, orders=orders_liste(r),
                 kennzahlen=kennzahlen(trades, r.konto, r.plan.kapital), verstoesse=r.pruefer.ergebnis(),
                 fingerabdruck=r.fingerabdruck(), meldungen=len(r.melder.liste),
                 kill_aus=r.pruefer.kill_datum, stoerungen=r.stoerer.bilanz() if r.stoerer else None)
@@ -81,7 +88,7 @@ def verkette(teile: list[dict]) -> dict:
     """Hängt Jahresläufe aneinander: Jedes Jahr startet mit dem Endstand des Vorjahres. Möglich, weil der Bot
     seine Positionsgröße immer in Prozent des Kontos rechnet."""
     stand = teile[0]["kapital"]
-    trades, konto, verst = [], [], []
+    trades, konto, verst, orders = [], [], [], []
     for t in teile:
         f = stand / t["kapital"]
         for x in t["trades"]:
@@ -92,10 +99,11 @@ def verkette(teile: list[dict]) -> dict:
             trades.append(y)
         konto += [(d, round(v * f, 4)) for d, v in t["konto"]]
         verst += [{**v, "lauf": t["name"]} for v in t["verstoesse"]]
+        orders += t["orders"]
         stand = konto[-1][1] if konto else stand
     finger = hashlib.sha256("|".join(t["fingerabdruck"] for t in teile).encode()).hexdigest()[:16]
     return dict(name="verkettet", von=teile[0]["von"], bis=teile[-1]["bis"], kapital=teile[0]["kapital"], trades=trades,
-                konto=konto, verstoesse=verst, fingerabdruck=finger,
+                konto=konto, verstoesse=verst, orders=orders, fingerabdruck=finger,
                 kennzahlen=kennzahlen(trades, konto, teile[0]["kapital"]),
                 kill_aus=[x for t in teile for x in (t["kill_aus"] or [])])
 
@@ -126,14 +134,15 @@ def schreibe_csv(pfad: Path, zeilen: list[dict], felder: list[str] | None = None
 
 
 def schreibe(ordner: Path, erg: dict, titel: str) -> Path:
-    """Schreibt trades.csv, konto.csv, verstoesse.csv/.json, kennzahlen.json und bericht.md."""
+    """Schreibt trades.csv, orders.csv, konto.csv, verstoesse.csv/.json, kennzahlen.json, ergebnis.json und bericht.md."""
     ordner.mkdir(parents=True, exist_ok=True)
     schreibe_csv(ordner / "trades.csv", [{k: v for k, v in t.items() if not k.startswith("ts_")} for t in erg["trades"]])
+    schreibe_csv(ordner / "orders.csv", [{k: v for k, v in o.items() if k != "ts"} for o in erg["orders"]])
     schreibe_csv(ordner / "konto.csv", [dict(datum=d, wert_eur=v) for d, v in erg["konto"]])
     vs = erg["verstoesse"]
     schreibe_csv(ordner / "verstoesse.csv", vs, ["lauf", "schwere", "regel", "zeit", "titel", "dauer_min", "gemeldet", "text"])
     (ordner / "verstoesse.json").write_text(json.dumps(vs, ensure_ascii=False, indent=1), encoding="utf-8")
-    kopf = {k: v for k, v in erg.items() if k not in ("trades", "konto", "verstoesse")}
+    kopf = {k: v for k, v in erg.items() if k not in ("trades", "konto", "verstoesse", "orders")}
     (ordner / "kennzahlen.json").write_text(json.dumps(kopf, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     (ordner / "ergebnis.json").write_text(json.dumps(erg, ensure_ascii=False, default=float), encoding="utf-8")
     pfad = ordner / "bericht.md"

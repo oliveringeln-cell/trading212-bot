@@ -114,6 +114,7 @@ class Episode:
     ende: Optional[float] = None
     fills: list = field(default_factory=list)
     split: float = 1.0
+    faktor: float = 1.0                  # Streckung des Kurses zu dieser Zeit, siehe kurse.py
 
     @property
     def pnl(self) -> float:
@@ -301,7 +302,7 @@ class Broker:
             schnitt_vorher = p.schnitt if p else preis
             if p is None:
                 p = self.pos[o.ticker] = Position(o.ticker, o.sym, seit=ts)
-                self._offene_episode[o.ticker] = Episode(o.ticker, o.sym, ts)
+                self._offene_episode[o.ticker] = Episode(o.ticker, o.sym, ts, faktor=self.kurse.titel[o.sym].faktor)
                 self.episoden.append(self._offene_episode[o.ticker])
             f = Fill(ts, o.id, o.ticker, menge, preis, mitte, fx, -(eur + geb), geb)
             self.bargeld -= eur + geb

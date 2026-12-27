@@ -16,6 +16,7 @@ import os
 import re
 import sqlite3
 import time as echte_zeit
+import zlib
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,6 +57,7 @@ class Plan:
     einstellungen: dict = field(default_factory=dict)    # Abweichungen von settings.json
     stoerung: Optional[dict] = None               # siehe stoerungen.py
     nachlauf_tage: Optional[int] = None           # Lauf endet so viele Handelstage nach dem ersten Kauf
+    zukunft_anders_ab: Optional[float] = None     # Zukunftsblick-Test: ab hier (Unix-Zeit) laufen alle Kurse anders
     protokoll: bool = True                        # vollständiges Log schreiben
     gedaechtnis: bool = True
 
@@ -130,8 +132,16 @@ class Replay:
         if plan.stoerung:
             from sim.replay.stoerungen import Stoerer
             self.stoerer = Stoerer(self, plan.stoerung)
+        if plan.zukunft_anders_ab is not None:
+            for sym in self.kurse.titel:
+                self.kurse.schock(sym, plan.zukunft_anders_ab, 0.6 + zlib.crc32(sym.encode()) % 800 / 1000)
         if plan.nachlauf_tage is not None:
             self.broker.bei_fill.append(self._erster_kauf)
+        tag = von
+        while tag <= bis:                          # Monatsanfang, kurz vor Mitternacht: Börse zu, Bot schläft
+            if tag.day == 1 and tag > von:
+                self.uhr.wecker(dt.datetime(tag.year, tag.month, tag.day, tzinfo=BERLIN).timestamp() - 30, self._neu_strecken)
+            tag += dt.timedelta(days=1)
         for t in self.kurse.kalender.tage:         # Kontostand zu jedem Börsenschluss
             zu = self.kurse.kalender.zu[t]
             if start <= zu <= self.ende:
@@ -189,6 +199,12 @@ class Replay:
         self.pruefer.takt_beginn = self.uhr.jetzt
         if self.uhr.jetzt >= self.ende:
             ereignis.set()
+
+    def _neu_strecken(self) -> None:
+        belegt = {p.sym for p in self.broker.pos.values()} | {o.sym for o in self.broker.offen.values()}
+        for sym in self.kurse.titel:
+            if sym not in belegt:
+                self.kurse.neu_strecken(sym)
 
     def _erster_kauf(self, order, fill) -> None:
         """Kurze Läufe: nach dem ersten Kauf nur noch einige Handelstage weiterrechnen."""
