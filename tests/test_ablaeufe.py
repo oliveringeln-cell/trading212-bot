@@ -901,6 +901,22 @@ def test_p10e_mensch_verkauft_nur_eigene_stuecke():
     print("OK P10e: eigene Stuecke fehlen, der Verkauf des Bots steht nirgends -> Trade wird normal weiter verwaltet")
 
 
+def test_p10f_stop_ausgeloest_waehrend_das_depot_hinterherhinkt():
+    """Der Stop hat ausgeloest, das Depot zeigt die Stuecke aber noch. Genau jetzt prueft der Bot, ob sein Stop noch im Markt
+    liegt. Setzt er einen neuen, liegt der auf den eigenen Stuecken eines Menschen."""
+    b, e, o = gekauft(3.0)
+    b.verzug = 30.0
+    b.stop_ausloesen(A, 130.0)
+    b.kurs[A] = KURS[A]                               # danach steht der Kurs wieder oben
+    e.broker_stops._last_verify = float("-inf")       # die Pruefung kommt nur alle 5 Minuten
+    tick(e)
+    assert not b.stops(), f"neuer Stop auf fremde Stuecke: {b.stops()}"
+    tick(e)
+    t = letzter_trade(e)
+    assert (t["status"], t["exit_price"], t["exit_price_source"]) == ("closed", 130.0, "broker") and b.bestand(A) == 3.0, t
+    print("OK P10f: ausgeloester Stop wird nicht durch einen neuen ersetzt, auch wenn das Depot hinterherhinkt")
+
+
 # ================================================================ N8) Kill-Switch waehrend eines Durchlaufs
 class Knopf:
     """Der Kill-Switch im Dashboard: laeuft in einem eigenen Thread, waehrend der Bot-Thread mitten in etwas steckt."""
@@ -1257,6 +1273,24 @@ def test_n12d_teil_gekauft_rest_storniert():
     assert b.bestand(A) == im_journal(e) == 0.5 and len(b.kaeufe()) == 1, f"Broker {b.bestand(A)}, Journal {im_journal(e)}"
     assert [x["quantity"] for x in b.stops()] == [-0.5] and not gesperrt(o) and b.kaeufe()[0]["status"] == "CANCELLED"
     print("OK N12d: Teilausfuehrung, Rest storniert -> Teil steht mit Stop im Journal")
+
+
+def test_n12e_storno_gescheitert_und_spurlos():
+    """Limit-Order nicht ausgefuehrt, Storno gescheitert, danach steht sie in keiner Liste und die Historie ist weg. Ein
+    gescheitertes Storno darf nie als "storniert, also nichts gekauft" enden, auch nicht nach ein paar Minuten."""
+    b = broker(); e, o = bot(b, wl=NUR_A)
+    b.fuellplan = lambda x: []
+
+    def bei_delete(x, n):
+        x["status"] = "PENDING_CANCEL"                # nicht mehr in der Liste offener Orders
+        return "502"
+    b.bei_delete = bei_delete
+    b.bei_get = lambda pfad, n: "timeout" if pfad == "/equity/history/orders" else None
+    for _ in range(6):
+        tick(e)
+    assert len(b.kaeufe()) == 1 and gesperrt(o), f"{len(b.kaeufe())} Kauf-Orders, Sperre {gesperrt(o)}"
+    assert any("unklar" in t for t in titel_der_meldungen()), MELDUNGEN
+    print("OK N12e: Storno gescheitert und Order nirgends zu finden -> gesperrt, bis ein Mensch nachsieht")
 
 
 if __name__ == "__main__":
