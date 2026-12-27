@@ -32,6 +32,7 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
     pruefung.py           Läufe, Walk-Forward, Hold-out, Gates, Vergleichsbericht data/lab/berichte/vergleich-*.md/.csv
     taktiken.py           Schnittstelle und Verzeichnis der Taktiken (so schließt man neue an)
     abgleich.py           Ausführungsmodell gegen echte Käufe aus data/journal.db (nur auf dem Mac)
+  mutation/             Mutationstests: baut kleine Fehler in Kopien ein und prüft, ob die Tests sie merken. python -m sim.mutation, siehe mutationstests.md
 run.py          Start, Dashboard auf http://127.0.0.1:8000
 settings.json (gemeinsam), settings.local.json (je Rechner, nicht im Repo), watchlist.json ("market": "EU"/"US"), datahub.json
 settings_trennen.py  einmaliger Umstieg auf settings.local.json, zeigt sonst die wirksamen Werte
