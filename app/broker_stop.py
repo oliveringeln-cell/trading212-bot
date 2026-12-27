@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from app import state_file
-from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError
+from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, order_ausgang
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,9 @@ class BrokerStopGuard:
             time.sleep(3.0)
 
     def _verify(self) -> None:
-        """Prueft alle ~5 Min., ob die gemerkten Stop-Orders noch aktiv sind; fehlende werden vergessen (dann neu gesetzt)."""
+        """Prueft alle ~5 Min., ob die gemerkten Stop-Orders noch aktiv sind; fehlende werden vergessen (dann neu gesetzt).
+        Hat ein Stop ausgeloest, bleibt er gemerkt und es kommt kein neuer: Die Stuecke sind verkauft, nur das Depot zeigt es
+        noch nicht. Den Rest macht der Abgleich (_reconcile_journal)."""
         now = time.monotonic()
         if now - self._last_verify < self.VERIFY_EVERY_S or not self.orders:
             return
@@ -85,9 +87,19 @@ class BrokerStopGuard:
             logger.warning("Broker-Stops: offene Orders nicht abrufbar.", exc_info=True)
             return
         for tk, rec in list(self.orders.items()):
-            if str(rec["id"]) not in pending:
-                logger.warning("Broker-Stop %s fuer %s nicht mehr aktiv - wird neu gesetzt.", rec["id"], tk)
-                self.forget(tk)
+            if str(rec["id"]) in pending:
+                continue
+            try:
+                ausgang = order_ausgang(self.client, order_id=rec["id"])
+            except Exception:
+                logger.warning("Broker-Stop %s fuer %s: Order-Historie nicht abrufbar.", rec["id"], tk, exc_info=True)
+                continue
+            if ausgang is not None and ausgang.menge:
+                logger.warning("Broker-Stop %s fuer %s hat ausgeloest.", rec["id"], tk)
+                rec["ausgeloest"] = True
+                continue
+            logger.warning("Broker-Stop %s fuer %s nicht mehr aktiv - wird neu gesetzt.", rec["id"], tk)
+            self.forget(tk)
 
     def sync(self, ticker: str, quantity: float, software_stop: float, live_price: float,
              offset_pct: float = 0.3, min_raise_pct: float = 0.3) -> str:
@@ -100,6 +112,8 @@ class BrokerStopGuard:
             if price <= 0 or qty <= 0 or (live_price and price >= live_price):
                 return "skip"
             rec = self.orders.get(ticker)
+            if rec and rec.get("ausgeloest"):
+                return "skip"
             if rec and abs(rec["qty"] - qty) < 1e-6 and price <= rec["price"] * (1 + min_raise_pct / 100.0):
                 return "ok"
             now = time.monotonic()

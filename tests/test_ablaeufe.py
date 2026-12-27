@@ -528,6 +528,9 @@ def test_n04a_unklarer_verkauf_wartet_noch():
                 tick(e)
             assert b.bestand(A) == eigene_stuecke and len(verkaufs_posts(b)) == 1, f"{wo}: Bestand {b.bestand(A)}"
             assert not journal(e), f"{wo}: verkauft, aber im Journal noch offen"
+            z = letzter_trade(e)
+            assert z["exit_price"] == b.kurs[A] and z["exit_price_source"] == "broker", f"{wo}: {z['exit_price']}"
+            assert z["exit_reason"].startswith("Abgleich" if neustart else "Stop-Loss"), f"{wo}: {z['exit_reason']}"
     print("OK N4a: unklarer Verkauf wartet noch beim Broker -> kein zweiter, eigene Stuecke bleiben unberuehrt")
 
 
@@ -798,6 +801,103 @@ def test_n10b_fremde_limit_order_ist_nicht_unsere():
     tick(e)
     assert not journal(e) and gesperrt(o), "und seine Stuecke auch nicht als eigenen Kauf eintragen"
     print("OK N10b: Limit-Order eines Menschen mit gleicher Menge -> am Preis erkannt, nicht angefasst")
+
+
+# ================================================================ Punkt 10) Der Stop im Markt hat ausgeloest
+def eur(menge, ek, vk):
+    """Netto-Gewinn in EUR: 1 EUR = 1,25 USD, 0,3 % Gebuehr auf den Einstand."""
+    return menge * ((vk - ek) - ek * 0.003) * 0.8
+
+
+def test_p10a_stop_ausgeloest_echter_kurs_im_journal():
+    """Kurssprung nach unten: Der Stop liegt bei 148, ausgefuehrt wird bei 130. Vorher stand der Stop-Preis im Journal, der
+    Verlust also viel zu klein. Damit stimmten auch Tagesgewinn und Statistik nicht."""
+    b, e, o = gekauft()
+    t = journal(e)[0]
+    b.stop_ausloesen(A, 130.0)
+    tick(e); tick(e)
+    z = letzter_trade(e)
+    assert not journal(e) and z["exit_price"] == 130.0 and z["exit_price_source"] == "broker", (z["exit_price"], z["exit_price_source"])
+    assert abs(z["pnl_abs"] - eur(t["quantity"], t["entry_price"], 130.0)) < 0.01, z["pnl_abs"]
+    assert z["exit_reason"].startswith("Stop-Loss im Markt") and z["t212_exit_order_id"] == str(b.orders[1]["id"]), z["exit_reason"]
+    assert not b.offen() and not e.broker_stops.orders and not verkaufs_posts(b)
+    print("OK P10a: Stop im Markt ausgeloest -> echter Verkaufskurs und Verlust im Journal")
+
+
+def test_p10b_eigene_stuecke_im_selben_titel():
+    """Kurzer Kurseinbruch: Der Stop hat die Stuecke des Bots verkauft, der Kurs steht wieder oben, die Stuecke des Menschen liegen
+    noch da. Vorher hielt der Bot die fuer seine: Trade offen, neuer Stop auf fremde Stuecke, spaeter haette er sie verkauft."""
+    for verzug in (0.0, 400.0):                       # das Depot zeigt die Ausfuehrung sofort oder erst nach Minuten
+        for danach in (KURS[A], 130.0):
+            b, e, o = gekauft(1.53)
+            b.verzug = verzug
+            b.stop_ausloesen(A, 147.5)
+            b.kurs[A] = danach
+            for _ in range(12):
+                tick(e)
+            wo = f"Depot {verzug:g} s verspaetet, Kurs danach {danach:g}"
+            assert b.bestand(A) == 1.53 and not verkaufs_posts(b), f"{wo}: Bestand {b.bestand(A)}, Stuecke des Menschen verkauft"
+            assert not b.stops(), f"{wo}: neuer Stop auf fremde Stuecke"
+            assert not journal(e) and letzter_trade(e)["exit_price"] == 147.5, f"{wo}: {letzter_trade(e)}"
+            assert not gesperrt(o), wo
+    print("OK P10b: Stop ausgeloest, eigene Stuecke im selben Titel -> Trade zu, fremde Stuecke unberuehrt")
+
+
+def test_p10c_stop_loest_im_selben_moment_aus():
+    """Der Bot will gerade selbst verkaufen, da hat der Stop schon ausgeloest. Storno: 404. Dann erst nachsehen, nicht verkaufen."""
+    for eigene_stuecke in (0.0, 1.53):
+        b, e, o = gekauft(eigene_stuecke)
+        stopp = b.stops()[0]
+        b.verzug = 30.0
+
+        def bei_delete(x, n):
+            if x is stopp and stopp["status"] == "NEW":
+                b.stop_ausloesen(A, 147.0)
+        b.bei_delete = bei_delete
+        unter_den_stop(b, e)
+        tick(e)
+        assert b.bestand(A) == eigene_stuecke and not verkaufs_posts(b), f"Bestand {b.bestand(A)}, {len(verkaufs_posts(b))} Verkaeufe"
+        z = letzter_trade(e)
+        assert not journal(e) and z["exit_price"] == 147.0 and z["exit_price_source"] == "broker", z
+        tick(e); tick(e)
+        assert not b.stops() and not e.broker_stops.orders
+    print("OK P10c: Stop und Bot verkaufen gleichzeitig -> nur einmal verkauft, echter Kurs")
+
+
+def test_p10d_in_der_app_verkauft():
+    """Ein Mensch verkauft die Stuecke des Bots in der App."""
+    b, e, o = gekauft()
+    b.kurs[A] = 161.0
+    b.von_hand_verkaufen(A, b.bestand(A))
+    tick(e); tick(e)
+    z = letzter_trade(e)
+    assert not journal(e) and z["exit_price"] == 161.0 and z["exit_price_source"] == "broker", (z["exit_price"], z["exit_price_source"])
+    assert z["exit_reason"].startswith("Abgleich"), z["exit_reason"]
+
+    b, e, o = gekauft()                               # Historie nicht abrufbar: wie bisher im zweiten Durchlauf mit dem Stop-Preis
+    b.bei_get = lambda pfad, n: "502" if "history" in pfad else None
+    stopp = b.stops()[0]["stopPrice"]
+    b.stop_ausloesen(A, 130.0)
+    tick(e)
+    assert len(journal(e)) == 1, "ohne Beleg erst im zweiten Durchlauf"
+    tick(e)
+    z = letzter_trade(e)
+    assert not journal(e) and z["exit_price"] == stopp and z["exit_price_source"] == "schaetzung" and "geschaetzt" in z["exit_reason"], z
+    print("OK P10d: in der App verkauft -> echter Kurs. Historie nicht abrufbar -> Schaetzung wie bisher")
+
+
+def test_p10e_mensch_verkauft_nur_eigene_stuecke():
+    """eigene_bestaende.json ist nicht mehr aktuell. Der Trade des Bots muss trotzdem weiter verwaltet werden."""
+    b, e, o = gekauft(1.53)
+    b._bestand(A, -1.0, b.kurs[A])                    # 1,0 von 1,53 eigenen Stuecken sind weg
+    kurs_steigt(b, e)
+    alt = b.stops()[0]["stopPrice"]
+    tick(e); tick(e); tick(e)
+    assert len(journal(e)) == 1 and b.stops()[0]["stopPrice"] > alt, "Stop muss weiter nachgezogen werden"
+    unter_den_stop(b, e)
+    tick(e)
+    assert not journal(e) and b.bestand(A) == 0.53
+    print("OK P10e: eigene Stuecke fehlen, der Verkauf des Bots steht nirgends -> Trade wird normal weiter verwaltet")
 
 
 if __name__ == "__main__":

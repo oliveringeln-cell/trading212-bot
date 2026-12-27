@@ -107,6 +107,17 @@ class T212:
         o["_kurs"] = self.kurs[o["ticker"]]
         self._bestand(o["ticker"], menge if o["quantity"] > 0 else -menge, self.kurs[o["ticker"]])
 
+    def von_hand_verkaufen(self, t, menge):
+        """Ein Mensch verkauft in der App. Trading 212 gibt dafuer vorher den Stop frei."""
+        for o in self.stops():
+            if o["ticker"] == t:
+                o["status"] = "CANCELLED"
+        self.nid += 1
+        o = {"id": self.nid, "ticker": t, "quantity": -menge, "type": "MARKET", "status": "NEW", "filledQuantity": 0.0, "side": "SELL",
+             "createdAt": iso(), "limitPrice": None, "stopPrice": None}
+        self.orders.append(o)
+        self.fuelle(o, menge)
+
     def stop_ausloesen(self, t, kurs):
         """Der Stop im Markt loest aus und wird zu `kurs` ausgefuehrt."""
         self.kurs[t] = kurs
