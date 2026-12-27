@@ -446,6 +446,40 @@ def test_n06_position_behalten_und_sperre_geloescht():
     print("OK N6: Position behalten -> kein Doppelkauf, nach 'gehoert mir' geht es mit dem naechsten Titel weiter")
 
 
+# ================================================================ N9) "Angenommen" ist nicht "ausgefuehrt"
+def test_n09a_marktorder_kauf_wartet():
+    """Handel ausgesetzt: Die Marktorder ist angenommen, wird aber erst Minuten spaeter ausgefuehrt. Vorher stand sofort ein
+    Kauf im Journal, der Abgleich schloss ihn wieder, und danach lag die Position ohne Eintrag und ohne Stop beim Broker."""
+    for modus in ("limit", "market"):
+        b = broker(); e, o = bot(b, settings={**SET, "entry_order_type": modus})
+        b.bei_post = lambda x: "abgelehnt" if x["type"] == "LIMIT" and x["ticker"] == A else None
+        b.fuellplan = lambda x: [(300.0 if x["type"] == "MARKET" and x["ticker"] == A and x["quantity"] > 0 else 0.5, abs(x["quantity"]))]
+        tick(e)
+        assert not journal(e) and b.bestand(A) == 0, f"{modus}: im Journal steht ein Kauf, den es nicht gibt"
+        for _ in range(8):
+            tick(e)
+        assert b.hat() == [B] and im_journal(e, B) == b.bestand(B), f"{modus}: Broker {b.hat()}, Journal {journal(e)}"
+        assert len(e.journal.get_trades()) == 1 and not gesperrt(o)
+    print("OK N9a: Marktorder wartet -> storniert statt als gekauft eingetragen, danach der naechste Titel")
+
+
+def test_n09b_kauf_ausgefuehrt_depot_hinkt_hinterher():
+    """Storno: "nicht gefunden", die Position ist noch nicht zu sehen. Die Order-Historie weiss schon, dass gekauft wurde."""
+    for modus, abgelehnt in (("limit", False), ("limit", True), ("market", False)):
+        b = broker(); e, o = bot(b, settings={**SET, "entry_order_type": modus})
+        b.verzug = 100.0                              # so lange zeigt das Depot den Kauf nicht
+        b.bei_post = lambda x: "abgelehnt" if x["type"] == "LIMIT" and abgelehnt else None
+        tick(e)
+        assert im_journal(e) == b.bestand(A) > 0, f"{modus}: ausgefuehrt, aber nicht im Journal"
+        assert journal(e)[0]["entry_price"] == KURS[A] and not gesperrt(o)
+        assert not [m for m in titel_der_meldungen() if "unklar" in m], "kein Fehlalarm"
+        b.verzug = 0.0
+        for _ in range(3):
+            tick(e)
+        assert b.hat() == [A] and im_journal(e) == b.bestand(A) and len(b.stops()) == 1
+    print("OK N9b: Depot hinkt hinterher -> der Kauf steht trotzdem mit echtem Kurs im Journal")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     for name, fn in list(globals().items()):

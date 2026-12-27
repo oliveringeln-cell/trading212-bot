@@ -637,6 +637,7 @@ class BotEngine:
         'limit': Preisobergrenze = Signalpreis + entry_limit_buffer_pct. Wird nicht in
         entry_fill_timeout_seconds ausgefuehrt (Kurs schon davongelaufen), wird storniert -> kein Einstieg.
         Lehnt der Broker die Limit-Order ab, folgt eine Marktorder. Fill-Preis = echter Durchschnittskurs.
+        Gekauft ist erst, was im Depot oder als ausgefuehrt in der Order-Historie steht. Das gilt auch fuer Marktorders.
         Ist unklar, ob beim Broker etwas gekauft wurde (OrderStatusUnknownError), wird NICHTS nachgekauft und
         alle neuen Einstiege ruhen, bis das geklaert ist (siehe _order_status_unknown und _kauf_nachsehen).
         `plan` = Felder fuer den Journal-Eintrag (Stop, Ziel, Grund ...). Damit kann der Kauf nach einem Absturz nachgetragen
@@ -958,29 +959,29 @@ class BotEngine:
 
     def _buy_inner(self, t212_ticker: str, quantity: float, price: float, settings: dict):
         """Eigentlicher Kauf (siehe _buy). Wirft OrderStatusUnknownError, sobald unklar ist, ob gekauft wurde."""
-        if str(settings.get("entry_order_type", "limit")) != "limit":
-            order = self.client.place_market_order(t212_ticker, quantity)
-            self._kaufsperre_aendern(order_id=order.order_id)
-            return order.order_id, quantity, self._fill_price(t212_ticker, price), "Marktorder"
-
         buffer_pct = float(settings.get("entry_limit_buffer_pct", 0.15))
         timeout = max(float(settings.get("entry_fill_timeout_seconds", 20)), 2.0)
         limit_price = round(price * (1 + buffer_pct / 100.0), 2)
-        try:
-            order = self.client.place_limit_order(t212_ticker, quantity, limit_price)
-        except (OrderStatusUnknownError, OrderNotSentError):
-            # Unklar: Die Limit-Order liegt evtl. schon beim Broker, eine Marktorder hinterher waere ein Doppelkauf.
-            # Nicht gesendet: kein Netz oder Rate-Limit, also kein Grund, auf die Preisgrenze zu verzichten.
-            raise
-        except Trading212ApiError as exc:
-            logger.warning("Limit-Order fuer %s abgelehnt (%s) - nutze Marktorder.", t212_ticker, exc)
+        art = f"Limit-Order @ {limit_price:.2f}"
+        if str(settings.get("entry_order_type", "limit")) != "limit":
+            art = "Marktorder"
             order = self.client.place_market_order(t212_ticker, quantity)
-            self._kaufsperre_aendern(order_id=order.order_id)
-            return order.order_id, quantity, self._fill_price(t212_ticker, price), "Marktorder (Limit abgelehnt)"
+        else:
+            try:
+                order = self.client.place_limit_order(t212_ticker, quantity, limit_price)
+            except (OrderStatusUnknownError, OrderNotSentError):
+                # Unklar: Die Limit-Order liegt evtl. schon beim Broker, eine Marktorder hinterher waere ein Doppelkauf.
+                # Nicht gesendet: kein Netz oder Rate-Limit, also kein Grund, auf die Preisgrenze zu verzichten.
+                raise
+            except Trading212ApiError as exc:
+                logger.warning("Limit-Order fuer %s abgelehnt (%s) - nutze Marktorder.", t212_ticker, exc)
+                art = "Marktorder (Limit abgelehnt)"
+                order = self.client.place_market_order(t212_ticker, quantity)
 
         self._kaufsperre_aendern(order_id=order.order_id)
         # Ab hier liegt eine Order beim Broker. Kein Fehler darf dazu fuehren, dass sie vergessen wird:
         # Entweder wissen wir am Ende sicher "gekauft" oder "nicht gekauft", oder es gilt als unklar.
+        # Angenommen heisst noch nicht ausgefuehrt, auch nicht bei einer Marktorder (Handel ausgesetzt, Boerse zu).
         waited = 0.0
         while True:
             try:
@@ -989,7 +990,7 @@ class BotEngine:
                 logger.warning("Position %s gerade nicht abrufbar: %s", t212_ticker, exc)
                 pos = None
             if pos is not None and pos.quantity >= quantity * 0.999:
-                return order.order_id, pos.quantity, pos.average_price or price, f"Limit-Order @ {limit_price:.2f} ausgefuehrt"
+                return order.order_id, pos.quantity, pos.average_price or price, f"{art} ausgefuehrt"
             if waited >= timeout:
                 break
             time.sleep(2.0)
@@ -1001,7 +1002,7 @@ class BotEngine:
                 self.client.cancel_order(order.order_id)
                 storniert = True
         except Exception:
-            logger.warning("Stornieren der Limit-Order %s nicht moeglich (evtl. gerade ausgefuehrt).", order.order_id, exc_info=True)
+            logger.warning("Stornieren der Order %s nicht moeglich (evtl. gerade ausgefuehrt).", order.order_id, exc_info=True)
 
         # Nach dem Storno nachsehen, ob doch (teilweise) gekauft wurde. Klappte das Storno nicht, wurde die Order
         # vermutlich gerade ausgefuehrt: dann mehrmals nachsehen, bis die Position auftaucht.
@@ -1017,39 +1018,33 @@ class BotEngine:
             if pos is not None and pos.quantity > 0:
                 if pos.quantity < quantity * 0.999:      # der Rest kann noch ausgefuehrt werden: gesperrt bleiben, nachsehen
                     self._kaufsperre_aendern(rest=True, storniert=time.time() if storniert else None)
-                return order.order_id, pos.quantity, pos.average_price or price, f"Limit-Order @ {limit_price:.2f} teilweise/spaet ausgefuehrt"
+                return order.order_id, pos.quantity, pos.average_price or price, f"{art} teilweise/spaet ausgefuehrt"
             if storniert:
-                break   # storniert und keine Position: sicher nicht gekauft
+                break   # storniert und keine Position: _kauf_nachsehen prueft im naechsten Durchlauf noch einmal
         if not storniert and lesbar:
-            try:         # letzte Auskunft: Eine vom Broker abgelehnte Order ist nicht unklar, sie steht so in der Historie
+            try:         # letzte Auskunft: Die Historie kennt abgelehnte Orders, und ausgefuehrte oft frueher als das Depot
                 ausgang = order_ausgang(self.client, order_id=order.order_id) if order.order_id else None
-                storniert = ausgang is not None and ausgang.menge == 0
             except Exception:
                 logger.warning("Order-Historie nicht abrufbar, Kauf %s bleibt unklar.", t212_ticker, exc_info=True)
+                ausgang = None
+            if ausgang is not None and ausgang.menge:
+                if ausgang.menge < quantity * 0.999:
+                    self._kaufsperre_aendern(rest=True)
+                return (order.order_id, ausgang.menge, self._extract_fill_price(ausgang.eintrag) or price,
+                        f"{art} ausgefuehrt (laut Order-Historie)")
+            storniert = ausgang is not None
         if not storniert or not lesbar:
             raise OrderStatusUnknownError(
-                f"Limit-Order {order.order_id} {t212_ticker} x{quantity:g}: "
+                f"{art} {order.order_id} {t212_ticker} x{quantity:g}: "
                 f"{'storniert, aber Position nicht abrufbar' if storniert else 'nicht stornierbar und keine Position zu sehen'}")
         cooldown_min = float(settings.get("entry_retry_cooldown_minutes", 5))
         self._no_fill_until[t212_ticker] = time.time() + cooldown_min * 60.0
-        logger.info("Kein Einstieg bei %s: Limit-Order @ %.2f nicht ausgefuehrt (Kurs ueber Limit), storniert. "
-                    "Neuer Versuch fruehestens in %.0f Min.", t212_ticker, limit_price, cooldown_min)
+        logger.info("Kein Einstieg bei %s: %s nicht ausgefuehrt, storniert. Neuer Versuch fruehestens in %.0f Min.",
+                    t212_ticker, art, cooldown_min)
         notify(f"Trading212-Bot: Kein Einstieg {t212_ticker}",
-               f"Limit {limit_price:.2f} nicht erreicht, Order storniert.",
-               enabled=settings.get("desktop_notifications_enabled", True))
+               f"{art} nicht ausgeführt ({'Kurs über dem Limit' if art.startswith('Limit') else 'Handel ausgesetzt?'}), "
+               f"Order storniert.", enabled=settings.get("desktop_notifications_enabled", True))
         return None
-
-    def _fill_price(self, t212_ticker: str, fallback: float) -> float:
-        """Echter Durchschnittskurs der Position (nach Marktorder); sonst Signalpreis."""
-        for _ in range(4):
-            time.sleep(1.0)
-            try:
-                pos = self.client.get_position(t212_ticker)
-            except Exception:
-                continue
-            if pos is not None and pos.average_price:
-                return pos.average_price
-        return fallback
 
     @staticmethod
     def _rebase_target(signal_price: float, fill_price: float, stop_loss: float, take_profit: float) -> float:
