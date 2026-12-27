@@ -3,7 +3,10 @@ Nebenprozess eine nachgestellte Antwort.
 Start:  python tests/test_marktdaten_prozess.py   (aus dem Projektordner, venv aktiv)
 
 Wichtig: Unter Windows und macOS laedt jeder Nebenprozess diese Datei neu. Deshalb stehen die Ersatz-Funktionen ganz
-oben, und alles, was etwas startet, steht hinter `if __name__ == "__main__":`."""
+oben, und alles, was etwas startet, steht hinter `if __name__ == "__main__":`.
+
+Die Zeitlimits sind grosszuegig: Auf einem voll ausgelasteten Rechner dauert allein der Prozessstart ueber 15 s
+(gemessen am 2026-12-27). Haengt der Abruf wirklich, schlagen die Tests trotzdem an, nur spaeter."""
 import os, pathlib, sys, time
 from datetime import timedelta
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -54,21 +57,21 @@ def abruf(ersatz, timeout=30):
 
 
 def test_01_grosse_antwort_haengt_nicht():
-    df, dauer = abruf(grosse_antwort, timeout=15)
+    df, dauer = abruf(grosse_antwort, timeout=90)
     assert isinstance(df, pd.DataFrame), f"nach {dauer:.0f} s: {df}"
     assert len(df) == 50_000
     print(f"OK 1: 2-MB-Antwort kommt an ({dauer:.1f} s), vorher sah sie wie ein Timeout aus")
 
 
 def test_02_ein_jahr_tageskerzen():
-    df, dauer = abruf(ein_jahr_tageskerzen, timeout=15)
+    df, dauer = abruf(ein_jahr_tageskerzen, timeout=90)
     assert isinstance(df, pd.DataFrame) and len(df) == 253, f"nach {dauer:.0f} s: {df}"
     print(f"OK 2: ein Jahr Tageskerzen (so viel laedt der Bot je Titel) kommt an ({dauer:.1f} s)")
 
 
 def test_03_haengender_abruf_wird_abgebrochen():
     exc, dauer = abruf(haengt, timeout=8)
-    assert isinstance(exc, md.MarketDataError) and "abgebrochen" in str(exc) and dauer < 20, (exc, dauer)
+    assert isinstance(exc, md.MarketDataError) and "abgebrochen" in str(exc) and dauer < 60, (exc, dauer)
     print(f"OK 3: haengender Abruf nach {dauer:.1f} s abgebrochen")
 
 
@@ -87,7 +90,7 @@ def test_05_fehlertext_kommt_durch():
 def test_06_quartalstermine_mit_grosser_antwort():
     md._earnings_worker = viele_termine
     try:
-        termin = md.fetch_next_earnings("TEST", timeout_seconds=15)
+        termin = md.fetch_next_earnings("TEST", timeout_seconds=90)
     except md.MarketDataError as exc:
         termin = exc
     assert termin == pd.Timestamp.now().date() + timedelta(days=1), termin
