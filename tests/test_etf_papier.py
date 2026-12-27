@@ -1,6 +1,8 @@
 """Tests fuer den ETF-Papierhandel (sim/etf_papier.py, sim/zielgewichte.py). Ohne Netz.   python tests/test_etf_papier.py"""
 import json
+import math
 import random
+import statistics
 import sys
 import tempfile
 from datetime import date, datetime, timedelta, timezone
@@ -12,7 +14,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sim import etf_papier as ep
 from sim import marketdata as md
-from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Drittel, Halten, ZuWenigDaten
+from sim.zielgewichte import NASDAQ, NASDAQ_ETF, TAKTIKEN, H1Bremse, H1Drittel, Halten, ZuWenigDaten
 
 n_ok = 0
 
@@ -53,7 +55,7 @@ ok("H1: fallender Markt -> 0 %", h1.ziel({NASDAQ: reihe(range(400, 150, -1))})[0
 ok("H1: Schluss genau auf dem Durchschnitt zaehlt NICHT als drueber", h1.ziel({NASDAQ: reihe([100.0] * 250)})[0] == {NASDAQ_ETF: 0.0})
 # 400 Zufallsreihen, mit einfachen Listen nachgerechnet: 50, 150 und 200 Schlusskurse, der heutige zaehlt mit
 z = random.Random(5)
-faelle = set()
+faelle, bremst = set(), []
 for _ in range(400):
     w, kurs = [], 100.0
     for _ in range(260):
@@ -62,7 +64,15 @@ for _ in range(400):
     an = tuple(w[-1] > sum(w[-n:]) / n for n in (50, 150, 200))
     faelle.add(an)
     assert nahe(h1.ziel({NASDAQ: reihe(w)})[0][NASDAQ_ETF], sum(an) / 3), an
+    # Bremse: Standardabweichung der letzten 20 Tagesrenditen aufs Jahr, ueber 20 % wird im gleichen Verhaeltnis gekuerzt
+    s = statistics.stdev(math.log(w[i] / w[i - 1]) for i in range(-20, 0)) * math.sqrt(252) * 100
+    assert nahe(H1Bremse().ziel({NASDAQ: reihe(w)})[0][NASDAQ_ETF], sum(an) / 3 * min(1, 20 / s)), (an, s)
+    bremst.append(s > 20)
 ok("H1: jede Linie einzeln nachgerechnet (400 Zufallsreihen)", len(faelle) >= 6, faelle)
+ok("Bremse: nachgerechnet, mal bremst sie, mal nicht", 100 < sum(bremst) < 300, sum(bremst))
+ok("Bremse: ruhiger Markt ohne jede Schwankung -> volles Ziel", nahe(H1Bremse().ziel({NASDAQ: reihe([100 * 1.001 ** i for i in range(250)])})[0][NASDAQ_ETF], 1.0))
+ok("Bremse: halber Einsatz halbiert Ziel und Schwelle", H1Bremse("x", 0.5).schwelle == 0.05 and H1Bremse().schwelle == 0.10
+   and nahe(H1Bremse("x", 0.5).ziel({NASDAQ: reihe(w)})[0][NASDAQ_ETF], H1Bremse().ziel({NASDAQ: reihe(w)})[0][NASDAQ_ETF] / 2))
 ok("H1: Einsatz 50 % halbiert", nahe(H1Drittel("x", 0.5).ziel({NASDAQ: reihe(range(100, 350))})[0][NASDAQ_ETF], 0.5))
 for schlecht in (0, 1.5, -1):
     try:
@@ -127,6 +137,22 @@ k = ep.rechnen(Fest(0.5), kz, "2026-10-05")
 ok("Tag: Kauf zur Eroeffnung, Bewertung zum Schluss", k.orders[0]["kurs"] == 10.0 and nahe(k.verlauf[1][1], 499.75 + 50 * 11))
 ok("Tag: 9,7 Punkte Abweichung kein Handel, 10,3 Punkte schon",
    [x["datum"] for x in k.orders] == ["2026-10-06", "2026-10-08"] and k.orders[1]["seite"] == "VERKAUF" and k.orders[1]["kurs"] == 15.2)
+
+
+class Folge(Halten):
+    """Gibt jeden Tag das naechste Ziel aus einer Liste."""
+    def __init__(self, ziele):
+        super().__init__("folge")
+        self.ziele = ziele
+
+    def ziel(self, schluss):
+        return {NASDAQ_ETF: self.ziele[len(schluss[NASDAQ]) - 1]}, "folge"
+
+
+k = ep.rechnen(Folge([0.5, 0.5, 0.42, 0.08, 0.0, 0.0]), kerzen([(10, 10)] * 6), "2026-10-05")
+ok("Tag: kleiner Zielwechsel (8 Punkte) wird nicht gehandelt, Ziel 0 verkauft auch einen kleinen Rest",
+   [(x["datum"], x["seite"], round(x["anteil_nachher"], 2)) for x in k.orders]
+   == [("2026-10-06", "KAUF", 0.5), ("2026-10-09", "VERKAUF", 0.08), ("2026-10-12", "VERKAUF", 0.0)], k.orders)
 
 # ---------------------------------------------------------------- 5 Kennzahlen an einer Mini-Reihe (genau ein Jahr)
 v = [("2026-01-02", 1000.0), ("2026-04-01", 1100.0), ("2026-07-01", 990.0), ("2027-01-02", 1210.0)]
@@ -233,8 +259,7 @@ def papier(taktiken_, ord_, welt_, meld_):
 tmp = ordner()
 welt, meld = Welt(K), []
 start, ende = date(2026, 12, 21), date(2027, 3, 12)
-taktiken = lambda: [H1Drittel(), H1Drittel("h1_nasdaq_50", 0.5), Halten()]
-p = papier(taktiken(), tmp, welt, meld)
+p = papier(TAKTIKEN(), tmp, welt, meld)
 t = start
 while t <= ende:
     welt.jetzt = abend(t) - timedelta(minutes=30)         # 75 Minuten nach US-Schluss: noch zu frueh
@@ -247,21 +272,25 @@ while t <= ende:
     p.lauf(welt.jetzt + timedelta(minutes=1))
     assert welt.abrufe == vorher, "zweiter Aufruf am selben Abend darf nichts mehr holen"
     if t.day in (7, 19):                                  # Neustart des Dienstes mitten im Lauf
-        p = papier(taktiken(), tmp, welt, meld)
+        p = papier(TAKTIKEN(), tmp, welt, meld)
     t += timedelta(days=1)
-k1 = p.konten[0]
-b = ep.rechnen(H1Drittel(), K, (date.fromisoformat(k1.start) + timedelta(days=1)).isoformat(), k1.letzter_tag)
-ok("Papier Abend fuer Abend (mit Neustarts, Feiertagen) = Backtest, auf den Cent",
-   nahe(k1.depot.wert(), b.depot.wert(), 1e-6) and [o["datum"] for o in k1.orders] == [o["datum"] for o in b.orders],
-   (k1.depot.wert(), b.depot.wert(), len(k1.orders), len(b.orders)))
+je = {k.t.key: k for k in p.konten}
+for k in p.konten:
+    b = ep.rechnen(k.t, K, (date.fromisoformat(k.start) + timedelta(days=1)).isoformat(), k.letzter_tag)
+    assert nahe(k.depot.wert(), b.depot.wert(), 1e-6) and [o["datum"] for o in k.orders] == [o["datum"] for o in b.orders], k.t.key
+ok("Papier Abend fuer Abend (mit Neustarts, Feiertagen) = Backtest, auf den Cent, fuer jede Taktik", len(je) == 4)
+k1, br = je["h1_nasdaq"], je["h1_bremse"]
+ziele = [o["anteil_nachher"] for o in br.orders]
+ok("Bremse: Ziel aendert sich fast taeglich, gehandelt wird selten", 5 < len(br.orders) < len(br.verlauf) * 0.7
+   and any(0.01 < abs(x * 3 - round(x * 3)) for x in ziele), (len(br.orders), len(br.verlauf)))
 ok("Papier: ein Eintrag je Xetra-Tag, keiner doppelt", len({x[0] for x in k1.verlauf}) == len(k1.verlauf) and
    [x[0] for x in k1.verlauf] == [str(x.date()) for x in K[NASDAQ_ETF].index if k1.start < str(x.date()) <= k1.letzter_tag])
 ok("Papier: keine Fehlermeldung im Protokoll", not any("FEHLER" in m for m in meld), [m for m in meld if "FEHLER" in m][:3])
 ok("Papier: keine Order gilt als nachgeholt", len(k1.orders) > 3 and not any(o["nachgeholt"] for o in k1.orders))
-ok("Papier: Halten kauft genau einmal", len(p.konten[2].orders) == 1)
-ok("Abgleich meldet OK", ep.abgleich(tmp, welt.holen, welt.holen_5m).count("OK") == 3, ep.abgleich(tmp, welt.holen, welt.holen_5m))
+ok("Papier: Halten kauft genau einmal", len(je["halten_nasdaq"].orders) == 1)
+ok("Abgleich meldet OK", ep.abgleich(tmp, welt.holen, welt.holen_5m).count("OK") == 4, ep.abgleich(tmp, welt.holen, welt.holen_5m))
 bericht = "\n".join(ep.bericht_zeilen(tmp))
-ok("Bericht enthaelt alle Taktiken", all(x.titel in bericht for x in taktiken()) and "noch nicht gestartet" not in bericht)
+ok("Bericht enthaelt alle Taktiken", all(x.titel in bericht for x in TAKTIKEN()) and "noch nicht gestartet" not in bericht)
 
 
 # ---------------------------------------------------------------- 8 Erststart, Ausfall, fehlende und kaputte Kurse
