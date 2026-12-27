@@ -21,7 +21,10 @@ STOERUNGEN
   - Xetra-Tageskerze fehlt bei Yahoo (kam 2026-12-18 und 12-21 vor): wird aus 5-Minuten-Kerzen gebaut (Eroeffnung
     exakt, Schluss im Mittel 0,07 % daneben, weil die Schlussauktion fehlt).
   - Kurssprung ueber 20 %: nichts abrechnen, melden, spaeter noch einmal. Yahoo stellt Aktiensplits oft erst Stunden
-    spaeter um.
+    spaeter um. Geprueft werden auch die letzten Schlusskurse des Nasdaq-100: Die Bremse rechnet mit den letzten 21, ein
+    einziger falscher wuerde fast alles verkaufen und kurz darauf zurueckkaufen (groesster echter Sprung seit 1990: 18,8 %).
+  - Keine Eroeffnung an Xetra: Yahoo setzt dann als Eroeffnung den Vortagesschluss ein, gerechnet wird damit. Der Unterschied
+    zum Schlusskurs desselben Tages ist winzig (2013 bis 2020: 1,083 statt 1,081 % im Monat).
   - konto.json kaputt: es gilt der Stand vom Vortag (konto.alt.json), der fehlende Tag wird nachgerechnet.
 
 Kosten: 0,05 % je Richtung (halber Spread eines grossen EUR-ETF, Annahme). Keine Waehrungsgebuehr, weil der ETF in
@@ -429,7 +432,16 @@ class EtfPapier:
     @staticmethod
     def _sprung_pruefen(k: Konto, kz: dict, fd: date) -> None:
         """Springt ein ETF um mehr als 20 %, ist das ein Split, den Yahoo noch nicht ueberall eingerechnet hat, oder ein
-        Datenfehler. Dann nicht abrechnen, sondern warten, bis die Kurse zusammenpassen."""
+        Datenfehler. Dann nicht abrechnen, sondern warten, bis die Kurse zusammenpassen. Dasselbe gilt fuer die Schlusskurse,
+        aus denen die Taktik ihr Ziel bildet: geprueft ab 25 Boersentagen vor dem letzten abgerechneten Tag."""
+        for s in k.t.signale:
+            c = kz[s]["close"].dropna()
+            c = c[c.index <= pd.Timestamp(fd)]
+            c = c.iloc[max(0, int((c.index <= pd.Timestamp(k.letzter_tag)).sum()) - 25):]
+            sprung = c.pct_change().abs()
+            if (c <= 0).any() or (sprung > SPRUNG).any():
+                tag = c.index[c <= 0][0] if (c <= 0).any() else sprung.idxmax()
+                raise RuntimeError(f"{s}: Schlusskurs {c[tag]:.2f} am {tag.date()} passt nicht zum Vortag: Datenfehler, nicht abgerechnet")
         for s in k.t.etfs:
             alt = k.depot.kurs.get(s)
             for d in tage({s: kz[s]}, k.depot.kurs_tag.get(s, ""), fd) if alt else []:
@@ -472,7 +484,7 @@ def bericht_zeilen(ordner: Path | None = None) -> list[str]:
         L.append(f"| {t.titel} | {d.get('start', '–')} | {fmt(dep.wert())} € | {fmt(z['rendite_pct'], 2, ' %')} | "
                  f"{fmt(z['max_dd_pct'], 1, ' %')} | {fmt(sum(dep.anteil(s) for s in t.etfs) * 100, 0, ' %')} | "
                  f"{_ziel_text(a.get('ziel', {})) if a else '–'} | {len(d.get('orders', []))} | {a.get('grund', '–')} |")
-    return L
+    return L + ["", "Das Ziel ändert sich fast täglich, gehandelt wird erst ab 10 Punkten Abstand (bei halbem Einsatz 5) oder bei Ziel 0."]
 
 
 def _laden_lang(ab: str) -> dict[str, pd.DataFrame]:

@@ -71,6 +71,11 @@ for _ in range(400):
 ok("H1: jede Linie einzeln nachgerechnet (400 Zufallsreihen)", len(faelle) >= 6, faelle)
 ok("Bremse: nachgerechnet, mal bremst sie, mal nicht", 100 < sum(bremst) < 300, sum(bremst))
 ok("Bremse: ruhiger Markt ohne jede Schwankung -> volles Ziel", nahe(H1Bremse().ziel({NASDAQ: reihe([100 * 1.001 ** i for i in range(250)])})[0][NASDAQ_ETF], 1.0))
+luecke = reihe(w).copy()
+luecke.iloc[-5] = float("nan")                                   # Tag ohne Schlusskurs: zaehlt nicht mit, die Bremse bleibt an
+ok("Bremse: ein Tag ohne Kurs wird uebersprungen", H1Bremse().ziel({NASDAQ: luecke})[0] == H1Bremse().ziel({NASDAQ: luecke.dropna()})[0])
+ok("Bremse: Text nennt die Schwankung", H1Bremse().ziel({NASDAQ: reihe(w)})[1].endswith(f"Schwankung {s:.0f} %"), H1Bremse().ziel({NASDAQ: reihe(w)})[1])
+ok("Jede Taktik hat einen eigenen Namen und eigenen Schluessel", len({x.titel for x in TAKTIKEN()}) == len({x.key for x in TAKTIKEN()}) == 4)
 ok("Bremse: halber Einsatz halbiert Ziel und Schwelle", H1Bremse("x", 0.5).schwelle == 0.05 and H1Bremse().schwelle == 0.10
    and nahe(H1Bremse("x", 0.5).ziel({NASDAQ: reihe(w)})[0][NASDAQ_ETF], H1Bremse().ziel({NASDAQ: reihe(w)})[0][NASDAQ_ETF] / 2))
 ok("H1: Einsatz 50 % halbiert", nahe(H1Drittel("x", 0.5).ziel({NASDAQ: reihe(range(100, 350))})[0][NASDAQ_ETF], 0.5))
@@ -81,11 +86,13 @@ for schlecht in (0, 1.5, -1):
     except ValueError:
         pass
 ok("H1: Einsatz ausserhalb 0 bis 100 % ist verboten (kein Hebel)", True)
-try:
-    h1.ziel({NASDAQ: reihe(range(100, 299))})
-    ok("H1: zu wenig Historie", False)
-except ZuWenigDaten:
-    ok("H1: 199 Schlusskurse sind zu wenig, dann keine Entscheidung", True)
+for x in (h1, H1Bremse()):
+    try:
+        x.ziel({NASDAQ: reihe(range(100, 299))})
+        ok("H1: zu wenig Historie", False)
+    except ZuWenigDaten:
+        pass
+ok("H1 und Bremse: 199 Schlusskurse sind zu wenig, dann keine Entscheidung", True)
 
 # ---------------------------------------------------------------- 3 Depot, Zahlen von Hand gerechnet
 d = ep.Depot(1000)
@@ -271,14 +278,61 @@ while t <= ende:
     vorher = welt.abrufe
     p.lauf(welt.jetzt + timedelta(minutes=1))
     assert welt.abrufe == vorher, "zweiter Aufruf am selben Abend darf nichts mehr holen"
-    if t.day in (7, 19):                                  # Neustart des Dienstes mitten im Lauf
-        p = papier(TAKTIKEN(), tmp, welt, meld)
+    p = papier(TAKTIKEN(), tmp, welt, meld)               # Neustart jeden Abend: Alles Noetige muss auf der Platte stehen
     t += timedelta(days=1)
 je = {k.t.key: k for k in p.konten}
 for k in p.konten:
     b = ep.rechnen(k.t, K, (date.fromisoformat(k.start) + timedelta(days=1)).isoformat(), k.letzter_tag)
     assert nahe(k.depot.wert(), b.depot.wert(), 1e-6) and [o["datum"] for o in k.orders] == [o["datum"] for o in b.orders], k.t.key
 ok("Papier Abend fuer Abend (mit Neustarts, Feiertagen) = Backtest, auf den Cent, fuer jede Taktik", len(je) == 4)
+# Von Hand mit einfachen Listen, nur nach dem Regeltext: faengt Fehler, die Papier und Backtest gemeinsam haben.
+# Regel und Einsatz je Konto stehen hier fest. Der zweite Markt wechselt zwischen ruhig und wild, damit die Schwelle zaehlt.
+WAS = {"h1_bremse": ("bremse", 1.0), "h1_bremse_50": ("bremse", 0.5), "h1_nasdaq": ("h1", 1.0), "halten_nasdaq": ("halten", 1.0)}
+
+
+def von_hand(K_, regel, einsatz, nach, bis_):
+    nd, nc, geld, n, tage_o, ende_ = [str(x.date()) for x in K_[NASDAQ].index], list(K_[NASDAQ]["close"]), 1000.0, 0.0, [], 1000.0
+    for x, r in K_[NASDAQ_ETF].iterrows():
+        x = str(x.date())
+        if not nach < x <= bis_:
+            continue
+        c = nc[:sum(d_ < x for d_ in nd)]                          # bis zum letzten US-Schluss VOR diesem Xetra-Tag
+        z_ = 1.0 if regel == "halten" else sum(c[-1] > sum(c[-m_:]) / m_ for m_ in (50, 150, 200)) / 3
+        if regel == "bremse":
+            z_ *= min(1, 20 / (statistics.stdev(math.log(b_ / a_) for a_, b_ in zip(c[-21:-1], c[-20:])) * math.sqrt(252) * 100))
+        z_ *= einsatz
+        wert = geld + n * r.open
+        if (z_ == 0 and n) or abs(z_ - n * r.open / wert) > 0.10 * einsatz:
+            plus = min(z_ * wert - n * r.open, geld / 1.0005)
+            geld, n = geld - plus - abs(plus) * 0.0005, n + plus / r.open if z_ else 0.0
+            tage_o.append(x)
+        ende_ = geld + n * r.close
+    return tage_o, ende_
+
+
+def wild(saat):
+    K_ = kunst(saat)
+    stufe = np.repeat(np.random.default_rng(saat).choice([0.4, 1.0, 2.0, 3.5], 30), 15)
+    for x in K_.values():
+        i_ = np.array([(t_ - pd.Timestamp("2025-09-01")).days for t_ in x.index]) * 5 // 7
+        r_ = np.diff(np.log(x["close"]), prepend=np.log(x["close"].iloc[0])) * stufe[np.minimum(i_, len(stufe) - 1)]
+        neu_ = x["close"].iloc[0] * np.exp(np.cumsum(r_))
+        luecke = x["open"] / x["close"].shift(1).fillna(x["close"])
+        x["open"], x["close"] = np.r_[neu_[0], neu_[:-1]] * luecke.to_numpy(), neu_
+    return K_
+
+
+assert set(WAS) == set(je) == {t_.key for t_ in TAKTIKEN()}
+for k in p.konten:
+    o_h, w_h = von_hand(K, *WAS[k.t.key], k.start, k.letzter_tag)
+    assert [o["datum"] for o in k.orders] == o_h and nahe(k.depot.wert(), w_h, 1e-6), (k.t.key, k.depot.wert(), w_h)
+for saat in range(1, 6):
+    KW = wild(saat)
+    for t_ in TAKTIKEN():
+        b = ep.rechnen(t_, KW, "2026-07-01", "2027-03-31")
+        o_h, w_h = von_hand(KW, *WAS[t_.key], "2026-06-30", "2027-03-31")
+        assert [o["datum"] for o in b.orders] == o_h and nahe(b.depot.wert(), w_h, 1e-6), (saat, t_.key, len(b.orders), len(o_h))
+ok("Papier und Backtest = einfache Rechnung nur nach dem Regeltext, fuer jede Taktik, auch bei wechselnder Schwankung", True)
 k1, br = je["h1_nasdaq"], je["h1_bremse"]
 ziele = [o["anteil_nachher"] for o in br.orders]
 ok("Bremse: Ziel aendert sich fast taeglich, gehandelt wird selten", 5 < len(br.orders) < len(br.verlauf) * 0.7
@@ -439,6 +493,22 @@ for spalten in (["open", "high", "low", "close"], ["close"]):
     k = lauf_bis(papier([H1Drittel()], ordner(), w, meld), w, A, E)
     assert gleich(k) and any("Datenfehler" in m for m in meld), spalten
 ok("Ein Abend mit Kurs / 100 (ganze Kerze oder nur der Schluss): nicht abgerechnet, am naechsten Abend richtig", True)
+
+# Ein alter Nasdaq-Schluss ist falsch. H1 merkt davon fast nichts, die Bremse wuerde sofort verkaufen und spaeter zurueckkaufen.
+w0 = Welt(K)
+soll_br = lauf_bis(papier([H1Bremse()], ordner(), w0, []), w0, A, E)
+for zurueck, mal in ((6, 0.01), (6, 0.0), (6, 1.25), (21, 0.01), (1, 0.01)):
+    def ein_schluss_falsch(s, x):
+        if s == NASDAQ and w.jetzt == abend(date(2027, 1, 27)):
+            x.iloc[-zurueck, x.columns.get_loc("close")] *= mal
+        return x
+
+    w, meld = Welt(K), []
+    w.umbau = ein_schluss_falsch
+    k = lauf_bis(papier([H1Bremse()], ordner(), w, meld), w, A, E)
+    assert [o["datum"] for o in k.orders] == [o["datum"] for o in soll_br.orders] and nahe(k.depot.wert(), soll_br.depot.wert(), 1e-6), (zurueck, mal)
+    assert sum("passt nicht zum Vortag" in m for m in meld) >= 1, (zurueck, mal, meld[:3])
+ok("Ein falscher Nasdaq-Schluss unter den letzten 21: nicht abgerechnet, am naechsten Abend richtig", len(soll_br.orders) > 3)
 
 
 # ---------------------------------------------------------------- 10 Kaputte Taktik, kaputte Datei, fehlender Titel
