@@ -53,13 +53,14 @@ def _schreibe(familie: str, d: dict) -> Path:
 
 
 def festschreiben(familie: str, taktik: dict, beleg: dict) -> Path:
-    """beleg braucht: varianten, gates_bestanden (bool), p (float), p_grenze (float). Alles andere wird mitgeschrieben."""
+    """beleg braucht: varianten, gates_bestanden (bool), p (float), p_grenze (float). Alles andere wird mitgeschrieben.
+    zufall_bestanden = False sperrt auch dann, wenn p allein gut aussieht (z. B. weil die Zusatzprobe fehlt oder nicht reicht)."""
     if lies(familie):
         raise SiegelFehler(f"{familie}: Es gibt schon einen festgeschriebenen Kandidaten ({pfad(familie)}). Ändern ist nicht erlaubt.")
     if not beleg.get("gates_bestanden"):
         raise SiegelFehler(f"{familie}: Gates auf „Prüfen“ nicht bestanden, das Siegel bleibt zu.")
-    if not beleg.get("p", 1.0) <= beleg.get("p_grenze", 0.05):
-        raise SiegelFehler(f"{familie}: Zufallsvergleich nicht bestanden (p = {beleg.get('p')}), das Siegel bleibt zu.")
+    if not beleg.get("p", 1.0) <= beleg.get("p_grenze", 0.05) or not beleg.get("zufall_bestanden", True):
+        raise SiegelFehler(f"{familie}: Zufallsvergleich nicht bestanden (p = {beleg.get('p')}, Zusatzprobe {beleg.get('p_zusatzprobe')}), das Siegel bleibt zu.")
     return _schreibe(familie, dict(familie=familie, taktik=taktik, kurz=kurz(taktik), schluessel=schluessel(taktik),
                                    festgeschrieben=datetime.now().isoformat(timespec="seconds"), beleg=beleg,
                                    geoeffnet=None, ergebnis=None))
