@@ -1,0 +1,279 @@
+"""Replay: der echte Bot auf alten Kursen. Kein Netz, kein echter Broker, keine Schlüssel.
+
+  python -m sim.replay lauf --von 2017-01-01 --bis 2026-12-24
+  python -m sim.replay stoerung --laeufe 380
+  python -m sim.replay vergleich
+  python -m sim.replay zukunft --stichtag 2023-06-14
+
+Alle Befehle kennen --app <Ordner>: prüft den Bot-Code aus einem anderen Checkout, z. B. einem Pull Request.
+Ausgaben: data/replay/<Name>_<Zeit>/ (liegt nicht im Repo).
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import sys
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from sim.metrics import fmt
+from sim.replay import bericht, stoerungen
+from sim.replay.lauf import MAX_PROZESSE, Plan, dauer_text, jahre, parallel, plan_kopie
+from sim.replay.pruefer import REGELN
+
+AUSGABE = Path(__file__).resolve().parents[2] / "data" / "replay"
+
+
+def neuer_ordner(name: str) -> Path:
+    """Immer ein neuer Ordner, alte Ergebnisse bleiben liegen."""
+    basis = AUSGABE / f"{name}_{dt.datetime.now():%Y-%m-%d_%H%M%S}"
+    ordner, n = basis, 1
+    while ordner.exists():
+        ordner, n = basis.with_name(f"{basis.name}_{n}"), n + 1
+    ordner.mkdir(parents=True)
+    return ordner
+
+
+def _gemeinsam(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--app", help="Ordner mit dem Bot-Code (Standard: dieses Repo)")
+    p.add_argument("--db", help="Kerzen-Archiv (Standard: Umgebungsvariable KERZEN_DB)")
+    p.add_argument("--kapital", type=float, default=1000.0)
+    p.add_argument("--startwert", type=int, default=0, help="Startwert für alles Zufällige")
+    p.add_argument("--prozesse", type=int, default=MAX_PROZESSE, help=f"höchstens {MAX_PROZESSE}")
+    p.add_argument("--name", help="Name des Ausgabe-Ordners")
+    p.add_argument("--spanne", type=float, default=4.0, help="Abstand Geld/Brief in Basispunkten")
+    p.add_argument("--ganze-stuecke", action="store_true",
+                   help="Trading 212 meldet keine Mindestmenge: der Bot kauft dann nur ganze Aktien")
+
+
+def _zeitraum(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--von", default="2017-01-01")
+    p.add_argument("--bis", default="2026-12-24")
+
+
+def _lauf_optionen(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--am-stueck", action="store_true",
+                   help="ein durchgehender Lauf (rund 25 Minuten) statt je Jahr ein eigener mit frischem Konto")
+    p.add_argument("--kill", choices=["wie-eingestellt", "aus"], default="wie-eingestellt", help="Kill-Switch 10 %% unter dem Hoch")
+    p.add_argument("--freigabe-tage", type=int, help="ein Mensch gibt den Kill-Switch nach so vielen Tagen frei")
+    p.add_argument("--vorsichtig", action="store_true", help="nach jedem Kauf kommt zuerst das Tagestief")
+    p.add_argument("--durchgehend-wach", action="store_true", help="auch nachts jede Minute ein Durchlauf (sehr langsam)")
+    p.add_argument("--ohne-gedaechtnis", action="store_true", help="jede Bewertung neu rechnen (langsam, nur zur Kontrolle)")
+
+
+def grundplan(a, ordner: Path) -> Plan:
+    neu = {"equity_kill_pct": 0} if getattr(a, "kill", "") == "aus" else {}
+    return Plan(von=a.von, bis=a.bis, ordner=str(ordner), app=a.app, db=a.db, kapital=a.kapital, startwert=a.startwert,
+                vorsichtig=getattr(a, "vorsichtig", False), springen=not getattr(a, "durchgehend_wach", False),
+                gedaechtnis=not getattr(a, "ohne_gedaechtnis", False), spanne_bp=a.spanne, schritt_melden=not a.ganze_stuecke,
+                kill_freigabe_tage=getattr(a, "freigabe_tage", None), einstellungen=neu)
+
+
+def _pruefe_fehler(ergebnisse: list[dict]) -> None:
+    kaputt = [e for e in ergebnisse if e.get("fehler")]
+    if kaputt:
+        for e in kaputt[:3]:
+            print(f"\nFEHLER im Replay selbst ({e['name']}): {e['fehler']}\n{e['spur']}")
+        raise SystemExit(f"{len(kaputt)} von {len(ergebnisse)} Läufen sind abgestürzt")
+
+
+# ---------------------------------------------------------------------------
+def rechne_lauf(a, ordner: Path) -> dict:
+    """Rechnet den Zeitraum, je Jahr ein Prozess oder am Stück."""
+    grund, t0 = grundplan(a, ordner), time.time()
+    teile = [(a.von, a.bis)] if a.am_stueck else jahre(a.von, a.bis)
+    plaene = [plan_kopie(grund, von=v, bis=b, ordner=str(ordner / v[:4]), name=v[:4]) for v, b in teile]
+
+    def melden(i, e):
+        if "fehler" not in e:
+            print(f"  {e['von']} bis {e['bis']}: {bericht.kennzahl_zeile(e['kennzahlen'])} ({e['takte']} Durchläufe, "
+                  f"{dauer_text(e['sekunden'])})", flush=True)
+    teil_ergebnisse = parallel(plaene, a.prozesse, melden)
+    _pruefe_fehler(teil_ergebnisse)
+    erg = bericht.verkette(teil_ergebnisse)
+    erg["sekunden"] = round(time.time() - t0, 1)
+    erg["abbrueche"] = [e["abbruch"] for e in teil_ergebnisse if e["abbruch"]]
+    return erg
+
+
+def befehl_lauf(a) -> int:
+    ordner = neuer_ordner(a.name or "lauf")
+    print(f"Der echte Bot-Code läuft von {a.von} bis {a.bis}. Ausgabe: {ordner}", flush=True)
+    erg = rechne_lauf(a, ordner)
+    bericht.schreibe(ordner, erg, f"Replay {a.von} bis {a.bis}")
+    print("\n" + (ordner / "bericht.md").read_text(encoding="utf-8"))
+    if a.zweimal:
+        print("Zweiter Durchgang zur Kontrolle ...", flush=True)
+        zweit = rechne_lauf(a, ordner / "zweiter_durchgang")
+        gleich = zweit["fingerabdruck"] == erg["fingerabdruck"] and zweit["konto"] == erg["konto"]
+        print(f"Zweimal gerechnet: {'GLEICH' if gleich else 'UNTERSCHIEDLICH'} "
+              f"({erg['fingerabdruck']} / {zweit['fingerabdruck']})")
+        return 0 if gleich else 1
+    return 0
+
+
+# ---------------------------------------------------------------------------
+def befehl_stoerung(a) -> int:
+    arten = a.art.split(",") if a.art else list(stoerungen.ARTEN)
+    for x in arten:
+        if x not in stoerungen.ARTEN:
+            raise SystemExit(f"Unbekannte Störung {x}. Möglich: {', '.join(stoerungen.ARTEN)}")
+    tage = stoerungen.starttage(a.von, a.bis, a.db)
+    ordner = neuer_ordner(a.name or "stoerung")
+    print(f"{a.laeufe} Störungsläufe, Startwerte {a.startwert} bis {a.startwert + a.laeufe - 1}. Ausgabe: {ordner}", flush=True)
+    grund, plaene = grundplan(a, ordner), []
+    for i in range(a.laeufe):
+        nr = a.startwert + i
+        art = arten[nr % len(arten)]
+        plaene.append(plan_kopie(grund, name=f"{art}-{nr}", ordner=str(ordner / f"{art}-{nr}"), startwert=nr,
+                                 **stoerungen.lauf_daten(nr, art, tage)))
+    fertig = [0]
+
+    def melden(i, e):
+        fertig[0] += 1
+        if fertig[0] % 25 == 0 or fertig[0] == len(plaene):
+            print(f"  {fertig[0]} von {len(plaene)} fertig", flush=True)
+    ergebnisse = parallel(plaene, a.prozesse, melden)
+    _pruefe_fehler(ergebnisse)
+    zeilen, alle = [], []
+    for e in ergebnisse:
+        st = e["stoerungen"]
+        for v in e["verstoesse"]:
+            alle.append({**v, "lauf": e["name"], "art": st["art"],
+                         "befehl": f"python -m sim.replay stoerung --art {st['art']} --startwert {e['name'].rsplit('-', 1)[1]} --laeufe 1 --zeige"})
+        zeilen.append(dict(lauf=e["name"], art=st["art"], von=e["von"], trades=len(e["trades"]), neustarts=e["neustarts"],
+                           stoerungen=sum(st["ausgeloest"].values()), hoch=sum(v["schwere"] == "hoch" for v in e["verstoesse"]),
+                           verstoesse=len(e["verstoesse"]), abbruch=e["abbruch"] or "", fingerabdruck=e["fingerabdruck"]))
+    bericht.schreibe_csv(ordner / "laeufe.csv", zeilen)
+    bericht.schreibe_csv(ordner / "verstoesse.csv", alle, ["lauf", "schwere", "regel", "zeit", "titel", "dauer_min", "gemeldet",
+                                                          "text", "befehl"])
+    (ordner / "verstoesse.json").write_text(json.dumps(alle, ensure_ascii=False, indent=1), encoding="utf-8")
+    kopf = dict(app=a.app or "", startwert=a.startwert, laeufe=a.laeufe, arten=arten, zeilen=zeilen)
+    (ordner / "laeufe.json").write_text(json.dumps(kopf, ensure_ascii=False, indent=1), encoding="utf-8")
+    text = stoerungs_bericht(zeilen, alle)
+    if a.gegen:
+        text += "\n" + gegen_bericht(Path(a.gegen), alle, zeilen)
+    (ordner / "bericht.md").write_text(text, encoding="utf-8")
+    print("\n" + text)
+    if a.zeige:
+        for v in alle:
+            print(bericht.ablauf_text(v) + "\n")
+        for e in ergebnisse:
+            print(f"Vollständiger Ablauf: {ordner / e['name'] / 'ablauf.log'}")
+    return 0
+
+
+def stoerungs_bericht(zeilen: list[dict], alle: list[dict]) -> str:
+    """Tabelle: je Störungsart, wie viele Läufe einen Verstoß hatten und welchen."""
+    z = [f"# Störungsläufe ({len(zeilen)})", "",
+         "Gezählt werden Läufe mit mindestens einem Verstoß. „gemeldet“: Der Bot hat selbst um Hilfe gerufen.", "",
+         "| Störungsart | Läufe | mit Käufen | ohne schweren Verstoß | schwere Verstöße (Läufe) |", "|---|---|---|---|---|"]
+    je_lauf = defaultdict(set)
+    for v in alle:
+        je_lauf[v["lauf"]].add((v["schwere"], v["regel"]))
+    for art in [x for x in stoerungen.ARTEN if any(r["art"] == x for r in zeilen)]:
+        ls = [r for r in zeilen if r["art"] == art]
+        schwer = Counter(regel for r in ls for s, regel in je_lauf[r["lauf"]] if s == "hoch")
+        z.append(f"| {art} | {len(ls)} | {sum(r['trades'] > 0 for r in ls)} | "
+                 f"{sum(not any(s == 'hoch' for s, _ in je_lauf[r['lauf']]) for r in ls)} | "
+                 f"{', '.join(f'{k} {n}' for k, n in schwer.most_common()) or 'keine'} |")
+    z += ["", "| Schwere | Regel | Läufe | Anzahl | gemeldet | Beispiel |", "|---|---|---|---|---|---|"]
+    ordnung = {"hoch": 0, "mittel": 1, "niedrig": 2}
+    for regel, (schwere, _) in sorted(REGELN.items(), key=lambda x: ordnung[x[1][0]]):
+        vs = [v for v in alle if v["regel"] == regel]
+        if vs:
+            z.append(f"| {schwere} | {regel} | {len({v['lauf'] for v in vs})} | {len(vs)} | {sum(v['gemeldet'] for v in vs)} | "
+                     f"{vs[0]['lauf']} |")
+    return "\n".join(z) + "\n"
+
+
+def gegen_bericht(ordner: Path, alle: list[dict], zeilen: list[dict]) -> str:
+    """Vergleich mit einem früheren Störungslauf (z. B. main gegen Pull Request)."""
+    kopf = json.loads((ordner / "laeufe.json").read_text(encoding="utf-8"))
+    alt = json.loads((ordner / "verstoesse.json").read_text(encoding="utf-8"))
+    gemeinsam = {r["lauf"] for r in kopf["zeilen"]} & {r["lauf"] for r in zeilen}
+    z = [f"## Gegenüberstellung ({len(gemeinsam)} gleiche Läufe)", "",
+         f"Vorher: `{ordner.name}`. Gezählt sind Läufe mit dem Verstoß, in Klammern: davon vom Bot gemeldet.", "",
+         "| Schwere | Regel | vorher | jetzt |", "|---|---|---|---|"]
+
+    def zaehle(vs, regel):
+        ls = {v["lauf"] for v in vs if v["regel"] == regel and v["lauf"] in gemeinsam}
+        gem = {v["lauf"] for v in vs if v["regel"] == regel and v["lauf"] in gemeinsam and v["gemeldet"]}
+        return ls, f"{len(ls)}" + (f" ({len(gem)})" if gem else "")
+    for regel, (schwere, _) in sorted(REGELN.items(), key=lambda x: {"hoch": 0, "mittel": 1, "niedrig": 2}[x[1][0]]):
+        (a, ta), (b, tb) = zaehle(alt, regel), zaehle(alle, regel)
+        if a or b:
+            z.append(f"| {schwere} | {regel} | {ta} | {tb} |")
+    sa = {v["lauf"] for v in alt if v["schwere"] == "hoch"} & gemeinsam
+    sb = {v["lauf"] for v in alle if v["schwere"] == "hoch"} & gemeinsam
+    z += ["", f"Läufe mit mindestens einem schweren Verstoß: vorher {len(sa)}, jetzt {len(sb)}. "
+              f"Behoben {len(sa - sb)}, neu {len(sb - sa)}."]
+    return "\n".join(z) + "\n"
+
+
+# ---------------------------------------------------------------------------
+def befehl_zukunft(a) -> int:
+    """Darf der Bot etwas aus der Zukunft wissen? Zwei Proben, beide müssen bis zum Stichtag dieselben Orders geben:
+    1. Kurse nach dem Stichtag fehlen. 2. Ab Stichtag mittags laufen alle Kurse völlig anders weiter."""
+    from sim.replay.zukunft import pruefe
+    ordner = neuer_ordner(a.name or "zukunft")
+    tag = dt.date.fromisoformat(a.stichtag)
+    a.von, a.bis = a.von or (tag - dt.timedelta(days=90)).isoformat(), (tag + dt.timedelta(days=30)).isoformat()
+    ok, text = pruefe(grundplan(a, ordner), a.stichtag, a.prozesse)
+    (ordner / "bericht.md").write_text(text, encoding="utf-8")
+    print(text)
+    return 0 if ok else 1
+
+
+def befehl_vergleich(a) -> int:
+    from sim.replay import vergleich
+    ordner = neuer_ordner(a.name or "vergleich")
+    if a.replay:
+        erg = json.loads((Path(a.replay) / "ergebnis.json").read_text(encoding="utf-8"))
+        a.von, a.bis = erg["von"], erg["bis"]
+    else:
+        print("Rechne zuerst den Replay (Kill-Switch aus, wie im Tages-Backtest) ...", flush=True)
+        a.kill = "aus"
+        erg = rechne_lauf(a, ordner / "replay")
+        bericht.schreibe(ordner / "replay", erg, f"Replay {a.von} bis {a.bis} ohne Kill-Switch")
+    text = vergleich.vergleiche(erg, ordner, a.db, a.app)
+    print("\n" + text)
+    return 0
+
+
+def main(argv=None) -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except AttributeError:
+        pass
+    ap = argparse.ArgumentParser(prog="python -m sim.replay", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="befehl", required=True)
+    p = sub.add_parser("lauf", help="der echte Bot über einen Zeitraum")
+    _gemeinsam(p), _zeitraum(p), _lauf_optionen(p)
+    p.add_argument("--zweimal", action="store_true", help="zweimal rechnen und prüfen, ob beide Läufe gleich sind")
+    p.set_defaults(fn=befehl_lauf)
+    p = sub.add_parser("stoerung", help="viele kurze Läufe mit Störungen")
+    _gemeinsam(p), _zeitraum(p)
+    p.set_defaults(bis="2026-11-10", startwert=1)
+    p.add_argument("--laeufe", type=int, default=200)
+    p.add_argument("--art", help="nur diese Störungen, mit Komma getrennt: " + ", ".join(stoerungen.ARTEN))
+    p.add_argument("--zeige", action="store_true", help="zu jedem Verstoß den Ablauf ausgeben")
+    p.add_argument("--gegen", help="Ausgabe-Ordner eines früheren Störungslaufs zum Vergleich")
+    p.set_defaults(fn=befehl_stoerung)
+    p = sub.add_parser("vergleich", help="Replay gegen den Tages-Backtest, Unterschiede je Trade")
+    _gemeinsam(p), _zeitraum(p), _lauf_optionen(p)
+    p.add_argument("--replay", help="fertigen Lauf benutzen (Ausgabe-Ordner von 'lauf --kill aus')")
+    p.set_defaults(fn=befehl_vergleich)
+    p = sub.add_parser("zukunft", help="Zukunftsblick-Test")
+    _gemeinsam(p)
+    p.add_argument("--stichtag", required=True)
+    p.add_argument("--von", help="Beginn, Standard: 90 Tage vor dem Stichtag")
+    p.set_defaults(fn=befehl_zukunft)
+    a = ap.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

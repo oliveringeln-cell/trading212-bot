@@ -1,0 +1,466 @@
+"""Prüfer: kontrolliert nach jedem Bot-Durchlauf, ob eine Regel verletzt ist.
+
+Der Prüfer glaubt dem Bot nichts. Er rechnet Kontostand, Marktfilter, Handelszeiten, Kill-Switch und Tageslimit
+selbst aus dem Broker und dem Archiv nach und vergleicht. Ein Verstoß, der länger dauert, wird nur einmal gezählt
+(mit Dauer). Zu jedem Verstoß gehört der Ablauf: die letzten Ereignisse zu diesem Titel.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import sqlite3
+from collections import defaultdict
+from typing import Optional
+
+import httpx
+import numpy as np
+
+from sim.replay.broker import Fill, Order
+from sim.replay.kurse import NY
+
+# Regel -> (Schwere, was sie bedeutet)
+REGELN = {
+    "zu_viele_positionen": ("hoch", "Mehr Positionen beim Broker als eingestellt"),
+    "position_ohne_journal": ("hoch", "Beim Broker liegt eine Position, die der Bot nicht (mehr) kennt"),
+    "journal_ohne_position": ("mittel", "Das Journal führt einen offenen Trade, den es beim Broker nicht gibt"),
+    "menge_ungleich": ("hoch", "Stückzahl im Journal und beim Broker verschieden"),
+    "position_ohne_stop": ("hoch", "Position ohne Stop-Order beim Broker, länger als 5 Durchläufe"),
+    "stop_gesunken": ("hoch", "Der Stop beim Broker wurde tiefer gesetzt"),
+    "stop_nicht_ausgefuehrt": ("hoch", "Kurs unter dem Stop, die Position ist trotzdem noch da"),
+    "ausstieg_versaeumt": ("mittel", "Schlusskurs unter EMA10, am nächsten Tag aber nicht verkauft"),
+    "doppelte_order": ("hoch", "Zweiter Kauf im selben Titel, obwohl der erste noch gilt"),
+    "zwei_stops": ("mittel", "Zwei Stop-Orders gleichzeitig für denselben Titel"),
+    "verkauf_zu_gross": ("mittel", "Verkaufs-Order größer als die Position"),
+    "kauf_order_vergessen": ("hoch", "Kauf-Order bleibt beim Broker liegen, der Bot kümmert sich nicht mehr"),
+    "bargeld_negativ": ("hoch", "Bargeld unter null"),
+    "position_zu_gross": ("hoch", "Position größer als der eingestellte Anteil am Konto"),
+    "risiko_zu_hoch": ("hoch", "Risiko beim Einstieg über dem eingestellten Wert"),
+    "kauf_trotz_kill_switch": ("hoch", "Kauf, obwohl das Konto zu weit unter seinem Hoch liegt"),
+    "kauf_trotz_tageslimit": ("hoch", "Kauf, obwohl der Tagesverlust erreicht ist"),
+    "kauf_trotz_pause": ("hoch", "Kauf, obwohl ein Mensch den Bot pausiert hat"),
+    "kauf_trotz_marktfilter": ("hoch", "Kauf, obwohl der Marktfilter aus ist"),
+    "kauf_ausserhalb_fenster": ("mittel", "Kauf außerhalb des Einstiegsfensters der echten Börsenzeit"),
+    "kauf_auf_alten_daten": ("mittel", "Kauf-Signal stammt nicht vom letzten abgeschlossenen Handelstag"),
+    "wiedereinstieg_zu_frueh": ("niedrig", "Kauf im selben Titel vor Ablauf der Sperre"),
+    "gewinn_falsch": ("mittel", "Gewinn im Journal passt nicht zum Kontoverlauf"),
+    "gewinn_ohne_waehrung": ("niedrig", "Gewinn im Journal lässt die Bewegung EUR/USD während der Haltezeit weg"),
+    "position_nach_not_aus": ("hoch", "Nach dem Notfall-Knopf ist noch eine Position offen, die niemand verkauft"),
+    "freigabe_wirkungslos": ("mittel", "Mensch gibt den Kill-Switch frei, der Bot sperrt sich sofort wieder"),
+    "ausnahme": ("mittel", "Unerwarteter Programmfehler im Log"),
+    "bot_haengt": ("hoch", "Ein Durchlauf dauert länger als 10 Minuten"),
+}
+
+
+class Pruefer:
+    def __init__(self, replay):
+        self.r = replay
+        self.uhr, self.broker, self.kurse = replay.uhr, replay.broker, replay.kurse
+        self.verstoesse: list[dict] = []
+        self.kill_datum: list[str] = []
+        self.takt_beginn = self.uhr.jetzt
+        self._laufend: dict[tuple[str, str], dict] = {}
+        self._con: Optional[sqlite3.Connection] = None
+        self._journal: dict[str, dict] = {}                  # offene Trades laut Journal
+        self._journal_zuletzt = -1
+        self._geprueft: set[int] = set()                     # Journal-Trades mit abgeschlossenem Gewinn-Vergleich
+        self._einstieg_geprueft: set[int] = set()
+        # eigene Wahrheit für Kill-Switch und Tageslimit
+        self._hoch = self._tagesstart = replay.broker.eigenkapital()
+        self._kill = False
+        self._kill_takte = self._limit_takte = 0
+        self._limit_tag = ""
+        self.pausiert = False                                # setzt die Störung „Pause“
+        self.not_aus_gedrueckt = False                       # setzt die Störung „Not-Aus“
+        self._freigabe: Optional[float] = None
+        self._stop_hoch: dict[str, float] = {}
+        self._zu_gross: set = set()
+        self._pos_seit: dict[str, float] = {}
+        self._kapital_bei_kauf: dict[int, float] = {}
+        self._trend: dict[tuple[str, int], bool] = {}
+        self._filter: dict[int, bool] = {}
+        self.broker.bei_order.append(self.bei_order)
+        self.broker.bei_fill.append(self.bei_fill)
+        tag = self.uhr.datum().date()
+        while True:                                          # Tagesstart-Kontostand um Mitternacht (Zone des Bots)
+            tag += dt.timedelta(days=1)
+            ts = dt.datetime(tag.year, tag.month, tag.day, tzinfo=self.uhr.zone).timestamp()
+            if ts > replay.ende:
+                break
+            self.uhr.wecker(ts, self._tagesbeginn)
+
+    @property
+    def s(self) -> dict:
+        return self.r.einstellungen
+
+    # -- Verstoß festhalten -----------------------------------------------
+    def _neu(self, regel: str, ticker: str, text: str, ts: Optional[float] = None) -> dict:
+        ts = self.uhr.jetzt if ts is None else ts
+        v = dict(regel=regel, schwere=REGELN[regel][0], ts=ts, zeit=self.r.protokoll.uhr_text(ts), titel=ticker,
+                 text=text, dauer_min=None, gemeldet=False, ablauf=self._ablauf(ticker, ts))
+        self.verstoesse.append(v)
+        self.r.protokoll("PRÜFER", regel, ticker, f"VERSTOSS {regel}: {text}")
+        return v
+
+    def _ablauf(self, ticker: str, ts: float, zeilen: int = 14) -> list[str]:
+        """Die letzten Ereignisse zu diesem Titel (oder ohne Titel: Störungen, Neustarts, Eingriffe).
+        Wiederholt sich eine Meldung nur mit anderen Zahlen, steht sie einmal da, mit Anzahl."""
+        out: dict[str, list] = {}
+        for e in reversed(self.r.protokoll.letzte):
+            if ts - e["ts"] > 20 * 86_400:
+                break
+            eigen = ticker and e["ticker"] == ticker
+            allgemein = not e["ticker"] and (e["wer"] in ("Störung", "Mensch", "Markt", "Bot!") or not ticker)
+            if not (eigen or allgemein) or e["wer"] == "PRÜFER" or e["art"] == "rate_limit":
+                continue
+            key = e["wer"] + re.sub(r"[\d.,#+-]+", "#", e["text"])[:90]
+            if key in out:
+                out[key][2] += 1
+            elif len(out) < zeilen:
+                out[key] = [e["ts"], f"{e['wer']}: {e['text'][:220]}", 1]
+        return [f"{self.r.protokoll.uhr_text(t)} {text}" + (f"  (zuletzt, insgesamt {n}-mal)" if n > 1 else "")
+                for t, text, n in sorted(out.values(), key=lambda x: x[0])]
+
+    def _zustand(self, regel: str, ticker: str, verletzt: bool, text: str = "", ab_takten: int = 1) -> None:
+        """Für Verstöße, die eine Weile andauern: erst nach `ab_takten` Durchläufen melden, Dauer festhalten."""
+        key = (regel, ticker)
+        e = self._laufend.get(key)
+        if not verletzt:
+            if e is not None:
+                self._abschliessen(e)
+                del self._laufend[key]
+            return
+        if e is None:
+            e = self._laufend[key] = {"seit": self.uhr.jetzt, "takte": 0, "v": None}
+        e["takte"] += 1
+        if e["v"] is None and e["takte"] >= ab_takten:
+            e["v"] = self._neu(regel, ticker, text)
+            e["v"]["ts_beginn"] = e["seit"]
+
+    def _abschliessen(self, e: dict) -> None:
+        if e["v"] is not None and e["v"]["dauer_min"] is None:
+            e["v"]["dauer_min"] = round((self.uhr.jetzt - e["seit"]) / 60, 1)
+
+    # -- Rückmeldungen vom Broker -----------------------------------------
+    def bei_order(self, o: Order, fehler: Optional[str]) -> None:
+        if o.herkunft != "API":
+            return
+        t, tk = self.uhr.jetzt, o.ticker
+        if o.kauf:
+            self._pruefe_kauf(o, fehler, t)
+            return
+        p = self.broker.pos.get(tk)
+        menge = p.menge if p else 0.0
+        fall = (tk, o.art, self._pos_seit.get(tk))
+        if abs(o.menge) > menge + 1e-6 and t - self._pos_seit.get(tk, t) > 130 and fall not in self._zu_gross:
+            self._zu_gross.add(fall)
+            self._neu("verkauf_zu_gross", tk, f"{o.art}-Verkauf über {abs(o.menge):g} Stk gesendet, vorhanden sind {menge:g}")
+        if fehler is None and o.art == "STOP":
+            andere = [x for x in self.broker.offen.values() if x.ticker == tk and x.art == "STOP" and x.id != o.id]
+            if andere:
+                self._neu("zwei_stops", tk, f"{o.kurz()} zusätzlich zu {andere[0].kurz()}")
+            alt = self._stop_hoch.get(tk, 0.0)
+            if o.stop < alt - 0.011:
+                self._neu("stop_gesunken", tk, f"neuer Stop {o.stop:.2f} unter dem alten {alt:.2f}")
+            self._stop_hoch[tk] = max(alt, o.stop)
+
+    def _pruefe_kauf(self, o: Order, fehler: Optional[str], t: float) -> None:
+        tk, s = o.ticker, self.s
+        self._kapital_bei_kauf[o.id] = self.broker.eigenkapital()
+        if fehler is None:
+            pos = self.broker.pos.get(tk)
+            andere = [x for x in self.broker.offen.values() if x.ticker == tk and x.kauf and x.id != o.id]
+            if pos is not None or andere:
+                was = andere[0].kurz() if andere else f"Position über {pos.menge:g} Stk"
+                self._neu("doppelte_order", tk, f"{o.kurz()} angenommen, obwohl es schon gibt: {was}")
+        if self._kill:
+            self._neu("kauf_trotz_kill_switch", tk, f"{o.kurz()}: Konto {self.broker.eigenkapital():.2f} €, "
+                                                    f"Hoch {self._hoch:.2f} €")
+        if self._limit_tag == self._heute():
+            self._neu("kauf_trotz_tageslimit", tk, f"{o.kurz()}: Tagesstart {self._tagesstart:.2f} €, "
+                                                   f"jetzt {self.broker.eigenkapital():.2f} €")
+        if self.pausiert:
+            self._neu("kauf_trotz_pause", tk, o.kurz())
+        if s.get("swing_market_filter_enabled", True) and not self.marktfilter(t):
+            self._neu("kauf_trotz_marktfilter", tk, f"{o.kurz()}: S&P 500 nicht über steigender SMA50")
+        sitzung = self.kurse.kalender.sitzung(t)
+        if sitzung is None:
+            self._neu("kauf_ausserhalb_fenster", tk, f"{o.kurz()}: Börse ist geschlossen")
+        else:
+            ab = sitzung[0] + 60 * float(s.get("swing_entry_delay_min", 30)) - 5
+            bis = sitzung[1] - 60 * float(s.get("swing_entry_end_before_close_min", 30)) + 150
+            if not ab <= t <= bis:
+                self._neu("kauf_ausserhalb_fenster", tk, f"{o.kurz()}: Börse schließt heute um "
+                                                         f"{self.r.protokoll.uhr_text(sitzung[1])[11:16]} Uhr")
+        soll = self.kurse.kalender.letzter_fertiger(t)
+        df = getattr(self.r.engine, "_swing_daily", {}).get(o.sym)
+        if df is not None and len(df) and soll is not None and df.index[-1].date().toordinal() < soll:
+            self._neu("kauf_auf_alten_daten", tk, f"Signal vom {df.index[-1].date()}, letzter Handelstag war "
+                                                  f"{dt.date.fromordinal(soll)}")
+        sperre = 86_400 * float(s.get("swing_reentry_cooldown_days", 0) or 0)
+        letzte = [e.ende for e in self.broker.episoden if e.ticker == tk and e.ende is not None]
+        if letzte and t - letzte[-1] < sperre - 180:
+            self._neu("wiedereinstieg_zu_frueh", tk, f"letzter Verkauf war {self.r.protokoll.uhr_text(letzte[-1])}")
+
+    def bei_fill(self, o: Order, f: Fill) -> None:
+        self._pos_seit[o.ticker] = f.ts
+        if o.kauf or o.ticker not in self.broker.pos:         # neuer Kauf, neuer Stop
+            self._stop_hoch.pop(o.ticker, None)
+        if self.broker.bargeld < -0.01:
+            self._neu("bargeld_negativ", o.ticker, f"Bargeld {self.broker.bargeld:.2f} €")
+
+    # -- eigene Wahrheit --------------------------------------------------
+    def _heute(self) -> str:
+        return self.uhr.datum().date().isoformat()
+
+    def _tagesbeginn(self) -> None:
+        self.broker.bis(self.uhr.jetzt)
+        self._tagesstart = self.broker.eigenkapital()
+        self._limit_takte = 0
+
+    @property
+    def kill_aktiv(self) -> bool:
+        return self._kill
+
+    def kill_freigegeben(self) -> None:
+        self._kill, self._kill_takte = False, 0
+        self._hoch = self.broker.eigenkapital()
+        self._freigabe = self.uhr.jetzt
+
+    def _pruefe_freigabe(self, eq: float) -> None:
+        """Direkt nach der Freigabe: Ist der Kill-Switch ohne neuen Verlust schon wieder aktiv?"""
+        if self._freigabe is None:
+            return
+        if self.uhr.jetzt - self._freigabe > 900:
+            self._freigabe = None
+            return
+        try:
+            halted = json.loads((self.r.daten / "equity_guard.json").read_text()).get("halted")
+        except (OSError, ValueError):
+            return
+        pct = float(self.s.get("equity_kill_pct", 0) or 0)
+        if halted and eq > self._hoch * (1 - pct / 100):
+            self._neu("freigabe_wirkungslos", "", f"Konto {eq:.2f} €, bei der Freigabe {self._hoch:.2f} €")
+            self._freigabe = None
+
+    def _kill_und_limit(self, eq: float) -> None:
+        """Kleiner Abstand (0,2 bzw. 0,1 Prozentpunkte) und zwei Durchläufe Geduld, weil Bot und Prüfer den Kontostand
+        nicht in derselben Sekunde sehen."""
+        self._hoch = max(self._hoch, eq)
+        pct = float(self.s.get("equity_kill_pct", 0) or 0)
+        if pct > 0 and not self._kill:
+            self._kill_takte = self._kill_takte + 1 if eq < self._hoch * (1 - (pct + 0.2) / 100) else 0
+            self._kill = self._kill_takte >= 2
+        limit = float(self.s.get("daily_drawdown_limit_pct", 0) or 0)
+        if limit > 0:
+            self._limit_takte = self._limit_takte + 1 if eq < self._tagesstart * (1 - (limit + 0.1) / 100) else 0
+            if self._limit_takte >= 2:
+                self._limit_tag = self._heute()
+
+    def marktfilter(self, t: float) -> bool:
+        """S&P 500: letzter Schluss über der SMA50 und SMA50 höher als vor 5 Tagen (nur abgeschlossene Tage)."""
+        tag = self.kurse.kalender.letzter_fertiger(t)
+        if tag not in self._filter:
+            T = self.kurse.titel[self.kurse.index]
+            i = T.tage.index(tag) + 1
+            n = int(self.s.get("swing_index_sma", 50))
+            c = T.werte[:i, 3]
+            self._filter[tag] = bool(len(c) >= n + 6 and c[-1] > c[-n:].mean() > c[-n - 5:-5].mean())
+        return self._filter[tag]
+
+    def _trend_gebrochen(self, sym: str, t: float) -> Optional[int]:
+        """Letzter abgeschlossener Tag, wenn dessen Schluss klar unter der EMA10 liegt, sonst None."""
+        T = self.kurse.titel[sym]
+        k = int(np.searchsorted(T.zu, t, side="right"))
+        if k < 12:
+            return None
+        key = (sym, T.tage[k - 1])
+        if key not in self._trend:
+            n = int(self.s.get("swing_trail_ema", 10))
+            c = T.werte[max(0, k - 252):k, 3]
+            e, a = c[0], 2 / (n + 1)
+            for x in c[1:]:
+                e += a * (x - e)
+            self._trend[key] = bool(c[-1] < e * 0.9995)
+        return T.tage[k - 1] if self._trend[key] else None
+
+    # -- nach jedem Durchlauf ---------------------------------------------
+    def bot_gestartet(self, engine) -> None:
+        self.takt_beginn = self.uhr.jetzt
+
+    def bot_gestoppt(self) -> None:
+        self._con = None
+        if self.not_aus_gedrueckt:
+            self.not_aus_gedrueckt = False
+            for tk, pos in self.broker.pos.items():
+                verkauf = sum(o.rest for o in self.broker.offen.values() if o.ticker == tk and not o.kauf and o.art == "MARKET")
+                if verkauf < pos.menge - 1e-6:
+                    self._neu("position_nach_not_aus", tk, f"{pos.menge:g} Stk noch da, im Verkauf {verkauf:g}")
+            for o in self.broker.offen.values():
+                if o.kauf:
+                    self._neu("position_nach_not_aus", o.ticker, f"{o.kurz()} liegt noch beim Broker")
+
+    def haengt(self, text: str) -> None:
+        self._neu("bot_haengt", "", text)
+
+    def nach_takt(self, engine) -> None:
+        b, t = self.broker, self.uhr.jetzt
+        eq = b.eigenkapital(t)
+        self._kill_und_limit(eq)
+        self._pruefe_freigabe(eq)
+        dauer = t - self.takt_beginn
+        if dauer > 600:
+            self._neu("bot_haengt", "", f"Durchlauf dauerte {dauer / 60:.0f} Minuten")
+        neu = self.r.protokoll.anzahl != self._journal_zuletzt
+        if not (b.pos or b.offen or self._journal or self._laufend) and not neu:
+            return                                            # nichts offen, nichts passiert
+        self._journal_zuletzt = self.r.protokoll.anzahl
+        self._lies_journal()
+        self._abgleich(b, t)
+        self._schutz(b, t)
+
+    def _lies_journal(self) -> None:
+        if self._con is None:                                 # dieselbe Verbindung wie der Bot, gelesen wird nur
+            self._con = self.r.db.connect(self.r.daten / "journal.db")
+            self._con.row_factory = sqlite3.Row
+        zeilen = [dict(z) for z in self._con.execute("SELECT * FROM trades WHERE status='open'")]
+        self._journal = {z["ticker"]: z for z in zeilen}
+        geschlossen = self._con.execute("SELECT * FROM trades WHERE status='closed' ORDER BY id").fetchall() \
+            if len(self._geprueft) < self._anzahl_geschlossen() else []
+        for z in geschlossen:
+            if z["id"] not in self._geprueft:
+                self._vergleiche_gewinn(dict(z))
+
+    def _anzahl_geschlossen(self) -> int:
+        return self._con.execute("SELECT COUNT(*) FROM trades WHERE status='closed'").fetchone()[0]
+
+    def _abgleich(self, b, t: float) -> None:
+        maximal = int(self.s.get("swing_max_open_positions", 1))
+        self._zustand("zu_viele_positionen", "", len(b.pos) > maximal,
+                      f"{len(b.pos)} Positionen ({', '.join(b.pos)}), erlaubt {maximal}")
+        for tk in set(b.pos) | set(self._journal) | {k[1] for k in self._laufend}:
+            pos, j = b.pos.get(tk), self._journal.get(tk)
+            verkauf = sum(o.rest for o in b.offen.values() if o.ticker == tk and not o.kauf and o.art == "MARKET")
+            self._zustand("position_ohne_journal", tk, pos is not None and j is None and verkauf < pos.menge - 1e-6,
+                          f"{pos.menge if pos else 0:g} Stk beim Broker, im Journal kein offener Trade", 4)
+            self._zustand("journal_ohne_position", tk, pos is None and j is not None,
+                          f"Journal: {j['quantity'] if j else 0:g} Stk offen, beim Broker nichts", 4)
+            ungleich = pos is not None and j is not None and abs(pos.menge - j["quantity"]) > max(1e-4, 0.001 * pos.menge)
+            self._zustand("menge_ungleich", tk, ungleich and verkauf == 0,
+                          f"Broker {pos.menge if pos else 0:g} Stk, Journal {j['quantity'] if j else 0:g} Stk", 4)
+            alte = [o for o in b.offen.values() if o.ticker == tk and o.kauf and t - o.erstellt > 120]
+            self._zustand("kauf_order_vergessen", tk, bool(alte), alte[0].kurz() if alte else "", 2)
+
+    def _schutz(self, b, t: float) -> None:
+        for tk in set(b.pos) | {k[1] for k in self._laufend}:
+            pos, j = b.pos.get(tk), self._journal.get(tk)
+            verkaeufe = [o for o in b.offen.values() if o.ticker == tk and not o.kauf]
+            im_verkauf = pos is not None and sum(o.rest for o in verkaeufe if o.art == "MARKET" or o.ausgeloest) >= pos.menge - 1e-6
+            gestoppt = sum(o.rest for o in verkaeufe if o.art == "STOP")
+            fehlt = pos is not None and not im_verkauf and gestoppt < pos.menge * 0.999
+            if self.s.get("swing_broker_stop_enabled"):
+                self._zustand("position_ohne_stop", tk, fehlt, f"{pos.menge if pos else 0:g} Stk, davon mit Stop beim "
+                                                               f"Broker {gestoppt:g}", 5)
+            sitzung = self.kurse.kalender.sitzung(t)
+            stop = float(j["stop_loss"] or 0) if j else 0.0
+            offen = sitzung is not None and t > sitzung[0] + 180
+            geld = b.geld(tk) if pos else 0.0
+            self._zustand("stop_nicht_ausgefuehrt", tk, bool(pos and stop and offen and not im_verkauf and geld < stop * 0.9995),
+                          f"Kurs {geld:.2f}, Stop {stop:.2f}", 3)
+            versaeumt = False
+            if pos and j and sitzung and t > sitzung[0] + 3600 and not im_verkauf:
+                tag = self._trend_gebrochen(pos.sym, t)
+                gekauft = dt.datetime.fromtimestamp(self._beginn(tk), NY).date().toordinal()
+                versaeumt = tag is not None and tag >= gekauft
+            self._zustand("ausstieg_versaeumt", tk, versaeumt, "Schluss gestern unter EMA10, Position noch da", 3)
+            if pos and j and j["id"] not in self._einstieg_geprueft:
+                self._einstieg_geprueft.add(j["id"])
+                self._pruefe_groesse(tk, j)
+
+    def _beginn(self, tk: str) -> float:
+        return self.broker._offene_episode[tk].beginn
+
+    def _pruefe_groesse(self, tk: str, j: dict) -> None:
+        ep = self.broker._offene_episode[tk]
+        menge, kurs = ep.mittel(True)
+        fx = ep.fills[0].fx
+        eq = self._kapital_bei_kauf.get(ep.fills[0].order_id) or self.broker.eigenkapital()
+        anteil, grenze = menge * kurs / fx / eq * 100, float(self.s.get("swing_max_position_pct", 40))
+        if anteil > grenze * 1.01:
+            self._neu("position_zu_gross", tk, f"{anteil:.1f} % des Kontos, erlaubt {grenze:.0f} %")
+        risiko = menge * (kurs - float(j["initial_stop_loss"])) / fx / eq * 100
+        soll = float(self.s.get("swing_risk_per_trade_pct", 0.75))
+        if risiko > soll * 1.05:
+            self._neu("risiko_zu_hoch", tk, f"{risiko:.2f} % des Kontos bis zum Stop, eingestellt {soll:.2f} %")
+
+    # -- Gewinn im Journal gegen das echte Konto ----------------------------
+    def _vergleiche_gewinn(self, j: dict) -> None:
+        oid = str(j["t212_entry_order_id"] or "")
+        ep = next((e for e in reversed(self.broker.episoden) if oid in map(str, e.order_ids(True))), None)
+        if ep is not None and ep.ende is None:
+            return                                            # Position ist noch da: später vergleichen
+        self._geprueft.add(j["id"])
+        if ep is None:
+            return
+        wert = sum(-f.eur for f in ep.fills if f.menge > 0)
+        diff, grenze = float(j["pnl_abs"] or 0) - ep.pnl, max(0.05, 0.0015 * wert)
+        if abs(diff) <= grenze:
+            return
+        menge, ein = ep.mittel(True)
+        aus = ep.mittel(False)[1] * ep.split
+        fx_ein, fx_aus = ep.fills[0].fx, ep.fills[-1].fx
+        notional = float(j["entry_price"]) * float(j["quantity"])
+        fx_j = (float(j["pnl_abs"]) / float(j["pnl_pct"]) * 100 / notional) if j["pnl_pct"] else 1 / fx_aus
+        kurs = (float(j["exit_price"]) - aus) * float(j["quantity"]) * fx_j
+        g = self.broker.gebuehr                               # so viel macht allein der Wechselkurs des Journals aus
+        waehrung = menge * ((aus - ein) - 2 * g * ein) * fx_j - menge * (aus * (1 - g) / fx_aus - ein * (1 + g) / fx_ein)
+        eins = abs(fx_j - 1) < 0.002 and abs(1 / fx_aus - 1) > 0.004
+        teile = [f"Wechselkurs {waehrung:+.2f} €"]
+        if abs(kurs) >= 0.02:
+            teile.append(f"Verkaufskurs {kurs:+.2f} € (Quelle: {j['exit_price_source'] or 'geschätzt'})")
+        if eins:
+            teile.append("mit Wechselkurs 1,0 gerechnet")
+        if abs(menge - float(j["quantity"])) > 1e-6:
+            teile.append(f"Stückzahl {float(j['quantity']):g} statt {menge:g}")
+        regel = "gewinn_ohne_waehrung" if abs(diff - waehrung) <= grenze and not eins else "gewinn_falsch"
+        v = self._neu(regel, j["ticker"], f"Journal {float(j['pnl_abs']):+.2f} €, Konto {ep.pnl:+.2f} € "
+                                          f"({'; '.join(teile)})")
+        v["diff_eur"], v["waehrung_eur"], v["kurs_eur"], v["wechselkurs_1"] = \
+            round(diff, 4), round(waehrung, 4), round(kurs, 4), eins
+
+    # -- Ausnahmen im Log --------------------------------------------------
+    def ausnahme(self, record, text: str, exc: BaseException, ticker: str) -> None:
+        m = self.r.m
+        erwartet = (m.trading212_client.Trading212ApiError, m.market_data.MarketDataError, httpx.HTTPError)
+        if self.r.stoerer is not None and isinstance(exc, erwartet):
+            return                                            # Folge einer eingebauten Störung, sauber abgefangen
+        gleiche = [v for v in self.verstoesse if v["regel"] == "ausnahme" and v.get("art") == type(exc).__name__]
+        if len(gleiche) < 5:
+            v = self._neu("ausnahme", ticker, f"{text[:160]} ({type(exc).__name__}: {str(exc)[:160]})")
+            v["art"] = type(exc).__name__
+
+    # -- Schluss -----------------------------------------------------------
+    def am_ende(self, engine) -> None:
+        try:
+            self._lies_journal()
+        except sqlite3.Error:
+            pass
+        for e in self._laufend.values():
+            self._abschliessen(e)
+        self.bot_gestoppt()
+        for v in self.verstoesse:                             # hat der Bot selbst um Hilfe gerufen?
+            ab = v.get("ts_beginn", v["ts"]) - 900
+            bis = v["ts"] + 60 * (v["dauer_min"] or 0) + 900
+            v["gemeldet"] = any(ab <= ts <= bis and v["titel"] and v["titel"] in titel + text
+                                and any(w in (titel + text).lower() for w in ("prüfen", "unklar", "fehlgeschlagen"))
+                                for ts, titel, text in self.r.melder.liste)
+
+    def ergebnis(self) -> list[dict]:
+        return [{k: v for k, v in x.items() if k not in ("ts_beginn",)} for x in self.verstoesse]
+
+
+def zusammenfassung(verstoesse: list[dict]) -> dict[str, int]:
+    z: dict[str, int] = defaultdict(int)
+    for v in verstoesse:
+        z[v["regel"]] += 1
+    return dict(z)

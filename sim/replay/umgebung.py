@@ -1,0 +1,305 @@
+"""Lädt den Bot-Code aus einem Ordner und dichtet ihn ab: kein Netz, keine .env, keine Schlüssel.
+
+Mit `--app <Ordner>` prüft derselbe Replay auch einen anderen Stand des Bots (z. B. einen Pull Request).
+Der fremde Ordner wird nur gelesen: keine Zwischendateien, kein data/-Ordner.
+"""
+from __future__ import annotations
+
+import importlib
+import logging
+import os
+import pathlib
+import socket
+import sqlite3
+import sys
+import tempfile
+from collections import deque
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Callable, Optional
+
+import httpx
+
+from sim.replay.uhr import Zeitersatz, _ModulErsatz
+
+EIGENER_ORDNER = Path(__file__).resolve().parents[2]
+_GEHEIM = ("T212_", "ENABLE_LIVE", "TWELVEDATA", "DASHBOARD_", "ALPACA", "LOG_LEVEL")
+_MODULE = ("config", "indicators", "journal", "market_data", "notifications", "risk_manager", "state",
+           "trading212_client", "broker_stop", "strategy.base", "strategy.swing_pullback", "bot_engine")
+
+
+class NetzGesperrt(RuntimeError):
+    """Im Replay darf nichts ins Internet."""
+
+
+def _gesperrt(*a, **k):
+    raise NetzGesperrt("Netzzugriff im Replay gesperrt")
+
+
+@contextmanager
+def ohne_netz():
+    """Sperrt alle Netzverbindungen dieses Prozesses, solange der Block läuft."""
+    namen = [(socket.socket, "connect"), (socket.socket, "connect_ex"), (socket, "create_connection"), (socket, "getaddrinfo")]
+    alt = [(o, n, getattr(o, n)) for o, n in namen]
+    for o, n in namen:
+        setattr(o, n, _gesperrt)
+    try:
+        yield
+    finally:
+        for o, n, w in alt:
+            setattr(o, n, w)
+
+
+def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
+    """Importiert das Paket `app` aus `app_ordner` (Standard: dieses Repo). Pro Prozess nur ein Stand möglich."""
+    ordner = Path(app_ordner or EIGENER_ORDNER).resolve()
+    if not (ordner / "app" / "bot_engine.py").exists():
+        raise FileNotFoundError(f"Kein Bot-Code gefunden: {ordner / 'app' / 'bot_engine.py'}")
+    geladen = sys.modules.get("app")
+    if geladen is not None:
+        woher = Path(list(geladen.__path__)[0]).resolve().parent
+        if woher != ordner:
+            raise RuntimeError(f"In diesem Prozess ist schon der Bot aus {woher} geladen, gewünscht ist {ordner}")
+    else:
+        for k in list(os.environ):
+            if k.upper().startswith(_GEHEIM):
+                del os.environ[k]                       # Schlüssel dieses Rechners gehen den Replay nichts an
+        if ordner != EIGENER_ORDNER:
+            sys.pycache_prefix = str(Path(tempfile.gettempdir()) / "replay_pycache")
+        echt_mkdir, cwd = pathlib.Path.mkdir, os.getcwd()
+
+        def mkdir(self, *a, **k):                       # app/config.py legt beim Import data/ an: hier nicht nötig
+            if ordner in Path(os.path.abspath(self)).parents:
+                return None
+            return echt_mkdir(self, *a, **k)
+        leer = tempfile.mkdtemp(prefix="replay_leer_")  # hier liegt keine .env, der Bot liest sie aus dem Startordner
+        sys.path.insert(0, str(ordner))
+        try:
+            pathlib.Path.mkdir = mkdir
+            os.chdir(leer)
+            importlib.import_module("app.bot_engine")
+        finally:
+            os.chdir(cwd)
+            pathlib.Path.mkdir = echt_mkdir
+            sys.path.remove(str(ordner))
+            try:
+                os.rmdir(leer)
+            except OSError:
+                pass
+    m = SimpleNamespace(ordner=ordner, **{n.replace(".", "_"): importlib.import_module(f"app.{n}") for n in _MODULE})
+    if Path(m.bot_engine.__file__).resolve().parents[1] != ordner:
+        raise RuntimeError(f"Falscher Bot-Code geladen: {m.bot_engine.__file__}")
+    if m.config.env_settings.t212_api_key or m.config.env_settings.is_live:
+        raise RuntimeError("Der Bot hat Zugangsdaten geladen. Der Replay läuft nur ohne.")
+    return m
+
+
+# ---------------------------------------------------------------------------
+class _DauerVerbindung(sqlite3.Connection):
+    """close() lässt die Datei offen. Das Journal öffnet sie sonst viele tausend Mal am simulierten Tag."""
+
+    def close(self) -> None:
+        if self.in_transaction:
+            self.rollback()
+
+    def wirklich_zu(self) -> None:
+        sqlite3.Connection.close(self)
+
+
+class SqliteErsatz:
+    """sqlite3 fürs Journal: gleiche Datei, gleiche Befehle, nur ohne Warten auf die Festplatte."""
+
+    def __init__(self):
+        self._offen: dict[str, _DauerVerbindung] = {}
+        self.modul = _ModulErsatz(sqlite3, connect=self.connect)
+
+    def connect(self, pfad, *a, **k):
+        key = str(pfad)
+        c = self._offen.get(key)
+        if c is None:
+            c = self._offen[key] = sqlite3.connect(key, factory=_DauerVerbindung)
+            for pragma in ("synchronous=OFF", "journal_mode=MEMORY", "locking_mode=EXCLUSIVE"):
+                c.execute(f"PRAGMA {pragma}")
+        return c
+
+    def alle_zu(self) -> None:
+        for c in self._offen.values():
+            c.close()
+            c.wirklich_zu()
+        self._offen.clear()
+
+
+class _SpeicherPfad(type(Path())):
+    """Dateipfad, dessen Textdateien im Arbeitsspeicher liegen. Der Bot schreibt equity_guard.json jede Minute, das
+    wären im Replay Millionen Schreibvorgänge. Sobald jemand die Datei anders anfasst (umbenennen, öffnen), kommt der
+    Inhalt vorher auf die Platte."""
+    speicher: dict = {}
+
+    def exists(self, **k) -> bool:
+        return str(self) in self.speicher or super().exists(**k)
+
+    def read_text(self, encoding=None, errors=None) -> str:
+        e = self.speicher.get(str(self))
+        return e[0] if e is not None else super().read_text(encoding, errors)
+
+    def write_text(self, data, encoding=None, errors=None, newline=None) -> int:
+        self.speicher[str(self)] = (data, encoding)
+        return len(data)
+
+    def __fspath__(self) -> str:
+        self.auf_platte(str(self))
+        return str(self)
+
+    @classmethod
+    def auf_platte(cls, name: Optional[str] = None) -> None:
+        for k in ([name] if name is not None else list(cls.speicher)):
+            e = cls.speicher.pop(k, None)
+            if e is not None:
+                Path(k).write_text(e[0], encoding=e[1])
+
+
+def speicher_pfad(ordner: Path) -> Path:
+    """Eigener Speicher je Lauf."""
+    return type("SpeicherPfad", (_SpeicherPfad,), {"speicher": {}})(ordner)
+
+
+class Meldungen:
+    """Ersatz für app.notifications.notify: sammelt die Meldungen, statt sie anzuzeigen."""
+
+    def __init__(self, uhr, weiter: Callable[[str, str], None]):
+        self.uhr, self.weiter = uhr, weiter
+        self.liste: list[tuple[float, str, str]] = []
+
+    def notify(self, title: str, message: str, enabled: bool = True, sound: bool = True) -> None:
+        self.liste.append((self.uhr.jetzt, title, message))
+        self.weiter(title, message)
+
+
+class LogFaenger(logging.Handler):
+    """Fängt das Log des Bots ab und versieht es mit der künstlichen Zeit."""
+
+    def __init__(self, uhr, ziel: Callable[[logging.LogRecord, str], None]):
+        super().__init__(logging.INFO)
+        self.uhr, self.ziel = uhr, ziel
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.ziel(record, record.getMessage())
+        except Exception:                               # ein Fehler im Protokoll darf den Bot nicht stören
+            self.handleError(record)
+
+
+@contextmanager
+def log_umleiten(faenger: LogFaenger):
+    """Leitet das gesamte Python-Log um und stellt danach alles wieder her."""
+    wurzel = logging.getLogger()
+    alt, stufe = wurzel.handlers[:], wurzel.level
+    leise = {n: logging.getLogger(n).level for n in ("httpx", "httpcore", "yfinance", "peewee", "asyncio")}
+    wurzel.handlers[:] = [faenger]
+    wurzel.setLevel(logging.INFO)
+    for n in leise:
+        logging.getLogger(n).setLevel(logging.WARNING)
+    try:
+        yield
+    finally:
+        wurzel.handlers[:] = alt
+        wurzel.setLevel(stufe)
+        for n, s in leise.items():
+            logging.getLogger(n).setLevel(s)
+
+
+# Der Bot rechnet jede Minute für 48 Titel dasselbe aus, obwohl sich die Tageskerzen nur einmal am Tag ändern.
+# Die zwei folgenden Funktionen merken sich das Ergebnis, solange die Kerzentabellen dieselben sind. Beide Originale
+# haben keine Nebenwirkungen, das Ergebnis ist also gleich. Abschaltbar mit --ohne-gedaechtnis, ein Test prüft beides.
+def rang_gedaechtnis(bot_klasse):
+    echt = bot_klasse._swing_ranks
+    merk: dict = {}
+
+    def _swing_ranks(self, universe):
+        tabellen = [self._swing_daily.get(e["yf_symbol"]) for e in universe]
+        alt = merk.get("tabellen")
+        if alt is None or len(alt) != len(tabellen) or any(a is not b for a, b in zip(alt, tabellen)):
+            merk["tabellen"], merk["raenge"] = tabellen, echt(self, universe)
+        return dict(merk["raenge"])
+    return _swing_ranks
+
+
+def setup_gedaechtnis(strategie_klasse):
+    echt = strategie_klasse.evaluate
+    merk: dict[int, tuple] = {}
+
+    def evaluate(self, d):
+        e = merk.get(id(d))
+        if e is not None and e[0] is d and e[1] is self.settings:
+            return e[2]
+        r = echt(self, d)
+        if len(merk) > 400:
+            merk.clear()
+        merk[id(d)] = (d, self.settings, r)
+        return r
+    return evaluate
+
+
+@contextmanager
+def bot_umgebung(m: SimpleNamespace, uhr, kurse, broker, melder: Meldungen, datenordner: Path,
+                 twelvedata: bool = False, gedaechtnis: bool = True):
+    """Setzt alle Ersetzungen für einen Lauf und nimmt sie danach zurück."""
+    kurse.Fehler = m.market_data.MarketDataError
+    db = SqliteErsatz()
+    datenordner = datenordner if isinstance(datenordner, _SpeicherPfad) else speicher_pfad(datenordner)
+
+    def client(*a, **k):
+        k.pop("transport", None)
+        return httpx.Client(*a, transport=httpx.MockTransport(broker.http), **k)
+    zusatz = {
+        id(httpx): _ModulErsatz(httpx, Client=client),
+        id(sqlite3): db.modul,
+        id(m.market_data.fetch_candles): kurse.fetch_candles,
+        id(m.market_data.fetch_next_earnings): kurse.fetch_next_earnings,
+        id(m.market_data.fetch_twelvedata_quote): kurse.fetch_twelvedata_quote,
+        id(m.notifications.notify): melder.notify,
+        id(m.config.JOURNAL_DB_FILE): datenordner / "journal.db",
+        id(m.market_data.yf): _ModulErsatz(SimpleNamespace(__name__="yfinance"), Ticker=_gesperrt, download=_gesperrt),
+    }
+    env, alt_key = m.config.env_settings, m.config.env_settings.twelvedata_api_key
+    strat, bot = m.strategy_swing_pullback.SwingPullbackStrategy, m.bot_engine.BotEngine
+    echt, echte_raenge = strat.evaluate, bot._swing_ranks
+    try:
+        env.twelvedata_api_key = "replay" if twelvedata else ""
+        if gedaechtnis:
+            strat.evaluate, bot._swing_ranks = setup_gedaechtnis(strat), rang_gedaechtnis(bot)
+        with Zeitersatz(uhr, zusatz), ohne_netz():
+            yield db
+    finally:
+        strat.evaluate, bot._swing_ranks = echt, echte_raenge
+        env.twelvedata_api_key = alt_key
+        db.alle_zu()
+        datenordner.auf_platte()
+
+
+class Protokoll:
+    """Alles, was passiert, in zeitlicher Reihenfolge: Broker, Bot-Log, Störungen, Mensch.
+    Die letzten Einträge bleiben im Speicher (für den „Ablauf“ eines Verstoßes), alle gehen in eine Textdatei."""
+
+    def __init__(self, uhr, datei: Optional[Path] = None, merken: int = 4000):
+        self.uhr = uhr
+        self.letzte: deque = deque(maxlen=merken)
+        self._f = open(datei, "w", encoding="utf-8") if datei else None
+        self.anzahl = 0
+
+    def __call__(self, wer: str, art: str, ticker: str = "", text: str = "", ts: Optional[float] = None, **mehr) -> None:
+        ts = self.uhr.jetzt if ts is None else ts
+        self.anzahl += 1
+        self.letzte.append({"ts": ts, "wer": wer, "art": art, "ticker": ticker, "text": text, **mehr})
+        if self._f is not None:
+            self._f.write(f"{self.uhr_text(ts)} {wer:<8} {ticker + ' ' if ticker else ''}{text}\n")
+
+    def uhr_text(self, ts: float) -> str:
+        from datetime import datetime
+        return datetime.fromtimestamp(ts, self.uhr.zone).strftime("%Y-%m-%d %H:%M:%S")
+
+    def schliessen(self) -> None:
+        if self._f is not None:
+            self._f.close()
+            self._f = None
