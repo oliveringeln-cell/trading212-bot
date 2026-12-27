@@ -208,8 +208,8 @@ Deutlich mehr Rendite, aber in jedem Abschnitt über der 20-%-Grenze. Hebel blei
 
 ## Was offen ist
 
-- Gegenrechnung von A durch Dilaras Claude, danach Papierlauf neben H1.
-- Der Papierhandel (`sim/etf_papier.py`) handelt bei jeder Änderung des Solls, nicht erst ab 10 Punkten Abweichung (Regel 5). Für A heißt das: gleiches Ergebnis, aber rund doppelt so viele Aufträge (2013–2020: 1,08 % pro Monat, −15,5 %, 468 statt 216 Aufträge). A kann dort also laufen. Wer die Aufträge genau vergleichen will, baut Regel 5 vorher ein.
+- Gegenrechnung von A durch Dilaras Claude, nur nach dem Regeltext.
+- Papierlauf neben H1. Der Code liegt schon auf `main` (`H1Bremse` in `sim/zielgewichte.py`, PR #15, voller und halber Einsatz). Geprüft für 2013–2020: Das Soll ist an allen 2.023 Xetra-Tagen gleich, beide Rechnungen kommen auf 216 Aufträge und −15,6 %. Nur Regel 6 fehlt dort, deshalb 1,083 statt 1,081 % pro Monat. Der Start auf dem Server braucht Olivers Ja.
 - Die Siegel von B und C sind noch zu. Wer dort weitersucht, meldet eine neue Familie an und legt den Maßstab vorher fest.
 - Idee für die nächste Familie, nicht gerechnet: Konto teilen, eine Hälfte A, eine Hälfte Rotation. Beide hatten ihre schlechteste Zeit zu verschiedenen Zeiten (A ab 2000, die Rotation 1985 bis 1988).
 
