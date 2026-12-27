@@ -4,12 +4,12 @@ ueber dem Broker-Stop; der Broker-Stop greift nur, wenn der Bot nicht reagiert (
 Alle Fehler werden abgefangen: schlaegt etwas fehl, laeuft der Bot mit dem Software-Stop weiter."""
 from __future__ import annotations
 
-import json
 import logging
 import time
 from pathlib import Path
 from typing import Optional
 
+from app import state_file
 from app.trading212_client import Trading212ApiError
 
 logger = logging.getLogger(__name__)
@@ -27,15 +27,15 @@ class BrokerStopGuard:
 
     # -- Zustand --
     def _load(self) -> dict:
-        try:
-            return json.loads(self.file.read_text()) if self.file.exists() else {}
-        except Exception:
-            logger.warning("broker_stops.json nicht lesbar - starte leer.", exc_info=True)
-            return {}
+        """Unlesbare Datei oder Eintraege: leer starten. Liegt doch ein Stop beim Broker, findet ihn _adopt_open_stop."""
+        zustand, data = state_file.lesen(self.file)
+        if zustand == state_file.KAPUTT:
+            logger.warning("broker_stops.json nicht lesbar - starte leer, vorhandene Stops werden beim Broker gesucht.")
+        return {tk: rec for tk, rec in data.items() if isinstance(rec, dict) and {"id", "price", "qty"} <= rec.keys()}
 
     def _save(self) -> None:
         try:
-            self.file.write_text(json.dumps(self.orders, indent=1))
+            state_file.schreiben(self.file, self.orders, mit_sicherung=False)
         except Exception:
             logger.warning("broker_stops.json nicht schreibbar.", exc_info=True)
 

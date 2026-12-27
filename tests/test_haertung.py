@@ -158,6 +158,36 @@ def test_01d_not_aus_datei_nicht_schreibbar():
     print("OK 1d: Datei nicht schreibbar -> Not-Aus gilt aus dem Speicher weiter")
 
 
+# ================================================================ 2) Gemerkte Broker-Stops (broker_stops.json)
+def test_02a_absturz_beim_merken_des_broker_stops():
+    ordner, b = ordner_neu(), FakeBroker()
+    b.halten(T, 10.0, 100.0, 110.0)
+    e = bot(b, ordner)
+    assert e.broker_stops.sync(T, 10.0, 96.0, 110.0) == "placed"
+    nummer = e.broker_stops.record(T)["id"]
+    with absturz_beim_schreiben():
+        e.broker_stops._save()
+    e = bot(b, ordner)
+    assert (e.broker_stops.record(T) or {}).get("id") == nummer, "Nummer der Stop-Order nach dem Absturz vergessen"
+    print("OK 2a: Absturz beim Schreiben -> der Bot kennt seinen Broker-Stop nach dem Neustart noch")
+
+
+def test_02b_unsinnige_stop_datei_blockiert_nicht_den_verkauf():
+    """Datei da, aber unbrauchbar: Vorher scheiterte danach jeder Stop und sogar der Verkauf an einem Folgefehler."""
+    for inhalt in ("", "{", "[]", '{"AAPL_US_EQ": {}}', '{"AAPL_US_EQ": 7}'):
+        ordner, b = ordner_neu(), FakeBroker()
+        b.halten(T, 10.0, 100.0, 110.0)
+        e = bot(b, ordner)
+        trade = offener_trade(e)
+        e.broker_stops.sync(T, 10.0, 96.0, 110.0)
+        (ordner / "broker_stops.json").write_text(inhalt)
+        e = bot(b, ordner)
+        assert e.broker_stops.sync(T, 10.0, 96.0, 110.0) == "placed" and len(b.offen) == 1, f"Inhalt {inhalt!r}"
+        e._exit_position(trade, T, 95.0, "Stop-Loss", S)
+        assert T not in b.pos and not b.offen, f"Inhalt {inhalt!r}: nicht verkauft"
+    print("OK 2b: Stop-Datei leer/halb/unsinnig -> vorhandener Stop wird beim Broker gefunden, Verkauf geht")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)
