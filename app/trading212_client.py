@@ -45,9 +45,19 @@ class OrderStatusUnknownError(Trading212ApiError):
     `except Trading212ApiError`-Stellen ihn weiterhin ab: der Bot stuerzt also nicht ab."""
 
 
+class OrderNotSentError(Trading212ApiError):
+    """Eine Order ist SICHER NICHT beim Broker angelegt worden: Die Verbindung kam gar nicht erst zustande,
+    oder der Broker hat wegen zu vieler Anfragen (HTTP 429) abgelehnt. Ein spaeterer neuer Versuch ist sicher."""
+
+
 class _AntwortUnklar(Exception):
-    """Nur intern: Eine Order-Anfrage ist rausgegangen, die Antwort fehlt oder ist ein Serverfehler (5xx).
+    """Nur intern: Eine Order-Anfrage ist rausgegangen, die Antwort fehlt, ist unlesbar oder ein Serverfehler (5xx).
     Dann weiss niemand, ob der Broker die Order angelegt hat. Wird in `_place_order` behandelt."""
+
+
+class _NichtGesendet(Exception):
+    """Nur intern: Die Verbindung zum Broker kam nie zustande (httpx.ConnectError). Die Order ist also nie
+    rausgegangen, ein zweites Senden ist sicher. Wird in `_place_order` behandelt."""
 
 
 @dataclass
@@ -115,13 +125,14 @@ class Trading212Client:
           Warten und erneut senden ist hier immer sicher, auch bei Orders.
         - Verbindungsfehler (z. B. Timeout): Bei Abfragen (GET) und Stornos (DELETE) wird wiederholt.
           Bei Orders (is_order=True) NICHT: Die Order kann trotzdem angekommen sein. Dann wird
-          `_AntwortUnklar` geworfen und `_place_order` prueft beim Broker nach.
+          `_AntwortUnklar` geworfen und `_place_order` sieht beim Broker nach.
+          Ausnahme: Kam die Verbindung nie zustande (httpx.ConnectError), ging nichts raus -> `_NichtGesendet`.
         """
         last_exc: Exception | None = None
         had_connection_error = False   # gab es in diesem Aufruf schon einen Verbindungsfehler?
-        # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, portfolio 1/5 s, sonst 1/1 s)
+        # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, portfolio und offene Orders 1/5 s, sonst 1/1 s)
         if method.upper() == "GET":
-            gap = 2.2 if path.endswith("/account/cash") else 5.2 if path.endswith("/portfolio") else 1.1
+            gap = 2.2 if path.endswith("/account/cash") else 5.2 if path.endswith(("/portfolio", "/equity/orders")) else 1.1
             last = self._last_call.get(path, 0.0)
             now = time.monotonic()
             if now - last < gap:
@@ -131,6 +142,8 @@ class Trading212Client:
             try:
                 resp = self._client.request(method, path, params=params, json=json_body)
             except httpx.HTTPError as exc:
+                if is_order and isinstance(exc, httpx.ConnectError):
+                    raise _NichtGesendet(f"{type(exc).__name__}: {exc}") from exc
                 if is_order:
                     # Nicht blind wiederholen: Die Order kann beim Broker angekommen sein,
                     # nur die Antwort ging verloren. Pruefung uebernimmt _place_order.
@@ -176,8 +189,15 @@ class Trading212Client:
 
             if resp.status_code == 204 or not resp.content:
                 return None
-            return resp.json()
+            try:
+                return resp.json()
+            except ValueError as exc:
+                if is_order:   # Der Broker hat "ok" gesagt, aber die Antwort ist unlesbar: Order liegt vermutlich dort
+                    raise _AntwortUnklar(f"Antwort nicht lesbar: {exc}") from exc
+                raise
 
+        if is_order:   # hier kommt eine Order nur nach lauter 429-Antworten an: sicher nicht angelegt
+            raise OrderNotSentError(f"Order nicht angenommen: {max_retries}x Rate-Limit (HTTP 429)", status_code=429)
         raise Trading212ApiError(f"Request fehlgeschlagen nach {max_retries} Versuchen: {last_exc}")
 
     def close(self) -> None:
@@ -349,39 +369,43 @@ class Trading212Client:
     # verloren (Timeout, Netz weg, Serverfehler), kann die Order trotzdem angelegt worden sein.
     # Einfach nochmal senden waere dann eine ZWEITE Order mit echtem Geld.
     #
-    # Ablauf in _place_order:
-    #   1. Order senden. Kommt eine Antwort: fertig (wie bisher).
+    # Regel (Review Dilara 2026-12-18): Eine Order geht hoechstens EINMAL raus.
+    #   1. Order senden. Kommt eine Antwort mit Order-ID: fertig.
     #   2. Keine/kaputte Antwort: kurz warten, dann beim Broker nachsehen (offene Orders, Order-Historie).
-    #      - Order gefunden       -> diese zurueckgeben, NICHTS neu senden.
-    #      - sicher nicht gefunden -> genau EINMAL neu senden.
-    #      - unklar               -> nichts senden, OrderStatusUnknownError (Warnung im Log).
-    #   3. Klappt auch der zweite Versuch nicht und findet sich danach nichts: OrderStatusUnknownError.
-    #      Es gibt also hoechstens zwei Sendeversuche, nie drei.
+    #      - gefunden  -> diese Order zurueckgeben.
+    #      - sonst     -> OrderStatusUnknownError. Auch "nicht gefunden" reicht NICHT fuer ein zweites Senden,
+    #                     denn eine ausgefuehrte Order kann in den Listen verspaetet auftauchen.
+    #   Einzige Ausnahme: Kam die Verbindung nie zustande (ConnectError), ist nichts rausgegangen.
+    #   Dann gibt es genau einen zweiten Versuch, danach OrderNotSentError.
 
     def _place_order(self, order_type: str, path: str, body: dict) -> OrderResult:
-        first_sent_at = time.time()
+        name = f"{order_type} {body.get('ticker')} x{body.get('quantity')}"
+        sent_at = time.time()
         for attempt in (1, 2):
             try:
                 data = self._request("POST", path, json_body=body, is_order=True) or {}
-                return self._order_result(data)
+                if isinstance(data, dict) and data.get("id") is not None:
+                    return self._order_result(data)
+                raise _AntwortUnklar("Antwort ohne Order-ID")
+            except _NichtGesendet as exc:
+                if attempt == 1:
+                    logger.warning("Order %s: keine Verbindung (%s), nichts gesendet. Ein zweiter Versuch folgt.", name, exc)
+                    time.sleep(self.ORDER_CHECK_WAIT_S)
+                    continue
+                raise OrderNotSentError(f"Order {name}: keine Verbindung zu Trading 212, nichts gesendet ({exc})") from exc
             except _AntwortUnklar as exc:
-                logger.warning("Order %s %s x%s: Antwort fehlt (%s). Pruefe beim Broker, ob sie angekommen ist ...",
-                               order_type, body.get("ticker"), body.get("quantity"), exc)
+                logger.warning("Order %s: Antwort fehlt oder ist unklar (%s). Sehe beim Broker nach ...", name, exc)
+                break
 
-            verdict, found = self._find_sent_order(order_type, body, first_sent_at)
-            if verdict == "found":
-                logger.warning("Order %s %s x%s ist trotz fehlender Antwort beim Broker angekommen (Order %s). "
-                               "Sende sie NICHT erneut.", order_type, body.get("ticker"), body.get("quantity"),
-                               found.order_id)
-                return found
-            if verdict == "unclear" or attempt == 2:
-                msg = (f"Order {order_type} {body.get('ticker')} x{body.get('quantity')}: unklar, ob sie bei Trading 212 "
-                       f"angekommen ist. Sie wird NICHT erneut gesendet. Bitte in der Trading-212-App pruefen.")
-                logger.error(msg)
-                raise OrderStatusUnknownError(msg)
-            logger.warning("Order %s %s x%s ist sicher nicht angekommen. Sende sie genau einmal neu.",
-                           order_type, body.get("ticker"), body.get("quantity"))
-        raise AssertionError("unerreichbar")  # die Schleife endet immer mit return oder raise
+        verdict, found = self._find_sent_order(order_type, body, sent_at)
+        if verdict == "found":
+            logger.warning("Order %s ist trotz fehlender Antwort beim Broker angekommen (Order %s).", name, found.order_id)
+            return found
+        lage = "beim Broker nicht gefunden" if verdict == "missing" else "beim Broker nicht pruefbar"
+        msg = (f"Order {name}: unklar, ob sie bei Trading 212 angekommen ist ({lage}). "
+               f"Sie wird NICHT erneut gesendet. Bitte in der Trading-212-App pruefen.")
+        logger.error(msg)
+        raise OrderStatusUnknownError(msg)
 
     @staticmethod
     def _order_result(data: dict) -> OrderResult:
@@ -439,20 +463,32 @@ class Trading212Client:
     def _order_matches(order: Any, order_type: str, body: dict, not_before: float) -> str:
         """Ist `order` (aus einer Broker-Liste) die Order, die wir gesendet haben?
         "yes" = gleicher Ticker, gleiche Art, gleiche Menge und nach dem Senden angelegt.
-        "maybe" = sieht passend aus, aber die Anlage-Zeit ist nicht lesbar (dann lieber nicht neu senden).
+        "maybe" = sieht passend aus, aber die Anlage-Zeit ist nicht lesbar.
         "no" = passt nicht."""
         if not isinstance(order, dict) or order.get("ticker") != body.get("ticker"):
             return "no"
+        if str(order.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED"):
+            return "no"   # z. B. der gerade ersetzte alte Stop: gleiche Menge, aber nicht mehr aktiv
         typ = str(order.get("type") or "").upper()
         if typ and typ != order_type:
             return "no"
         qty_raw = order.get("quantity", order.get("orderedQuantity"))
         try:
+            qty, soll = float(qty_raw), float(body.get("quantity"))
             # Betrag vergleichen: manche Listen zeigen Verkaeufe ohne Minuszeichen.
-            if abs(abs(float(qty_raw)) - abs(float(body.get("quantity")))) > 1e-6:
+            if abs(abs(qty) - abs(soll)) > 1e-6:
                 return "no"
         except (TypeError, ValueError):
             return "maybe"
+        # Richtung: Ein Kauf und kurz danach ein Verkauf derselben Menge duerfen nicht verwechselt werden.
+        side = str(order.get("side") or "").upper()          # laut API-Doku "BUY" oder "SELL"
+        if side in ("BUY", "SELL"):
+            if (side == "SELL") != (soll < 0):
+                return "no"
+        elif qty < 0 < soll:
+            return "no"
+        elif soll < 0 < qty:
+            return "maybe"                                   # Verkauf gesucht, Richtung in der Liste nicht erkennbar
         created = _parse_time(order.get("creationTime") or order.get("createdAt") or order.get("dateCreated"))
         if created is None:
             return "maybe"

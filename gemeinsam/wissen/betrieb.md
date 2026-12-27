@@ -7,6 +7,14 @@ Stand: 2026-12-12 · Wo der Bot gerade läuft: `../stand.md`
 2. Auf jedem Rechner, der nicht handeln soll: `ENABLE_LIVE_TRADING=false` in der `.env` und `auto_start=false`.
 3. Neustarts möglichst ohne offene Position. Der Software-Stop wirkt nur, solange der Bot läuft.
 
+## Sperren, die nur ein Mensch löst
+Offene Trades verwaltet der Bot in beiden Fällen weiter, er kauft nur nichts Neues. Beide gelten auch nach einem Neustart.
+
+| Datei in `data/` | Bedeutung | Freigabe |
+|---|---|---|
+| `order_unklar.json` (ab PR #8) | Bei einem Kauf fehlte die Antwort von Trading 212. Vielleicht liegt dort eine Position ohne Stop und ohne Journal-Eintrag | In der App nachsehen. Unbekannte Position verkaufen oder bewusst behalten, offene Order stornieren. Danach Datei löschen |
+| `equity_guard.json` mit `"halted": true` | Kill-Switch: Konto 10 % unter dem Hoch | Nur Dilara. Datei löschen oder `halted` auf `false` |
+
 ## Start
 - **Mac:** in der `.venv` `caffeinate -is python run.py`
   Live-Ordner `~/Desktop/trading212-bot`. Gestartet wird per Doppelklick auf `Bot-starten.command`. Das Skript startet den Bot nach jedem Ende nach 15 s neu. Zum Stoppen also erst das Skript beenden (Ctrl+C im Terminal-Fenster), dann prüfen, dass kein `run.py` mehr läuft.
