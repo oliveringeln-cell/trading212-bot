@@ -1,0 +1,341 @@
+"""Pruefstand fuer ganze Ablaeufe: echter Trading212Client und echte BotEngine, nur Trading 212 selbst ist nachgebaut
+(httpx.MockTransport, kein Netz, kein Konto, kein Schluessel). Entstanden bei der Pruefung von PR #8.
+Wird von test_ablaeufe.py benutzt (selbst kein Test).
+
+Die Uhr ist virtuell: time.sleep() laesst nur die virtuelle Zeit laufen. So lassen sich Ablaeufe ueber Minuten in
+Sekunden durchspielen, samt Ereignissen, die nebenher passieren (Order wird nach 12 s ausgefuehrt)."""
+import json, logging, pathlib, sys, tempfile, time
+from datetime import datetime, timezone
+
+WURZEL = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WURZEL))
+
+import httpx
+import numpy as np
+import pandas as pd
+
+
+class Uhr:
+    basis = time.time()
+    mono = 1000.0
+    wecker = []                                       # [(faellig_um, funktion)]
+
+    @classmethod
+    def vor(cls, s):
+        ziel = cls.mono + max(float(s), 0.0)
+        while True:
+            faellig = sorted([w for w in cls.wecker if w[0] <= ziel], key=lambda w: w[0])
+            if not faellig:
+                break
+            cls.wecker.remove(faellig[0])
+            cls.mono = max(cls.mono, faellig[0][0])
+            faellig[0][1]()
+        cls.mono = ziel
+
+
+ECHTES_SLEEP = time.sleep
+time.sleep = lambda s=0: Uhr.vor(s)
+time.monotonic = lambda: Uhr.mono
+time.time = lambda: Uhr.basis + Uhr.mono
+
+import app.bot_engine as be
+from app.config import DEFAULT_SETTINGS
+from app.indicators import add_swing_indicators
+from app.state import BotState
+from app.strategy.swing_pullback import SwingPullbackStrategy
+from app.trading212_client import Trading212Client
+
+logging.disable(logging.CRITICAL)
+MELDUNGEN = []
+be.notify = lambda titel, text="", **k: MELDUNGEN.append((titel, text))
+
+
+def iso(t=None):
+    return datetime.fromtimestamp(time.time() if t is None else t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+class Absturz(BaseException):
+    """Der Prozess stirbt (Strg+C, Fenster zu, Stromausfall): laeuft an jedem `except Exception` vorbei."""
+
+
+class T212:
+    """Trading 212 nach der API-Doku. Orders haben einen Lebenslauf, Positionen koennen verspaetet sichtbar werden.
+    Diese Funktionen legen fest, was schieflaeuft (None = alles normal):
+      bei_post(order)       -> "timeout" (kam an, Antwort fehlt) | "weg" (kam nie an) | "408" | "504" | "connect" |
+                               "connect_timeout" | "pool_timeout" | "abgelehnt"
+      bei_delete(order, n)  -> "timeout" | "502" | "408" | "zu_spaet" (200, die Order wird trotzdem ausgefuehrt)
+      bei_get(pfad, n)      -> "timeout" | "502" | "connect"
+      fuellplan(order)      -> [(nach_sekunden, menge), ...]"""
+
+    def __init__(self, kurs):
+        self.kurs = dict(kurs)                        # Ticker -> aktueller Kurs
+        self.orders = []                              # alles, was je beim Broker angelegt wurde
+        self.pos = {}                                 # Ticker -> [Menge, Einstand] (echter Bestand)
+        self.sichtbar = {}                            # Ticker -> [Menge, Einstand] (was das Portfolio zeigt)
+        self.verzug = 0.0                             # so viele Sekunden hinkt das Portfolio hinterher
+        self.cash = 1000.0
+        self.posts = []                               # jede gesendete Order (auch nicht angekommene)
+        self.nid = 5000
+        self.zaehler = {}
+        self.bei_post = lambda o: None
+        self.bei_delete = lambda o, n: None
+        self.bei_get = lambda pfad, n: None
+        self.fuellplan = lambda o: [(0.5, abs(o["quantity"]))]
+
+    # -- Bestand
+    def von_hand_kaufen(self, t, menge):
+        """Ein Mensch kauft in der App (ohne den Bot)."""
+        self._bestand(t, menge, self.kurs[t])
+
+    def _bestand(self, t, dq, px):
+        m, ek = self.pos.get(t, [0.0, 0.0])
+        neu = round(m + dq, 6)
+        ek = (m * ek + dq * px) / neu if dq > 0 and neu > 0 else ek
+        self.pos[t] = [neu, ek]
+        self.cash -= dq * px * 0.8
+        stand = [neu, ek]
+        if self.verzug > 0:
+            Uhr.wecker.append((Uhr.mono + self.verzug, lambda: self.sichtbar.__setitem__(t, stand)))
+        else:
+            self.sichtbar[t] = stand
+
+    def fuelle(self, o, menge):
+        if o["status"] in ("CANCELLED", "REJECTED", "FILLED"):
+            return
+        o["filledQuantity"] = round(o["filledQuantity"] + menge, 6)
+        o["status"] = "FILLED" if o["filledQuantity"] >= abs(o["quantity"]) - 1e-6 else "PARTIALLY_FILLED"
+        o["_kurs"] = self.kurs[o["ticker"]]
+        self._bestand(o["ticker"], menge if o["quantity"] > 0 else -menge, self.kurs[o["ticker"]])
+
+    def stop_ausloesen(self, t, kurs):
+        """Der Stop im Markt loest aus und wird zu `kurs` ausgefuehrt."""
+        self.kurs[t] = kurs
+        o = next(x for x in self.offen() if x["ticker"] == t and x["type"] == "STOP")
+        self.fuelle(o, abs(o["quantity"]))
+
+    def offen(self):
+        return [o for o in self.orders if o["status"] in ("NEW", "PARTIALLY_FILLED", "CANCELLING")]
+
+    def reserviert(self, t):
+        return sum(abs(o["quantity"]) - o["filledQuantity"] for o in self.offen() if o["ticker"] == t and o["quantity"] < 0)
+
+    # -- HTTP
+    def handler(self, req):
+        Uhr.vor(0.15)
+        pfad, m = req.url.path.replace("/api/v0", ""), req.method
+        n = self.zaehler[(m, pfad)] = self.zaehler.get((m, pfad), 0) + 1
+        if m == "GET":
+            return self._get(req, pfad, n)
+        if m == "POST" and pfad.startswith("/equity/orders/"):
+            return self._post(req, pfad)
+        if m == "DELETE" and pfad.startswith("/equity/orders/"):
+            return self._delete(req, pfad, n)
+        return httpx.Response(404, json={"pfad": pfad})
+
+    def _get(self, req, pfad, n):
+        was = self.bei_get(pfad, n)
+        if was == "timeout":
+            Uhr.vor(15)
+            raise httpx.ReadTimeout("Antwort kam nicht", request=req)
+        if was == "connect":
+            raise httpx.ConnectError("[Errno 8] nodename nor servname provided", request=req)
+        if was == "502":
+            return httpx.Response(502, text="Bad Gateway")
+        if pfad == "/equity/account/cash":
+            inv = sum(q * self.kurs[t] * 0.8 for t, (q, _) in self.pos.items())
+            return httpx.Response(200, json={"free": self.cash, "total": self.cash + inv, "invested": inv, "ppl": 0.0, "result": 0.0})
+        if pfad == "/equity/account/info":
+            return httpx.Response(200, json={"currencyCode": "EUR", "id": 1})
+        if pfad == "/equity/portfolio":
+            return httpx.Response(200, json=[{"ticker": t, "quantity": q, "averagePrice": ek, "currentPrice": self.kurs[t], "ppl": 0.0}
+                                             for t, (q, ek) in self.sichtbar.items() if q > 0])
+        if pfad == "/equity/orders":
+            return httpx.Response(200, json=[self._json(o) for o in self.offen()])
+        if pfad == "/equity/history/orders":
+            fertig = [o for o in reversed(self.orders) if o not in self.offen()]
+            return httpx.Response(200, json={"items": [self._historie(o) for o in fertig][:20], "nextPagePath": None})
+        if pfad == "/equity/metadata/instruments":
+            return httpx.Response(200, json=[{"ticker": t, "currencyCode": "USD", "minTradeQuantity": 0.01} for t in self.kurs]
+                                  + [{"ticker": f"X{i}_US_EQ", "currencyCode": "USD", "minTradeQuantity": 0.01} for i in range(150)])
+        return httpx.Response(404, json={"pfad": pfad})
+
+    def _post(self, req, pfad):
+        b, typ = json.loads(req.content), pfad.rsplit("/", 1)[-1].upper()
+        self.nid += 1
+        o = {"id": self.nid, "ticker": b["ticker"], "quantity": b["quantity"], "type": typ, "status": "NEW", "filledQuantity": 0.0,
+             "side": "BUY" if b["quantity"] > 0 else "SELL", "createdAt": iso(), "limitPrice": b.get("limitPrice"),
+             "stopPrice": b.get("stopPrice")}
+        self.posts.append(o)
+        was = self.bei_post(o)
+        if was == "connect":
+            raise httpx.ConnectError("[Errno 8] nodename nor servname provided", request=req)
+        if was in ("connect_timeout", "pool_timeout"):
+            Uhr.vor(15)
+            raise (httpx.ConnectTimeout if was == "connect_timeout" else httpx.PoolTimeout)("timed out", request=req)
+        if was == "weg":
+            Uhr.vor(15)
+            raise httpx.ReadTimeout("Antwort kam nicht", request=req)
+        if was == "abgelehnt":
+            return httpx.Response(400, json={"code": "price-too-far", "detail": "Limit price invalid"})
+        frei = self.pos.get(o["ticker"], [0, 0])[0] - self.reserviert(o["ticker"])
+        if o["quantity"] < 0 and abs(o["quantity"]) > frei + 1e-9:
+            return httpx.Response(400, json={"code": "selling-equity-not-owned", "detail": "You are selling more than you own"})
+        if o["quantity"] > 0:                         # der Broker prueft das Geld, offene Kaeufe sind reserviert
+            res = sum((x["quantity"] - x["filledQuantity"]) * (x["limitPrice"] or self.kurs[x["ticker"]]) * 0.8
+                      for x in self.offen() if x["quantity"] > 0)
+            if o["quantity"] * (o["limitPrice"] or self.kurs[o["ticker"]]) * 0.8 > self.cash - res + 1e-9:
+                return httpx.Response(400, json={"code": "insufficient-free-for-stocks-buy", "detail": "Insufficient funds"})
+        self.orders.append(o)
+        if typ != "STOP":
+            for s, menge in self.fuellplan(o):
+                Uhr.wecker.append((Uhr.mono + s, lambda o=o, menge=menge: self.fuelle(o, menge)))
+        if was == "timeout":
+            Uhr.vor(15)
+            raise httpx.ReadTimeout("Antwort kam nicht", request=req)
+        if was == "408":
+            Uhr.vor(5)
+            return httpx.Response(408, json={"code": "Timed-out", "detail": "Timed-out"})
+        if was == "504":
+            Uhr.vor(5)
+            return httpx.Response(504, text="Gateway Timeout")
+        return httpx.Response(200, json=self._json(o))
+
+    def _delete(self, req, pfad, n):
+        o = next((x for x in self.orders if str(x["id"]) == pfad.rsplit("/", 1)[-1]), None)
+        was = self.bei_delete(o, n)
+        if was == "timeout":
+            Uhr.vor(15)
+            raise httpx.ReadTimeout("Antwort kam nicht", request=req)
+        if was in ("502", "408"):
+            return httpx.Response(int(was), text="Bad Gateway")
+        if was == "zu_spaet":
+            return httpx.Response(200)                # laut Doku nur: "Storno-Anfrage angenommen", nicht garantiert
+        if o is None or o not in self.offen():
+            return httpx.Response(404, json={"code": "NotFound", "detail": "Order not found"})
+        o["status"] = "CANCELLED"
+        return httpx.Response(200)
+
+    @staticmethod
+    def _json(o):
+        return {k: v for k, v in o.items() if v is not None and not k.startswith("_")}
+
+    def _historie(self, o):
+        eintrag = {"order": self._json(o)}
+        if o["filledQuantity"] > 0:
+            eintrag["fill"] = {"price": o["_kurs"], "quantity": o["filledQuantity"]}
+        return eintrag
+
+    def client(self):
+        c = Trading212Client("test", "test", "https://demo.invalid/api/v0")
+        c._client = httpx.Client(base_url="https://demo.invalid/api/v0", transport=httpx.MockTransport(self.handler))
+        return c
+
+    # -- Auswertung
+    def kaeufe(self):
+        return [o for o in self.orders if o["quantity"] > 0]
+
+    def verkaeufe(self):
+        return [o for o in self.orders if o["quantity"] < 0 and o["type"] == "MARKET"]
+
+    def stops(self):
+        return [o for o in self.offen() if o["type"] == "STOP"]
+
+    def bestand(self, t="AAA_US_EQ"):
+        return self.pos.get(t, [0.0])[0]
+
+    def hat(self):
+        return sorted(t for t, (q, _) in self.pos.items() if q > 0)
+
+
+# ---------------------------------------------------------------- Marktdaten (kuenstlich, wie in test_swing.py)
+SET = {**DEFAULT_SETTINGS, **json.loads((WURZEL / "settings.json").read_text(encoding="utf-8")),
+       "desktop_notifications_enabled": False, "swing_min_adr_pct_by_market": {}, "swing_rs_top_pct": 100.0}
+
+
+def frame(closes, spread=0.006):
+    end = pd.Timestamp(datetime.now()).normalize() - pd.Timedelta(days=1)
+    idx = pd.bdate_range(end=end, periods=len(closes)).tz_localize("America/New_York")
+    c = np.array(closes, float)
+    o = np.concatenate([[c[0]], c[:-1]])
+    return pd.DataFrame({"open": o, "high": np.maximum(o, c) * (1 + spread), "low": np.minimum(o, c) * (1 - spread),
+                         "close": c, "volume": 1e6}, index=idx)
+
+
+def trend(seed, n=120, slope=0.45, start=100.0):
+    r = np.random.default_rng(seed)
+    return [start + slope * i + r.normal(0, 0.5) for i in range(n)]
+
+
+def pullback(seed):
+    b = trend(seed)
+    return b + [b[-1] - 1.2, b[-1] - 2.6, b[-1] - 3.8, b[-1] - 3.3] + [b[-1] - 0.6]
+
+
+A, B = "AAA_US_EQ", "BBB_US_EQ"                        # zwei Titel, beide mit scharfem Kaufsignal, A zuerst
+TAGE = {"AAA": pullback(7), "BBB": pullback(9), "^GSPC": trend(22, n=130), "^GDAXI": trend(21, n=130)}
+WL = [{"yf_symbol": s, "t212_ticker": f"{s}_US_EQ", "name": s, "market": "US"} for s in ("AAA", "BBB")]
+SETUP = {s: SwingPullbackStrategy(SET).evaluate(add_swing_indicators(frame(TAGE[s]), SET)) for s in ("AAA", "BBB")}
+assert all(x.armed for x in SETUP.values()), {k: v.reason for k, v in SETUP.items()}
+KURS = {f"{s}_US_EQ": round(SETUP[s].trigger + 0.1 * SETUP[s].atr, 2) for s in SETUP}
+
+
+def kerzen(sym, tf, period=None, timeout_seconds=20):
+    if sym == "EURUSD=X":
+        return frame([1.25] * 6)
+    if tf == "1d":
+        return frame(TAGE[sym])
+    px = KURS[f"{sym}_US_EQ"]
+    return pd.DataFrame({"open": px, "high": px, "low": px, "close": px, "volume": 1e3},
+                        index=pd.DatetimeIndex([pd.Timestamp(datetime.now(timezone.utc)) - pd.Timedelta(minutes=3)]))
+
+
+be.fetch_candles = kerzen
+be.fetch_next_earnings = lambda sym, timeout_seconds=20: None
+
+
+# ---------------------------------------------------------------- Bot
+def broker():
+    """Frischer Broker, keine Reste aus dem vorigen Ablauf."""
+    Uhr.wecker.clear()
+    MELDUNGEN.clear()
+    be.fetch_candles = kerzen
+    return T212(KURS)
+
+
+def bot(b, ordner=None, settings=None, wl=None):
+    """Startet den Bot. Gleicher Ordner = Neustart mit denselben Dateien."""
+    ordner = ordner or pathlib.Path(tempfile.mkdtemp())
+    be.JOURNAL_DB_FILE = ordner / "journal.db"
+    st = settings or SET
+    e = be.BotEngine(b.client(), BotState(), lambda: st, lambda: wl or WL, dry_run=False)
+    e._session_minutes = lambda market: (True, 120.0, 200.0)
+    e.TEST_SET = st
+    return e, ordner
+
+
+def tick(e, pause=60.0):
+    """Ein Durchlauf wie in _run_loop (Fehler werden dort abgefangen, dann 60 s Pause)."""
+    try:
+        e.risk_manager.settings = e.TEST_SET
+        e._tick(e.TEST_SET)
+        r = "ok"
+    except Exception as exc:
+        r = f"{type(exc).__name__}: {exc}"
+    Uhr.vor(pause)
+    return r
+
+
+def journal(e):
+    return [dict(t) for t in e.journal.get_all_open_trades()]
+
+
+def im_journal(e, t=A):
+    return round(sum(x["quantity"] for x in journal(e) if x["ticker"] == t), 6)
+
+
+def letzter_trade(e):
+    return dict(e.journal.get_trades(limit=1)[0])
+
+
+def gesperrt(ordner):
+    return (ordner / "order_unklar.json").exists()

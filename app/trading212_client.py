@@ -51,7 +51,7 @@ class OrderNotSentError(Trading212ApiError):
 
 
 class _AntwortUnklar(Exception):
-    """Nur intern: Eine Order-Anfrage ist rausgegangen, die Antwort fehlt, ist unlesbar oder ein Serverfehler (5xx).
+    """Nur intern: Eine Order-Anfrage ist rausgegangen, die Antwort fehlt, ist unlesbar oder ein Serverfehler (408, 5xx).
     Dann weiss niemand, ob der Broker die Order angelegt hat. Wird in `_place_order` behandelt."""
 
 
@@ -166,8 +166,9 @@ class Trading212Client:
                 time.sleep(wait_s)
                 continue
 
-            if is_order and resp.status_code >= 500:
-                # Serverfehler (z. B. 502/504 Gateway-Timeout): Auch hier kann die Order angekommen sein.
+            if is_order and (resp.status_code == 408 or resp.status_code >= 500):
+                # Serverfehler (z. B. 502/504 Gateway-Timeout) oder 408 "Timed-out" (laut API-Doku bei jeder Order
+                # moeglich): Auch hier kann die Order angekommen sein.
                 raise _AntwortUnklar(f"HTTP {resp.status_code}")
 
             if method.upper() == "DELETE" and resp.status_code == 404 and had_connection_error:
