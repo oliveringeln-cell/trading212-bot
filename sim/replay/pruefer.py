@@ -342,6 +342,7 @@ class Pruefer:
 
     def _abgleich(self, b, t: float) -> None:
         maximal = int(self.s.get("swing_max_open_positions", 1))
+        ohne_netz = self.r.stoerer is not None and t < self.r.stoerer.netz_aus_bis + 180      # da kann der Bot nichts wissen
         self._zustand("zu_viele_positionen", "", len(b.pos) > maximal,
                       f"{len(b.pos)} Positionen ({', '.join(b.pos)}), erlaubt {maximal}")
         for tk in set(b.pos) | set(self._journal) | {k[1] for k in self._laufend}:
@@ -349,7 +350,7 @@ class Pruefer:
             verkauf = sum(o.rest for o in b.offen.values() if o.ticker == tk and not o.kauf and o.art == "MARKET")
             self._zustand("position_ohne_journal", tk, pos is not None and j is None and verkauf < pos.menge - 1e-6,
                           f"{pos.menge if pos else 0:g} Stk beim Broker, im Journal kein offener Trade", 4)
-            self._zustand("journal_ohne_position", tk, pos is None and j is not None,
+            self._zustand("journal_ohne_position", tk, pos is None and j is not None and not ohne_netz,
                           f"Journal: {j['quantity'] if j else 0:g} Stk offen, beim Broker nichts", 4)
             ungleich = pos is not None and j is not None and abs(pos.menge - j["quantity"]) > max(1e-4, 0.001 * pos.menge)
             self._zustand("menge_ungleich", tk, ungleich and verkauf == 0,

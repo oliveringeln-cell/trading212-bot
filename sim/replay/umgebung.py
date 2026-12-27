@@ -97,18 +97,23 @@ def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
 
 
 def code_stand(app_ordner: Optional[str] = None) -> str:
-    """Welcher Bot-Code wurde geprüft? Ordnername und Git-Stand, für den Kopf jedes Berichts."""
+    """Welcher Bot-Code wurde geprüft, mit welchem Replay? Für den Kopf jedes Berichts.
+    Der Commit ist der letzte, der den Bot (app/, settings.json, watchlist.json) bzw. den Replay verändert hat."""
     ordner = Path(app_ordner or EIGENER_ORDNER).resolve()
+    bot = ("app", "settings.json", "watchlist.json")
 
-    def git(*a) -> str:
-        r = subprocess.run(["git", "--no-optional-locks", "-C", str(ordner), *a], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    def git(wo: Path, *a) -> str:
+        r = subprocess.run(["git", "--no-optional-locks", "-C", str(wo), *a], capture_output=True, text=True, encoding="utf-8", errors="replace")
         return r.stdout.strip() if r.returncode == 0 else ""
+
+    def stand(wo: Path, *pfade) -> str:
+        s = git(wo, "log", "-1", "--format=%h vom %cs", "--", *pfade)
+        return s + (" mit lokalen Änderungen" if s and git(wo, "status", "--porcelain", "--", *pfade) else "")
     try:
-        stand = git("log", "-1", "--format=%h vom %cs")
-        zweig, lokal = git("rev-parse", "--abbrev-ref", "HEAD"), git("status", "--porcelain", "--", "app", "settings.json", "watchlist.json")
+        app, replay, zweig = stand(ordner, *bot), stand(EIGENER_ORDNER, "sim/replay"), git(ordner, "rev-parse", "--abbrev-ref", "HEAD")
     except OSError:
-        stand = zweig = lokal = ""
-    return f"`{ordner.name}`, Branch {zweig}, Commit {stand}" + (" mit lokalen Änderungen" if lokal else "") if stand else f"`{ordner}`"
+        app = replay = zweig = ""
+    return f"`{ordner.name}`, Branch {zweig}, Commit {app}, Replay-Commit {replay}" if app else f"`{ordner}`"
 
 
 # ---------------------------------------------------------------------------
