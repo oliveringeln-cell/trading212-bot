@@ -1,0 +1,222 @@
+#!/bin/bash
+# Übungs-Bot auf dem Server einrichten und bedienen. Nur Spielgeld: das Übungskonto von Trading 212.
+#
+# Läuft AUF dem Server, als Benutzer mit sudo (oli). Aufruf:   bash uebungsbot.sh BEFEHL
+#
+#   pruefen                 Nur ansehen: Platz, Speicher, Uhr, vorhandene Dienste, Stand des Übungs-Bots.
+#   einrichten COMMIT       Ordner, Python-Umgebung, Tests und Dienst anlegen. Startet nichts.
+#   schluessel < DATEI      Zugangsdaten des Übungskontos eintragen. Sie kommen aus der Eingabe und erscheinen nirgends.
+#   einspielen < DATEI.tar  data/ von einem anderen Rechner übernehmen (Journal usw.). Dort muss der Bot vorher aus sein.
+#   starten                 Dienst einschalten (auch nach Neustarts des Servers) und auf den ersten Durchlauf warten.
+#   status                  Wie geht es ihm?
+#   stoppen                 Dienst ausschalten. Offene Positionen bleiben, wie sie sind.
+#   aktualisieren COMMIT    Neue Fassung erst daneben testen, dann umschalten. Läuft sie nicht, zurück zur alten.
+#   entfernen               Dienst abmelden, Ordner nach /opt/tradebot/papierkorb verschieben. Löscht nichts.
+#
+# Den vorhandenen Bot (Dienst tradebot) und die Papier-Simulation (tradebot-sim) fasst dieses Skript nicht an.
+set -Eeuo pipefail
+trap 'echo "ABBRUCH in Zeile $LINENO" >&2' ERR
+SKRIPT=$(readlink -f "${BASH_SOURCE[0]}")
+cd /                                    # der Benutzer tradebot darf nicht in jeden Ordner sehen
+
+BASIS=/opt/tradebot
+KLON=$BASIS/trading212-bot              # der vorhandene Klon, hier nur zum Holen neuer Fassungen
+ZIEL=$BASIS/uebungsbot                  # eigener Ordner: Code, .venv, .env, data/
+PRUEFORDNER=$BASIS/uebungsbot-pruefung  # nur kurz da, während „aktualisieren“ testet
+KORB=$BASIS/papierkorb
+DIENST=tradebot-uebung
+BENUTZER=tradebot
+WARTEN=${WARTEN:-180}                   # so viele Sekunden darf der erste Durchlauf nach einem Start brauchen
+TESTS=${TESTS:-test_engine_paths test_swing test_haertung test_etf_modus}
+
+sag()  { echo "$(date +%H:%M:%S) $*"; }
+stop() { trap - ERR; echo "ABBRUCH: $*" >&2; exit 1; }
+als()  { sudo -H -u "$BENUTZER" "$@"; }                                     # als Benutzer des Bots
+bot_python() { als env -C "$ZIEL" PYTHONIOENCODING=utf-8 "$ZIEL/.venv/bin/python" "$@"; }
+da()   { sudo test -d "$ZIEL/.venv" || stop "Der Übungs-Bot ist nicht eingerichtet. Erst: einrichten COMMIT"; }
+laeuft() {                              # auch „wartet gerade auf den nächsten Startversuch“ zählt als laufend
+  case "$(systemctl show -p ActiveState --value "$DIENST")" in active|activating|reloading|deactivating) return 0 ;; esac
+  return 1
+}
+
+commit_holen() {                        # holt neue Fassungen und gibt den vollen Namen des Commits aus
+  als git -C "$KLON" fetch --quiet origin || stop "GitHub nicht erreichbar"
+  local voll
+  voll=$(als git -C "$KLON" rev-parse --verify --quiet "$1^{commit}") || stop "Commit $1 gibt es nicht"
+  [ -n "$(als git -C "$KLON" branch -r --contains "$voll")" ] || stop "Commit $1 liegt auf keinem Zweig bei GitHub"
+  als git -C "$KLON" cat-file -e "$voll:server/$DIENST.service" 2>/dev/null || stop "Commit $1 ist älter als dieses Skript"
+  echo "$voll"
+}
+
+umgebung() {                            # $1 = Ordner. Genau die Versionen aus requirements.txt
+  sag "Python-Pakete für $1"
+  sudo test -x "$1/.venv/bin/python" || als python3.12 -m venv "$1/.venv"
+  als "$1/.venv/bin/pip" install --quiet --disable-pip-version-check -r "$1/requirements.txt"
+}
+
+testen() {                              # $1 = Ordner. Die Tests benutzen Wegwerf-Ordner, nie data/, und kein Konto
+  local t aus
+  aus=$(mktemp)
+  for t in $TESTS; do
+    if als env -C "$1" PYTHONIOENCODING=utf-8 "$1/.venv/bin/python" -W ignore "tests/$t.py" >"$aus" 2>&1; then
+      sag "Test $t grün"
+    else
+      tail -25 "$aus"; rm -f "$aus"; stop "Test $t ist rot. Es wurde nichts gestartet oder umgeschaltet."
+    fi
+  done
+  rm -f "$aus"
+}
+
+dienst_anmelden() {                     # die Dienst-Datei kommt immer aus der Fassung, die gerade im Ordner liegt
+  sudo install -m 644 "$ZIEL/server/$DIENST.service" "/etc/systemd/system/$DIENST.service"
+  sudo systemctl daemon-reload
+}
+
+hochfahren() {                          # startet und wartet auf einen Durchlauf ohne Fehler
+  sudo systemctl reset-failed "$DIENST" 2>/dev/null || true
+  sudo systemctl start "$DIENST" || return 1
+  local ende=$((SECONDS + WARTEN))
+  while (( SECONDS < ende )); do
+    if bot_python server/uebung_status.py 0 >/dev/null 2>&1; then return 0; fi
+    sleep 5
+  done
+  return 1
+}
+
+protokoll() { sudo journalctl -u "$DIENST" -n "${1:-25}" --no-pager -o cat; }
+
+pruefordner_weg() {
+  sudo test -e "$PRUEFORDNER" || return 0
+  als git -C "$KLON" worktree remove --force "$PRUEFORDNER"
+}
+
+pruefen() {
+  echo "System:   $(. /etc/os-release; echo "$PRETTY_NAME"), $(nproc) Kerne, $(python3.12 --version), systemd $(systemctl --version | awk 'NR==1{print $2}')"
+  echo "Speicher: $(free -h | awk 'NR==2{print $7 " von " $2 " frei"}'), Platte: $(df -h /opt | awk 'NR==2{print $4 " von " $2 " frei"}')"
+  echo "Uhr:      $(date), abgeglichen: $(timedatectl show -p NTPSynchronized --value)"
+  echo "Dienste:"
+  systemctl list-units --all --plain --no-legend 'tradebot*' | sed 's/^/  /'
+  echo "Klon:     $(als git -C "$KLON" log -1 --format='%h %cs %s')"
+  echo "Port 8010: $(ss -Hltn 'sport = :8010' | grep -q . && echo belegt || echo frei)"
+  if sudo test -d "$ZIEL"; then status; else echo "Übungs-Bot: nicht eingerichtet"; fi
+}
+
+einrichten() {
+  [ $# = 1 ] || stop "Aufruf: einrichten COMMIT"
+  if sudo test -e "$ZIEL"; then stop "$ZIEL gibt es schon. Neue Fassung: aktualisieren COMMIT. Neu anfangen: entfernen"; fi
+  local voll
+  voll=$(commit_holen "$1")
+  sag "Lege $ZIEL an, Fassung ${voll:0:7}"
+  als git -C "$KLON" worktree add --quiet --detach "$ZIEL" "$voll"
+  umgebung "$ZIEL"
+  testen "$ZIEL"
+  # Nur die Abweichungen dieses Rechners. Alles andere kommt aus settings.json.
+  echo '{"strategy_mode": "etf", "etf_taktik": "h1_bremse", "etf_einsatz_pct": 50.0, "auto_start": true}' |
+    als tee "$ZIEL/settings.local.json" >/dev/null
+  dienst_anmelden
+  sag "Eingerichtet. Es läuft noch nichts. Weiter mit: schluessel, dann starten"
+}
+
+schluessel() {
+  da
+  [ ! -t 0 ] || stop "Die Zugangsdaten kommen aus der Eingabe: schluessel < DATEI"
+  local inhalt
+  inhalt=$(tr -d '\r')
+  grep -qiE "^T212_ENVIRONMENT=[\"']?practice" <<<"$inhalt" || stop "In der Datei steht nicht T212_ENVIRONMENT=practice. Nichts eingetragen."
+  grep -qE '^T212_API_KEY=.+' <<<"$inhalt" && grep -qE '^T212_API_SECRET=.+' <<<"$inhalt" || stop "Ein Schlüssel fehlt. Nichts eingetragen."
+  sudo install -m 600 -o "$BENUTZER" -g "$BENUTZER" /dev/stdin "$ZIEL/.env" <<<"$inhalt"
+  bot_python server/pruefe_uebung.py || stop "Mit diesen Angaben startet der Bot nicht (Grund darüber)."
+}
+
+einspielen() {
+  da
+  if laeuft; then stop "Der Übungs-Bot läuft. Erst: stoppen"; fi
+  [ ! -t 0 ] || stop "Die Daten kommen aus der Eingabe: einspielen < DATEI.tar"
+  als mkdir -p "$KORB"
+  if sudo test -d "$ZIEL/data"; then als mv "$ZIEL/data" "$KORB/uebungsbot-data-$(date +%Y%m%d-%H%M%S)"; fi
+  als mkdir "$ZIEL/data"
+  als tar -x -f - -C "$ZIEL/data" --no-same-owner --no-same-permissions
+  local befund
+  befund=$(bot_python -c "import sqlite3; d = sqlite3.connect('file:data/journal.db?mode=ro', uri=True); print(d.execute('pragma integrity_check').fetchone()[0], d.execute('select count(*) from trades').fetchone()[0])")
+  [ "${befund% *}" = ok ] || stop "Das Journal ist beschädigt angekommen: $befund. Die alten Daten liegen in $KORB"
+  sag "Übernommen, Journal in Ordnung (${befund#* } Einträge)"
+}
+
+starten() {
+  da
+  sudo test -f "$ZIEL/.env" || stop "Zugangsdaten fehlen. Erst: schluessel < DATEI"
+  dienst_anmelden
+  sudo systemctl enable --quiet "$DIENST"
+  if ! hochfahren; then
+    protokoll
+    sudo systemctl disable --quiet --now "$DIENST"
+    stop "Der Bot läuft nicht sauber (Grund darüber). Der Dienst ist wieder aus."
+  fi
+  sag "Läuft"
+  status
+}
+
+stoppen() {
+  sudo systemctl disable --quiet --now "$DIENST" 2>/dev/null || true
+  if laeuft; then stop "Der Dienst läuft noch"; fi
+  sag "Der Übungs-Bot ist aus und bleibt es auch nach einem Neustart des Servers."
+}
+
+status() {
+  da
+  echo "Dienst: $(systemctl is-active "$DIENST" || true), startet mit dem Server: $(systemctl is-enabled "$DIENST" 2>/dev/null || true)," \
+       "läuft seit $(systemctl show -p ActiveEnterTimestamp --value "$DIENST"), Neustarts: $(systemctl show -p NRestarts --value "$DIENST")"
+  echo "Fassung: $(als git -C "$ZIEL" log -1 --format='%h %cs %s')"
+  bot_python server/uebung_status.py "${1:-8}" || true
+}
+
+umschalten() {                          # $1 = Commit. Der Dienst muss stehen
+  als git -C "$ZIEL" checkout --quiet --detach "$1"
+  umgebung "$ZIEL"
+  dienst_anmelden
+}
+
+aktualisieren() {
+  [ $# = 1 ] || stop "Aufruf: aktualisieren COMMIT"
+  da
+  local neu alt lief=nein
+  neu=$(commit_holen "$1")
+  alt=$(als git -C "$ZIEL" rev-parse HEAD)
+  if [ "$neu" = "$alt" ]; then sag "Diese Fassung liegt schon da (${neu:0:7})"; return; fi
+  [ -z "$(als git -C "$ZIEL" status --porcelain)" ] || stop "In $ZIEL wurden Dateien von Hand geändert. Erst ansehen: git status"
+  sag "Teste ${neu:0:7} neben dem laufenden Bot"
+  pruefordner_weg
+  als git -C "$KLON" worktree add --quiet --detach "$PRUEFORDNER" "$neu"
+  umgebung "$PRUEFORDNER"
+  testen "$PRUEFORDNER"
+  pruefordner_weg
+  if laeuft; then lief=ja; sudo systemctl stop "$DIENST"; fi
+  umschalten "$neu"
+  if [ $lief = nein ]; then sag "Umgeschaltet auf ${neu:0:7}. Der Bot war aus und bleibt aus."; return; fi
+  if hochfahren; then sag "Läuft mit ${neu:0:7}"; status; return; fi
+  protokoll
+  sag "Die neue Fassung läuft nicht sauber. Zurück zu ${alt:0:7}"
+  sudo systemctl stop "$DIENST" || true
+  umschalten "$alt"
+  hochfahren || stop "Auch die alte Fassung läuft nicht. Liegt es am Netz oder an Trading 212? Der Dienst versucht es weiter."
+  stop "Zurückgenommen. Es läuft wieder ${alt:0:7}."
+}
+
+entfernen() {
+  sudo test -d "$ZIEL" || stop "Der Übungs-Bot ist nicht eingerichtet."
+  stoppen
+  sudo rm -f "/etc/systemd/system/$DIENST.service"     # nur die Kopie, das Original liegt im Ordner
+  sudo systemctl daemon-reload
+  als mkdir -p "$KORB"
+  local weg
+  weg="$KORB/uebungsbot-$(date +%Y%m%d-%H%M%S)"
+  als git -C "$KLON" worktree move "$ZIEL" "$weg"
+  sag "Verschoben nach $weg (samt Journal und Zugangsdaten)"
+}
+
+befehl=${1:-hilfe}
+shift || true
+case "$befehl" in
+  pruefen|einrichten|schluessel|einspielen|starten|status|stoppen|aktualisieren|entfernen) "$befehl" "$@" ;;
+  *) sed -n '2,/^set /p' "$SKRIPT" | sed '$d; s/^# \{0,1\}//' ;;
+esac

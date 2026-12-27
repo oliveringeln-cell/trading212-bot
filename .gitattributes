@@ -1,3 +1,6 @@
 # Beide haengen Ideen an: beim Merge beide Seiten behalten statt Konflikt
 gemeinsam/ideen-inbox.md merge=union
 gemeinsam/ideen-archiv.md merge=union
+# Laufen auf dem Server (Linux): auch unter Windows immer mit Linux-Zeilenenden
+*.sh text eol=lf
+*.service text eol=lf
