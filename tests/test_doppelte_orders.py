@@ -197,15 +197,17 @@ def test_09_antwort_unlesbar_oder_ohne_id():
     print("OK 9: Antwort unlesbar oder ohne Order-ID -> Order beim Broker gefunden")
 
 
-def test_10_storno_wiederholt_nicht_gefunden_ist_ok():
-    b = FakeBroker([])
-    b.delete_plan = ["weg", "404"]
-    client_for(b).cancel_order("55")            # darf keinen Fehler werfen
-    assert b.deletes == 2
-    b2 = FakeBroker([])
-    b2.delete_plan = ["404"]
-    erwarte(Trading212ApiError, client_for(b2).cancel_order, "55")
-    print("OK 10: Storno nach Verbindungsfehler wiederholt, 'nicht gefunden' gilt als storniert")
+def test_10_storno_nicht_gefunden_heisst_nur_nicht_mehr_offen():
+    """404 kommt nach einem gelungenen Storno genauso wie nach einer Ausfuehrung. Der Client darf daraus kein "storniert" machen."""
+    for plan in (["weg", "404"], ["404"]):
+        b = FakeBroker([])
+        b.delete_plan = list(plan)
+        try:
+            client_for(b).cancel_order("55")
+            raise SystemExit(f"{plan}: 404 muss beim Aufrufer ankommen")
+        except Trading212ApiError as exc:
+            assert exc.status_code == 404 and b.deletes == len(plan)
+    print("OK 10: Storno nach Verbindungsfehler wiederholt, 'nicht gefunden' heisst nur: nicht mehr offen")
 
 
 # ================================================================ Broker-Stop

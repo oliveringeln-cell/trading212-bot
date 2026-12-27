@@ -140,7 +140,6 @@ class Trading212Client:
         - Serverfehler (408, 5xx): Nur Stornos werden wiederholt, denn zweimal stornieren schadet nicht.
         """
         last_exc: Exception | None = None
-        had_connection_error = False   # gab es in diesem Aufruf schon einen Verbindungsfehler?
         # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, portfolio und offene Orders 1/5 s, sonst 1/1 s)
         if method.upper() == "GET":
             gap = 2.2 if path.endswith("/account/cash") else 5.2 if path.endswith(("/portfolio", "/equity/orders")) else 1.1
@@ -162,7 +161,6 @@ class Trading212Client:
                     # nur die Antwort ging verloren. Pruefung uebernimmt _place_order.
                     raise _AntwortUnklar(f"{type(exc).__name__}: {exc}") from exc
                 last_exc = exc
-                had_connection_error = True
                 time.sleep(1.5 * (attempt + 1))
                 continue
 
@@ -185,15 +183,8 @@ class Trading212Client:
                 raise _AntwortUnklar(f"HTTP {resp.status_code}")
 
             if method.upper() == "DELETE" and (resp.status_code == 408 or resp.status_code >= 500) and attempt + 1 < max_retries:
-                had_connection_error = True      # das Storno kann angekommen sein: "nicht gefunden" waere dann kein Fehler
                 time.sleep(1.5 * (attempt + 1))
                 continue
-
-            if method.upper() == "DELETE" and resp.status_code == 404 and had_connection_error:
-                # Storno nach Verbindungsfehler wiederholt, jetzt "nicht gefunden": Sehr wahrscheinlich
-                # hat der erste Versuch die Order schon storniert. Das ist kein Fehler.
-                logger.info("Storno %s: Order nach Wiederholung nicht mehr gefunden, gilt als storniert.", path)
-                return None
 
             if resp.status_code >= 400:
                 try:
@@ -514,8 +505,9 @@ class Trading212Client:
         return "yes" if created >= not_before else "no"
 
     def cancel_order(self, order_id: str) -> None:
-        """Storniert eine offene Order. Darf bei Verbindungsfehlern wiederholt werden: zweimal
-        stornieren schadet nicht. Ein "nicht gefunden" nach einer Wiederholung gilt als Erfolg."""
+        """Storniert eine offene Order. Darf bei Verbindungsfehlern wiederholt werden: zweimal stornieren schadet nicht.
+        Fehler 404 (entity-not-found) heisst nur "nicht mehr offen": storniert ODER ausgefuehrt. Trading 212 antwortet in
+        beiden Faellen gleich (gemessen 2026-12-27). Der Aufrufer muss dann Bestand und Historie ansehen."""
         self._request("DELETE", f"/equity/orders/{order_id}")
 
     def get_open_orders(self) -> list[dict]:

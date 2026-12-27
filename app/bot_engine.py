@@ -261,6 +261,7 @@ class BotEngine:
 
         self._reconcile_journal(positions, settings)
         self._kauf_nachsehen(positions, settings)
+        self._verwaiste_stops_stornieren()
 
         if daily_limit_hit:
             self.state.update(status=BotStatus.DAILY_LIMIT)
@@ -1176,6 +1177,15 @@ class BotEngine:
             notify(f"Trading212-Bot: Stop im Markt {ticker}",
                    f"Stop-Order bei Trading212 aktiv (Stop {stop:.2f}).",
                    enabled=settings.get("desktop_notifications_enabled", True))
+
+    def _verwaiste_stops_stornieren(self) -> None:
+        """Ein Stop im Markt ohne offenen Trade (sein Storno war gescheitert) muss weg: Er gilt unbefristet und wuerde spaeter
+        Stuecke verkaufen, die einem Menschen gehoeren. Steht ein Kauf noch nicht im Journal, bleibt dessen Stop."""
+        if self.dry_run or not self.broker_stops.orders:
+            return
+        gebraucht = {t["ticker"] for t in self.journal.get_all_open_trades()} | {(self._order_unklar_lesen() or {}).get("ticker")}
+        for tk in [tk for tk in self.broker_stops.orders if tk not in gebraucht]:
+            self.broker_stops.cancel(tk)
 
     def _notify_selten(self, key: str, titel: str, text: str, settings: dict, abstand_s: float = 3600.0) -> None:
         """Wie notify, aber je `key` hoechstens einmal pro `abstand_s`."""

@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Optional
 
 from app import state_file
-from app.trading212_client import Trading212ApiError
 
 logger = logging.getLogger(__name__)
 
@@ -48,16 +47,19 @@ class BrokerStopGuard:
 
     # -- Aktionen --
     def cancel(self, ticker: str) -> bool:
-        """Storniert den Broker-Stop. True, wenn einer existierte (dann kurz warten, bis der Broker ihn freigibt)."""
+        """Storniert den Broker-Stop. True = storniert (dann kurz warten, bis der Broker die Stuecke freigibt). False = es gab
+        keinen, er hat schon ausgeloest (404), oder das Storno ist gescheitert. Nur im letzten Fall bleibt er gemerkt:
+        Er liegt vermutlich noch im Markt und darf nicht vergessen werden."""
         rec = self.orders.get(ticker)
         if not rec:
             return False
         try:
             self.client.cancel_order(str(rec["id"]))
-        except Trading212ApiError as exc:
+        except Exception as exc:
             logger.warning("Broker-Stop %s fuer %s nicht stornierbar (evtl. schon ausgeloest/weg): %s", rec["id"], ticker, exc)
-        except Exception:
-            logger.warning("Broker-Stop fuer %s: Storno fehlgeschlagen.", ticker, exc_info=True)
+            if getattr(exc, "status_code", None) == 404:
+                self.forget(ticker)
+            return False
         self.forget(ticker)
         time.sleep(3.0)
         return True
@@ -107,7 +109,10 @@ class BrokerStopGuard:
             # Versuch (Antwort fehlte), nach einem Neustart oder wenn broker_stops.json verloren ging.
             if not rec and self._adopt_open_stop(ticker, qty):
                 return "placed"
-            replaced = self.cancel(ticker) if rec else False
+            replaced = self.cancel(ticker)
+            if rec and not replaced:
+                # Der alte liegt noch im Markt ("error") oder hat gerade ausgeloest ("skip"): keinen zweiten daneben setzen.
+                return "error" if ticker in self.orders else "skip"
             res = self.client.place_stop_order(ticker, -qty, price)   # unklarer Ausgang -> "error", Suche beim naechsten Versuch
             if not res.order_id:
                 logger.warning("Broker-Stop fuer %s ohne Order-ID zurueckgekommen: %s", ticker, res.raw)

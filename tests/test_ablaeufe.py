@@ -675,6 +675,61 @@ def test_n09e_trend_ausstieg_wird_nachgeholt():
     print("OK N9e: Trend-Ausstieg am Netz gescheitert -> naechster Durchlauf holt ihn nach")
 
 
+# ================================================================ N7, N11, Punkt 11) Stop im Markt
+def kurs_steigt(b, e):
+    """Kurs steigt so weit, dass der Bot den Stop nachzieht."""
+    t = journal(e)[0]
+    b.kurs[A] = round(t["entry_price"] + 2.2 * (t["entry_price"] - t["initial_stop_loss"]), 2)
+
+
+def test_n11_kein_zweiter_stop_neben_dem_alten():
+    """Der Stop wird nachgezogen, aber der alte laesst sich nicht stornieren. Vorher setzte der Bot den neuen daneben. Haelt ein
+    Mensch Stuecke desselben Titels, nimmt der Broker beide an, und im Ernstfall werden auch dessen Stuecke verkauft."""
+    b, e, o = gekauft(1.53)
+    alt = b.stops()[0]
+    b.bei_delete = lambda x, n: "502" if x["type"] == "STOP" else None
+    kurs_steigt(b, e)
+    for _ in range(3):
+        tick(e)
+    assert [x["id"] for x in b.stops()] == [alt["id"]], f"{len(b.stops())} Stops im Markt"
+    b.bei_delete = lambda x, n: None
+    tick(e)
+    assert len(b.stops()) == 1 and b.stops()[0]["stopPrice"] > alt["stopPrice"], "sobald das Storno klappt, wird ersetzt"
+    print("OK N11: alter Stop nicht stornierbar -> kein zweiter daneben, spaeter ersetzt")
+
+
+def test_n07a_storno_scheitert_beim_ausstieg():
+    """Der Stop laesst sich 90 s lang nicht stornieren, die Stuecke bleiben reserviert."""
+    b = broker(); e, o = bot(b); tick(e)
+    t0 = Uhr.mono
+    b.bei_delete = lambda x, n: "502" if x["type"] == "STOP" and Uhr.mono < t0 + 90 else None
+    b.kurs[A] = journal(e)[0]["take_profit"] + 1
+    tick(e)
+    assert [x["ticker"] for x in journal(e)] == [A], "nicht verkauft, also bleibt der Trade offen"
+    for _ in range(3):
+        tick(e)
+    assert b.hat() == [B] and [x["ticker"] for x in journal(e)] == [B], f"Broker {b.hat()}"
+    assert [x["ticker"] for x in b.stops()] == [B]
+    print("OK N7a: Storno des Stops scheitert beim Ausstieg -> Trade bleibt offen, spaeter verkauft")
+
+
+def test_n07b_kein_verwaister_stop():
+    """Verkauft wurde (es lagen noch eigene Stuecke eines Menschen im Titel), das Storno des Stops scheiterte. Vorher vergass der
+    Bot diesen Stop. Er blieb unbefristet im Markt und haette spaeter die Stuecke des Menschen verkauft."""
+    b, e, o = gekauft(1.53)
+    b.bei_delete = lambda x, n: "502"
+    unter_den_stop(b, e)
+    tick(e)
+    assert not journal(e) and b.bestand(A) == 1.53 and len(b.stops()) == 1, "Ausgangslage: verkauft, der Stop liegt noch"
+    e, _ = bot(b, o, wl=NUR_A)                        # auch nach einem Neustart
+    tick(e)
+    b.bei_delete = lambda x, n: None
+    tick(e)
+    assert not b.stops(), "ein Stop ohne offenen Trade muss weg"
+    assert b.bestand(A) == 1.53 and not e.broker_stops.orders
+    print("OK N7b: Stop ohne offenen Trade -> wird weiter storniert, bis er weg ist")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     for name, fn in list(globals().items()):
