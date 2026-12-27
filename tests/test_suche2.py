@@ -255,6 +255,10 @@ v = vergleich.fenster(R, mitte, von, bis)
 assert set(v) == {"D Geteiltes Konto", "Kandidat A", "H1", "Nasdaq halten", "halb Nasdaq, halb US-Anleihen", "feste Mischung aller fünf"}   # nie die Rotation allein
 assert v["D Geteiltes Konto"]["voll"]["monat"] == pruefung.konto(W, etf, von, bis, h)["monat"] and v["Nasdaq halten"]["auftraege"]["zahl"] == 1
 assert abs(v["Kandidat A"]["voll"]["monat"] - pruefung.konto(a_allein, etf, von, bis, 0.10)["monat"]) < 1e-12
+x = vergleich.anderer_tag(R, mitte, (0, 10))
+assert x[vergleich.ECHT, 0]["monat"] == v["D Geteiltes Konto"]["voll"]["monat"] != x[vergleich.ECHT, 10]["monat"]      # 0 Tage verschoben = D selbst
+x = vergleich.gegen_a(R, vergleich.A)[vergleich.ECHT]
+assert x["rendite"] == x["dd"] == x["calmar"] == 0.0                                        # A gegen sich selbst: nie besser
 z_ = vergleich.abstand_zum_ziel(R, alle_e[:3], ziel=-100.0)[vergleich.ECHT]
 assert z_[20]["zahl"] == 3 and z_[10]["treffer"] <= z_[15]["treffer"] <= z_[20]["treffer"]
 print("OK 7: Kleines Konto ohne Rundung gleich dem Rechner, ganze Anteile reichen nicht, Vergleiche gleich den Einzelrechnungen")

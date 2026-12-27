@@ -13,7 +13,7 @@ import sys
 import numpy as np
 
 from sim.suche import daten, protokoll, pruefung, rechner
-from sim.suche.bausteine import BAUSTEINE, KANDIDAT_A, aus_json, gewichte, kurz, rotation_teil, schwelle
+from sim.suche.bausteine import KANDIDAT_A, aus_json, entscheidungstage, fortschreiben, gewichte, kurz, rotation_teil, schwelle
 from sim.suche.bericht import z
 from sim.suche.welten import Korb, anleger_de, handelswelt
 
@@ -22,6 +22,8 @@ GANZ = "1972–2020, Nachbau"
 ECHT = "2013–2020, echte ETFs"
 ABSCHNITTE = [("1973/74", "1973-01-01", "1974-12-31"), ("1985–1988", "1985-01-01", "1988-12-31"), ("2000–März 2003", "2000-03-01", "2003-03-31"),
               ("Okt. 2007–März 2009", "2007-10-01", "2009-03-31"), ("Feb.–April 2020", "2020-02-01", "2020-04-30")]
+JAHRZEHNTE = [("1973–1981", "1973-01-01", "1981-12-31"), ("1982–1989", "1982-01-01", "1989-12-31"), ("1990–1999", "1990-01-01", "1999-12-31"),
+              ("2000–2009", "2000-01-01", "2009-12-31"), ("2010–2020", "2010-01-01", "2020-12-31")]
 # Kurs je Anteil in Euro, 2026, grob gerundet, aus öffentlichen Seiten. Nur für die Frage, wie viel eine Rundung ausmacht.
 PREIS = {"nasdaq": 1450.0, "sp500": 740.0, "dax": 210.0, "gold": 115.0, "anleihen": 147.0, "geldmarkt": 151.0}
 # Nachkommastellen je Order bei Trading 212: geprüft für SXRV (5) und SXR8 (4), sonst vorsichtig 2 angenommen
@@ -152,6 +154,30 @@ def fenster(R: dict, taktik: dict, von, bis) -> dict:
     return out
 
 
+def gegen_a(R: dict, taktik: dict) -> dict:
+    """Wie sicher ist der Vorsprung vor Kandidat A? Monate in 3er-Stücken neu gewürfelt, Anteil der Fälle, in denen die Taktik vorn liegt."""
+    out = {}
+    for name, (k, von, bis) in zeitraeume(R).items():
+        x = {n: pruefung.monatsstaende(pruefung.konto(gewichte(t, k), k, von, bis, schwelle(t))) for n, t in (("taktik", taktik), ("a", A))}
+        out[name] = pruefung.vorsprung(x, "a")
+    return out
+
+
+def anderer_tag(R: dict, taktik: dict, verschoben=(0, 5, 10, 15)) -> dict:
+    """Hängt D daran, dass die Rotation genau am ersten Handelstag des Monats entscheidet? Nur zur Einordnung, keine Auswahl."""
+    a, r = taktik["geteilt"]["anteil"] / 100, {b: x for b, x in rotation_teil(taktik["geteilt"]).items() if b != "takt"}
+    out = {}
+    for name, (k, von, bis) in zeitraeume(R).items():
+        taeglich, erster = gewichte(r, k), np.flatnonzero(entscheidungstage(k.welt, "monat"))
+        for n in verschoben:
+            X = np.full_like(taeglich, np.nan)
+            X[0] = 0.0
+            i = erster[erster + n < len(X)] + n
+            X[i] = taeglich[i]
+            out[name, n] = pruefung.konto(a * gewichte(KANDIDAT_A, k) + (1 - a) * fortschreiben(X), k, von, bis, schwelle(taktik))
+    return out
+
+
 def abstand_zum_ziel(R: dict, taktiken: list[dict], ziel: float = 1.0) -> dict:
     """Alle Varianten in beiden Zeiträumen: Wie viele schaffen 1 % pro Monat bei höchstens 10, 15 oder 20 % Rücksetzer?"""
     out = {}
@@ -170,20 +196,30 @@ def text(R: dict, D: dict, E: dict) -> str:
     for name, (k, von, bis) in zeitraeume(R).items():
         T = teilnehmer(k, {"D Geteiltes Konto": D, "E Trend je Anlage": E})
         T["nur die Rotation aus D"] = gewichte(rot, k), schwelle(rot)
-        t += [f"\n**{name}** (Ø Monat / größter Rücksetzer / Calmar)\n", "| | voller Einsatz | halber Einsatz | Aufträge pro Jahr | größter Rücksetzer von, bis, aufgeholt |", "|---|---|---|---|---|"]
+        t += [f"\n**{name}** (Ø Monat / größter Rücksetzer / Calmar)\n", "| | voller Einsatz | halber Einsatz | Aufträge pro Jahr (an Tagen) | größter Rücksetzer von, bis, aufgeholt |", "|---|---|---|---|---|"]
         for n, (W, h) in T.items():
             voll, halb = (pruefung.konto(W, k, von, bis, h, einsatz=x) for x in (1.0, 0.5))
             a, q = auftraege(W, k, von, bis, h), tief(voll)
             if abs(a["konto"][-1] / voll["_konto"][-1] - 1) > 1e-9:
                 raise AssertionError(f"{n}: schnelle und langsame Rechnung verschieden")
             t.append(f"| {n} | " + " | ".join(f"{z(x['monat'])} % / {z(x['dd'], 1)} % / {z(x['calmar'])}" for x in (voll, halb))
-                     + f" | {z(a['je_jahr'], 0)} | {q['hoch']}, {q['tief']}, {q['wieder'] or 'nie'} |")
+                     + f" | {z(a['je_jahr'], 0)} ({z(a['tage_je_jahr'], 0)}) | {q['hoch']}, {q['tief']}, {q['wieder'] or 'nie'} |")
     k, von, bis = zeitraeume(R)[GANZ]
     T = {"nur A": (gewichte(A, k), schwelle(A)), "nur die Rotation": (gewichte(rot, k), schwelle(rot)), "D zusammen": (gewichte(D, k), schwelle(D))}
     K = {n: pruefung.konto(W, k, von, bis, h) for n, (W, h) in T.items()}
     t += ["\n**Fallen die beiden Teile wirklich zu verschiedenen Zeiten?** (Nachbau, Ergebnis / größter Rücksetzer)\n", "| | " + " | ".join(K) + " |", "|---|" + "---|" * len(K)]
     for a, v, b in ABSCHNITTE:
         t.append(f"| {a} | " + " | ".join("{} / {} %".format(*(z(y, 1) for y in im_abschnitt(x, v, b))) for x in K.values()) + " |")
+    T = teilnehmer(k, {"D": D, "E": E})
+    t += ["\n**Jahrzehnte** (Nachbau in Euro, Ø Monat / größter Rücksetzer)\n", "| | " + " | ".join(T) + " |", "|---|" + "---|" * len(T)]
+    for a, v, b in JAHRZEHNTE:
+        t.append(f"| {a} | " + " | ".join(f"{z(x['monat'])} / {z(x['dd'], 1)} %" for x in (pruefung.konto(W, k, v, b, h) for W, h in T.values())) + " |")
+    t.append("\n**D gegen A:** " + "; ".join(f"{n}: mehr Rendite in {z(100 * x['rendite'], 0)} %, kleinerer Rücksetzer in {z(100 * x['dd'], 0)} %, besserer Calmar in "
+                                             f"{z(100 * x['calmar'], 0)} % der Fälle" for n, x in gegen_a(R, D).items()) + ".")
+    t += ["\n**D, wenn die Rotation an einem anderen Tag im Monat entscheidet** (Ø Monat / größter Rücksetzer / Calmar)\n", f"| Handelstag im Monat | {ECHT} | {GANZ} |", "|---|---|---|"]
+    x = anderer_tag(R, D)
+    for n in dict.fromkeys(n for _, n in x):
+        t.append(f"| {n + 1}. | " + " | ".join(f"{z(x[a, n]['monat'])} % / {z(x[a, n]['dd'], 1)} % / {z(x[a, n]['calmar'])}" for a in (ECHT, GANZ)) + " |")
     k = zeitraeume(R)[ECHT][0]
     t += ["\n**Kleines Konto, 2013–2020, jedes Jahr neu mit diesem Betrag** (Ø Monat / größter Rücksetzer im Jahr)\n",
           "| Taktik | Konto | gerechnet | mit Bruchteilen, ab 1 € | nichts unter 50 € kaufen | nur ganze Anteile | Tage mit einer Position unter 50 € | mit zwei oder mehr |", "|---|---|---|---|---|---|---|---|"]
@@ -209,7 +245,6 @@ def text(R: dict, D: dict, E: dict) -> str:
 def main() -> int:
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
-    assert "geteilt" in BAUSTEINE
     print(text(daten.reihen(), *(aus_json(protokoll.lade(n, "pruefen")["gewaehlt"]) for n in ("geteiltes_konto", "trend_je_anlage"))))
     return 0
 
