@@ -44,7 +44,9 @@ def _gemeinsam(p: argparse.ArgumentParser) -> None:
     p.add_argument("--startwert", type=int, default=0, help="Startwert für alles Zufällige")
     p.add_argument("--prozesse", type=int, default=MAX_PROZESSE, help=f"höchstens {MAX_PROZESSE}")
     p.add_argument("--name", help="Name des Ausgabe-Ordners")
-    p.add_argument("--spanne", type=float, default=4.0, help="Abstand Geld/Brief in Basispunkten")
+    p.add_argument("--spanne", type=float, default=4.0, help="Abstand Geld/Brief in Basispunkten (Standard 4)")
+    p.add_argument("--rutscher", type=float, default=5.0,
+                   help="Jede Ausführung ist um so viele Basispunkte schlechter (Standard 5, gemessen im echten Journal)")
     p.add_argument("--setze", action="append", default=[], metavar="NAME=WERT",
                    help="Einstellung nur für diesen Lauf ändern, z. B. --setze swing_entry_delay_min=5 (mehrfach möglich)")
     p.add_argument("--ohne-mindestmenge", action="store_true",
@@ -80,7 +82,7 @@ def grundplan(a, ordner: Path) -> Plan:
         return bool(getattr(a, name, False))
     return Plan(von=a.von, bis=a.bis, ordner=str(ordner), app=a.app, db=a.db, kapital=a.kapital, startwert=a.startwert,
                 vorsichtig=an("vorsichtig"), fein=not an("nur_tageskerzen"), springen=not an("durchgehend_wach"),
-                gedaechtnis=not an("ohne_gedaechtnis"), spanne_bp=a.spanne, schritt_melden=not a.ohne_mindestmenge,
+                gedaechtnis=not an("ohne_gedaechtnis"), spanne_bp=a.spanne, rutscher_bp=a.rutscher, schritt_melden=not a.ohne_mindestmenge,
                 kill_freigabe_tage=getattr(a, "freigabe_tage", None), einstellungen=neu)
 
 
@@ -112,7 +114,7 @@ def rechne_lauf(a, ordner: Path) -> list[dict]:
         stuecke = alle[i * len(teile):(i + 1) * len(teile)]
         erg = bericht.verkette(stuecke)
         erg.update(startwert=w, sekunden=round(time.time() - t0, 1), abbrueche=[e["abbruch"] for e in stuecke if e["abbruch"]],
-                   code=code_stand(a.app), einstellungen=grund.einstellungen)
+                   code=code_stand(a.app), einstellungen=grund.einstellungen, annahmen=grund.annahmen())
         ergebnisse.append(erg)
     return ergebnisse
 
@@ -178,9 +180,10 @@ def befehl_stoerung(a) -> int:
     bericht.schreibe_csv(ordner / "verstoesse.csv", alle, ["lauf", "schwere", "regel", "zeit", "titel", "dauer_min", "gemeldet",
                                                           "text", "befehl"])
     (ordner / "verstoesse.json").write_text(json.dumps(alle, ensure_ascii=False, indent=1), encoding="utf-8")
-    kopf = dict(app=a.app or "", code=code_stand(a.app), startwert=a.startwert, laeufe=a.laeufe, arten=arten, zeilen=zeilen)
+    kopf = dict(app=a.app or "", code=code_stand(a.app), annahmen=grund.annahmen(), startwert=a.startwert, laeufe=a.laeufe, arten=arten,
+                zeilen=zeilen)
     (ordner / "laeufe.json").write_text(json.dumps(kopf, ensure_ascii=False, indent=1), encoding="utf-8")
-    text = stoerungs_bericht(zeilen, alle, kopf["code"])
+    text = stoerungs_bericht(zeilen, alle, kopf)
     if a.gegen:
         text += "\n" + gegen_bericht(Path(a.gegen), alle, zeilen)
     (ordner / "bericht.md").write_text(text, encoding="utf-8")
@@ -193,9 +196,9 @@ def befehl_stoerung(a) -> int:
     return 0
 
 
-def stoerungs_bericht(zeilen: list[dict], alle: list[dict], code: str) -> str:
+def stoerungs_bericht(zeilen: list[dict], alle: list[dict], kopf: dict) -> str:
     """Tabelle: je Störungsart, wie viele Läufe einen Verstoß hatten und welchen."""
-    z = [f"# Störungsläufe ({len(zeilen)})", "", f"Bot-Code: {code}.", "",
+    z = [f"# Störungsläufe ({len(zeilen)})", "", f"Bot-Code: {kopf['code']}. Annahmen: {kopf['annahmen']}.", "",
          "Gezählt werden Läufe mit mindestens einem Verstoß. „gemeldet“: Der Bot hat selbst um Hilfe gerufen.", "",
          "| Störungsart | Läufe | mit Käufen | ohne schweren Verstoß | schwere Verstöße (Läufe) |", "|---|---|---|---|---|"]
     je_lauf = defaultdict(set)

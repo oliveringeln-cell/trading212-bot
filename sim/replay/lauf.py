@@ -52,6 +52,7 @@ class Plan:
     schritt: float = 0.001                        # kleinste Stückzahl beim Broker
     schritt_melden: bool = True                   # minTradeQuantity im Verzeichnis? Die echte API liefert es nicht mehr
     spanne_bp: float = 4.0
+    rutscher_bp: float = 5.0                      # je Ausführung, siehe broker.py
     twelvedata: bool = False
     kill_freigabe_tage: Optional[int] = None      # Mensch gibt den Kill-Switch nach n Tagen frei (None: nie)
     kill_freigabe_art: str = "datei"              # 'datei' löschen oder 'halted' auf false setzen
@@ -61,6 +62,17 @@ class Plan:
     zukunft_anders_ab: Optional[float] = None     # Zukunftsblick-Test: ab hier (Unix-Zeit) laufen alle Kurse anders
     protokoll: bool = True                        # vollständiges Log schreiben
     gedaechtnis: bool = True
+
+    def annahmen(self) -> str:
+        """Womit gerechnet wurde, für den Kopf jedes Berichts."""
+        z = [f"Spanne {self.spanne_bp:g} bp, Rutscher {self.rutscher_bp:g} bp je Ausführung"]
+        for an, text in ((self.vorsichtig, "nach jedem Kauf zuerst das Tagestief"), (not self.fein, "nur Tageskerzen"),
+                         (not self.schritt_melden, "nur ganze Aktien (minTradeQuantity fehlt)"),
+                         (self.kill_freigabe_tage is not None, f"Freigabe des Kill-Switch nach {self.kill_freigabe_tage} Tagen"),
+                         (not self.springen, "auch nachts wach")):
+            if an:
+                z.append(text)
+        return ", ".join(z)
 
 
 def zeitfenster(von: dt.date, bis: dt.date, maerkte, nacht_min: float) -> list[tuple[float, float]]:
@@ -114,7 +126,8 @@ class Replay:
             self.kurse = Kurse.aus_archiv(self.uhr, us, von, bis, plan.db, fein=plan.fein, **mehr)
         self.broker = Broker(self.uhr, self.kurse, [e for e in self.watchlist if e.get("market", "US") == "US"]
                              + [e for e in self.watchlist if e.get("market", "US") != "US"], kapital=plan.kapital,
-                             spanne_bp=plan.spanne_bp, schritt=plan.schritt, schritt_melden=plan.schritt_melden)
+                             spanne_bp=plan.spanne_bp, rutscher_bp=plan.rutscher_bp, schritt=plan.schritt,
+                             schritt_melden=plan.schritt_melden)
         self.protokoll = umgebung.Protokoll(self.uhr, self.ordner / "ablauf.log" if plan.protokoll else None)
         self.broker.protokoll = self.protokoll
         self.melder = umgebung.Meldungen(self.uhr, self._meldung)

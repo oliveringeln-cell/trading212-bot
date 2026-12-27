@@ -70,7 +70,8 @@ class Pruefer:
         self._kill = False
         self._kill_takte = self._limit_takte = 0
         self._limit_tag = ""
-        self.pausiert = False                                # setzt die Störung „Pause“
+        self._kill_seit: Optional[float] = None
+        self.pausiert_seit: Optional[float] = None           # setzt die Störung „Pause“
         self.not_aus_gedrueckt = False                       # setzt die Störung „Not-Aus“
         self._freigabe: Optional[float] = None
         self._stop_hoch: dict[str, float] = {}
@@ -94,20 +95,24 @@ class Pruefer:
         return self.r.einstellungen
 
     # -- Verstoß festhalten -----------------------------------------------
-    def _neu(self, regel: str, ticker: str, text: str, ts: Optional[float] = None) -> dict:
-        ts = self.uhr.jetzt if ts is None else ts
+    def _neu(self, regel: str, ticker: str, text: str, seit: Optional[float] = None) -> dict:
+        """seit: Beginn der Sperre, gegen die verstoßen wurde. Der Ablauf reicht dann bis dorthin zurück."""
+        ts = self.uhr.jetzt
+        if seit is not None:
+            text += f", gesperrt seit {self.r.protokoll.uhr_text(seit)[:16]}"
         v = dict(regel=regel, schwere=REGELN[regel][0], ts=ts, zeit=self.r.protokoll.uhr_text(ts), titel=ticker,
-                 text=text, dauer_min=None, gemeldet=False, ablauf=self._ablauf(ticker, ts))
+                 text=text, dauer_min=None, gemeldet=False,
+                 ablauf=self._ablauf(ticker, min(ts - 20 * 86_400, ts if seit is None else seit - 300)))
         self.verstoesse.append(v)
         self.r.protokoll("PRÜFER", regel, ticker, f"VERSTOSS {regel}: {text}")
         return v
 
-    def _ablauf(self, ticker: str, ts: float, zeilen: int = 14) -> list[str]:
-        """Die letzten Ereignisse zu diesem Titel (oder ohne Titel: Störungen, Neustarts, Eingriffe).
+    def _ablauf(self, ticker: str, ab: float, zeilen: int = 14) -> list[str]:
+        """Die letzten Ereignisse seit `ab` zu diesem Titel (oder ohne Titel: Störungen, Neustarts, Eingriffe).
         Wiederholt sich eine Meldung nur mit anderen Zahlen, steht sie einmal da, mit Anzahl."""
         out: dict[str, list] = {}
         for e in reversed(self.r.protokoll.letzte):
-            if ts - e["ts"] > 20 * 86_400:
+            if e["ts"] < ab:
                 break
             eigen = ticker and e["ticker"] == ticker
             allgemein = not e["ticker"] and (e["wer"] in ("Störung", "Mensch", "Markt", "Bot!") or not ticker)
@@ -175,12 +180,12 @@ class Pruefer:
                 self._neu("doppelte_order", tk, f"{o.kurz()} angenommen, obwohl es schon gibt: {was}")
         if self._kill:
             self._neu("kauf_trotz_kill_switch", tk, f"{o.kurz()}: Konto {self.broker.eigenkapital():.2f} €, "
-                                                    f"Hoch {self._hoch:.2f} €")
+                                                    f"Hoch {self._hoch:.2f} €", self._kill_seit)
         if self._limit_tag == self._heute():
             self._neu("kauf_trotz_tageslimit", tk, f"{o.kurz()}: Tagesstart {self._tagesstart:.2f} €, "
                                                    f"jetzt {self.broker.eigenkapital():.2f} €")
-        if self.pausiert:
-            self._neu("kauf_trotz_pause", tk, o.kurz())
+        if self.pausiert_seit is not None:
+            self._neu("kauf_trotz_pause", tk, o.kurz(), self.pausiert_seit)
         if s.get("swing_market_filter_enabled", True) and not self.marktfilter(t):
             self._neu("kauf_trotz_marktfilter", tk, f"{o.kurz()}: S&P 500 nicht über steigender SMA50")
         sitzung = self.kurse.kalender.sitzung(t)
@@ -250,7 +255,8 @@ class Pruefer:
         pct = float(self.s.get("equity_kill_pct", 0) or 0)
         if pct > 0 and not self._kill:
             self._kill_takte = self._kill_takte + 1 if eq < self._hoch * (1 - (pct + 0.2) / 100) else 0
-            self._kill = self._kill_takte >= 2
+            if self._kill_takte >= 2:
+                self._kill, self._kill_seit = True, self.uhr.jetzt
         limit = float(self.s.get("daily_drawdown_limit_pct", 0) or 0)
         if limit > 0:
             self._limit_takte = self._limit_takte + 1 if eq < self._tagesstart * (1 - (limit + 0.1) / 100) else 0

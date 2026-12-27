@@ -121,11 +121,11 @@ def linie(k, tag_nr, *punkte):
 
 
 ruhe = [(100, 100, 100, 100)] * 5
-# Marktorder: Spanne 4 Basispunkte, Gebühr 0,15 %, Umrechnung mit 1,25
+# Marktorder: halbe Spanne 2 und Rutscher 5 Basispunkte, Gebühr 0,15 %, Umrechnung mit 1,25
 u, k, br = markt(ruhe)
 br.nimm_order("MARKET", "AAA_US_EQ", 2)
 u.sleep(5); br.bis(u.jetzt)
-soll = 2 * 100 * 1.0002 / 1.25
+soll = 2 * 100 * 1.0007 / 1.25
 assert abs(br.bargeld - (1000 - soll * 1.0015)) < 1e-9 and br.pos["AAA_US_EQ"].menge == 2
 # Verkaufs-Stop reserviert die Stücke, zweiter Verkauf wird abgelehnt, nach dem Storno geht er
 stop = br.nimm_order("STOP", "AAA_US_EQ", -2, stop=95.0, gueltig="GOOD_TILL_CANCEL")
@@ -175,7 +175,7 @@ with Zeitersatz(u, {id(httpx): umgebung._ModulErsatz(httpx, Client=lambda *a, **
     assert r.order_id == str(max(br.orders)) and r.raw["side"] == "BUY" and r.raw["type"] == "LIMIT" and r.raw["createdAt"].endswith("Z")
     u.sleep(3)
     pos = c.get_position("AAA_US_EQ")
-    assert pos.quantity == 1.5 and abs(pos.average_price - 100.02) < 1e-6
+    assert pos.quantity == 1.5 and abs(pos.average_price - 100.07) < 1e-6
     st = c.place_stop_order("AAA_US_EQ", -1.5, 97.0)
     assert [x["id"] for x in c.get_open_orders()] == [int(st.order_id)] and br.offen[int(st.order_id)].verfall is None
     try:
@@ -188,7 +188,7 @@ with Zeitersatz(u, {id(httpx): umgebung._ModulErsatz(httpx, Client=lambda *a, **
     v = c.place_market_order("AAA_US_EQ", -1.5)
     u.sleep(3)
     h = c.get_order_history(limit=5)["items"][0]
-    assert str(h["order"]["id"]) == v.order_id and h["order"]["side"] == "SELL" and abs(h["fill"]["price"] - 99.98) < 1e-6
+    assert str(h["order"]["id"]) == v.order_id and h["order"]["side"] == "SELL" and abs(h["fill"]["price"] - 99.93) < 1e-6
     assert h["fill"]["walletImpact"]["netValue"] > 0 and m.bot_engine.BotEngine._extract_fill_price(h) == h["fill"]["price"]
     # Rate-Limit: zwei Abfragen der Orderliste in derselben Sekunde -> 429 mit Zeitpunkt der Freigabe
     u.sleep(10)

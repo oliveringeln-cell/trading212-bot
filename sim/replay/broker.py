@@ -8,6 +8,8 @@ Zwei Schichten:
 
 Annahmen, wo die Doku nichts sagt: Verkaufs-Stops lösen am Geldkurs aus und werden dann wie eine Marktorder
 ausgeführt. Rate-Limits für Konto, Portfolio und Instrumente stehen so im Bot-Code.
+Rutscher: Jede Ausführung ist 5 Basispunkte schlechter als Geld bzw. Brief. So liegen Verkäufe wie im echten Journal
+im Mittel rund 6 Basispunkte unter dem Signalkurs (23 Verkäufe, gemeinsam/wissen/journal-abgleich-2026-12-27.md).
 """
 from __future__ import annotations
 
@@ -146,13 +148,14 @@ class Abgelehnt(Exception):
 
 class Broker:
     def __init__(self, uhr, kurse: Kurse, watchlist: list[dict], *, kapital: float = 1000.0, gebuehr: float = 0.0015,
-                 spanne_bp: float = 4.0, spanne_anfang: float = 3.0, anfang_min: float = 15.0, latenz_s: float = 0.2,
-                 ausfuehrung_s: float = 1.0, schritt: float = 0.001, schritt_melden: bool = True):
+                 spanne_bp: float = 4.0, spanne_anfang: float = 3.0, anfang_min: float = 15.0, rutscher_bp: float = 5.0,
+                 latenz_s: float = 0.2, ausfuehrung_s: float = 1.0, schritt: float = 0.001, schritt_melden: bool = True):
         self.uhr, self.kurse = uhr, kurse
         self.start_kapital = float(kapital)
         self.bargeld = float(kapital)
         self.gebuehr = float(gebuehr)
         self.spanne, self.spanne_weit = spanne_bp / 1e4, spanne_bp / 1e4 * spanne_anfang
+        self.rutscher = rutscher_bp / 1e4
         self.anfang_s = anfang_min * 60.0
         self.latenz_s, self.ausfuehrung_s = float(latenz_s), float(ausfuehrung_s)
         self.schritt, self.schritt_melden = float(schritt), bool(schritt_melden)
@@ -287,7 +290,8 @@ class Broker:
         if o.teile:                                 # Teilausführung (Störung)
             anteil, warten = o.teile.pop(0)
             menge = min(menge, max(self._runde(abs(o.menge) * anteil), self.schritt))
-        preis = mitte * (1 + sp / 2) if o.kauf else mitte * (1 - sp / 2)
+        ab = sp / 2 + self.rutscher
+        preis = mitte * (1 + ab) if o.kauf else mitte * (1 - ab)
         if o.art == "LIMIT":
             preis = min(preis, o.limit) if o.kauf else max(preis, o.limit)
         fx = self.kurse.eurusd(ts)

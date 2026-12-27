@@ -383,14 +383,14 @@ class Stoerer:
             self.zaehler["pause"] += 1
             self.r.protokoll("Mensch", "pause", "", "drückt im Dashboard auf Pause")
             self.r.engine.pause()
-            self.r.pruefer.pausiert = True
+            self.r.pruefer.pausiert_seit = self.uhr.jetzt
             if self.rng.random() < 0.75:
                 self.uhr.wecker(self.uhr.jetzt + self.rng.uniform(0.2, 30) * 3600, lambda: self._starte_neu("Neustart während der Pause"))
             self.uhr.wecker(self.uhr.jetzt + 14 * 86_400, weiter)
 
         def weiter():
             self.r.protokoll("Mensch", "weiter", "", "hebt die Pause auf")
-            self.r.pruefer.pausiert = False
+            self.r.pruefer.pausiert_seit = None
             if self.r.laeuft:
                 self.r.engine.resume()
         self.uhr.wecker(ts, pausieren)

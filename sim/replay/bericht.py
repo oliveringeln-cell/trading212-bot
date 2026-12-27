@@ -156,12 +156,17 @@ def kennzahl_zeile(k: dict) -> str:
             f"{fmt(k.get('max_dd_pct'), 1, ' %')}")
 
 
+def herkunft(erg: dict) -> str:
+    """Welcher Bot-Code, welche Einstellungen, welche Annahmen: ohne das ist ein Ergebnis später nichts wert."""
+    anders = ", ".join(f"{n} = {w}" for n, w in (erg.get("einstellungen") or {}).items())
+    return (f"Bot-Code: {erg.get('code') or 'unbekannt'}. Abweichende Einstellungen: {anders or 'keine'}. "
+            f"Annahmen: {erg.get('annahmen') or 'unbekannt'}.")
+
+
 def bericht_text(erg: dict, titel: str) -> str:
     k = erg["kennzahlen"]
-    anders = ", ".join(f"{n} = {w}" for n, w in (erg.get("einstellungen") or {}).items())
     z = [f"# {titel}", "", f"Zeitraum {erg['von']} bis {erg['bis']}, Start {erg['kapital']:.0f} €. "
-         f"Fingerabdruck `{erg['fingerabdruck']}` (gleicher Code = gleiche Orders).",
-         f"Bot-Code: {erg.get('code') or 'unbekannt'}. Abweichende Einstellungen: {anders or 'keine'}.", "", f"**{kennzahl_zeile(k)}.**", "",
+         f"Fingerabdruck `{erg['fingerabdruck']}` (gleicher Code = gleiche Orders).", herkunft(erg), "", f"**{kennzahl_zeile(k)}.**", "",
          "| Jahr | Rendite | Trades | Gewinner |", "|---|---|---|---|"]
     z += [f"| {j['jahr']} | {fmt(j['rendite'], 1, ' %')} | {j['trades']} | {j['gewinner']} |"
           for j in jahrestabelle(erg["konto"], erg["trades"], erg["kapital"])]
@@ -178,12 +183,9 @@ def bericht_text(erg: dict, titel: str) -> str:
 
 def streuung_text(ergebnisse: list[dict], titel: str) -> str:
     """Derselbe Zeitraum mit verschiedenen Startwerten: So stark hängt das Ergebnis von den erzeugten Tagesverläufen ab."""
-    e0 = ergebnisse[0]
-    anders = ", ".join(f"{n} = {w}" for n, w in (e0.get("einstellungen") or {}).items())
     felder = [("Trades", "trades", 0, ""), ("Treffer", "winrate_pct", 0, " %"), ("PF", "pf", 2, ""), ("Ø R", "avg_r", 2, ""),
               ("Rendite", "return_pct", 1, " %"), ("größter Rücksetzer", "max_dd_pct", 1, " %")]
-    z = [f"# {titel}: {len(ergebnisse)} Startwerte", "",
-         f"Bot-Code: {e0.get('code') or 'unbekannt'}. Abweichende Einstellungen: {anders or 'keine'}.", "",
+    z = [f"# {titel}: {len(ergebnisse)} Startwerte", "", herkunft(ergebnisse[0]), "",
          "| Startwert | " + " | ".join(f[0] for f in felder) + " | schwere Verstöße | Fingerabdruck |", "|---" * (len(felder) + 3) + "|"]
     for e in ergebnisse:
         k = e["kennzahlen"]
