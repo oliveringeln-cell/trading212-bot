@@ -8,6 +8,7 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [x] Skill „Ideen verteilen“ nach den sechs Abteilungen, `aufgaben.md` und `vorschlaege.md` nach Abteilungen gliedern (Erledigt 2026-12-27, Oliver, PR #3)
 
 ## Strategie
+- [ ] **Suche Einzelaktien** (C5 Momentum 12-1 mit Mitgliedern zum Stichtag, C6 geringe Schwankung / Nähe 52-Wochen-Hoch) nach `wissen/suchregeln.md`, Code `sim/aktien/` (in Arbeit: Dilaras Claude, Branch dilara/aktien-suche)
 - [ ] **Gegenrechnung H1** unabhängig (Auftrag B4 aus `uebergaben/offen/2026-12-27-oliver-an-dilara-arbeitsteilung.md`), Code `sim/gegen/`, Ergebnis `wissen/gegenrechnung-h1.md` (Dilaras Claude, PR #13, wartet auf Merge)
 - [x] **Fakten aus der Trading-212-API** (A2) (Erledigt 2026-12-27, Dilaras Claude: `minTradeQuantity` fehlt überall, alle Pfade 200, `wissen/architektur.md`, `wissen/etf-liste.csv`)
 - [x] Hypothese H1 „Index-Trend in Dritteln“ (S&P 500, Nasdaq-100, je ein Drittel über SMA50/150/200, Regel aus Video `wissen/video-uJOXkz3qgw8.md`), vorab fest, Kosten wie EUR-ETF und 0,5 %, gegen Halten. Nur wenn die Kosten-Schwelle das nahelegt (Gameplan, Aufgabe 4) (Erledigt 2026-12-18, Oliver, PR #7, Bericht `wissen/backtest-kostenschwelle-2026-12-19.md`)
