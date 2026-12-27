@@ -70,3 +70,28 @@ Jahresrenditen ^NDX, ein Konto ab 2000 (H1 / Halten): 2000 −25,1/−37,7 · 20
 - 2021–2026 ist schon „verbraucht“ (Suchregeln). Diese Zahlen sind eine Nachrechnung, kein neuer Beleg.
 - Ohne Dividenden auf ^NDX (Halten und H1 beide etwas zu niedrig, Halten mehr). SXRV.DE enthält sie.
 - SXRV-Eröffnungen vor 2014 sind wegen des dünnen Handels unsicher (siehe Daten).
+
+## Vergleich mit Olivers Zahlen
+Erst nach Commit `8adae8f` (eigenes Ergebnis) gelesen: `backtest-kostenschwelle-2026-12-19.md` (Abschnitt 3) und `h1-nachrechnung-2026-12-27.md`. Olivers „SXRV.DE“ entspricht meinem „NDX→SXRV“ (Signal ^NDX, Handel Xetra-Eröffnung).
+
+| Lauf | Oliver: Ø Monat / DD / Calmar | Ich | Abweichung |
+|---|---|---|---|
+| ^NDX H1 2012–2020 | 0,96 % / −19,1 % / – | 0,96 % / −19,1 % / 0,63 | keine |
+| ^NDX Halten 2012–2020 | 1,60 % / – / – | 1,60 % / −28,0 % / 0,75 | keine |
+| ^NDX H1 2021– | 0,98 % / −14,7 % / 0,85 | 0,98 % / −14,7 % / 0,84 | Enddatum (Oliver 2026-12-17). Bis 12-17 gerechnet: 0,98 / −14,7 / **0,85** |
+| ^NDX Halten 2021– | 1,05 % / −35,6 % / 0,38 | 1,08 % / −35,6 % / 0,39 | Enddatum. Bis 12-17: 1,05 / −35,6 / **0,38** |
+| NDX→SXRV H1 2012–2020 | 1,06 % / −20,8 % / 0,65 | 1,06 % / −20,8 % / 0,65 | keine |
+| NDX→SXRV Halten 2012–2020 | 1,70 % / −28,4 % / 0,79 | 1,70 % / −28,4 % / 0,79 | keine |
+| NDX→SXRV H1 2021– | 1,20 % / −15,0 % / 1,03 | 1,20 % / −15,0 % / 1,03 | keine |
+| NDX→SXRV Halten 2021– | 1,29 % / −31,3 % / 0,53 | 1,29 % / −31,3 % / 0,53 | keine |
+| ^NDX H1 2000–2011 | 0,00 % / −56,3 % / 0,00 | −0,00 % / −56,3 % / −0,00 | keine |
+| ^NDX Halten 2000–2011 | −0,35 % / −82,9 % | −0,35 % / −82,9 % | keine |
+| Trades ^NDX 2012–2026 | 212 | 213 (137 + 76, zwei getrennte Konten) | < 1 %, Zählweise |
+
+**Keine Abweichung über 10 % relativ.** Die Regel ist in beiden Rechnungen gleich verstanden, auch an den offenen Stellen (Start, Kaufbetrag, Kalender NDX→Xetra).
+
+Was Olivers Dateien nicht enthalten:
+- **SXRV.DE mit eigenem Signal** ist schlechter als mit dem NDX-Signal (2021–: Calmar 0,45 statt 1,03). Das spricht für die Variante, die Oliver gewählt hat.
+- **Datenfehler SXRV.DE vor 2010-11-01** (Niveau ~27 % daneben). Olivers Läufe starten 2012, sind also nicht betroffen.
+
+**Hinweis zur Einstufung (keine Rechenabweichung):** Nach den heutigen Suchregeln (`suchregeln.md`) gilt das Gate „Calmar besser als Halten“ in „Prüfen“ **und** „Versiegelt“. In „Prüfen“ (2013–2020) liegt H1 darunter: ^NDX 0,70 gegen 0,76, NDX→SXRV 0,71 gegen 0,84 (2012–2020: 0,63 gegen 0,75 und 0,65 gegen 0,79). Olivers „bestanden“ vom 2026-12-18 nutzte die damals angepassten Gates (DD ≤ 25 %, Trades, Jahre, Hold-out), in denen der Calmar-Vergleich nicht vorkam. Streng nach den neuen Regeln besteht H1 also nur im versiegelten Zeitraum. Ob das den Papierhandel ändert, entscheidet die Leitung.
