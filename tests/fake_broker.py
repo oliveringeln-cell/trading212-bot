@@ -27,6 +27,7 @@ class FakeBroker:
         self.gesendet = []            # jede gesendete Order: (Art, Ticker, Menge)
         self.storniert = []           # Order-IDs, fuer die ein Storno ankam
         self.limit_fuellt = True      # Limit-Kauf wird sofort ausgefuehrt
+        self.boerse_offen = True      # False: Marktorders warten bis zur Eroeffnung, die Position bleibt so lange sichtbar
         self.storno_verspaetet = 0    # so viele weitere Orders lang bleiben die Stuecke nach dem Storno reserviert
         self.fehler = {}              # Methodenname -> Liste: Ausnahme (wird geworfen) oder None (laeuft normal)
         self.nach_order = None        # Funktion, die direkt nach dem Annehmen einer Order laeuft (z. B. "Absturz")
@@ -48,6 +49,12 @@ class FakeBroker:
         order = next(o for o in self.offen if o["ticker"] == ticker and o["type"] == "STOP")
         self._ausfuehren(order, kurs)
         return order
+
+    def boerse_oeffnet(self, kurs):
+        """Wartende Marktorders werden zum Eroeffnungskurs ausgefuehrt."""
+        self.boerse_offen = True
+        for order in [o for o in self.offen if o["type"] == "MARKET"]:
+            self._ausfuehren(order, kurs)
 
     def limit_nachtraeglich_fuellen(self, ticker):
         order = next(o for o in self.offen if o["ticker"] == ticker and o["type"] == "LIMIT")
@@ -89,7 +96,7 @@ class FakeBroker:
                                      "'clarification': 'selling-equity-not-owned'}", 400)
         order = {"id": next(self._id), "ticker": ticker, "quantity": abs(menge), "type": art,
                  "side": "SELL" if menge < 0 else "BUY", "status": "NEW", "createdAt": iso(), **mehr}
-        if art == "MARKET" or (art == "LIMIT" and self.limit_fuellt):
+        if (art == "MARKET" and self.boerse_offen) or (art == "LIMIT" and self.limit_fuellt):
             self._ausfuehren(order, self.fill_kurs.get(ticker, mehr.get("limitPrice", self.kurs.get(ticker, 100.0))))
         else:
             self.offen.append(order)

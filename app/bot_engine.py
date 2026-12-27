@@ -163,9 +163,12 @@ class BotEngine:
         self._pause_event.clear()
         self.state.update(status=BotStatus.STOPPED)
 
-        closed, errors = self._liquidate_positions(liquidate_all=liquidate_all)
-
-        settings = self.settings_getter()
+        try:
+            settings = self.settings_getter()
+        except Exception:      # kaputte settings.json darf den Notverkauf nicht verhindern: zuletzt gelesene Werte nehmen
+            logger.exception("Kill-Switch: Einstellungen nicht lesbar, nutze die zuletzt gelesenen.")
+            settings = self.risk_manager.settings
+        closed, errors = self._liquidate_positions(liquidate_all, settings)
         notify(
             "Trading212-Bot: KILL-SWITCH ausgelöst",
             f"Bot gestoppt. Geschlossen: {', '.join(closed) if closed else 'keine Position'}."
@@ -1005,40 +1008,57 @@ class BotEngine:
                 enabled=settings.get("desktop_notifications_enabled", True),
             )
 
-    def _liquidate_positions(self, liquidate_all: bool) -> tuple[list[str], list[str]]:
+    def _liquidate_positions(self, liquidate_all: bool, settings: dict) -> tuple[list[str], list[str]]:
+        """Notverkauf (Kill-Switch). Erst alle Verkaeufe senden, dann erst buchen: Kein Problem mit Kurs, Wechselkurs
+        oder Journal darf einen Verkauf verzoegern oder verhindern."""
         closed, errors = [], []
+        verkauft: list[tuple[dict, float, Optional[str]]] = []
+        try:
+            bestand = {p.ticker: p for p in self.client.get_portfolio()}      # Stand VOR den Verkaeufen
+        except Exception as exc:
+            logger.warning("Kill-Switch: Depot nicht abrufbar, verkaufe die Bot-Positionen trotzdem.", exc_info=True)
+            bestand = {}
+            if liquidate_all:
+                errors.append(f"Portfolio-Abruf fehlgeschlagen, andere Positionen nicht verkauft: {exc}")
 
-        for trade in self.journal.get_all_open_trades():
-            ticker = trade["ticker"]
+        bot_menge: dict[str, float] = {}
+        for trade in [dict(t) for t in self.journal.get_all_open_trades()]:
+            ticker, menge = trade["ticker"], abs(trade["quantity"])
+            bot_menge[ticker] = bot_menge.get(ticker, 0.0) + menge
             try:
-                pos = self.client.get_position(ticker)
-                price = pos.current_price if pos else trade["entry_price"]
+                order_id = None
                 if not self.dry_run:
                     self.broker_stops.cancel(ticker)
-                    self.client.place_market_order(ticker, -abs(trade["quantity"]))
-                round_trip_fee_pct = self._round_trip_fee_pct(ticker, self.settings_getter())
-                self.journal.log_exit(trade["id"], exit_price=price, exit_reason="Kill-Switch: Notfall-Liquidation",
-                                       t212_exit_order_id=None, round_trip_fee_pct=round_trip_fee_pct)
+                    order_id = self.client.place_market_order(ticker, -menge).order_id
+                price = (bestand[ticker].current_price if ticker in bestand else 0.0) or trade["entry_price"]
+                verkauft.append((trade, price, order_id))
                 closed.append(ticker)
             except Exception as exc:
                 logger.exception("Fehler beim Liquidieren von %s", ticker)
                 errors.append(f"{ticker}: {exc}")
 
         if liquidate_all:
-            try:
-                bot_tickers = {t["ticker"] for t in self.journal.get_all_open_trades()}
-                for pos in self.client.get_portfolio():
-                    if pos.ticker in bot_tickers or abs(pos.quantity) <= 0:
-                        continue
-                    try:
-                        if not self.dry_run:
-                            self.broker_stops.cancel(pos.ticker)
-                            self.client.place_market_order(pos.ticker, -abs(pos.quantity))
-                        closed.append(f"{pos.ticker} (extern/manuell gehalten)")
-                    except Exception as exc:
-                        errors.append(f"{pos.ticker}: {exc}")
-            except Exception as exc:
-                errors.append(f"Portfolio-Abruf fehlgeschlagen: {exc}")
+            for pos in bestand.values():
+                # Nur was nicht dem Bot gehoert: Seine Stuecke sind oben schon verkauft, stehen im Depot aber
+                # evtl. noch (Boerse zu, Anzeige verzoegert).
+                rest = abs(pos.quantity) - bot_menge.get(pos.ticker, 0.0)
+                if rest <= 1e-6:
+                    continue
+                try:
+                    if not self.dry_run:
+                        self.broker_stops.cancel(pos.ticker)
+                        self.client.place_market_order(pos.ticker, -rest)
+                    closed.append(f"{pos.ticker} (extern/manuell gehalten)")
+                except Exception as exc:
+                    errors.append(f"{pos.ticker}: {exc}")
+
+        for trade, price, order_id in verkauft:
+            ticker, source = trade["ticker"], None
+            if order_id:
+                price, source = self._sell_fill_price(order_id, ticker, trade["quantity"], None, price)
+            if self._close_in_journal(trade, ticker, price, "Kill-Switch: Notfall-Liquidation", order_id, settings,
+                                      price_source=source) is None:
+                errors.append(f"{ticker}: verkauft, aber noch nicht im Journal geschlossen")
 
         return closed, errors
 

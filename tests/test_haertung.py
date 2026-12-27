@@ -230,6 +230,55 @@ def test_03b_ohne_yahoo_gilt_der_kurs_vom_kauf():
     print("OK 3b: Yahoo nicht erreichbar -> Kurs vom Kauf. Ist auch der unbekannt, steht es im Journal")
 
 
+# ================================================================ 4) Kill-Switch: Verkauf und Buchung
+def test_04a_kill_switch_bucht_in_euro():
+    ordner, b = ordner_neu(), FakeBroker()
+    b.halten(T, 10.0, 100.0, 110.0)
+    e = bot(b, ordner)
+    offener_trade(e)
+    erg = e.kill()
+    assert erg["closed_positions"] == [T] and not erg["errors"] and T not in b.pos, erg
+    soll = 10 * 10 * 0.8 - 10 * 100 * 0.8 * 0.003
+    ist = letzter_trade(e)["pnl_abs"]
+    assert abs(ist - soll) < 0.01, f"Gewinn {ist:.2f} statt {soll:.2f} EUR gebucht"
+    print("OK 4a: Kill-Switch bucht den Gewinn in EUR")
+
+
+def test_04b_kill_switch_verkauft_auch_ohne_kursabfrage():
+    """Im Notfall zaehlt der Verkauf. Vorher brach er ab, sobald nur die Kursabfrage davor scheiterte."""
+    ordner, b = ordner_neu(), FakeBroker()
+    b.halten(T, 10.0, 100.0, 110.0)
+    e = bot(b, ordner)
+    offener_trade(e)
+    b.fehler["get_portfolio"] = [be.Trading212ApiError("kurz weg")] * 3
+    erg = e.kill()
+    assert T not in b.pos and erg["closed_positions"] == [T], f"nicht verkauft: {erg}"
+    b.fehler.clear()
+    # Einstellungen gerade nicht lesbar: verkauft wurde, dann muss der Trade auch im Journal zu sein
+    b.halten(T, 10.0, 100.0, 110.0)
+    offener_trade(e)
+    def kaputt():
+        raise ValueError("settings.json kaputt")
+    e.settings_getter = kaputt
+    erg = e.kill()
+    assert T not in b.pos and e.journal.get_open_trade_for_ticker(T) is None, erg
+    print("OK 4b: Kill-Switch verkauft und bucht auch ohne Kursabfrage und mit kaputten Einstellungen")
+
+
+def test_04c_alles_verkaufen_verkauft_die_bot_position_nur_einmal():
+    """Kill-Switch mit "alles verkaufen": Die gerade verkaufte Bot-Position ist im Depot noch kurz zu sehen."""
+    ordner, b = ordner_neu(), FakeBroker()
+    b.halten(T, 15.0, 100.0, 110.0)                     # 10 vom Bot, 5 von Hand gekauft
+    b.halten("MSFT_US_EQ", 3.0, 50.0)                   # von Hand gekauft
+    b.boerse_offen = False
+    e = bot(b, ordner)
+    offener_trade(e)
+    erg = e.kill(liquidate_all=True)
+    assert sorted(o[1:] for o in b.verkaeufe()) == [(T, -10.0), (T, -5.0), ("MSFT_US_EQ", -3.0)], b.verkaeufe()
+    assert not erg["errors"], erg
+    print("OK 4c: 'Alles verkaufen' verkauft jedes Stueck genau einmal, auch von Hand gekaufte im selben Titel")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)
