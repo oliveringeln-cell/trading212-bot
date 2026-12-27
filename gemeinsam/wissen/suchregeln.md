@@ -18,7 +18,7 @@ Schon verbraucht ist „Versiegelt“ für Index-Trend (H1, H1b), Dip-Kauf (H2),
 2. **Mutieren** auf „Lernen“. Jede gerechnete Variante zählt mit, auch schlechte.
 3. **Auswählen** auf „Prüfen“. Nicht die beste Variante nehmen, sondern die Mitte eines breiten guten Bereichs.
 4. **Zufallsvergleich:** dieselbe Suche mit gleich vielen Varianten auf Zufallsdaten. Weiter nur, wenn das echte Ergebnis besser ist als 95 % der Zufalls-Suchen.
-   **Strenger für jede Familie, die nach dem 2026-12-27, 22:00 Uhr angemeldet wird:** besser als 99 % bei 4-Wochen-Stücken **und** besser als 95 % bei 12-Wochen-Stücken, je mindestens 1.000 Zufalls-Suchen. Grund: Mit jeder weiteren Familie steigt die Chance auf einen Zufallstreffer. Nach den ersten drei lag sie schon bei rund 14 %.
+   **Strenger für jede Familie, die nach dem 2026-12-27, 22:00 Uhr angemeldet wird:** besser als 99 % bei 4-Wochen-Stücken **und** besser als 95 % bei 12-Wochen-Stücken, je mindestens 1.000 Zufalls-Suchen. Gemeint sind die zwei Fassungen in `sim/suche/zufall.py`: 4 Wochen „mit Streckung“ (`zufall`), 12 Wochen „ohne Streckung“ (`zusatzprobe`, die strengere: Kandidat A kommt dort auf 20 statt 7 %). Grund: Mit jeder weiteren Familie steigt die Chance auf einen Zufallstreffer. Nach den ersten drei lag sie schon bei rund 14 %.
 5. **Siegel öffnen:** ein Lauf. Ergebnis ins Protokoll, auch wenn es schlecht ist. Danach wird an dieser Familie nichts mehr gedreht.
 6. **Gegenrechnung** durch den anderen Claude, nur nach dem Regeltext, ohne den Code anzusehen.
 7. **Papierhandel.** Echtes Geld entscheidet Dilara.
@@ -30,6 +30,11 @@ Schon verbraucht ist „Versiegelt“ für Index-Trend (H1, H1b), Dip-Kauf (H2),
 - Nachbarn (jeder Parameter einen Schritt höher und tiefer) erreichen mindestens 70 % des Calmar.
 - Bei doppelten Kosten immer noch besser als Halten.
 - Mindestens 30 abgeschlossene Trades (Index und ETF) oder 100 (Einzelaktien).
+
+**Dazu immer in den Bericht (zählt nicht als Gate):**
+- In wie vielen Startmonaten das Calmar-Gate hält. Bei Kandidat A waren es 2013–2020 nur 24 von 85, das Ergebnis hing also am Startjahr.
+- Wie viele Nachbarn auch besser als Halten sind.
+- Was bei Handel zum Schluss desselben Tages und einen Tag später herauskommt.
 
 ## Kosten und Ausführung
 - EUR-ETF an Xetra: 0,1 % je Rundreise. US-Aktie vom EUR-Konto: 0,5 % je Rundreise.

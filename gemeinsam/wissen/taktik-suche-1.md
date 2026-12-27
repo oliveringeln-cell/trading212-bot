@@ -10,7 +10,7 @@ Stand: 2026-12-27 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md`
 
 | Familie | Varianten | besser als Zufall? | strengere Zusatzprobe (nur Info) | Gates 2013–2020 | Siegel (ab 2021) | Urteil |
 |---|---|---|---|---|---|---|
-| A Trend mit Schwankungs-Steuerung („Bremse“) | 540 | ja, p = 2,0 % | **nein, p = 20 %** | 2 von 20 bestehen, knapp | geöffnet, alle 6 Gates bestanden | **Kandidat** |
+| A Trend mit Schwankungs-Steuerung („Bremse“) | 540 | ja, p = 2,0 % | **nein, p = 20 %** | 2 von 20 bestehen, knapp, hängt am Startjahr | geöffnet, alle 6 Gates bestanden | **Kandidat** |
 | B ETF-Rotation mit Ausweich-Anlagen | 366 | ja, p = 2,2 % | ja, knapp, p = 4,6 % | 0 von 20 | bleibt zu | gescheitert |
 | C Evolution (Bausteine aus A und B gemischt) | 1.552 | ja, p = 3,0 % | nein, p = 19 % | 0 von 20 | bleibt zu | gescheitert |
 
@@ -32,7 +32,9 @@ H1 ist hier so gerechnet wie im Papierkonto (`sim/zielgewichte.py`): Kippt ein D
 
 **Was das heißt**
 - **Der Beleg für A ist dünn.** Im vorab festgelegten Vergleich schlägt A den Zufall. In einer strengeren Zusatzprobe nicht: Lässt man im Zufallsmarkt Bewegungen bis drei Monate stehen, ist jede fünfte Zufalls-Suche mindestens so gut wie A.
-- Der Vorteil besteht vor allem aus kleineren Abstürzen, kaum aus mehr Rendite.
+- **Das Gate 2013–2020 hängt am Startjahr.** Ab 2013 gerechnet schlägt A das Halten, ab 2015 nicht (Einzelheiten unter „Ehrliche Grenzen“). Der Zeitraum stand vorher fest, das war also Glück und keine Auswahl. Ab 2021 hält das Gate bei jedem Startmonat.
+- Für einen Versuch auf dem Übungskonto reicht das, als Beleg für echtes Geld nicht.
+- Der Vorteil besteht nur aus kleineren Abstürzen. An Rendite bringt A in allen drei Zeiträumen etwas weniger als H1 und als Halten.
 - A verdient fast so viel wie H1 und fällt weniger. Deutlich ist das nur im langen Absturz 2000–2003 (−29 % statt −50 %). Seit 2021 ist der Unterschied zu klein, um Glück auszuschließen.
 - 1 % pro Monat hält A nicht durch. In guten Zeiten ja (1982–1999 und seit 2013), von 2000 bis 2012 blieb fast nichts übrig (0,7 % im Jahr). Wer im März 2000 angefangen hätte, wäre erst im April 2010 wieder im Plus gewesen. Auch 2025 und 2026 lagen mit je rund 8 % unter dem Ziel.
 - Außerhalb des Nasdaq bringt A seit 2013 fast nirgends einen Vorteil gegenüber einfachem Halten.
@@ -71,9 +73,9 @@ Signal aus dem Index `^NDX` (Yahoo, Tagesschluss). Gehandelt wird der Euro-ETF S
 
 - Start am 2020-01-02 mit leerem Konto: Kauf auf 100 %, dann 02-25 auf 85,3 %, 02-26 auf 54,9 %, 03-03 auf 39,0 %, 03-10 auf 0, 03-11 auf 26,8 %, 03-12 auf 0. Im ganzen Jahr 34 Aufträge.
 - 2013-01-02 bis 2020-12-30: 1,081 % pro Monat, Rücksetzer −15,60 %, 107 Verkäufe. 2021-01-04 bis 2026-12-23: 1,179 %, −12,40 %, 83 Verkäufe.
-- Aktuelles Signal: Schluss vom 2026-12-24 ergibt Soll 22,9 % (nur über dem 50-Tage-Durchschnitt). Bis dahin war A nicht investiert.
+- Aktuelles Signal: Schluss vom 2026-12-24 ergibt Soll 22,9 % (nur über dem 50-Tage-Durchschnitt). Davor hatte A am 2026-12-22 17,8 % gekauft und am 2026-12-23 wieder verkauft.
 
-Diese Zahlen stammen aus einem zweiten Programm, das nur nach diesem Text und mit einer anderen Kursquelle (Kerzen-Archiv) geschrieben ist. Es trifft das Werkzeug genau. Die unabhängige Gegenrechnung durch den anderen Claude steht noch aus.
+Diese Zahlen stammen aus einem zweiten Programm, das nur nach diesem Text und mit einer anderen Kursquelle (Kerzen-Archiv) geschrieben ist. Es trifft das Werkzeug genau. Bei der Prüfung von PR #18 kamen zwei weitere, getrennt geschriebene Programme auf dieselben Zahlen (eins mit frischen Kursen von Yahoo). Die Gegenrechnung durch Dilaras Claude steht noch aus.
 
 ## Alle Familien im Vergleich
 
@@ -195,14 +197,25 @@ Deutlich mehr Rendite, aber in jedem Abschnitt über der 20-%-Grenze. Hebel blei
 
 ## Ehrliche Grenzen
 
-1. **Das wichtigste Gate war hauchdünn.** 2013–2020: Calmar 0,88 gegen 0,84. Misst man den Rücksetzer nur an Monatsenden, gewinnt Halten (1,47 gegen 1,22).
-2. **A muss pünktlich handeln.** Einen Tag später gehandelt: 0,97 % pro Monat, Rücksetzer −21,1 %, Calmar 0,58. Damit wären die Gates 2013–2020 verfehlt.
-3. **Gegen H1 ist der Vorsprung unsicher.** Würfelt man die Monate neu zusammen, hat A seit 2021 in 70 % der Fälle den besseren Calmar, 2013–2020 nur in 43 %. Für einen Beleg bräuchte es rund 95 %.
+1. **Das wichtigste Gate war hauchdünn und hängt am Startjahr.** 2013–2020: Calmar 0,88 gegen 0,84. Misst man den Rücksetzer nur an Monatsenden, gewinnt Halten (1,47 gegen 1,22).
+   - Von 85 Startmonaten (Januar 2011 bis Januar 2018, Ende immer 2020-12-30) hält das Gate in 24, bei doppelten Kosten in 10. Mit Start 2011, 2012 oder 2015 hält es nie (2015: 0,67 gegen 0,73). Ab 2021 hält es bei allen 37 Startmonaten bis Januar 2024, auch bei doppelten Kosten.
+   - Laut Kerzen-Archiv (`betrieb.md`) taugen die Kurse von SXRV.DE erst ab 2015, hier sind sie ab 2013 benutzt. Das ist nicht der Grund: Mit sauberen Ersatzkursen für 2013/14 (Nasdaq-100 in Euro, derselbe Fonds in Mailand) hält das Gate ebenfalls (0,87 bis 0,89 gegen 0,82 bis 0,84). Nur bei doppelten Kosten kippt es in einer von drei Fassungen ganz knapp.
+2. **A muss pünktlich handeln, also zur Eröffnung.** Schon zum Schluss desselben Tages gehandelt sind es 2013–2020 0,99 % pro Monat, −18,2 % und Calmar 0,69 gegen 0,84, das Gate ist verfehlt. Einen Tag später: 0,97 %, −21,1 %, Calmar 0,58. Ab 2021 besteht A auch mit Handel zum Schluss (1,09 gegen 0,53).
+3. **Gegen H1 ist der Vorsprung unsicher.** Würfelt man die Monate neu zusammen, hat A seit 2021 in 70 % der Fälle den besseren Calmar, 2013–2020 nur in 43 %. Für einen Beleg bräuchte es rund 95 %. 2013–2020 stammt der Vorsprung allein aus dem Corona-Absturz: Bis Ende 2019 lag H1 vorn (Calmar 1,03 gegen 1,00).
 4. **Der versiegelte Zeitraum war nicht ganz frisch.** H1 kannten wir dort schon, und A ist H1 mit Bremse. Ein echter neuer Beleg ist nur der Papierhandel.
 5. **Der Zufallsvergleich hängt an der Stücklänge.** Mit 4-Wochen-Stücken (vorab festgelegt, entscheidet) sind es 2,0 %, 2,2 % und 3,0 %. Mit 12-Wochen-Stücken (vorab nur als Information festgelegt) sind es 20,4 % für A, 4,6 % für B (je 500 Suchen) und 18,8 % für C (100 Suchen). Woran das bei A und C liegt, wissen wir nicht. Vielleicht leben sie vor allem von Bewegungen bis drei Monate, vielleicht ist die Probe zu blind: Einen eingebauten mäßigen Trend erkannte sie im Vorversuch nur in 30 bis 40 % der Fälle. Sie lief erst nach dem Öffnen des Siegels, hätte nach den Regeln aber nichts geändert.
+   - Die Zusatzprobe ändert zwei Dinge auf einmal: längere Stücke, und die Zufallstage werden nicht mehr an die Unruhe des echten Marktes zu dieser Zeit angepasst („Streckung“). Getrennt gerechnet (die zwei fehlenden Fälle mit je 400 Suchen bei der Prüfung des PR):
+
+     | p-Wert für A | mit Streckung | ohne Streckung |
+     |---|---|---|
+     | 4 Wochen | 2,0 % (entscheidet) | 2,0 % |
+     | 12 Wochen | 7,0 % (± 2,5) | 20,4 % (Zusatzprobe) |
+
+     Bestanden ist die Zusatzprobe in keiner Fassung. Die Stücklänge allein macht aber 7 % und nicht 20 %.
 6. **Drei Familien, drei Chancen.** Dass mindestens eine von dreien den Zufallsvergleich rein aus Glück besteht, passiert in rund 14 % der Fälle. Hier bestehen ihn alle drei, sie nutzen aber dieselben Kurse und ähnliche Regeln, sind also keine drei getrennten Belege.
 7. **Besser als Zufall heißt nicht gut.** Der robuste Wert von A ist negativ (−1,41): Über alle Märkte und Zeiten bringt er weniger als Halten mit gleich großem Rücksetzer. Die beste Variante auf Zufallsmärkten kommt im Mittel aber nur auf −2,85.
-8. **Gates allein beweisen nichts.** Auf künstlichen Märkten ganz ohne Trend bestanden 2 von 20 Varianten alle Gates. Deshalb der Zufallsvergleich.
+8. **Gates allein beweisen nichts.** Auf 200 Zufallsmärkten bestand in 49 mindestens eine Variante alle Gates, im Mittel 2 von 20 (bei der Prüfung des PR am Index gerechnet). Deshalb der Zufallsvergleich. Die „2 von 20“ von Familie A sind dieselbe Regel mit Schwelle 5 und mit Schwelle 10.
+   Das Nachbar-Gate vergleicht die Nachbarn nur mit A, nicht mit Halten: 2013–2020 liegen 5 der 8 Nachbarn unter Halten (Calmar 0,70 bis 0,83 gegen 0,84), ab 2021 alle 8 darüber.
 9. **Der Nasdaq ist im Rückblick der stärkste Markt.** Ob er es bleibt, weiß niemand.
 10. **Nicht enthalten:** Steuern, Zinsen auf Bargeld (vorsichtig gerechnet) und ganze Stückzahlen. A braucht Teilbeträge des Kontos. Solange der Bot nur ganze Anteile kauft, trifft er das Soll bei kleinem Konto nicht.
 
