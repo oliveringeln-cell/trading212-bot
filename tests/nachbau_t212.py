@@ -1,11 +1,14 @@
 """Pruefstand fuer ganze Ablaeufe: echter Trading212Client und echte BotEngine, nur Trading 212 selbst ist nachgebaut
 (httpx.MockTransport, kein Netz, kein Konto, kein Schluessel). Entstanden bei der Pruefung von PR #8.
 Wird von test_ablaeufe.py benutzt (selbst kein Test).
+Felder, Zeitformate und Fehlertexte sind die echten, gemessen am 2026-12-27 im Uebungskonto. Nur `fill` (ausgefuehrte
+Orders) ist noch nach der Doku nachgebaut.
 
 Die Uhr ist virtuell: time.sleep() laesst nur die virtuelle Zeit laufen. So lassen sich Ablaeufe ueber Minuten in
 Sekunden durchspielen, samt Ereignissen, die nebenher passieren (Order wird nach 12 s ausgefuehrt)."""
 import json, logging, pathlib, sys, tempfile, time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WURZEL))
@@ -54,6 +57,16 @@ def iso(t=None):
     return datetime.fromtimestamp(time.time() if t is None else t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+def fehler(status, typ, detail):
+    """Fehlerantwort im Format von Trading 212."""
+    return httpx.Response(status, json={"type": f"/api-errors/{typ}", "title": typ.replace("-", " ").capitalize(), "status": status,
+                                        "detail": detail, "traceId": "0" * 32})
+
+
+def nachkommastellen(menge):
+    return max(0, -Decimal(repr(menge)).normalize().as_tuple().exponent)
+
+
 class Absturz(BaseException):
     """Der Prozess stirbt (Strg+C, Fenster zu, Stromausfall): laeuft an jedem `except Exception` vorbei."""
 
@@ -62,7 +75,7 @@ class T212:
     """Trading 212 nach der API-Doku. Orders haben einen Lebenslauf, Positionen koennen verspaetet sichtbar werden.
     Diese Funktionen legen fest, was schieflaeuft (None = alles normal):
       bei_post(order)       -> "timeout" (kam an, Antwort fehlt) | "weg" (kam nie an) | "408" | "504" | "connect" |
-                               "connect_timeout" | "pool_timeout" | "abgelehnt"
+                               "connect_timeout" | "pool_timeout" | "abgelehnt" | eine fertige Antwort (siehe fehler)
       bei_delete(order, n)  -> "timeout" | "502" | "408" | "zu_spaet" (200, die Order wird trotzdem ausgefuehrt)
       bei_get(pfad, n)      -> "timeout" | "502" | "connect"
       fuellplan(order)      -> [(nach_sekunden, menge), ...]"""
@@ -74,7 +87,9 @@ class T212:
         self.sichtbar = {}                            # Ticker -> [Menge, Einstand] (was das Portfolio zeigt)
         self.verzug = 0.0                             # so viele Sekunden hinkt das Portfolio hinterher
         self.cash = 1000.0
+        self.stellen = {}                             # Ticker -> erlaubte Nachkommastellen (sonst 4 wie bei AAPL_US_EQ)
         self.posts = []                               # jede gesendete Order (auch nicht angekommene)
+        self.letzter_post = {}                        # Order-Art -> wann zuletzt (hoechstens 1 Limit- und 1 Stop-Order je 2 s)
         self.nid = 5000
         self.zaehler = {}
         self.bei_post = lambda o: None
@@ -164,14 +179,18 @@ class T212:
             return httpx.Response(200, json=[self._json(o) for o in self.offen()])
         if pfad == "/equity/history/orders":
             fertig = [o for o in reversed(self.orders) if o not in self.offen()]
-            return httpx.Response(200, json={"items": [self._historie(o) for o in fertig][:20], "nextPagePath": None})
-        if pfad == "/equity/metadata/instruments":
-            return httpx.Response(200, json=[{"ticker": t, "currencyCode": "USD", "minTradeQuantity": 0.01} for t in self.kurs]
-                                  + [{"ticker": f"X{i}_US_EQ", "currencyCode": "USD", "minTradeQuantity": 0.01} for i in range(150)])
+            anzahl = int(req.url.params.get("limit", 20))
+            return httpx.Response(200, json={"items": [self._historie(o) for o in fertig][:anzahl], "nextPagePath": None})
+        if pfad == "/equity/metadata/instruments":      # ohne minTradeQuantity: Das Feld fehlt bei allen 17.332 Titeln
+            return httpx.Response(200, json=[{"ticker": t, "name": t, "type": "STOCK", "currencyCode": "USD", "maxOpenQuantity": 10000.0}
+                                             for t in [*self.kurs, *(f"X{i}_US_EQ" for i in range(150))]])
         return httpx.Response(404, json={"pfad": pfad})
 
     def _post(self, req, pfad):
         b, typ = json.loads(req.content), pfad.rsplit("/", 1)[-1].upper()
+        if typ != "MARKET" and Uhr.mono - self.letzter_post.get(typ, -99.0) < 2.0:
+            return httpx.Response(429, headers={"x-ratelimit-reset": str(int(time.time()) + 2)}, text="")
+        self.letzter_post[typ] = Uhr.mono
         self.nid += 1
         o = {"id": self.nid, "ticker": b["ticker"], "quantity": b["quantity"], "type": typ, "status": "NEW", "filledQuantity": 0.0,
              "side": "BUY" if b["quantity"] > 0 else "SELL", "createdAt": iso(), "limitPrice": b.get("limitPrice"),
@@ -186,16 +205,24 @@ class T212:
         if was == "weg":
             Uhr.vor(15)
             raise httpx.ReadTimeout("Antwort kam nicht", request=req)
+        if isinstance(was, httpx.Response):
+            return was
         if was == "abgelehnt":
-            return httpx.Response(400, json={"code": "price-too-far", "detail": "Limit price invalid"})
-        frei = self.pos.get(o["ticker"], [0, 0])[0] - self.reserviert(o["ticker"])
-        if o["quantity"] < 0 and abs(o["quantity"]) > frei + 1e-9:
-            return httpx.Response(400, json={"code": "selling-equity-not-owned", "detail": "You are selling more than you own"})
+            return fehler(400, "invalid-order", "Order type not supported for this instrument")
+        kurs, stellen, da = self.kurs[o["ticker"]], self.stellen.get(o["ticker"], 4), self.bestand(o["ticker"])
+        if nachkommastellen(o["quantity"]) > stellen:
+            return fehler(400, "quantity-precision-mismatch", f"invalid quantity precision {stellen}")
+        if o["quantity"] < 0 and abs(o["quantity"]) > da - self.reserviert(o["ticker"]) + 1e-9:
+            return fehler(400, "selling-equity-not-owned", f"Selling more equities than owned, owned: {da:g}")
         if o["quantity"] > 0:                         # der Broker prueft das Geld, offene Kaeufe sind reserviert
+            if o["quantity"] * kurs * 0.8 < 1.0:
+                return fehler(400, "min-quantity-exceeded", f"must trade at least {1 / (kurs * 0.8):.8f}")
+            if typ == "LIMIT" and o["limitPrice"] < kurs * 0.55:
+                return fehler(400, "price-too-far", "Price is too far from the market price")
             res = sum((x["quantity"] - x["filledQuantity"]) * (x["limitPrice"] or self.kurs[x["ticker"]]) * 0.8
                       for x in self.offen() if x["quantity"] > 0)
-            if o["quantity"] * (o["limitPrice"] or self.kurs[o["ticker"]]) * 0.8 > self.cash - res + 1e-9:
-                return httpx.Response(400, json={"code": "insufficient-free-for-stocks-buy", "detail": "Insufficient funds"})
+            if o["quantity"] * (o["limitPrice"] or kurs) * 0.8 > self.cash - res + 1e-9:
+                return fehler(400, "insufficient-free-for-stocks-buy", "Insufficient free funds")
         self.orders.append(o)
         if typ != "STOP":
             for s, menge in self.fuellplan(o):
@@ -222,16 +249,22 @@ class T212:
         if was == "zu_spaet":
             return httpx.Response(200)                # laut Doku nur: "Storno-Anfrage angenommen", nicht garantiert
         if o is None or o not in self.offen():
-            return httpx.Response(404, json={"code": "NotFound", "detail": "Order not found"})
+            return fehler(404, "entity-not-found", "Order not found")
         o["status"] = "CANCELLED"
         return httpx.Response(200)
 
     @staticmethod
-    def _json(o):
-        return {k: v for k, v in o.items() if v is not None and not k.startswith("_")}
+    def _json(o, historie=False):
+        """Order-Antwort und offene Orders: Millisekunden und Ortszeit. Historie: UTC, auf ganze Sekunden abgeschnitten."""
+        zeit = datetime.fromisoformat(o["createdAt"].replace("Z", "+00:00"))
+        zeit = (zeit.strftime("%Y-%m-%dT%H:%M:%S.000Z") if historie
+                else zeit.astimezone(timezone(timedelta(hours=2))).isoformat(timespec="milliseconds"))
+        return {**{k: v for k, v in o.items() if v is not None and not k.startswith("_")}, "createdAt": zeit, "strategy": "QUANTITY",
+                "currency": "USD", "extendedHours": False, "initiatedFrom": "API",
+                "instrument": {"ticker": o["ticker"], "name": o["ticker"], "isin": "US0000000000", "currency": "USD"}}
 
     def _historie(self, o):
-        eintrag = {"order": self._json(o)}
+        eintrag = {"order": self._json(o, historie=True)}
         if o["filledQuantity"] > 0:
             eintrag["fill"] = {"price": o["_kurs"], "quantity": o["filledQuantity"]}
         return eintrag

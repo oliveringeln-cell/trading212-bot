@@ -23,9 +23,13 @@ import re
 import time
 from datetime import datetime, timezone
 from dataclasses import dataclass
+from decimal import ROUND_DOWN, Decimal
+from pathlib import Path
 from typing import Any, Collection, Optional
 
 import httpx
+
+from app import state_file
 
 logger = logging.getLogger("t212_client")
 
@@ -86,6 +90,7 @@ class OrderResult:
     order_id: Optional[str]
     status: str
     raw: dict
+    menge: float = 0.0   # wirklich gesendete Stueckzahl mit Vorzeichen. Kann kleiner sein als verlangt (siehe _place_order)
 
 
 @dataclass
@@ -116,6 +121,9 @@ class Trading212Client:
         self._instruments_cache_ts: float = 0.0
         self._account_currency: Optional[str] = None
         self._last_call: dict[str, float] = {}
+        # Gelernte Nachkommastellen je Titel (siehe erlaubte_stellen). Die Datei setzt BotEngine: data/stueckelung.json.
+        self.stueckelung_datei: Optional[Path] = None      # None = nur im Speicher
+        self._stellen: Optional[dict[str, int]] = None
 
     # Wie lange nach einer verlorenen Order-Antwort gewartet wird, bevor wir beim Broker nachsehen.
     # Grund: Eine gerade angelegte Order taucht evtl. erst nach ein, zwei Sekunden in den Listen auf.
@@ -287,32 +295,45 @@ class Trading212Client:
             return None
         return set(self._instruments_cache.keys())
 
-    def get_min_trade_quantity(self, ticker: str) -> float:
-        """Kleinste handelbare Stueckzahl / Mengen-Schrittgroesse fuer ein Instrument.
+    STELLEN_UNBEKANNT = 2
 
-        Trading212 lehnt Kauf-/Verkaufsorders mit zu vielen Nachkommastellen mit dem Fehler
-        'quantity-precision-mismatch' ab - und zwar pro Instrument unterschiedlich (manche
-        Aktien erlauben z.B. nur 4 Nachkommastellen, andere 5 oder nur ganze Stueck). Die
-        von Trading212 gelieferte minTradeQuantity gibt genau diese Schrittgroesse vor.
-        Fallback, falls keine Metadaten verfuegbar sind (z.B. Netzwerkfehler oder Ticker
-        nicht in der lokal gecachten Instrumentenliste gefunden): 1.0 (ganze Stueck) - das
-        ist der einzige Wert, der garantiert fuer JEDES Instrument ein gueltiges Vielfaches
-        ist, egal wie fein/grob die tatsaechlich erlaubte Praezision ist (0.0001 waere z.B.
-        falsch fuer ein Instrument, das nur ganze Stuecke oder nur 2 Nachkommastellen
-        erlaubt). Konsequenz im Fallback-Fall: die Positionsgroesse wird ggf. auf 0
-        abgerundet und der Trade faellt aus - das ist beabsichtigt und sicherer als ein
-        von Trading212 abgelehnter 'quantity-precision-mismatch'-Order-Versuch."""
-        info = self.get_instrument_metadata(ticker)
-        if info:
-            raw = info.get("minTradeQuantity")
+    def erlaubte_stellen(self, ticker: str) -> int:
+        """So viele Nachkommastellen darf die Stueckzahl dieses Titels haben. Trading 212 nennt die Zahl nicht vorab, sondern nur
+        im Fehler, wenn eine Order zu genau war (gemessen 2026-12-27: SXRVd_EQ 5, AAPL_US_EQ 4, XNASd_EQ 3). _place_order lernt
+        sie daraus und merkt sie in data/stueckelung.json. Unbekannt: 2 (0,01 Stueck)."""
+        if self._stellen is None:
+            inhalt = state_file.lesen(self.stueckelung_datei)[1] if self.stueckelung_datei else {}
+            self._stellen = {tk: n for tk, n in inhalt.items() if type(n) is int and 0 <= n <= 8}      # Unlesbares neu lernen
+        return self._stellen.get(ticker, self.STELLEN_UNBEKANNT)
+
+    def menge_abrunden(self, ticker: str, menge: float) -> float:
+        """Stueckzahl auf die erlaubten Stellen ABrunden (Richtung null, das Vorzeichen bleibt)."""
+        return _abrunden(menge, self.erlaubte_stellen(ticker))
+
+    def _stellen_lernen(self, ticker: str, gesendet: float, fehler: Trading212ApiError) -> int:
+        """Liest die erlaubten Stellen aus der Ablehnung ("invalid quantity precision 5"). Steht dort keine brauchbare Zahl,
+        gilt eine Stelle weniger als gesendet."""
+        bisher = max(0, -Decimal(repr(gesendet)).normalize().as_tuple().exponent)
+        treffer = re.search(r"invalid quantity precision (\d+)", str(fehler))
+        stellen = int(treffer[1]) if treffer and int(treffer[1]) < bisher else max(bisher - 1, 0)
+        self.erlaubte_stellen(ticker)      # laedt die Datei, falls noch nicht geschehen
+        self._stellen[ticker] = stellen
+        logger.warning("%s: Trading 212 erlaubt %d Nachkommastellen bei der Stueckzahl (gesendet waren %d).", ticker, stellen, bisher)
+        if self.stueckelung_datei:
             try:
-                value = float(raw)
-                if value > 0:
-                    return value
-            except (TypeError, ValueError):
-                pass
-        logger.warning("Keine minTradeQuantity fuer %s gefunden, nutze sicheren Fallback 1.0 (ganze Stueck).", ticker)
-        return 1.0
+                state_file.schreiben(self.stueckelung_datei, self._stellen, mit_sicherung=False)
+            except Exception:
+                logger.warning("stueckelung.json nicht schreibbar - gilt nur bis zum Neustart.", exc_info=True)
+        return stellen
+
+    def get_min_trade_quantity(self, ticker: str) -> float:
+        """Schrittweite der Stueckzahl fuer einen Titel, z. B. 0.01.
+
+        Frueher stand sie als minTradeQuantity in den Instrumentendaten. Seit Dezember 2026 fehlt das Feld bei allen Titeln.
+        Dann gilt, was der Bot aus frueheren Ablehnungen gelernt hat, sonst 0,01 (siehe erlaubte_stellen). Ist das fuer einen
+        Titel noch zu genau, lehnt der Broker die Order ab, und _place_order sendet sie abgerundet noch einmal."""
+        wert = zahl((self.get_instrument_metadata(ticker) or {}).get("minTradeQuantity"))
+        return wert if wert and wert > 0 else 10.0 ** -self.erlaubte_stellen(ticker)
 
     def get_account_currency(self) -> str:
         """Kontowaehrung (ISO 4217, z.B. 'EUR'), gecacht - aendert sich praktisch nie.
@@ -385,18 +406,30 @@ class Trading212Client:
     #      - gefunden  -> diese Order zurueckgeben.
     #      - sonst     -> OrderStatusUnknownError. Auch "nicht gefunden" reicht NICHT fuer ein zweites Senden,
     #                     denn eine ausgefuehrte Order kann in den Listen verspaetet auftauchen.
-    #   Einzige Ausnahme: Kam die Verbindung nie zustande (ConnectError), ist nichts rausgegangen.
-    #   Dann gibt es genau einen zweiten Versuch, danach OrderNotSentError.
+    #   Zwei Ausnahmen, beide ohne Risiko fuer eine doppelte Order, je genau ein zweiter Versuch:
+    #   Kam die Verbindung nie zustande (ConnectError), ist nichts rausgegangen. Danach OrderNotSentError.
+    #   Hatte die Stueckzahl zu viele Nachkommastellen, hat der Broker sie abgelehnt. Dann abgerundet noch einmal.
 
     def _place_order(self, order_type: str, path: str, body: dict) -> OrderResult:
+        """Sendet die Order. OrderResult.menge ist die wirklich gesendete Stueckzahl: Sie ist kleiner als verlangt, wenn der
+        Broker weniger Nachkommastellen erlaubt."""
         name = f"{order_type} {body.get('ticker')} x{body.get('quantity')}"
         sent_at = time.time()
         for attempt in (1, 2):
             try:
                 data = self._request("POST", path, json_body=body, is_order=True) or {}
                 if isinstance(data, dict) and data.get("id") is not None:
-                    return self._order_result(data)
+                    return self._order_result(data, body["quantity"])
                 raise _AntwortUnklar("Antwort ohne Order-ID")
+            except Trading212ApiError as exc:
+                if "quantity-precision-mismatch" not in str(exc):
+                    raise
+                weniger = _abrunden(body["quantity"], self._stellen_lernen(body["ticker"], body["quantity"], exc))
+                if attempt == 2 or not weniger or weniger == body["quantity"]:
+                    raise
+                body = {**body, "quantity": weniger}
+                name = f"{order_type} {body['ticker']} x{weniger}"
+                time.sleep(2.0)      # Limit- und Stop-Orders: hoechstens eine je 2 s
             except _NichtGesendet as exc:
                 if attempt == 1:
                     logger.warning("Order %s: keine Verbindung (%s), nichts gesendet. Ein zweiter Versuch folgt.", name, exc)
@@ -410,6 +443,7 @@ class Trading212Client:
         verdict, found = self._find_sent_order(order_type, body, sent_at)
         if verdict == "found":
             logger.warning("Order %s ist trotz fehlender Antwort beim Broker angekommen (Order %s).", name, found.order_id)
+            found.menge = body["quantity"]
             return found
         lage = "beim Broker nicht gefunden" if verdict == "missing" else "beim Broker nicht pruefbar"
         msg = (f"Order {name}: unklar, ob sie bei Trading 212 angekommen ist ({lage}). "
@@ -418,9 +452,9 @@ class Trading212Client:
         raise OrderStatusUnknownError(msg)
 
     @staticmethod
-    def _order_result(data: dict) -> OrderResult:
+    def _order_result(data: dict, menge: float = 0.0) -> OrderResult:
         return OrderResult(order_id=str(data.get("id")) if data.get("id") is not None else None,
-                           status=data.get("status", "UNKNOWN"), raw=data)
+                           status=data.get("status", "UNKNOWN"), raw=data, menge=menge)
 
     def _find_sent_order(self, order_type: str, body: dict, sent_at: float) -> tuple[str, Optional[OrderResult]]:
         """Sucht beim Broker nach der Order, deren Antwort verloren ging.
@@ -562,6 +596,11 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
             return OrderAusgang(str(order.get("id")), abs(stueck), item)
         return None
     return None
+
+
+def _abrunden(menge: float, stellen: int) -> float:
+    # Dezimal statt binaer, sonst wird aus 0.29 (binaer 0.28999...) eine 0.28. round() faengt Rechenreste wie 0.7 * 0.1 ab.
+    return float(Decimal(repr(round(float(menge), 9))).quantize(Decimal(1).scaleb(-stellen), rounding=ROUND_DOWN))
 
 
 def zahl(value: Any) -> Optional[float]:

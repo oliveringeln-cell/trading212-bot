@@ -100,6 +100,7 @@ class BotEngine:
         self.dry_run = dry_run
 
         self.journal = Journal(JOURNAL_DB_FILE)
+        client.stueckelung_datei = JOURNAL_DB_FILE.parent / "stueckelung.json"
         self.broker_stops = BrokerStopGuard(client, JOURNAL_DB_FILE.parent / "broker_stops.json")
         self.risk_manager = RiskManager(settings_getter(), JOURNAL_DB_FILE.parent / "tagesstart.json")
         self._strategy_cache: tuple[str, Strategy] | None = None
@@ -1078,7 +1079,8 @@ class BotEngine:
                 self._kauf_noch_erlaubt()
                 order = self.client.place_market_order(t212_ticker, quantity)
 
-        self._kaufsperre_aendern(order_id=order.order_id)
+        quantity = abs(order.menge) or quantity      # evtl. weniger als geplant (Stueckelung, siehe Trading212Client._place_order)
+        self._kaufsperre_aendern(order_id=order.order_id, menge=quantity)
         # Ab hier liegt eine Order beim Broker. Kein Fehler darf dazu fuehren, dass sie vergessen wird:
         # Entweder wissen wir am Ende sicher "gekauft" oder "nicht gekauft", oder es gilt als unklar.
         # Angenommen heisst noch nicht ausgefuehrt, auch nicht bei einer Marktorder (Handel ausgesetzt, Boerse zu).
@@ -1347,7 +1349,8 @@ class BotEngine:
         menge = abs(quantity)
         for versuch in (1, 2):
             try:
-                return self.client.place_market_order(t212_ticker, -menge).order_id, menge
+                order = self.client.place_market_order(t212_ticker, -menge)
+                return order.order_id, abs(order.menge) or menge
             except Trading212ApiError as exc:
                 if "selling-equity-not-owned" not in str(exc):
                     raise

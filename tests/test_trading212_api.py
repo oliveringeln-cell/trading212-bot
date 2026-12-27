@@ -1,0 +1,152 @@
+"""Tests zur Schnittstelle von Trading 212: Was der Broker wirklich antwortet (gemessen am 2026-12-27 im Uebungskonto) und wie
+Client und Bot damit umgehen. Stueckelung, Mindestwert, Fehlertexte, Zeitformate.
+Nur nachgebauter Broker (tests/nachbau_t212.py), kein Netz, kein Konto.
+Start:  python tests/test_trading212_api.py [Namensanfang]"""
+import json, pathlib, sqlite3, sys, tempfile
+from datetime import datetime, timezone
+
+from nachbau_t212 import (A, KURS, MELDUNGEN, SET, WL, Uhr, bot, broker, fehler, gesperrt, im_journal, iso, journal, letzter_trade, tick,
+                          time)
+from app.trading212_client import OrderStatusUnknownError, Trading212ApiError
+
+NUR_A = WL[:1]
+
+
+def client(b, ordner=None):
+    c = b.client()
+    c.stueckelung_datei = pathlib.Path(ordner or tempfile.mkdtemp()) / "stueckelung.json"
+    return c
+
+
+def mengen(b):
+    return [(x["type"], x["quantity"]) for x in b.posts]
+
+
+# ================================================================ Stueckelung: wie viele Nachkommastellen sind erlaubt?
+def test_s1_kleines_konto_kauft_bruchteile():
+    """Der Broker nennt keine Schrittweite mehr (minTradeQuantity fehlt bei allen Titeln). Vorher rechnete der Bot dann mit
+    ganzen Stuecken: Mit 200 Euro fiel jeder Trade in einer Aktie fuer 124 Euro aus."""
+    b = broker(); b.cash = 200.0
+    e, o = bot(b, wl=NUR_A)
+    tick(e)
+    assert len(b.kaeufe()) == 1, "kein Kauf, die Stueckzahl wurde auf 0 abgerundet"
+    menge = b.kaeufe()[0]["quantity"]
+    assert 0 < menge < 1 and round(menge, 2) == menge, menge
+    assert im_journal(e) == b.bestand(A) == menge and [x["quantity"] for x in b.stops()] == [-menge]
+    print("OK S1: fehlt die Schrittweite, kauft der Bot auf 0,01 Stueck genau")
+
+
+def test_s2_erlaubte_stellen_werden_gelernt():
+    """Der Titel erlaubt nur eine Nachkommastelle. Der Broker sagt das erst, wenn er die Order ablehnt."""
+    b = broker(); b.stellen[A] = 1
+    e, o = bot(b, wl=NUR_A)
+    tick(e); tick(e)
+    assert mengen(b) == [("LIMIT", 1.53), ("LIMIT", 1.5), ("STOP", -1.5)], mengen(b)
+    assert im_journal(e) == b.bestand(A) == 1.5 and not gesperrt(o) and len(b.kaeufe()) == 1
+    assert json.loads((o / "stueckelung.json").read_text(encoding="utf-8")) == {A: 1}
+
+    b2 = broker(); b2.stellen[A] = 1                  # neues Konto, gleiche data/: Der Bot weiss es noch
+    (o / "journal.db").unlink(); (o / "broker_stops.json").unlink()
+    e, _ = bot(b2, o, wl=NUR_A)
+    tick(e)
+    assert mengen(b2) == [("LIMIT", 1.5), ("STOP", -1.5)], mengen(b2)
+    print("OK S2: erlaubte Nachkommastellen aus der Ablehnung gelernt, einmal neu gesendet, danach gleich richtig")
+
+
+def test_s3_hoechstens_einmal_neu_senden():
+    c = client(b := broker())
+    b.stellen[A] = 1
+    r = c.place_limit_order(A, 1.53, 200.0)
+    assert (r.menge, c.erlaubte_stellen(A)) == (1.5, 1) and mengen(b) == [("LIMIT", 1.53), ("LIMIT", 1.5)]
+    Uhr.vor(5)
+    assert c.place_market_order(A, -1.47).menge == -1.4, "das Vorzeichen bleibt, abgerundet wird der Betrag"
+
+    c = client(b := broker())                         # die Zahl fehlt im Text: eine Stelle weniger, nicht raten
+    b.bei_post = lambda x: fehler(400, "quantity-precision-mismatch", "invalid quantity precision")
+    for erwartet, gelernt in (([1.234, 1.23], 1), ([1.2, 1.0], 0), ([1.0], 0)):      # jede Ablehnung lehrt eine Stelle
+        b.posts.clear()
+        try:
+            c.place_market_order(A, erwartet[0])
+            raise SystemExit("beide Versuche wurden abgelehnt, das muss ein Fehler sein")
+        except Trading212ApiError as exc:
+            assert exc.status_code == 400 and not isinstance(exc, OrderStatusUnknownError), exc
+        assert [x["quantity"] for x in b.posts] == erwartet and c.erlaubte_stellen(A) == gelernt, (b.posts, c.erlaubte_stellen(A))
+
+    c = client(b := broker())                         # abgerundet bliebe nichts uebrig: nicht noch einmal senden
+    b.stellen[A] = 0
+    try:
+        c.place_market_order(A, 0.53)
+        raise SystemExit("0 Stueck lassen sich nicht kaufen")
+    except Trading212ApiError:
+        assert mengen(b) == [("MARKET", 0.53)] and c.erlaubte_stellen(A) == 0
+    print("OK S3: genau ein neuer Versuch, nie aufgerundet, unlesbarer Text -> eine Stelle weniger")
+
+
+def test_s4_zweiter_versuch_ohne_antwort():
+    """Die abgerundete Order geht raus, die Antwort fehlt. Ab da gilt die Regel: nie noch einmal senden."""
+    for was in ("timeout", "weg"):
+        c = client(b := broker()); b.stellen[A] = 1
+        b.bei_post = lambda x: was if x["quantity"] == 1.5 else None
+        try:
+            r = c.place_market_order(A, 1.53)
+            assert was == "timeout" and r.menge == 1.5 and b.bestand(A) == 1.5
+        except OrderStatusUnknownError:
+            assert was == "weg"
+        assert mengen(b) == [("MARKET", 1.53), ("MARKET", 1.5)]
+    print("OK S4: fehlt die Antwort auf den zweiten Versuch, wird nachgesehen und nie ein drittes Mal gesendet")
+
+
+def test_s5_abrunden():
+    c = client(broker())
+    c.stueckelung_datei.write_text(json.dumps({"FUENF": 5, "NULL": 0, "KAPUTT": "viel", "MINUS": -1}), encoding="utf-8")
+    assert [c.erlaubte_stellen(t) for t in ("FUENF", "NULL", "KAPUTT", "MINUS", "UNBEKANNT")] == [5, 0, 2, 2, 2]
+    for titel, menge, soll in (("X", 0.29, 0.29), ("X", 1.999, 1.99), ("X", -1.239, -1.23), ("X", 0.1 + 0.2, 0.3), ("X", 0.7 * 0.1, 0.07),
+                               ("X", 1.1 * 3, 3.3), ("X", 0.004, 0.0), ("X", 12, 12.0), ("FUENF", 0.123459, 0.12345), ("FUENF", 0.12346, 0.12346),
+                               ("NULL", 1.99, 1.0), ("NULL", -2.5, -2.0), ("X", 8.13, 8.13), ("X", 1e-7, 0.0)):
+        assert c.menge_abrunden(titel, menge) == soll, (titel, menge, c.menge_abrunden(titel, menge))
+    for n in range(1, 2000):                          # jede Zahl mit zwei Stellen bleibt, wie sie ist
+        assert c.menge_abrunden("X", n / 100) == n / 100
+    for zustand in ("", "[1]", "{"):                  # Datei kaputt: neu lernen, nicht abstuerzen
+        c = client(broker()); c.stueckelung_datei.write_text(zustand, encoding="utf-8")
+        assert c.erlaubte_stellen(A) == 2 and c.get_min_trade_quantity(A) == 0.01
+    print("OK S5: Abrunden ohne Rechenfehler, Vorzeichen bleibt, unlesbare Eintraege zaehlen nicht")
+
+
+def test_s6_verkauf_nimmt_den_bestand_des_brokers():
+    """0,12346 Stueck im Depot, der Bot kennt fuer den Titel nur "2 Stellen". Der Verkauf darf keinen Rest liegen lassen."""
+    c = client(b := broker()); b.stellen[A] = 5
+    b.von_hand_kaufen(A, 0.12346)
+    r = c.place_market_order(A, -c.get_position(A).quantity)
+    Uhr.vor(1)
+    assert r.menge == -0.12346 and b.bestand(A) == 0 and len(b.posts) == 1
+    print("OK S6: verkauft wird die Stueckzahl, die der Broker meldet")
+
+
+# ================================================================ Zeitformate
+def test_z1_abgeschnittene_sekunden_in_der_historie():
+    """In der Historie fehlen die Sekundenbruchteile, dort steht die Order also bis zu 1 s "zu frueh"."""
+    for bruchteil in (0.05, 0.95):
+        Uhr.vor(1.0 - (time.time() + 0.15) % 1.0 + bruchteil)
+        c = client(b := broker()); b.bei_post = lambda x: "timeout"
+        r = c.place_market_order(A, 1.0)              # die Antwort fehlt, die Order steht nur noch in der Historie
+        assert r.order_id == str(b.orders[0]["id"]) and r.raw["createdAt"].endswith(":%02d.000Z" % int(b.orders[0]["createdAt"][17:19])), r.raw
+
+    b = broker(); e, o = bot(b, wl=NUR_A); tick(e)    # verkauft in derselben Sekunde, in der der Kauf ins Journal kam
+    b.stop_ausloesen(A, 130.0)
+    stop = next(x for x in b.orders if x["type"] == "STOP")
+    stop["createdAt"] = "2026-12-28T15:30:10.950Z"
+    with sqlite3.connect(o / "journal.db") as db:
+        db.execute("UPDATE trades SET entry_time = '2026-12-28T15:30:10.900000+00:00'")
+    e.broker_stops.forget(A)
+    tick(e)
+    t = letzter_trade(e)
+    assert (t["status"], t["exit_price"], t["exit_price_source"]) == ("closed", 130.0, "broker"), t
+    print("OK Z1: Orders werden trotz abgeschnittener Sekunden wiedergefunden")
+
+
+if __name__ == "__main__":
+    wahl = sys.argv[1:]
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn) and (not wahl or any(name.startswith(w) for w in wahl)):
+            fn()
+    print("ALLE TESTS ZUR API VON TRADING 212 BESTANDEN")
