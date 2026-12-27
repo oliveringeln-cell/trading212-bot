@@ -457,10 +457,11 @@ class EtfModus:
         except OrderStatusUnknownError as exc:
             a["unklar"] = True
             self._speichern()
-            if verkauf:
-                self._melden("verkauf-unklar", f"Verkauf {tk} unklar", "Die Antwort von Trading 212 fehlte. Der Bot prüft den Bestand.", settings)
-            else:
-                self.e._order_status_unknown(tk, exc, settings)      # sperrt alle Kaeufe, bis ein Mensch nachgesehen hat
+            text = "Die Antwort von Trading 212 fehlte. Der Bot sieht jede Minute nach, was daraus wurde, und handelt so lange nicht."
+            if not verkauf:
+                self.e._kaufsperre_setzen(tk, str(exc))              # keine Kaeufe, bis der Ausgang feststeht (siehe _sperre_loesen)
+                text += " Bleibt es länger als 6 Stunden offen, kommt eine Erinnerung."
+            self._melden(f"unklar-{art}", f"ETF-Modus: {art} {tk} unklar", text, settings)
             return
         except Trading212ApiError as exc:                             # eindeutig abgelehnt: nichts passiert
             self._versuch_gescheitert(f"{art} {tk}", f"Trading 212 lehnt ab: {exc}.", settings)
@@ -550,6 +551,8 @@ class EtfModus:
         warum = ("Trading 212 hat die Order storniert oder abgelehnt." if ausgang is not None else
                  "Die Order ist bei Trading 212 nicht zu finden, der Bestand ist unverändert.")
         self._sperre_loesen(a)
+        if a["unklar"]:
+            self._melden(f"klar-{a['art']}", f"ETF-Modus: {was} geklärt", f"{warum} Der Bot versucht es noch einmal.", settings)
         self._versuch_gescheitert(was, warum, settings)
 
     @staticmethod

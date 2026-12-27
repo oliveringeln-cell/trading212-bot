@@ -988,6 +988,7 @@ def test_43_antwort_weg_historie_klaert():
         w = Welt(); w.b.plan = [was]; w.tick(6)
         w.gleich()
         assert w.orders == kaeufe and not w.sperre.exists(), (was, w.orders)
+        assert meldung("unklar") and meldung("geklärt") == (was == "unklar_storniert"), MELDUNGEN
     w = Welt(); Boerse.lage = "hoch"; w.tick(); Boerse.lage = "tief"; w.b.plan = ["unklar_teil"]; w.am("2027-01-13 10:00", 6)
     w.gleich()
     assert w.orders == [5.0, -2.5] and w.b.nr == 2, "halb verkauft: gebucht, am selben Tag kein zweiter Verkauf"
@@ -1076,7 +1077,8 @@ def kill_beim_warten(w):
 
 def test_49_kill_mitten_in_der_order():
     w = Welt(); w.b.plan = ["wartet"]                         # der Kauf wartet beim Broker: stornieren
-    res = kill_beim_warten(w)
+    vorher = Uhr.jetzt; res = kill_beim_warten(w)
+    assert Uhr.jetzt - vorher < timedelta(seconds=75) and not meldung("wartet noch"), "nach dem Knopf wird nicht weiter gewartet"
     assert not w.b.offen and not w.b.orders and not w.lose and not res["errors"] and w.zustand["absicht"] is None, (res, w.b.offen)
     w = Welt()                                                # der Kauf ist gerade durch: erst buchen, dann verkaufen
     res = kill_beim_warten(w)
