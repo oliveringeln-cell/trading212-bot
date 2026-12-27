@@ -4,7 +4,7 @@ Stand: 2026-12-18 (gerechnet am Abend) · Gameplan `entwuerfe/gameplan-3-tage-20
 Alle Zahlen sind eine Obergrenze: heutige Aktienlisten (Survivorship-Bias). Für die Index-Rechnungen gilt das nicht, dort fehlen dafür die Dividenden (bei Strategie und Halten gleich).
 
 ## Kurz
-- **Kosten sind nicht das Hauptproblem der Aktien-Taktiken.** Swing, Donchian und Gap-Drift halten bis etwa 0,65–0,75 % je Rundreise einen PF von 1,3. Sie verdienen aber nur 0,1–0,2 % pro Monat, weil wir 0,75 % Risiko und eine Position fahren. Billiger handeln macht daraus höchstens 0,2 % pro Monat.
+- **Kosten sind nicht das Hauptproblem der Aktien-Taktiken.** Swing und Gap-Drift halten bis etwa 0,7 % je Rundreise einen PF von 1,3, Donchian nach dem Fix des Ausstiegs nur bis 0,53 %. Sie verdienen aber nur 0,1–0,2 % pro Monat, weil wir 0,75 % Risiko und eine Position fahren. Billiger handeln macht daraus höchstens 0,2 % pro Monat.
 - **IBS (Einzelaktien), beide Tagesziel-Taktiken und ORB taugen nichts.** IBS fällt schon ab 0,22 % unter PF 1,0. ORB und die zwei Tagesziel-Taktiken liegen schon ohne Kosten unter PF 1,0.
 - **Zukunftsblick-Test:** Alle 5 Labor-Taktiken haben ihn bestanden. Keine liest Daten von später.
 - **H1 „Index-Trend in Dritteln“ besteht die angepassten Gates** auf beiden Indizes, bei 0,1 % und bei 0,5 % Kosten. Er bringt aber nicht mehr Rendite als das Halten des Index.
@@ -107,6 +107,11 @@ Die Regeln stehen wörtlich im Modul `sim/lab/index_hypothesen.py`, geschrieben 
 | Nasdaq-100 | – | Index halten | 1,60 % | 1,05 % | −35,6 % | 0,38 | 100 % | – |
 | Nasdaq-100 | 0,5 % | **H1 Drittel** | 0,79 % | 0,84 % | −16,4 % | 0,65 | 80 % | **bestanden** |
 | Nasdaq-100 | 0,5 % | H2 (a) / (b) | −0,77 / −0,42 % | −1,04 / −1,35 % | −53 / −66 % | – | – | nein |
+
+**Nachtrag 2026-12-27 (Prüfung PR #7 und Gegenrechnung `gegenrechnung-h1.md`):**
+- Im Training 2012–2020 war H1 auf dem Nasdaq-100 **schlechter** als Halten: Rücksetzer −19,1 %, Calmar 0,63 gegen −28,0 % und 0,75. Besser ist H1 nur ab 2021.
+- „Ungesehen“ stimmt nur bedingt: Die Regel kommt aus einem Video vom Dezember 2026. Die KI, die sie entworfen hat, kannte die Jahre ab 2021 aus Texten, und wir haben uns das Video wegen dieser Jahre ausgesucht.
+- Über gleitende 12 Monate war der Calmar von H1 ab 2021 in 53 % der Fenster besser als Halten, seit 2012 nur in 27 %.
 
 Weitere Kennzahlen:
 - **H1 Drittel**, ganzer Zeitraum: S&P 245 Trades, PF 2,47. Nasdaq 212 Trades, PF 3,75.
