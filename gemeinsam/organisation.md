@@ -1,12 +1,11 @@
 # Organisation
 
-Stand: 2026-12-14 · Von Oliver festgelegt. Ziel und Zuordnung warten noch auf Dilaras Bestätigung (Übergabe `uebergaben/offen/2026-12-14-oliver-an-dilara-alles-offen.md`).
+Stand: 2026-12-18 · Von Oliver festgelegt, Zuordnung und neues Ziel von Dilara bestätigt am 2026-12-18 (`entscheidungen.md`).
 Oliver will T3 wie ein Unternehmen aufbauen: Alle Abteilungen arbeiten an einem Ziel, Ergebnisse gehen nach oben, die Leitung bewertet und plant den nächsten Schritt, dann geht es wieder in die Ausführung.
 
 ## Ziel
-**3 % Rendite pro Monat nach Gebühren**, innerhalb der beschlossenen Risiko-Grenzen (0,75 % pro Trade, Kill-Switch 10 %, siehe `entscheidungen.md`). Mehr Risiko ist kein Weg zum Ziel, das entscheidet nur Dilara.
-Ehrlich dazu: Der Backtest zeigt bisher keinen belastbaren Vorteil (`wissen/backtests.md`). Das Ziel ist auch der Maßstab, ob die Strategie etwas taugt.
-Noch offen: über welchen Zeitraum gemessen wird.
+**1 % Rendite pro Monat nach Gebühren, gemessen über 12 Monate, bei höchstens 20 % Rücksetzer.** Maßstab dazu: Calmar über 12 Monate besser als einfaches Halten des Index. Alles innerhalb der beschlossenen Risiko-Grenzen (0,75 % pro Trade, Kill-Switch 10 %, siehe `entscheidungen.md`). Mehr Risiko ist kein Weg zum Ziel, das entscheidet nur Dilara.
+3 % pro Monat (Ziel bis 2026-12-18) bleibt nur ein Fernziel, nach dem nicht aktiv gesucht wird, solange Hebel ausgeschlossen ist. Grund: `uebergaben/offen/2026-12-19-oliver-an-dilara-ziel-3-prozent.md`.
 
 ## Leitung
 Die Gründer Dilara und Oliver, je mit einem Head-Thread in T3. Die Leitung setzt Ziel und OKRs, bewertet Ergebnisse, plant den nächsten Schritt und verteilt die Ideen. Über echtes Geld (Bot starten oder stoppen, Live-Handel, Risiko) entscheidet nur die Leitung im direkten Gespräch, nie eine Abteilung.
@@ -25,6 +24,5 @@ Grundsatz: Wer baut, prüft nicht selbst. Strategie, Simulation und Entwicklung 
 Betrieb: Den Zugang zum Server hat nur Oliver. Änderungen am Server laufen also weiter über ihn, bis Dilara einen eigenen Zugang hat.
 
 ## Noch offen
-- Dilaras Bestätigung von Ziel und Zuordnung.
 - OKRs je Abteilung.
 - Takt: welche Abteilung wann von selbst läuft und wie Ergebnisse an die Leitung gehen.

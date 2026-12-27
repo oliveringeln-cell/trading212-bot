@@ -25,7 +25,7 @@ Stand: 2026-12-12 · Gilt für Dilara, Oliver und beide Claudes.
 ## Wer entscheidet was
 Vorgeschlagen von Oliver am 2026-12-12, **von Dilara bestätigt am 2026-12-14** (siehe `entscheidungen.md`):
 - **Dilara:** Risiko, Live an/aus, Märkte, Einzahlungen, Ausgaben (Risiko und Live standen so schon in ihrer Fassung der `CLAUDE.md`).
-- **Oliver:** Server und Betrieb.
+- **Oliver:** Server (Zugang und jede Änderung dort). Den Betrieb leitet seit 2026-12-18 Dilara (`organisation.md`).
 - **Claude:** Technik und Strategie-Varianten im Backtest, im Rahmen der Gates aus `wissen/strategie.md`.
 
 ## Git

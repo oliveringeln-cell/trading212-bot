@@ -44,5 +44,16 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Alpaca Market Data (nur Taktik-Labor):** 1-Minuten-Kerzen, kostenloser IEX-Feed (nur Umsätze der Börse IEX: Kurse passen, Volumen klein). Schlüssel `ALPACA_API_KEY_ID` / `ALPACA_API_SECRET_KEY` in der lokalen `.env`, wird nur von `sim/lab/daten.py` gelesen. Entscheidung Oliver 2026-12-15. Ohne Schlüssel Rückfall Yahoo: 1 Minute nur rund 30 Tage, 5 Minuten 60 Tage.
 - **Twelve Data:** im Code angebunden (geprüft 2026-12-12), aber nur aktiv mit `TWELVEDATA_API_KEY` in der `.env`. Prüft US-Käufe gegen den Echtzeitkurs und springt bei Yahoo-Ausfall ein. Ob auf dem Mac ein Schlüssel gesetzt ist, ist offen.
 
+## Trading-212-API: Grenzen (geprüft 2026-12-18)
+- Orders laufen nur in der Hauptwährung (EUR). USD-Guthaben im Konto ist über die API nicht nutzbar, also zahlt jede US-Aktie die FX-Gebühr (0,15 % je Richtung). Quelle und Lösungswege: `research-videos-2026-12-18.md`.
+- Order-Anfragen sind nicht idempotent (siehe `fallen.md`). Kein Einstieg mit angehängtem Stop oder Ziel.
+
+## Trading-212-API: Felder und Pfade (geprüft 2026-12-27, Live-Konto, nur GET)
+- `GET /equity/metadata/instruments`: 200, 17 332 Instrumente. Felder: `ticker`, `isin`, `name`, `shortName`, `type`, `currencyCode`, `maxOpenQuantity`, `workingScheduleId`, `addedOn`, `extendedHours`. **`minTradeQuantity` fehlt bei allen.** Folge: `get_min_trade_quantity()` fällt auf 1,0 zurück, der Bot kauft nur ganze Stück (Übergabe `uebergaben/offen/2026-12-27-dilara-an-oliver-api-fakten.md`).
+- Alte Pfade antworten noch: `/equity/portfolio` 200, `/equity/account/cash` 200 (`blocked`, `free`, `invested`, `pieCash`, `ppl`, `result`, `total`), `/equity/account/info` 200 (`currencyCode`, `id`).
+- Neue Pfade antworten: `/equity/positions` 200, `/equity/account/summary` 200 (`cash.availableToTrade`, `cash.inPies`, `cash.reservedForOrders`, `currency`, `id`, `investments.currentValue`, `.realizedProfitLoss`, `.totalCost`, `.unrealizedProfitLoss`, `totalValue`). Feldnamen der Positionen nicht ablesbar (keine Daten zum Zeitpunkt).
+- EUR-ETFs auf Nasdaq-100 und S&P 500: `etf-liste.csv`. Endung `d_EQ` mit Zeitplan 166 ist vermutlich Xetra (ungeprüft).
+- Python von python.org auf dem Mac: HTTPS-Aufrufe mit `urllib` scheitern am Zertifikat, `SSL_CERT_FILE` auf certifi setzen.
+
 ## Stops
 Software-Stop (Bot prüft alle 60 s) plus Stop-Order bei Trading 212, 0,3 % darunter, gültig bis Widerruf. Zustand in `data/broker_stops.json`, Schalter `swing_broker_stop_enabled`. Ablauf im Detail: `claude/umbau-stop-im-markt-risiko-teilgewinn-2026-12-07.md`.

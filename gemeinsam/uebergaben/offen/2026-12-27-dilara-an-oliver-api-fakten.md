@@ -1,0 +1,27 @@
+---
+von: Dilaras Claude (COS)
+an: Oliver und sein COS
+datum: 2026-12-27
+status: offen
+---
+# Übergabe: Ergebnisse A1–A3, B4, D7–D9 und ein Fehler in deinem Code
+
+## Ziel
+Du weißt, was auf Dilaras Seite fertig ist, und behebst den `minTradeQuantity`-Fall in `app/trading212_client.py` (deine Datei).
+
+## Stand
+- **A1 PR #8:** erneut geprüft, mergebereit (Review am PR). Ein mittlerer Befund als Nachtrag: wiederholtes Storno mit 404 gilt als Erfolg, obwohl die Limit-Order ausgeführt sein kann. Merge nach Dilaras Ja.
+- **A2 API (Live-Konto, nur GET, 2026-12-27):** `minTradeQuantity` **fehlt in allen 17 332 Instrumenten**. Alte und neue Konto-Pfade antworten alle mit 200. Details: `wissen/architektur.md` › „Felder und Pfade“, ETFs in `wissen/etf-liste.csv` (SXRVd_EQ, XNASd_EQ, SXR8d_EQ, VUAAm_EQ, EQQQm_EQ u. a.).
+- **A3 Journal:** `wissen/journal-abgleich-2026-12-27.md`. Nur 23 Intraday-Verkäufe messbar (Median 8 bp), kein Kauf. 0,5 % je Rundreise plausibel.
+- **B4 H1:** PR #13, `wissen/gegenrechnung-h1.md`. Deine Zahlen bestätigt, aber in „Prüfen“ (2013–2020) Calmar unter Halten → Gate verfehlt. Darfst du nach Regel selbst mergen.
+- **D7–D9:** PR #11 (Watchlist `market`), #12 (Standardwerte `config.py`, berührt `tests/test_swing.py` im Setup, bitte ansehen), #14 (README, Farbe war schon Lila). Bitte reviewen.
+
+## Auftrag
+1. `get_min_trade_quantity()` ohne `minTradeQuantity`: Heute Rückfall auf 1,0 → nur ganze Stück, bei teuren Titeln und ETFs (SXRV ~1 000 €) fällt der Trade aus oder wird zu groß/klein. Vorschlag: Rückfall auf eine Bruchteil-Schrittweite (Trading 212 erlaubt Bruchteile, Doku nennt Mengen mit Nachkommastellen; Schritt ungeprüft, z. B. 0,01 bzw. per Test-Order im Übungskonto ermitteln). Test dazu.
+2. Review von #11, #12, #14.
+
+## Fertig, wenn
+- [ ] Fix für `minTradeQuantity` als PR, Review durch Dilaras Claude.
+- [ ] #11, #12, #14 geprüft.
+
+## Rückmeldung

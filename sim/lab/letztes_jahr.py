@@ -67,7 +67,7 @@ def run(neu: bool = False) -> dict:
         eq = eq[(eq.index >= von) & (eq.index <= ende)]
         res["zeilen"].append(_zeile(tac.title, "Papier-Taktik (Aktien)", "FX 0,15 % + Slip. 0,10 % je Richtung",
                                     eq, START_CAPITAL, s["trades"], s.get("pf"), s.get("winrate_pct")))
-    data = ih.laden(neu)
+    data = ih.laden(neu, bis=ende.date())       # Fehler statt still kuerzerem Zeitraum, falls die Index-Kurse nicht reichen
     v, b = str(von.date()), str(ende.date())
     for s, iname in ih.INDIZES.items():
         d = data[s]
@@ -90,7 +90,8 @@ def run(neu: bool = False) -> dict:
                     eq = x["close"] / x["open"].iloc[0] / (1 + h) * (1 - h)
                     netto = []
                 else:
-                    eq, netto = _h1_kurve(d, v, b, c)
+                    eq, verkauft, offen, _ = ih.h1_verlauf(d, v, b, c)
+                    netto = verkauft + offen     # ein Jahr ist kurz: am Ende noch offene Drittel mitzaehlen
                 pf_w = round(ih.pf(netto), 2) if netto else None
                 tq = round(float(np.mean([t > 0 for t in netto])) * 100, 1) if netto else None
                 res["zeilen"].append(_zeile(f"{vname} {iname}", "Index", f"{fmt(c, 1)} % je Rundreise", eq, 1.0,
@@ -114,40 +115,6 @@ def _kurve(x: pd.DataFrame, trades: list[dict], c: float) -> pd.Series:
         letzt = aus
     eq[eq.index > letzt] = wert
     return eq.ffill().fillna(1.0)
-
-
-def _h1_kurve(d: pd.DataFrame, v: str, b: str, c: float) -> tuple[pd.Series, list[float]]:
-    """H1 Drittel wie ih.h1, aber mit Kontokurve und Trade-Liste (offene Drittel am Ende zum Schluss bewertet)."""
-    cl_all = d["close"]
-    stufen = pd.concat([(cl_all > cl_all.rolling(n).mean()).astype(float) for n in (50, 150, 200)], axis=1)
-    x = d[(d.index >= v) & (d.index <= b)]
-    st = stufen.shift(1).fillna(0).loc[x.index].values
-    h = c / 100 / 2
-    cash, units, soll_alt, offen = 1.0, np.zeros(3), np.zeros(3), [None] * 3
-    eq, trades = [], []
-    o, cl = x["open"].values, x["close"].values
-    for j in range(len(x)):
-        soll = st[j]
-        if (soll != soll_alt).any():
-            px = o[j]
-            wert = cash + units.sum() * px
-            for k in range(3):
-                if soll_alt[k] and not soll[k]:
-                    cash += units[k] * px * (1 - h)
-                    trades.append(ih._netto(px / offen[k] - 1, c))
-                    units[k], offen[k] = 0.0, None
-            for k in range(3):
-                if soll[k] and not soll_alt[k]:
-                    betrag = min(wert / 3, cash / (1 + h))
-                    units[k] = betrag / px
-                    cash -= betrag * (1 + h)
-                    offen[k] = px
-            soll_alt = soll.copy()
-        eq.append(cash + units.sum() * cl[j] * (1 - h))
-    for k in range(3):
-        if offen[k] is not None:
-            trades.append(ih._netto(cl[-1] / offen[k] - 1, c))
-    return pd.Series(eq, index=x.index), trades
 
 
 def bericht(res: dict) -> tuple:

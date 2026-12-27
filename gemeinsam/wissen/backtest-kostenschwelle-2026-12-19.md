@@ -23,7 +23,7 @@ Rechnung:
 | Taktik | 0 % | 0,05 % | 0,1 % | 0,25 % | 0,5 % | 1,0 % | PF < 1,0 ab | PF < 1,3 ab |
 |---|---|---|---|---|---|---|---|---|
 | Swing-Pullback (Live) | 1,68 | 1,64 | 1,61 | 1,52 | 1,38 | 1,16 | 1,46 % | 0,68 % |
-| Donchian-55 | 1,53 | 1,51 | 1,49 | 1,43 | 1,34 | 1,18 | 1,74 % | 0,64 % |
+| Donchian-55 (nach Fix 2026-12-19) | 1,49 | 1,47 | 1,45 | 1,39 | 1,31 | 1,15 | 1,63 % | 0,53 % |
 | Gap-Drift | 1,85 | 1,80 | 1,76 | 1,63 | 1,45 | 1,16 | 1,36 % | 0,75 % |
 | IBS-Reversal | 1,25 | 1,19 | 1,13 | 0,96 | 0,73 | 0,41 | 0,22 % | schon bei 0 |
 | ORB-RVOL (12 Trades) | 0,73 | 0,51 | 0,34 | 0,09 | 0,00 | 0,00 | schon bei 0 | schon bei 0 |
@@ -35,7 +35,7 @@ Werte in den Kostenspalten: PF.
 | Taktik | 0,1 %: Ø Monat / DD / Calmar / Gates | 0,5 %: Ø Monat / DD / Calmar / Gates |
 |---|---|---|
 | Swing | 0,21 % / −12,2 % / 0,21 / **bestanden** | 0,14 % / −14,2 % / 0,12 / nein: Walk-Forward |
-| Donchian | 0,15 % / −6,6 % / 0,28 / nein: Trades (83) | 0,10 % / −7,1 % / 0,18 / nein: Trades |
+| Donchian (nach Fix) | 0,14 % / −6,6 % / 0,26 / nein: Trades (85) | 0,10 % / −7,1 % / 0,16 / nein: Trades |
 | Gap-Drift | 0,17 % / −3,9 % / 0,53 / nein: Trades (88), Hold-out | 0,10 % / −4,0 % / 0,31 / nein: Trades, Hold-out |
 | IBS | 0,12 % / −10,3 % / 0,14 / nein: PF, Hold-out | −0,26 % / −28,1 % / −0,11 / nein |
 
@@ -156,3 +156,40 @@ Regel, vorab fest:
 
 ## Befehle
 `python -m sim.lab kosten | zukunft | index | abschalter`. Erklärung in `python -m sim.lab`.
+
+## Nachtrag 2026-12-19: Fixes aus der Prüfung (PR #7)
+- **Donchian:** Das 20-Tage-Tief schloss den heutigen Tag ein, deshalb konnte der Ausstieg „Schluss unter dem 20-Tage-Tief“ nie greifen. Mit dem Fix: 85 statt 83 Trades, PF 1,31 statt 1,34. Die Tabellen oben sind angepasst, die Kurzfassung gilt weiter. Der Zukunftsblick-Test ist weiter bestanden.
+- **Labor-Ausführung:**
+  - Kauf-Stop nie unter dem Trigger.
+  - Preisgrenze auch nach dem modellierten Kaufkurs.
+  - Stop-Suche am Einstiegstag erst ab dem Kauf.
+  - Kontowert mit halbem Spread als Ausstiegskosten.
+  Die Ergebnisse ändern sich nicht sichtbar: Swing +19,5 %, Gap-Drift +14,8 %, IBS −22,3 %, ORB −2,0 %. Minutendaten gibt es nur für die letzten Wochen.
+- **Hinweis ORB (nicht geändert):** Der Breakeven-Stop liegt ohne Kostenpuffer genau auf dem Einstieg (`sim/intraday.py`). Jeder Breakeven-Ausstieg ist deshalb ein kleiner Verlust (Kosten plus Slippage). Wer ORB weiterverfolgt, sollte den Stop auf Einstieg plus Rundreisekosten setzen.
+
+## Nachtrag 2026-12-19: H3 Turn-of-the-Month und H1b SMA200-Band
+Aus dem Research-Tag (`wissen/research-videos-2026-12-18.md`, Ränge 1 und 2). Die Regeln stehen vorab im Modul `sim/lab/index_hypothesen.py`. Kosten, Datensplit und Gates sind wie bei H1/H2.
+- **H3:** nur S&P 500. Kauf zum Schluss am 5.-letzten Handelstag des Monats, Verkauf zum Schluss am 3. Handelstag des Folgemonats, sonst Bargeld.
+- **H1b:** S&P 500 und Nasdaq-100. Rein, wenn der Schluss über 1,04 × SMA200 liegt; raus, wenn er unter 0,96 × SMA200 fällt. Ausführung zur nächsten Eröffnung.
+
+| Index | Kosten | Variante | Ø Monat Training | Ø Monat ungesehen | DD ungesehen | Calmar ungesehen | Trades | investiert | Gates |
+|---|---|---|---|---|---|---|---|---|---|
+| S&P 500 | 0,1 % | H3 Turn-of-the-Month | 0,50 % | 0,28 % | −16,2 % | 0,21 | 179 | 38 % | **bestanden** |
+| S&P 500 | 0,5 % | H3 Turn-of-the-Month | 0,10 % | −0,12 % | −21,9 % | −0,06 | 179 | 38 % | nein: PF, WF, Hold-out |
+| S&P 500 | 0,1 % | H1b SMA200-Band | 0,73 % | 0,60 % | −19,8 % | 0,38 | 7 | 83 % | nein: Trades |
+| S&P 500 | 0,5 % | H1b SMA200-Band | 0,71 % | 0,58 % | −20,1 % | 0,36 | 7 | 83 % | nein: Trades, Hold-out |
+| Nasdaq-100 | 0,1 % | H1b SMA200-Band | 1,04 % | 0,96 % | −17,5 % | 0,70 | 9 | 81 % | nein: Trades, DD (−25,3 %) |
+| Nasdaq-100 | 0,5 % | H1b SMA200-Band | 1,02 % | 0,94 % | −17,8 % | 0,67 | 9 | 81 % | nein: Trades, DD |
+
+Zum Vergleich, Index halten ungesehen: S&P 500 0,91 %/Monat bei −25,4 % DD und Calmar 0,45, Nasdaq-100 1,05 %/Monat bei −35,6 % DD und Calmar 0,38.
+
+**Einordnung H3:**
+- Vor Kosten bringt H3 Ø 0,55 % je Trade, das passt zur Quelle (~0,6 %).
+- PF 1,3 hält bis 0,33 % Kosten; im ungesehenen Zeitraum nur bis 0,17 %.
+- H3 besteht die Gates nur mit EUR-ETF-Kosten. Die Rendite liegt bei einem Drittel des Haltens.
+- Allein kein Kandidat. Denkbar wäre H3 als Ergänzung in den Wochen, in denen H1 in Bargeld sitzt. Das wäre eine neue Hypothese und müsste vorab festgelegt werden.
+
+**Einordnung H1b:**
+- In 15 Jahren nur 7 bzw. 9 Trades, deshalb ist H1b kaum kostenempfindlich. Das Trade-Gate kann er so nie bestehen.
+- Er ähnelt H1, ist aber nicht besser. Beim Nasdaq liegt der Calmar ungesehen bei 0,70 gegen 0,85 bei H1.
+- H1 in Dritteln bleibt die beste Index-Variante.

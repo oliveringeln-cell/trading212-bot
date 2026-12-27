@@ -63,8 +63,8 @@ Ungeprüft:
 
 ## Fertig, wenn
 - [ ] ETF und Spread in `wissen/` notiert (oder: nicht handelbar)
-- [ ] Ziel und Maßstab in `entscheidungen.md` und `organisation.md`
-- [ ] Ja oder Nein zu H1 als Papierhandel
+- [x] Ziel und Maßstab in `entscheidungen.md` und `organisation.md`
+- [x] Ja oder Nein zu H1 als Papierhandel
 
 ## Rückmeldung
-Füllt der Empfänger aus: erledigt am, Abweichungen, was offen bleibt. Danach Datei nach `erledigt/` verschieben.
+2026-12-18, Dilaras Claude im Auftrag von Dilara: Entschieden ist B+C wie empfohlen, und H1 darf als Papierhandel laufen, ohne die 0,75-%-Regel und nur auf Papier (`entscheidungen.md`). Offen bleibt die ETF- und Spread-Prüfung in der App, die nur Dilara machen kann. Danach Datei nach `erledigt/`.

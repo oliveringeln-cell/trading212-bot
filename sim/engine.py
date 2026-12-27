@@ -117,12 +117,12 @@ class Account:
         if self.executor is not None:
             px = self.executor.buy(sym, when, kind, entry)
             entry = ref if px is None else px
-            if stop >= entry:
-                return None
-            if max_entry is not None and entry > max_entry:   # Preisgrenze auch nach dem modellierten Kaufkurs
-                return None
-        q = self.size(entry, stop)
+        # Kein Kauf, wenn der (modellierte) Kaufkurs unter dem Stop oder ueber der Preisgrenze liegt oder das Geld nicht reicht
+        zu_teuer = self.executor is not None and (stop >= entry or (max_entry is not None and entry > max_entry))
+        q = 0.0 if zu_teuer else self.size(entry, stop)
         if q <= 0:
+            if hasattr(self.executor, "verwerfen"):
+                self.executor.verwerfen()               # sonst zaehlt dieser Kauf in der Kostenstatistik mit
             return None
         cost = q * entry * (1 + self.slippage) * (1 + self.fx)
         self.cash -= cost
@@ -158,11 +158,13 @@ class Account:
 
     # -- Speichern --------------------------------------------------------
     def to_dict(self) -> dict:
-        return dict(start=self.start, cash=self.cash, pos=asdict(self.pos) if self.pos else None)
+        # Kostensaetze mitspeichern. Mit Ausfuehrungsmodell nicht: das Modell wird nicht gespeichert, nach dem Laden gilt der Standard.
+        kosten = {} if self.executor is not None else dict(slippage=self.slippage, fx=self.fx)
+        return dict(start=self.start, cash=self.cash, pos=asdict(self.pos) if self.pos else None, **kosten)
 
     @classmethod
     def from_dict(cls, d: dict, trades: list[dict] | None = None) -> "Account":
-        a = cls(d.get("start", START_CAPITAL))
+        a = cls(d.get("start", START_CAPITAL), slippage=d.get("slippage"), fx=d.get("fx"))   # fehlt in alten Dateien: Standard
         a.cash = float(d["cash"])
         a.pos = Position(**d["pos"]) if d.get("pos") else None
         a.trades = list(trades or [])
