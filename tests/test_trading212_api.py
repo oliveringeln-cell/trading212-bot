@@ -131,6 +131,28 @@ def test_s7_unter_einem_euro_wird_nichts_gesendet():
     print("OK S7: Orders unter 1 Euro lehnt Trading 212 ab, der Bot sendet sie gar nicht erst")
 
 
+# ================================================================ Ablehnungen
+def test_a1_kurs_passt_nicht_keine_marktorder():
+    """Der Kurs aus den Kursdaten ist weit weg vom echten (z. B. nach einem Aktiensplit). Der Broker lehnt das Limit ab.
+    Vorher schickte der Bot dann eine Marktorder: Kauf zu jedem Preis, mit einer Stueckzahl fuer den falschen Kurs."""
+    b = broker(); e, o = bot(b, wl=NUR_A)
+    b.kurs[A] = round(KURS[A] * 2.0, 2)
+    tick(e); tick(e)
+    assert not b.kaeufe(), f"gekauft zu {b.kurs[A]} statt {KURS[A]}: {mengen(b)}"
+    assert not gesperrt(o) and not journal(e) and {x["type"] for x in b.posts} == {"LIMIT"}
+    assert "price-too-far" in e.state.last_signals[A]["reason"], e.state.last_signals[A]
+    print("OK A1: Limit zu weit vom Kurs -> kein Kauf, auch nicht per Marktorder")
+
+
+def test_a2_menge_abgelehnt_ist_eindeutig():
+    for art in ("max-position-quantity-exceeded", "min-quantity-exceeded", "quantity-precision-mismatch"):
+        b = broker(); e, o = bot(b, wl=NUR_A)
+        b.bei_post = lambda x: fehler(400, art, "invalid quantity precision 2")
+        tick(e)
+        assert not journal(e) and not gesperrt(o) and "MARKET" not in {x["type"] for x in b.posts}, (art, mengen(b), gesperrt(o))
+    print("OK A2: Menge abgelehnt -> sicher nichts gekauft, keine Sperre, keine Marktorder hinterher")
+
+
 # ================================================================ Zeitformate
 def test_z1_abgeschnittene_sekunden_in_der_historie():
     """In der Historie fehlen die Sekundenbruchteile, dort steht die Order also bis zu 1 s "zu frueh"."""

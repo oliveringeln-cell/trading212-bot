@@ -1052,6 +1052,9 @@ class BotEngine:
             logger.info("Kauf %s: unbekannte Stuecke im Depot (%s) - kein Kauf.", t212_ticker, ", ".join(fremd))
         return not fremd
 
+    # Bei diesen Ablehnungen hilft eine Marktorder statt der Limit-Order nicht. Bei price-too-far waere sie gefaehrlich: Unser
+    # Kurs ist dann weit vom echten entfernt (falsche Kursdaten, Aktiensplit), und es wuerde zu jedem Preis gekauft.
+    _KEINE_MARKTORDER = ("price-too-far", "quantity-precision-mismatch", "min-quantity-exceeded", "max-position-quantity-exceeded")
     _MINDESTWERT = 1.0      # Euro je Order, darunter lehnt Trading 212 ab
 
     def _kauf_noch_erlaubt(self) -> None:
@@ -1079,6 +1082,8 @@ class BotEngine:
                 # Nicht gesendet: kein Netz oder Rate-Limit, also kein Grund, auf die Preisgrenze zu verzichten.
                 raise
             except Trading212ApiError as exc:
+                if any(grund in str(exc) for grund in self._KEINE_MARKTORDER):
+                    raise
                 logger.warning("Limit-Order fuer %s abgelehnt (%s) - nutze Marktorder.", t212_ticker, exc)
                 art = "Marktorder (Limit abgelehnt)"
                 self._kauf_noch_erlaubt()
