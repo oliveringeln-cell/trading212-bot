@@ -552,16 +552,16 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
                 continue
         fill = item["fill"] if isinstance(item.get("fill"), dict) else {}
         status = str(order.get("status") or "").upper()
-        stueck = _zahl(order.get("filledQuantity")) or _zahl(fill.get("quantity")) or 0.0
+        stueck = zahl(order.get("filledQuantity")) or zahl(fill.get("quantity")) or 0.0
         if not stueck and status == "FILLED":
-            stueck = _zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
+            stueck = zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
         if stueck or status in ("CANCELLED", "REJECTED"):
             return OrderAusgang(str(order.get("id")), abs(stueck), item)
         return None
     return None
 
 
-def _zahl(value: Any) -> Optional[float]:
+def zahl(value: Any) -> Optional[float]:
     """Zahl oder None, wenn der Wert fehlt oder unlesbar ist (auch bei NaN)."""
     try:
         zahl = float(value)

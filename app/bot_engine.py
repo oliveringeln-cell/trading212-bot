@@ -38,7 +38,7 @@ from app.strategy.base import SignalAction, Strategy
 from app.strategy.ema_rsi_macd import EmaRsiMacdStrategy
 from app.strategy.swing_pullback import SwingPullbackStrategy, SwingSetup
 from app.trading212_client import (OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, Trading212Client,
-                                   order_ausgang)
+                                   order_ausgang, zahl)
 
 logger = logging.getLogger("bot_engine")
 
@@ -111,6 +111,7 @@ class BotEngine:
         # Unklarer Kauf: bis zur Pruefung durch einen Menschen keine neuen Einstiege (siehe _order_unklar_sperre).
         self._order_unklar_ram: Optional[dict] = None     # Kopie im Speicher, falls die Datei nicht schreibbar ist
         self._order_unklar_erinnert = 0.0                 # Zeitpunkt der letzten Erinnerung
+        self._fremd_zaehler: dict[str, int] = {}          # Ticker -> Durchlaeufe in Folge mit unbekannten Stuecken beim Broker
         self._equity_guard_ram: Optional[dict] = None     # Stand des Not-Aus, falls equity_guard.json nicht schreibbar ist
         self._selten_gemeldet: dict[str, float] = {}      # Meldungen, die sonst jede Minute kaemen (siehe _notify_selten)
         # Alter der letzten Kerze je Ticker in Minuten (Messung der Datenverzoegerung; Yahoo liefert Xetra ~15 Min. verzoegert).
@@ -280,6 +281,7 @@ class BotEngine:
 
         trading_paused = daily_limit_hit or self._pause_event.is_set()
         trading_paused = self._equity_kill_halt(equity, settings) or trading_paused
+        trading_paused = self._bestand_pruefen(positions, settings) or trading_paused
         trading_paused = self._order_unklar_sperre(settings, positions) or trading_paused
 
         if str(settings.get("strategy_mode", "intraday")) == "swing":
@@ -643,7 +645,7 @@ class BotEngine:
             return None, quantity, price, "dry_run"
         if self._order_unklar_lesen() is not None:
             return None   # auch innerhalb desselben Durchlaufs: nach einem unklaren oder stornierten Kauf kein weiterer Kauf
-        if not self._kauf_vormerken(t212_ticker, quantity, plan, settings):
+        if not self._depot_frei(t212_ticker, settings) or not self._kauf_vormerken(t212_ticker, quantity, plan, settings):
             return None
         try:
             gekauft = self._buy_inner(t212_ticker, quantity, price, settings)
@@ -860,6 +862,13 @@ class BotEngine:
         kauf = info.get("kauf")
         if isinstance(kauf, dict) and not self._order_unklar_erinnert and time.time() - float(kauf.get("ts") or 0) < 300:
             return True      # gerade erst passiert: Meist klaert der Bot es im naechsten Durchlauf selbst
+        if info.get("art") == "bestand":
+            if time.time() - self._order_unklar_erinnert > 24 * 3600:
+                self._order_unklar_erinnert = time.time()
+                logger.warning("Einstiege gesperrt seit %s: %s", info.get("zeit", "?"), info.get("grund", ""))
+                notify("Trading212-Bot: Einstiege gesperrt", info.get("grund", ""),
+                       enabled=settings.get("desktop_notifications_enabled", True))
+            return True
         if time.time() - self._order_unklar_erinnert > 6 * 3600:
             self._order_unklar_erinnert = time.time()
             tk = info.get("ticker", "?")
@@ -874,6 +883,78 @@ class BotEngine:
             notify("Trading212-Bot: Einstiege gesperrt", f"Kauf {tk} unklar. {lage} Bitte prüfen, dann data/order_unklar.json löschen.",
                    enabled=settings.get("desktop_notifications_enabled", True))
         return True
+
+    # -- Bestand beim Broker gegen Journal ---------------------------------------------------
+    # Liegt in einem Titel der Watchlist mehr, als das Journal kennt, hat der Bot einen Kauf verpasst, oder ein Mensch hat
+    # von Hand gekauft. Beides kann der Bot nicht unterscheiden. Er kauft dann nichts Neues und verkauft diese Stuecke auch nicht.
+    # Ein Mensch kann sie als seine bestaetigen: data/eigene_bestaende.json, z. B. {"AAPL_US_EQ": 3.5}.
+    # Danach zaehlt nur, was darueber hinausgeht. In einem Titel mit eigenen Stuecken kauft der Bot nichts dazu:
+    # Er koennte sonst seine Stuecke und die des Menschen nicht mehr auseinanderhalten.
+    def _eigene_bestaende(self, settings: dict) -> dict[str, float]:
+        zustand, inhalt = state_file.lesen(JOURNAL_DB_FILE.parent / "eigene_bestaende.json")
+        eigene = {tk: zahl(menge) for tk, menge in inhalt.items()}
+        if zustand == state_file.KAPUTT or None in eigene.values():
+            self._notify_selten("eigene_bestaende", "Trading212-Bot: eigene_bestaende.json unlesbar",
+                                'Der Bot nimmt an, dass nichts davon bestätigt ist. Richtig sieht der Inhalt so aus: '
+                                '{"AAPL_US_EQ": 3.5} (Kommazahlen mit Punkt).', settings, 24 * 3600)
+        return {tk: menge for tk, menge in eigene.items() if menge and menge > 0}
+
+    def _unbekannter_bestand(self, positions: list, settings: dict) -> dict[str, tuple[float, float]]:
+        """{Titel der Watchlist: (Stueck beim Broker, davon laut Journal vom Bot)}, wo Journal und eigene Bestaende
+        zusammen den Bestand nicht erklaeren."""
+        eigene = self._eigene_bestaende(settings)
+        vom_bot: dict[str, float] = {}
+        for t in self.journal.get_all_open_trades():
+            vom_bot[t["ticker"]] = vom_bot.get(t["ticker"], 0.0) + abs(t["quantity"])
+        titel = {e.get("t212_ticker") for e in self.watchlist_getter()}
+        return {p.ticker: (p.quantity, vom_bot.get(p.ticker, 0.0)) for p in positions
+                if p.ticker in titel and p.quantity - vom_bot.get(p.ticker, 0.0) - eigene.get(p.ticker, 0.0) > 1e-4}
+
+    def _bestand_pruefen(self, positions: list, settings: dict) -> bool:
+        """True = keine neuen Einstiege, weil beim Broker Stuecke liegen, die niemandem zugeordnet sind. Ist das im zweiten
+        Durchlauf in Folge so, wird dauerhaft gesperrt und gemeldet (einmal kann es eine Verspaetung sein)."""
+        if self.dry_run:
+            return False
+        try:
+            fremd, eigene = self._unbekannter_bestand(positions, settings), self._eigene_bestaende(settings)
+        except Exception:      # z. B. watchlist.json kaputt: im Zweifel nichts kaufen, offene Trades laufen weiter
+            logger.warning("Bestand beim Broker nicht pruefbar - keine neuen Einstiege.", exc_info=True)
+            return True
+        self._fremd_zaehler = {tk: self._fremd_zaehler.get(tk, 0) + 1 for tk in fremd}
+        sperre = self._order_unklar_lesen()
+        if sperre is not None:
+            if sperre.get("art") == "bestand" and sperre.get("ticker") in eigene and sperre.get("ticker") not in fremd:
+                logger.info("%s ist als eigener Bestand bestaetigt - Sperre geloest.", sperre.get("ticker"))
+                self._kaufsperre_loesen()
+            return bool(fremd)
+        for tk, (da, vom_bot) in fremd.items():
+            if self._fremd_zaehler[tk] < 2:
+                continue
+            zeile = json.dumps({**eigene, tk: round(da - vom_bot, 6)})
+            grund = (f"Bei Trading 212 liegen {da:g} Stück {tk}, der Bot kennt {vom_bot:g}. Bis das geklärt ist, kauft er nichts "
+                     f"Neues. Gehören sie dir? Dann diese Zeile in data/eigene_bestaende.json speichern: {zeile} "
+                     f"Sonst in der App verkaufen und danach data/order_unklar.json löschen.")
+            self._kaufsperre_setzen(tk, grund, art="bestand")
+            logger.error("Unbekannter Bestand: %s", grund)
+            notify(f"Trading212-Bot: unbekannte Stücke {tk}", grund, enabled=settings.get("desktop_notifications_enabled", True))
+            break
+        return bool(fremd)
+
+    def _depot_frei(self, t212_ticker: str, settings: dict) -> bool:
+        """Letzter Blick ins Depot direkt vor dem Kauf (der Stand vom Beginn des Durchlaufs ist bis zu einer Minute alt).
+        Liegt im Titel schon etwas, wird nicht gekauft: Sonst hielte der Bot fremde Stuecke fuer seinen Kauf."""
+        try:
+            positions = self.client.get_portfolio()
+            fremd = self._unbekannter_bestand(positions, settings)
+        except Exception as exc:
+            logger.warning("Kauf %s: Depot nicht abrufbar (%s) - jetzt kein Kauf.", t212_ticker, exc)
+            return False
+        if any(p.ticker == t212_ticker and p.quantity > 0 for p in positions):
+            self.state.set_signal(t212_ticker, "HOLD", "Setup ok, aber in diesem Titel liegen schon Stuecke im Depot - kein Kauf", 0.0, {})
+            return False
+        if fremd:
+            logger.info("Kauf %s: unbekannte Stuecke im Depot (%s) - kein Kauf.", t212_ticker, ", ".join(fremd))
+        return not fremd
 
     def _buy_inner(self, t212_ticker: str, quantity: float, price: float, settings: dict):
         """Eigentlicher Kauf (siehe _buy). Wirft OrderStatusUnknownError, sobald unklar ist, ob gekauft wurde."""

@@ -8,12 +8,20 @@ Stand: 2026-12-12 · Wo der Bot gerade läuft: `../stand.md`
 3. Neustarts möglichst ohne offene Position. Der Software-Stop wirkt nur, solange der Bot läuft.
 
 ## Sperren, die nur ein Mensch löst
-Offene Trades verwaltet der Bot in beiden Fällen weiter, er kauft nur nichts Neues. Beide gelten auch nach einem Neustart.
+Offene Trades verwaltet der Bot in allen Fällen weiter, er kauft nur nichts Neues. Alle gelten auch nach einem Neustart. **Ohne Meldung ist nichts zu tun:** `order_unklar.json` liegt bei jedem Kauf ein bis zwei Minuten da und verschwindet von selbst.
 
-| Datei in `data/` | Bedeutung | Freigabe |
+| Datei in `data/` und Meldung | Bedeutung | Was du tust |
 |---|---|---|
-| `order_unklar.json` (ab PR #8) | Bei einem Kauf fehlte die Antwort von Trading 212. Vielleicht liegt dort eine Position ohne Stop und ohne Journal-Eintrag | In der App nachsehen. Unbekannte Position verkaufen oder bewusst behalten, offene Order stornieren. Danach Datei löschen |
+| `order_unklar.json`, Meldung „Kauf … unklar“ oder „Kauf … Einstiege gesperrt“ | Der Bot weiß nicht, ob ein Kauf geklappt hat. Vielleicht liegt beim Broker eine Position ohne Stop. Er sieht jede Minute selbst nach. Erkennt er den Kauf sicher, meldet er „nachgetragen“ und die Sperre ist weg | Kommt kein „nachgetragen“: in der App nachsehen. Offene Kauf-Order stornieren, unbekannte Position verkaufen (oder als deine eintragen, siehe unten). Danach die Datei löschen |
+| `order_unklar.json`, Meldung „unbekannte Stücke …“ | In einem Titel der Watchlist liegt beim Broker mehr, als der Bot im Journal hat. Entweder hat jemand von Hand gekauft, oder dem Bot ist ein Kauf entgangen | **Es sind deine:** die Zeile aus der Meldung in `eigene_bestaende.json` speichern, die Sperre löst sich dann von selbst. **Nicht deine:** in der App verkaufen, dann `order_unklar.json` löschen |
 | `equity_guard.json` mit `"halted": true` | Kill-Switch: Konto 10 % unter dem Hoch | Nur Dilara. Datei löschen oder `halted` auf `false` |
+
+### Eigene Stücke im selben Konto: `data/eigene_bestaende.json`
+Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Einmal eintragen genügt, Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt).
+- Danach zählt nur, was über diese Menge hinausgeht. Der Bot verkauft deine Stücke nicht.
+- In einem Titel, in dem schon Stücke liegen, kauft der Bot nichts dazu. Alle anderen Titel handelt er normal.
+- Hast du deine Stücke verkauft, den Eintrag wieder herausnehmen.
+- Eine unbekannte Position nur behalten und `order_unklar.json` löschen reicht nicht mehr: Nach zwei Durchläufen sperrt der Bot wieder. Früher hat er denselben Titel dann ein zweites Mal gekauft.
 
 ## Start
 - **Mac:** in der `.venv` `caffeinate -is python run.py`

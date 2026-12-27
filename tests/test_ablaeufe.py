@@ -12,6 +12,11 @@ from app.trading212_client import Trading212ApiError, order_ausgang
 NUR_A = WL[:1]                                        # Watchlist mit nur einem Titel
 
 
+def eigene(ordner, inhalt):
+    """Ein Mensch bestaetigt Stuecke als seine eigenen (data/eigene_bestaende.json)."""
+    (ordner / "eigene_bestaende.json").write_text(inhalt if isinstance(inhalt, str) else json.dumps(inhalt), encoding="utf-8")
+
+
 def titel_der_meldungen():
     return [m[0] for m in MELDUNGEN]
 
@@ -348,6 +353,97 @@ def test_n03b_teilausfuehrung_und_storno_scheitert():
         tick(e); tick(e)
         assert b.bestand(A) == 0 and not journal(e), "beim Ausstieg darf nichts liegen bleiben"
     print("OK N3b: Teil gekauft, Rest nicht stornierbar -> Teil im Journal, gesperrt, Rest wird nachgetragen oder storniert")
+
+
+# ================================================================ N3) Bestand beim Broker gegen Journal (auch Punkt 9)
+def test_n03c_unbekannte_stuecke_sperren_und_werden_gemeldet():
+    """In einem Titel der Watchlist liegt beim Broker mehr als im Journal: verpasster Kauf oder von Hand gekauft."""
+    b = broker(); e, o = bot(b)
+    b.von_hand_kaufen(B, 2.0)
+    tick(e)
+    assert not b.posts, "sofort nichts Neues kaufen"
+    assert not MELDUNGEN and not gesperrt(o), "gemeldet wird erst, wenn es im zweiten Durchlauf noch so ist"
+    for _ in range(9):
+        tick(e)
+    assert not b.posts and gesperrt(o)
+    assert len(MELDUNGEN) == 1 and '{"BBB_US_EQ": 2.0}' in MELDUNGEN[0][1], MELDUNGEN
+    e, _ = bot(b, o)
+    tick(e)
+    assert not b.posts, "die Sperre gilt auch nach einem Neustart"
+    eigene(o, {B: 2.0})                               # der Mensch: "gehoert mir"
+    tick(e)
+    assert not gesperrt(o) and im_journal(e) == b.bestand(A) > 0, "danach handelt der Bot normal weiter"
+    b.von_hand_kaufen(B, 1.0)                         # es kommt noch etwas dazu: Jetzt zaehlt nur, was darueber hinausgeht
+    tick(e); tick(e)
+    assert gesperrt(o) and '{"BBB_US_EQ": 3.0}' in MELDUNGEN[-1][1], MELDUNGEN[-1]
+    b.kurs[A] = journal(e)[0]["stop_loss"] - 0.01     # offene Trades werden trotz Sperre weiter verwaltet
+    tick(e)
+    assert b.bestand(A) == 0 and b.bestand(B) == 3.0, "verkauft wird nur, was dem Bot gehoert"
+    print("OK N3c: unbekannte Stuecke -> nichts kaufen, Sperre und Meldung, mit 'gehoert mir' geht es weiter")
+
+
+def test_n03d_kein_kauf_in_titeln_mit_eigenen_stuecken():
+    b = broker(); e, o = bot(b)
+    b.von_hand_kaufen(A, 2.0); eigene(o, {A: 2.0})
+    for _ in range(3):
+        tick(e)
+    assert b.bestand(A) == 2.0 and im_journal(e, B) == b.bestand(B) > 0 and not MELDUNGEN[2:], (b.pos, MELDUNGEN)
+    print("OK N3d: eigene Stuecke in A -> der Bot laesst A in Ruhe und handelt den naechsten Titel")
+
+
+def test_n03e_liste_der_eigenen_bestaende_unlesbar():
+    for inhalt in ('{"AAA_US_EQ": 2,0}', '{"AAA_US_EQ": "zwei"}', "[]", ""):
+        b = broker(); e, o = bot(b)
+        b.von_hand_kaufen(A, 2.0); eigene(o, inhalt)
+        for _ in range(4):
+            tick(e)
+        assert not b.posts and gesperrt(o), f"{inhalt!r}: im Zweifel gilt nichts als bestaetigt"
+        assert titel_der_meldungen().count("Trading212-Bot: eigene_bestaende.json unlesbar") == 1, MELDUNGEN
+        eigene(o, {A: 2})
+        tick(e)
+        assert not gesperrt(o) and b.hat() == [A, B]
+    print("OK N3e: Liste der eigenen Bestaende unlesbar -> gilt nicht, eine Meldung")
+
+
+def test_n03f_von_hand_gekauft_waehrend_der_bot_rechnet():
+    """Zwischen Durchlauf-Beginn und Kauf liegen bis zu einer Minute. Der Bot sieht direkt vor dem Kauf noch einmal ins Depot."""
+    for titel in (A, B):
+        b = broker(); e, o = bot(b)
+
+        def kurs(sym, tf, period=None, timeout_seconds=20):
+            if tf == "5m" and not b.bestand(titel):
+                b.von_hand_kaufen(titel, 1.0)
+            return kerzen(sym, tf, period, timeout_seconds)
+        be.fetch_candles = kurs
+        tick(e)
+        assert not b.posts, f"{titel} wurde gerade von Hand gekauft, der Bot kauft trotzdem"
+    b = broker(); e, o = bot(b, wl=NUR_A)             # Depot direkt vor dem Kauf nicht abrufbar: nicht blind kaufen
+    b.bei_get = lambda pfad, n: "502" if pfad == "/equity/portfolio" and n == 2 else None
+    tick(e)
+    assert not b.posts and not gesperrt(o)
+    tick(e)
+    assert im_journal(e) == b.bestand(A) > 0
+    print("OK N3f: Depot wird direkt vor dem Kauf noch einmal geprueft")
+
+
+# ================================================================ N6) "Bewusst behalten" fuehrte zum Doppelkauf
+def test_n06_position_behalten_und_sperre_geloescht():
+    """Unklarer Kauf, der Mensch behaelt die Position und loescht die Sperre (so stand es in betrieb.md)."""
+    b = broker(); e, o = bot(b)
+    b.bei_post = lambda x: "timeout" if len(b.posts) == 1 else None
+    b.bei_get = lambda pfad, n: "502" if pfad == "/equity/orders" and len(b.posts) == 1 else None
+    tick(e)
+    assert gesperrt(o) and b.bestand(A) > 0 and not journal(e)
+    (o / "order_unklar.json").unlink()
+    for _ in range(3):
+        tick(e)
+    assert len(b.kaeufe()) == 1, f"{len(b.kaeufe())} Kaeufe: derselbe Titel wurde noch einmal gekauft"
+    assert gesperrt(o) and "eigene_bestaende.json" in MELDUNGEN[-1][1], "die Meldung sagt, was jetzt zu tun ist"
+    eigene(o, {A: b.bestand(A)})
+    b.bei_get = lambda pfad, n: None
+    tick(e)
+    assert not gesperrt(o) and im_journal(e, B) == b.bestand(B) > 0 and im_journal(e, A) == 0
+    print("OK N6: Position behalten -> kein Doppelkauf, nach 'gehoert mir' geht es mit dem naechsten Titel weiter")
 
 
 if __name__ == "__main__":
