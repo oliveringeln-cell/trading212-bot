@@ -122,6 +122,15 @@ def test_s6_verkauf_nimmt_den_bestand_des_brokers():
     print("OK S6: verkauft wird die Stueckzahl, die der Broker meldet")
 
 
+def test_s7_unter_einem_euro_wird_nichts_gesendet():
+    b = broker(); b.cash = 0.95
+    e, o = bot(b, settings={**SET, "swing_min_order_value": 0.1}, wl=NUR_A)
+    (o / "stueckelung.json").write_text(json.dumps({A: 4}), encoding="utf-8")
+    tick(e)
+    assert not b.posts and not gesperrt(o), f"gesendet: {mengen(b)}"
+    print("OK S7: Orders unter 1 Euro lehnt Trading 212 ab, der Bot sendet sie gar nicht erst")
+
+
 # ================================================================ Zeitformate
 def test_z1_abgeschnittene_sekunden_in_der_historie():
     """In der Historie fehlen die Sekundenbruchteile, dort steht die Order also bis zu 1 s "zu frueh"."""

@@ -735,6 +735,9 @@ class BotEngine:
         werden. WICHTIG: Kommt ein Kauf zurueck, muss der Aufrufer ihn mit _kauf_ins_journal eintragen, sonst bleibt gesperrt."""
         if self.dry_run:
             return None, quantity, price, "dry_run"
+        if quantity * price * ((plan or {}).get("fx_rate") or 1.0) < self._MINDESTWERT:
+            logger.info("Kein Kauf %s x%.6f, das ist weniger als der Mindestwert von 1 Euro je Order.", t212_ticker, quantity)
+            return None
         if self._order_unklar_lesen() is not None:
             return None   # auch innerhalb desselben Durchlaufs: nach einem unklaren oder stornierten Kauf kein weiterer Kauf
         if not self._depot_frei(t212_ticker, settings) or not self._kauf_vormerken(t212_ticker, quantity, plan, settings):
@@ -1048,6 +1051,8 @@ class BotEngine:
         if fremd:
             logger.info("Kauf %s: unbekannte Stuecke im Depot (%s) - kein Kauf.", t212_ticker, ", ".join(fremd))
         return not fremd
+
+    _MINDESTWERT = 1.0      # Euro je Order, darunter lehnt Trading 212 ab
 
     def _kauf_noch_erlaubt(self) -> None:
         """Direkt vor jedem Senden: Kill-Switch und Pause werden oft mitten in einem Durchlauf gedrueckt."""
