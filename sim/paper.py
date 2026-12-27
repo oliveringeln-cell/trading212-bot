@@ -1,4 +1,5 @@
-"""Papier-Simulation: 5 Taktiken handeln parallel mit virtuellem Geld (je 1.000 EUR).
+"""Papier-Simulation: 5 Aktien-Taktiken und die ETF-Taktiken (sim/etf_papier.py, z. B. H1 „Nasdaq in Dritteln“)
+handeln parallel mit virtuellem Geld (je 1.000 EUR).
 
   python -m sim.paper loop     Dauerlauf (Server-Dienst `tradebot-sim`)
   python -m sim.paper report   Markdown-Bericht aller Taktiken (auch nach sim/data/bericht.md)
@@ -28,6 +29,7 @@ import pandas as pd
 
 from sim import marketdata as md
 from sim.engine import Account, DailyEngine, START_CAPITAL
+from sim.etf_papier import EtfPapier, bericht_zeilen
 from sim.intraday import IntradayEngine, OrbRvol
 from sim.metrics import fmt, summarize
 from sim.tactics import DAILY_TACTICS
@@ -130,6 +132,7 @@ class Simulation:
             self.orb_slot.meta["started"] = str(md.now_et().date())
             self.orb_slot.equity_row(md.now_et().isoformat(timespec="minutes"))
             self.orb_slot.save(self.orb.to_dict())
+        self.etf = EtfPapier(ordner=DATA, log=log)      # ETF-Taktiken mit Zielgewicht
         self.next_try = {"daily": 0.0, "intraday": 0.0, "hist": 0.0}
         self.backoff = {"daily": 60.0, "intraday": 60.0, "hist": 60.0}
         self.last_mark = 0.0
@@ -269,6 +272,10 @@ class Simulation:
     def tick(self, now_utc: datetime | None = None) -> None:
         now_utc = now_utc or datetime.now(timezone.utc)
         self.run_daily(now_utc)
+        try:                                            # darf die Aktien-Taktiken nie aufhalten
+            self.etf.lauf(now_utc)
+        except Exception:
+            log(f"FEHLER ETF-Taktiken:\n{traceback.format_exc()}")
         self.run_intraday(now_utc)
         self.status = md.market_state(now_utc)
 
@@ -280,6 +287,7 @@ class Simulation:
                          (f" ({len(eng.pending)} Auftr.)" if eng.pending else ""))
         p = self.orb_slot.acc.pos
         parts.append(f"{OrbRvol.key} {self.orb_slot.acc.value():.2f}" + (f" [{p.sym}]" if p else ""))
+        parts += self.etf.lebenszeichen()
         line = f"sim lebt | US-Markt {self.status} | " + " | ".join(parts)
         try:
             (DATA / "heartbeat.txt").write_text(f"{datetime.now(timezone.utc):%F %T} UTC {line}\n", encoding="utf-8")
@@ -297,7 +305,8 @@ def loop() -> None:
         try:
             if sim is None:
                 sim = Simulation()
-                log(f"{len(sim.uni)} US-Titel, Taktiken: " + ", ".join([s.key for s, _, _ in sim.daily] + [OrbRvol.key]))
+                log(f"{len(sim.uni)} US-Titel, Taktiken: " + ", ".join(
+                    [s.key for s, _, _ in sim.daily] + [OrbRvol.key] + [k.t.key for k in sim.etf.konten]))
             sim.tick()
             if time.time() - last_hb >= HEARTBEAT_S:
                 last_hb = time.time()
@@ -357,6 +366,7 @@ def report(write: bool = True) -> str:
                                f"{fmt(float(t['entry']))} | {fmt(float(t['exit']))} | {fmt(float(t['pnl_eur']))} | "
                                f"{fmt(float(t['r']))} | {t['why']} |")
             details.append("")
+    L += [""] + bericht_zeilen(DATA)
     if bt:
         from sim.backtest import render_md
         L += ["", "## Historischer Backtest (zum Vergleich)", ""] + render_md(bt).splitlines()[2:]

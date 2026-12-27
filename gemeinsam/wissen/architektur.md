@@ -1,6 +1,6 @@
 # Architektur
 
-Stand: 2026-12-15 (Simulation und Labor ergänzt), sonst aus Dilaras Übergabe 2026-12-12 · **Lies auch:** `fallen.md` (bekannte Bugs)
+Stand: 2026-12-27 (Trading-212-API im Übungskonto gemessen), sonst aus Dilaras Übergabe 2026-12-12 · **Lies auch:** `fallen.md` (bekannte Bugs)
 
 ```
 app/            FastAPI-App
@@ -47,6 +47,23 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 ## Trading-212-API: Grenzen (geprüft 2026-12-18)
 - Orders laufen nur in der Hauptwährung (EUR). USD-Guthaben im Konto ist über die API nicht nutzbar, also zahlt jede US-Aktie die FX-Gebühr (0,15 % je Richtung). Quelle und Lösungswege: `research-videos-2026-12-18.md`.
 - Order-Anfragen sind nicht idempotent (siehe `fallen.md`). Kein Einstieg mit angehängtem Stop oder Ziel.
+
+## Trading-212-API: Felder und Pfade (geprüft 2026-12-27, Live-Konto, nur GET)
+- `GET /equity/metadata/instruments`: 200, 17 332 Instrumente. Felder: `ticker`, `isin`, `name`, `shortName`, `type`, `currencyCode`, `maxOpenQuantity`, `workingScheduleId`, `addedOn`, `extendedHours`. **`minTradeQuantity` fehlt bei allen.** Folge heute: `get_min_trade_quantity()` fällt auf 1,0 zurück, der Bot kauft nur ganze Stück. Bruchteile sind aber erlaubt, siehe nächster Abschnitt. Der Fix kommt mit der Bot-Härtung (Branch `oliver/bot-haertung`).
+- Alte Pfade antworten noch: `/equity/portfolio` 200, `/equity/account/cash` 200 (`blocked`, `free`, `invested`, `pieCash`, `ppl`, `result`, `total`), `/equity/account/info` 200 (`currencyCode`, `id`).
+- Neue Pfade antworten: `/equity/positions` 200, `/equity/account/summary` 200 (`cash.availableToTrade`, `cash.inPies`, `cash.reservedForOrders`, `currency`, `id`, `investments.currentValue`, `.realizedProfitLoss`, `.totalCost`, `.unrealizedProfitLoss`, `totalValue`). Feldnamen der Positionen nicht ablesbar (keine Daten zum Zeitpunkt).
+- EUR-ETFs auf Nasdaq-100 und S&P 500: `etf-liste.csv`. Endung `d_EQ` mit Zeitplan 166 ist Xetra (geprüft 2026-12-27 über `/equity/metadata/exchanges`), Zeitplan 75 die Borsa Italiana.
+- Python von python.org auf dem Mac: HTTPS-Aufrufe mit `urllib` scheitern am Zertifikat, `SSL_CERT_FILE` auf certifi setzen.
+
+## Trading-212-API: Orders (gemessen 2026-12-27 im Übungskonto, alle Test-Orders wieder storniert)
+- **Bruchteile gehen**, auch bei Limit- und Stop-Orders. Wie viele Nachkommastellen erlaubt sind, ist je Titel verschieden: SXRVd_EQ 5, AAPL_US_EQ 4, SXR8d_EQ 4, EQQQm_EQ 4, XNASd_EQ 3. Die API sagt es nur im Fehler: HTTP 400, `quantity-precision-mismatch`, Text „invalid quantity precision N“ (N = erlaubte Stellen).
+- **Mindestwert je Order: 1 €** (`min-quantity-exceeded`). Obergrenze: `max-position-quantity-exceeded`.
+- **Preisgrenze:** Ein Kauf-Limit 47 % unter dem Kurs wird abgelehnt (`price-too-far`), 40 % darunter geht.
+- **Verkauf ohne Bestand:** `selling-equity-not-owned`, der Text nennt den Bestand („owned: 0“).
+- **Storno:** Erfolg = HTTP 200 mit leerer Antwort. Ein zweites Storno und das Lesen einer nicht mehr offenen Order geben beide 404 (`entity-not-found`). Ein 404 heißt also nur „nicht mehr offen“, nicht „storniert“: Die Order kann auch ausgeführt sein.
+- **Verlauf:** Jede Zeile steckt in `{"order": {...}}`. `createdAt` ist dort auf volle Sekunden gekürzt und in UTC, in der Order-Antwort stehen Millisekunden und eine Zeitzone. Stornierte Orders erscheinen sofort als `CANCELLED`.
+- **Grenzen für Aufrufe:** Limit- und Stop-Order 1 je 2 s, Liste offener Orders 1 je 5 s, Börsenzeiten 1 je 30 s, Verlauf 20 je Minute.
+- Offen: Antwort einer ausgeführten Order (Kurs, Gebühr). Wird an einem Handelstag im Übungskonto gemessen.
 
 ## Stops
 Software-Stop (Bot prüft alle 60 s) plus Stop-Order bei Trading 212, 0,3 % darunter, gültig bis Widerruf. Zustand in `data/broker_stops.json`, Schalter `swing_broker_stop_enabled`. Ablauf im Detail: `claude/umbau-stop-im-markt-risiko-teilgewinn-2026-12-07.md`.
