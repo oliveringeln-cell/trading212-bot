@@ -23,7 +23,7 @@ from pathlib import Path
 from sim.metrics import fmt
 from sim.replay import bericht, stoerungen
 from sim.replay.umgebung import code_stand
-from sim.replay.lauf import MAX_PROZESSE, Plan, dauer_text, jahre, parallel, plan_kopie
+from sim.replay.lauf import PROZESSE, Plan, dauer_text, jahre, niedrige_prioritaet, parallel, plan_kopie
 from sim.replay.pruefer import REGELN
 
 AUSGABE = Path(__file__).resolve().parents[2] / "data" / "replay"
@@ -45,7 +45,7 @@ def _gemeinsam(p: argparse.ArgumentParser) -> None:
     p.add_argument("--db", help="Kerzen-Archiv (Standard: Umgebungsvariable KERZEN_DB)")
     p.add_argument("--kapital", type=float, default=1000.0)
     p.add_argument("--startwert", type=int, default=0, help="Startwert für alles Zufällige")
-    p.add_argument("--prozesse", type=int, default=MAX_PROZESSE, help=f"höchstens {MAX_PROZESSE}")
+    p.add_argument("--prozesse", type=int, default=PROZESSE, help=f"so viele rechnen gleichzeitig (Standard {PROZESSE})")
     p.add_argument("--name", help="Name des Ausgabe-Ordners")
     p.add_argument("--spanne", type=float, default=4.0, help="Abstand Geld/Brief in Basispunkten (Standard 4)")
     p.add_argument("--rutscher", type=float, default=5.0,
@@ -176,7 +176,7 @@ def befehl_stoerung(a) -> int:
 
     def melden(i, e):
         fertig[0] += 1
-        if fertig[0] % 25 == 0 or fertig[0] == len(plaene):
+        if fertig[0] % max(25, len(plaene) // 40) == 0 or fertig[0] == len(plaene):
             print(f"  {fertig[0]} von {len(plaene)} fertig", flush=True)
     ergebnisse = parallel(plaene, a.prozesse, melden)
     _pruefe_fehler(ergebnisse)
@@ -330,7 +330,11 @@ def main(argv=None) -> int:
     _gemeinsam(p), _zeitraum(p)
     p.set_defaults(fn=befehl_eichung, von="2024-12-02", bis="2026-12-23")
     a = ap.parse_args(argv)
-    return a.fn(a)
+    niedrige_prioritaet()
+    try:
+        return a.fn(a)
+    except FileNotFoundError as exc:                       # meist fehlt auf diesem Rechner das Kerzen-Archiv
+        raise SystemExit(str(exc)) from None
 
 
 if __name__ == "__main__":

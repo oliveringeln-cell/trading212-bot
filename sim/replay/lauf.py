@@ -15,6 +15,7 @@ import multiprocessing as mp
 import os
 import re
 import sqlite3
+import subprocess
 import time as echte_zeit
 import zlib
 from bisect import bisect_right
@@ -29,7 +30,7 @@ from sim.replay.kurse import NY, Kurse
 from sim.replay.uhr import BotHaengt, Neustart, Uhr
 
 BERLIN = ZoneInfo("Europe/Berlin")
-MAX_PROZESSE = 10                     # auf diesem PC rechnen noch andere mit
+PROZESSE = 10                         # Standard, auf diesem PC rechnen noch andere mit
 _TICKER = re.compile(r"\b[A-Z0-9]+(?:_[A-Z]{2})?[a-z]?_EQ\b")
 
 
@@ -354,9 +355,20 @@ def _arbeite(plan: Plan) -> dict:
         return {"name": plan.name, "fehler": f"{type(exc).__name__}: {exc}", "spur": traceback.format_exc()[-3000:]}
 
 
-def parallel(plaene: list[Plan], prozesse: int = MAX_PROZESSE, melden=None) -> list[dict]:
+def niedrige_prioritaet() -> None:
+    """Der Replay rechnet nur mit, was andere Programme übrig lassen. Seine Unterprozesse erben das."""
+    if os.name != "nt":
+        os.nice(5)
+        return
+    import ctypes
+    k = ctypes.WinDLL("kernel32")
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.SetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()), subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+
+
+def parallel(plaene: list[Plan], prozesse: int = PROZESSE, melden=None) -> list[dict]:
     """Rechnet die Pläne in höchstens `prozesse` Prozessen. Ergebnis in der Reihenfolge der Pläne."""
-    n = max(1, min(prozesse, MAX_PROZESSE, len(plaene)))
+    n = max(1, min(prozesse, len(plaene)))
     ergebnisse: list[Optional[dict]] = [None] * len(plaene)
     os.environ["PYTHONHASHSEED"] = "0"
     if n == 1:

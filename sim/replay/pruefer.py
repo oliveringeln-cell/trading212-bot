@@ -370,6 +370,8 @@ class Pruefer:
                                                                f"Broker {gestoppt:g}", 5)
             sitzung = self.kurse.kalender.sitzung(t)
             stop = float(j["stop_loss"] or 0) if j else 0.0
+            # Der Stop beim Broker liegt absichtlich 0,3 % tiefer. Ist das Netz weg, greift erst der.
+            stop = min([stop] + [o.stop for o in verkaeufe if o.art == "STOP" and o.stop > stop * 0.99])
             offen = sitzung is not None and t > sitzung[0] + 180
             geld = b.geld(tk) if pos else 0.0
             self._zustand("stop_nicht_ausgefuehrt", tk, bool(pos and stop and offen and not im_verkauf and geld < stop * 0.9995),
@@ -438,7 +440,7 @@ class Pruefer:
     # -- Ausnahmen im Log --------------------------------------------------
     def ausnahme(self, record, text: str, exc: BaseException, ticker: str) -> None:
         m = self.r.m
-        erwartet = (m.trading212_client.Trading212ApiError, m.market_data.MarketDataError, httpx.HTTPError)
+        erwartet = (m.trading212_client.Trading212ApiError, m.market_data.MarketDataError, httpx.HTTPError, json.JSONDecodeError)
         if self.r.stoerer is not None and isinstance(exc, erwartet):
             return                                            # Folge einer eingebauten Störung, sauber abgefangen
         gleiche = [v for v in self.verstoesse if v["regel"] == "ausnahme" and v.get("art") == type(exc).__name__]

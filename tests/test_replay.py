@@ -98,6 +98,14 @@ K = Kalender([dt.date(2024, 11, 27).toordinal(), dt.date(2024, 11, 29).toordinal
 assert K.sitzung(ny("2024-11-28", 11)) is None                                     # Thanksgiving
 assert K.sitzung(ny("2024-11-29", 12, 59)) and K.sitzung(ny("2024-11-29", 13, 1)) is None      # halber Tag
 assert K.letzter_fertiger(ny("2024-11-29", 13, 1)) == dt.date(2024, 11, 29).toordinal()
+# Echte 5m-Kerzen zählen nur, wenn sie zur Tageskerze passen, sonst fehlt ein Aktiensplit oder es ist eine Fehlspitze
+tag, auf = K.tage[0], K.auf[K.tage[0]]
+for faktor, spitze, soll in ((1, 0, "5m"), (1, 0.5, "5m"), (4, 0, "erzeugt"), (1, 3, "erzeugt")):
+    fein = np.array([[auf + 300 * i, 100, 100.5, 99.5, 100] for i in range(78)]) * [1, *[faktor] * 4]
+    fein[40, 2] += spitze
+    T1 = {s: np.array([[t, 100, 100.5, 99.5, 100, 1e6] for t in K.tage]) for s in ("^GSPC", "AAA")}
+    v = Kurse(Uhr(auf), T1, fuenf={"AAA": {tag: fein}}).verlauf("AAA", 0)
+    assert v.echt == soll and max(v.preise) == 100.5 and min(v.preise) == 99.5, (faktor, spitze, v.echt)
 print("OK 2: erzeugte Verläufe treffen Eröffnung, Hoch, Tief und Schluss exakt, Feiertage und halbe Tage stimmen")
 
 # ------------------------------------------------------------------ 3 Broker
@@ -337,9 +345,11 @@ print("OK 8: der Prüfer meldet eingebaute Fehler (kein Stop, zu viel Risiko, do
 # ------------------------------------------------------------------ 9 Neustart und Störungen
 
 
-def neustart_mit_position(r):
+def neustart_mit_position(r, datei_kaputt=False):
     def aus():
         assert r.broker.pos and r.laeuft
+        if datei_kaputt:
+            (r.daten / "broker_stops.json").write_text("{")
         raise Neustart(1800, "Test")
     r.uhr.wecker(kurz["trades"][0]["ts_ein"] + 7200, aus)
 
@@ -347,6 +357,8 @@ def neustart_mit_position(r):
 r9, e9 = replay(vorher=neustart_mit_position)
 assert r9.neustarts == 1 and not schwere(e9), e9["verstoesse"]                    # Journal und Stop überleben den Neustart
 assert [t["titel"] for t in e9["trades"]][:1] == [t["titel"] for t in kurz["trades"]][:1]
+rk, _ = replay(vorher=lambda r: neustart_mit_position(r, True), bis="2025-02-14")
+assert any("broker_stops.json" in x["text"] for x in rk.protokoll.letzte), "Die kaputte Datei kam nicht beim Bot an"
 for art in ("antwort_verloren", "gemischt"):
     st = dict(bis="2025-02-14", stoerung={"art": art, "startwert": 5}, nachlauf_tage=4)
     (ra, a), (rb, b2) = replay(**st), replay(**st)

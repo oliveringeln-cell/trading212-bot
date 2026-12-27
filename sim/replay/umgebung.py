@@ -276,6 +276,7 @@ def bot_umgebung(m: SimpleNamespace, uhr, kurse, broker, melder: Meldungen, date
     zusatz = {
         id(httpx): _ModulErsatz(httpx, Client=client),
         id(sqlite3): db.modul,
+        id(Path): type(datenordner),                       # sonst läse der Bot an den Dateien im Speicher vorbei
         id(m.market_data.fetch_candles): kurse.fetch_candles,
         id(m.market_data.fetch_next_earnings): kurse.fetch_next_earnings,
         id(m.market_data.fetch_twelvedata_quote): kurse.fetch_twelvedata_quote,
@@ -283,6 +284,8 @@ def bot_umgebung(m: SimpleNamespace, uhr, kurse, broker, melder: Meldungen, date
         id(m.config.JOURNAL_DB_FILE): datenordner / "journal.db",
         id(m.market_data.yf): _ModulErsatz(SimpleNamespace(__name__="yfinance"), Ticker=_gesperrt, download=_gesperrt),
     }
+    # Neuere Bot-Stände schreiben ihre Merk-Dateien über app/state_file.py. Auch die bleiben im Arbeitsspeicher.
+    merk_dateien = {("app.state_file", "_ersetzen"): lambda pfad, text: pfad.write_text(text, encoding="utf-8")}
     env, alt_key = m.config.env_settings, m.config.env_settings.twelvedata_api_key
     strat, bot = m.strategy_swing_pullback.SwingPullbackStrategy, m.bot_engine.BotEngine
     echt, echte_raenge = strat.evaluate, bot._swing_ranks
@@ -290,7 +293,7 @@ def bot_umgebung(m: SimpleNamespace, uhr, kurse, broker, melder: Meldungen, date
         env.twelvedata_api_key = "replay" if twelvedata else ""
         if gedaechtnis:
             strat.evaluate, bot._swing_ranks = setup_gedaechtnis(strat), rang_gedaechtnis(bot)
-        with Zeitersatz(uhr, zusatz), ohne_netz():
+        with Zeitersatz(uhr, zusatz, merk_dateien), ohne_netz():
             yield db
     finally:
         strat.evaluate, bot._swing_ranks = echt, echte_raenge

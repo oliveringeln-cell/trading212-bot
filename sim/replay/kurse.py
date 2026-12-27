@@ -1,7 +1,7 @@
 """Kurse für den Replay: aus dem Kerzen-Archiv, immer nur das, was zum künstlichen Zeitpunkt bekannt war.
 
 Drei Quellen für den Verlauf INNERHALB eines Tages, in dieser Reihenfolge:
-  1. echte 5-Minuten-Kerzen (Archiv, ab 2026-10-21), wenn der Tag vollständig ist
+  1. echte 5-Minuten-Kerzen (Archiv, ab 2026-10-21), wenn der Tag vollständig ist und zur Tageskerze passt
   2. echte Stundenkerzen (ab 2024-12) als Stützstellen, dazwischen erzeugt
   3. sonst nur aus der Tageskerze erzeugt: ein plausibler Verlauf, der Eröffnung, Hoch, Tief und Schluss exakt
      trifft und an echten 5-Minuten-Tagen geeicht ist. Startwert aus Titel und Datum, deshalb jedes Mal gleich.
@@ -418,14 +418,12 @@ class Kurse:
         o, h, l, c = (float(x) for x in T.roh[k, :4])
         auf, zu = T.auf[k], T.zu[k]
         n = int(round((zu - auf) / BALKEN_S))
-        punkte, echt = self._aus_5m(sym, tag, auf, n), "5m"
-        if punkte is None:
-            punkte, echt = self._aus_1h(sym, tag, auf, n), "1h"
-        if punkte is None:
-            punkte, echt = erzeuge_verlauf(o, h, l, c, n, self._rng(sym, tag)), "erzeugt"
-        else:
-            punkte = angleichen(punkte, o, h, l, c)
-        return Tagesverlauf(auf, punkte * T.mult[k], echt)
+        for quelle, echt in ((self._aus_5m, "5m"), (self._aus_1h, "1h")):
+            punkte = quelle(sym, tag, auf, n)
+            # Mehr als 1 % außerhalb der Tageskerze: Aktiensplit noch nicht eingerechnet oder eine Fehlspitze
+            if punkte is not None and punkte.max() <= 1.01 * h and punkte.min() >= 0.99 * l:
+                return Tagesverlauf(auf, angleichen(punkte, o, h, l, c) * T.mult[k], echt)
+        return Tagesverlauf(auf, erzeuge_verlauf(o, h, l, c, n, self._rng(sym, tag)) * T.mult[k], "erzeugt")
 
     def _aus_5m(self, sym, tag, auf, n) -> Optional[np.ndarray]:
         z = (self._fuenf.get(sym) or {}).get(tag)
