@@ -26,7 +26,7 @@ from sim.replay.lauf import MAX_PROZESSE, Plan, dauer_text, jahre, parallel, pla
 from sim.replay.pruefer import REGELN
 
 AUSGABE = Path(__file__).resolve().parents[2] / "data" / "replay"
-VON, BIS = "2017-01-01", "2026-12-24"
+VON, BIS, BIS_STOERUNG = "2017-01-01", "2026-12-24", "2026-11-10"
 
 
 def neuer_ordner(name: str) -> Path:
@@ -90,10 +90,10 @@ def grundplan(a, ordner: Path) -> Plan:
 
 
 def schalter(a) -> str:
-    """Alles, was vom Standard abweicht: So rechnet der Befehl zum Nachstellen wirklich dasselbe."""
+    """Was bei einem Störungslauf vom Standard abweicht: So rechnet der Befehl zum Nachstellen wirklich dasselbe."""
     z = [f'--app "{a.app}"'] if a.app else []
     z += ["--bruchteile"] if a.bruchteile else []
-    z += [f"--{n} {getattr(a, n)}" for n, standard in (("von", VON), ("bis", BIS), ("kapital", 1000.0), ("spanne", 4.0), ("rutscher", 5.0))
+    z += [f"--{n} {getattr(a, n)}" for n, standard in (("von", VON), ("bis", BIS_STOERUNG), ("kapital", 1000.0), ("spanne", 4.0), ("rutscher", 5.0))
           if getattr(a, n) != standard]
     return "".join(" " + x for x in z + [f"--setze {x}" for x in a.setze])
 
@@ -310,7 +310,7 @@ def main(argv=None) -> int:
     p.set_defaults(fn=befehl_lauf)
     p = sub.add_parser("stoerung", help="viele kurze Läufe mit Störungen")
     _gemeinsam(p), _zeitraum(p)
-    p.set_defaults(bis="2026-11-10", startwert=1)
+    p.set_defaults(bis=BIS_STOERUNG, startwert=1)
     p.add_argument("--laeufe", type=int, default=200)
     p.add_argument("--art", help="nur diese Störungen, mit Komma getrennt: " + ", ".join(stoerungen.ARTEN))
     p.add_argument("--zeige", action="store_true", help="zu jedem Verstoß den Ablauf ausgeben")
