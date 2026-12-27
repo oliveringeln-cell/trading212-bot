@@ -1,0 +1,42 @@
+{
+ "familie": "trend_schwankung",
+ "taktik": {
+  "trend": {
+   "laengen": [
+    50,
+    150,
+    200
+   ]
+  },
+  "schwankung": {
+   "fenster": 20,
+   "ziel": 20
+  },
+  "schwelle": {
+   "punkte": 10
+  }
+ },
+ "kurz": "trend(laengen 50/150/200) + schwankung(fenster 20, ziel 20) + schwelle(punkte 10)",
+ "schluessel": "{\"schwankung\": {\"fenster\": 20, \"ziel\": 20}, \"schwelle\": {\"punkte\": 10}, \"trend\": {\"laengen\": [50, 150, 200]}}",
+ "festgeschrieben": "2026-12-27T19:53:31",
+ "beleg": {
+  "varianten": 540,
+  "gates_bestanden": true,
+  "p": 0.01996007984031936,
+  "p_grenze": 0.05,
+  "zufalls_suchen": 500,
+  "p_zusatzprobe": null,
+  "glatt_lernen": -0.10162326742464764,
+  "glatt_gesamt": -1.4114592857437445,
+  "pruefen": {
+   "monat": 1.0805112523665672,
+   "dd": -15.596360778149698,
+   "calmar": 0.8825858679045961,
+   "massstab": {
+    "halten": 0.8350860748913638
+   }
+  }
+ },
+ "geoeffnet": null,
+ "ergebnis": null
+}
