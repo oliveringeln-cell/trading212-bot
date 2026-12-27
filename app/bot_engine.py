@@ -87,7 +87,7 @@ class BotEngine:
 
         self.journal = Journal(JOURNAL_DB_FILE)
         self.broker_stops = BrokerStopGuard(client, JOURNAL_DB_FILE.parent / "broker_stops.json")
-        self.risk_manager = RiskManager(settings_getter())
+        self.risk_manager = RiskManager(settings_getter(), JOURNAL_DB_FILE.parent / "tagesstart.json")
         self._strategy_cache: tuple[str, Strategy] | None = None
 
         self._thread: Optional[threading.Thread] = None
@@ -261,9 +261,12 @@ class BotEngine:
             self.state.update(status=BotStatus.DAILY_LIMIT)
             if not self._daily_limit_notified:
                 logger.warning("Tagesverlustlimit erreicht -> keine neuen Einstiege mehr heute.")
+                grund = ("data/tagesstart.json war unlesbar, der Kontostand von heute früh fehlt"
+                         if self.risk_manager.tagesstart_unlesbar else f"Limit {settings['daily_drawdown_limit_pct']}%")
                 notify(
-                    "Trading212-Bot: Daily-Drawdown-Limit erreicht",
-                    f"Keine neuen Einstiege mehr heute (Limit {settings['daily_drawdown_limit_pct']}%). "
+                    "Trading212-Bot: Daily-Drawdown-Limit erreicht" if not self.risk_manager.tagesstart_unlesbar
+                    else "Trading212-Bot: heute keine neuen Einstiege",
+                    f"Keine neuen Einstiege mehr heute ({grund}). "
                     f"Offene Positionen werden weiter mit SL/TP verwaltet.",
                     enabled=settings.get("desktop_notifications_enabled", True),
                 )

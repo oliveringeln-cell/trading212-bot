@@ -3,17 +3,20 @@ Jeder Test stellt einen Ablauf nach, bei dem der Bot vorher falsch reagiert hat 
 Nur nachgebauter Broker (tests/fake_broker.py), kein Netzwerk, kein Konto.
 Start:  python tests/test_haertung.py             alle Tests
         python tests/test_haertung.py test_01     nur Tests, deren Name so beginnt"""
-import builtins, contextlib, io, json, pathlib, sys, tempfile, time
+import builtins, contextlib, io, json, logging, pathlib, sys, tempfile, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import pandas as pd
+from datetime import date, datetime, timezone
 
 import app.bot_engine as be
+import app.risk_manager as rm
 from app.config import load_shared_settings
 from app.state import BotState
 from app.strategy.swing_pullback import SwingSetup
 from fake_broker import FakeBroker
 
+logging.disable(logging.CRITICAL)                 # die Tests loesen absichtlich viele Warnungen aus
 ECHTES_SLEEP = time.sleep
 time.sleep = lambda *_: None                      # Wartezeiten ueberspringen (gilt fuer alle Module)
 MELDUNGEN = []
@@ -382,6 +385,75 @@ def test_05h_position_wirklich_weg():
     erg = e.kill()
     assert e.journal.get_open_trade_for_ticker(T) is None and not erg["errors"], erg
     print("OK 5h: Position wirklich weg -> Journal wird geschlossen, auch beim Kill-Switch")
+
+
+# ================================================================ 6) Tagesverlust-Grenze (3 % vom Tagesstart)
+def konto(e, wert):
+    """Ein Durchlauf mit diesem Kontowert. True = heute keine neuen Einstiege mehr."""
+    e.risk_manager.register_equity_snapshot(wert)
+    return e.risk_manager.check_daily_drawdown(wert)
+
+
+def test_06a_neustart_setzt_den_tagesstart_nicht_zurueck():
+    ordner = ordner_neu()
+    e = bot(FakeBroker(), ordner)
+    assert not konto(e, 1000.0) and not konto(e, 975.0)
+    e = bot(FakeBroker(), ordner)
+    assert konto(e, 965.0), "3,5 % unter dem Tagesstart, nach dem Neustart zaehlte aber 965 als neuer Start"
+    e = bot(FakeBroker(), ordner)
+    assert konto(e, 990.0), "Grenze war heute schon erreicht, das muss auch nach einem Neustart gelten"
+    print("OK 6a: Tagesstart und erreichte Grenze gelten auch nach einem Neustart")
+
+
+def test_06b_tageswechsel_nach_berliner_zeit():
+    class RechnerInTokio(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 1, tag["rechner"])
+    class Uhr(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return tag["utc"].astimezone(tz)
+    tag = {"rechner": 15, "utc": datetime(2026, 1, 15, 14, 59, tzinfo=timezone.utc)}
+    alt = {n: getattr(rm, n, None) for n in ("date", "datetime")}
+    rm.date, rm.datetime = RechnerInTokio, Uhr
+    try:
+        e = bot(FakeBroker(), ordner_neu())
+        assert not konto(e, 1000.0)
+        tag.update(rechner=16, utc=datetime(2026, 1, 15, 15, 1, tzinfo=timezone.utc))     # Mitternacht in Tokio, 16:01 in Berlin
+        assert not konto(e, 980.0)
+        assert konto(e, 965.0), "Tagesstart mitten im US-Handel zurueckgesetzt, weil der Rechner eine andere Zeitzone hat"
+        tag.update(utc=datetime(2026, 1, 15, 23, 1, tzinfo=timezone.utc))                  # 00:01 in Berlin: neuer Tag
+        assert not konto(e, 965.0) and konto(e, 930.0), "neuer Tag in Berlin = neuer Startwert"
+    finally:
+        rm.date, rm.datetime = alt["date"], alt["datetime"]
+    print("OK 6b: Der Tag wechselt um Mitternacht in Berlin, egal welche Zeitzone der Rechner hat")
+
+
+def test_06c_kontowert_null_ist_keine_auskunft():
+    """Eine leere Antwort ergibt Kontowert 0. Als Tagesstart schaltete das die Grenze fuer den ganzen Tag ab."""
+    e = bot(FakeBroker(), ordner_neu())
+    konto(e, 0.0); konto(e, 1000.0)
+    assert konto(e, 965.0), "Grenze war fuer den ganzen Tag abgeschaltet"
+    e = bot(FakeBroker(), ordner_neu())
+    konto(e, 1000.0); konto(e, 0.0)
+    assert not konto(e, 999.0), "eine einzelne leere Antwort darf nicht den ganzen Tag sperren"
+    print("OK 6c: Kontowert 0 wird ignoriert, weder Grenze aus noch Fehlalarm")
+
+
+def test_06d_tagesstart_datei_unlesbar():
+    ordner = ordner_neu()
+    e = bot(FakeBroker(), ordner)
+    konto(e, 1000.0)
+    for inhalt in ("", "{", "[]", '{"tag": "' + e._today_str() + '", "start": "viel"}'):
+        (ordner / "tagesstart.json").write_text(inhalt)
+        MELDUNGEN.clear()
+        e = bot(FakeBroker(), ordner)
+        e._tick_swing = lambda *a: None
+        e._tick(dict(S))
+        assert e.risk_manager.daily_limit_hit, f"{inhalt!r}: Startwert unbekannt, trotzdem Einstiege erlaubt"
+        assert len(MELDUNGEN) == 1 and "unlesbar" in MELDUNGEN[0][1], MELDUNGEN
+    print("OK 6d: Tagesstart unlesbar -> heute keine neuen Einstiege, mit Meldung")
 
 
 if __name__ == "__main__":
