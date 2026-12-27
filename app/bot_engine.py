@@ -37,7 +37,8 @@ from app.state import BotState, BotStatus
 from app.strategy.base import SignalAction, Strategy
 from app.strategy.ema_rsi_macd import EmaRsiMacdStrategy
 from app.strategy.swing_pullback import SwingPullbackStrategy, SwingSetup
-from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, Trading212Client
+from app.trading212_client import (OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, Trading212Client,
+                                   order_ausgang)
 
 logger = logging.getLogger("bot_engine")
 
@@ -775,6 +776,12 @@ class BotEngine:
                 return order.order_id, pos.quantity, pos.average_price or price, f"Limit-Order @ {limit_price:.2f} teilweise/spaet ausgefuehrt"
             if storniert:
                 break   # storniert und keine Position: sicher nicht gekauft
+        if not storniert and lesbar:
+            try:         # letzte Auskunft: Eine vom Broker abgelehnte Order ist nicht unklar, sie steht so in der Historie
+                ausgang = order_ausgang(self.client, order_id=order.order_id) if order.order_id else None
+                storniert = ausgang is not None and ausgang.menge == 0
+            except Exception:
+                logger.warning("Order-Historie nicht abrufbar, Kauf %s bleibt unklar.", t212_ticker, exc_info=True)
         if not storniert or not lesbar:
             raise OrderStatusUnknownError(
                 f"Limit-Order {order.order_id} {t212_ticker} x{quantity:g}: "

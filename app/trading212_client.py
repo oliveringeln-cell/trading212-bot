@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import math
 import re
 import time
 from datetime import datetime, timezone
@@ -87,6 +88,14 @@ class OrderResult:
     raw: dict
 
 
+@dataclass
+class OrderAusgang:
+    """Was laut Order-Historie aus einer Order geworden ist (siehe order_ausgang)."""
+    order_id: str
+    menge: float        # ausgefuehrte Stueck. 0 = storniert oder abgelehnt, also sicher nichts gekauft oder verkauft
+    eintrag: dict       # Rohdaten, z. B. fuer den Ausfuehrungskurs
+
+
 class Trading212Client:
     """Dünner, robuster Wrapper um die Trading212 Equity-API."""
 
@@ -127,6 +136,8 @@ class Trading212Client:
           Bei Orders (is_order=True) NICHT: Die Order kann trotzdem angekommen sein. Dann wird
           `_AntwortUnklar` geworfen und `_place_order` sieht beim Broker nach.
           Ausnahme: Kam die Verbindung nie zustande (httpx.ConnectError), ging nichts raus -> `_NichtGesendet`.
+          Dauerte schon der Verbindungsaufbau zu lange, ging auch nichts raus -> `OrderNotSentError`.
+        - Serverfehler (408, 5xx): Nur Stornos werden wiederholt, denn zweimal stornieren schadet nicht.
         """
         last_exc: Exception | None = None
         had_connection_error = False   # gab es in diesem Aufruf schon einen Verbindungsfehler?
@@ -144,6 +155,8 @@ class Trading212Client:
             except httpx.HTTPError as exc:
                 if is_order and isinstance(exc, httpx.ConnectError):
                     raise _NichtGesendet(f"{type(exc).__name__}: {exc}") from exc
+                if is_order and isinstance(exc, (httpx.ConnectTimeout, httpx.PoolTimeout)):
+                    raise OrderNotSentError(f"keine Verbindung zu Trading 212, nichts gesendet ({type(exc).__name__})") from exc
                 if is_order:
                     # Nicht blind wiederholen: Die Order kann beim Broker angekommen sein,
                     # nur die Antwort ging verloren. Pruefung uebernimmt _place_order.
@@ -170,6 +183,11 @@ class Trading212Client:
                 # Serverfehler (z. B. 502/504 Gateway-Timeout) oder 408 "Timed-out" (laut API-Doku bei jeder Order
                 # moeglich): Auch hier kann die Order angekommen sein.
                 raise _AntwortUnklar(f"HTTP {resp.status_code}")
+
+            if method.upper() == "DELETE" and (resp.status_code == 408 or resp.status_code >= 500) and attempt + 1 < max_retries:
+                had_connection_error = True      # das Storno kann angekommen sein: "nicht gefunden" waere dann kein Fehler
+                time.sleep(1.5 * (attempt + 1))
+                continue
 
             if method.upper() == "DELETE" and resp.status_code == 404 and had_connection_error:
                 # Storno nach Verbindungsfehler wiederholt, jetzt "nicht gefunden": Sehr wahrscheinlich
@@ -490,7 +508,7 @@ class Trading212Client:
             return "no"
         elif soll < 0 < qty:
             return "maybe"                                   # Verkauf gesucht, Richtung in der Liste nicht erkennbar
-        created = _parse_time(order.get("creationTime") or order.get("createdAt") or order.get("dateCreated"))
+        created = _angelegt(order)
         if created is None:
             return "maybe"
         return "yes" if created >= not_before else "no"
@@ -508,6 +526,53 @@ class Trading212Client:
         if cursor:
             params["cursor"] = cursor
         return self._request("GET", "/equity/history/orders", params=params) or {}
+
+
+def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[str] = None, menge: float = 0.0,
+                  seit: float = 0.0, bis: float = float("inf")) -> Optional[OrderAusgang]:
+    """Sieht in der Order-Historie nach, was aus einer Order geworden ist. Gesucht wird ueber die Order-ID. Ist keine
+    bekannt, dann ueber Titel, bestellte Menge (+ Kauf, - Verkauf) und den Zeitraum, in dem sie angelegt wurde.
+    None = steht (noch) nicht als erledigt in der Historie. Das heisst NICHT, dass nichts passiert ist.
+    Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
+    history = client.get_order_history(limit=50)
+    items = history.get("items", history.get("data")) if isinstance(history, dict) else history
+    if not isinstance(items, list):
+        raise Trading212ApiError(f"Order-Historie in unbekanntem Format: {str(history)[:200]}")
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        order = item["order"] if isinstance(item.get("order"), dict) else item      # je nach API-Version verpackt oder direkt
+        if order_id is not None:
+            if str(order_id) not in {str(item.get("id")), str(order.get("id")), str(order.get("parentOrder"))}:
+                continue
+        else:
+            typ = str(order.get("type") or "").upper()        # jede Order-Art zaehlt, auch eine schon stornierte
+            if (Trading212Client._order_matches({**order, "status": None}, typ, {"ticker": ticker, "quantity": menge}, seit) != "yes"
+                    or _angelegt(order) > bis):
+                continue
+        fill = item["fill"] if isinstance(item.get("fill"), dict) else {}
+        status = str(order.get("status") or "").upper()
+        stueck = _zahl(order.get("filledQuantity")) or _zahl(fill.get("quantity")) or 0.0
+        if not stueck and status == "FILLED":
+            stueck = _zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
+        if stueck or status in ("CANCELLED", "REJECTED"):
+            return OrderAusgang(str(order.get("id")), abs(stueck), item)
+        return None
+    return None
+
+
+def _zahl(value: Any) -> Optional[float]:
+    """Zahl oder None, wenn der Wert fehlt oder unlesbar ist (auch bei NaN)."""
+    try:
+        zahl = float(value)
+    except (TypeError, ValueError):
+        return None
+    return zahl if math.isfinite(zahl) else None
+
+
+def _angelegt(order: dict) -> Optional[float]:
+    """Wann die Order angelegt wurde. Das Feld heisst je nach API-Version anders."""
+    return _parse_time(order.get("creationTime") or order.get("createdAt") or order.get("dateCreated"))
 
 
 def _parse_time(value: Any) -> Optional[float]:
