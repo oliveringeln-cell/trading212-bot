@@ -1353,6 +1353,10 @@ def test_p14a_einstellungen_kaputt():
         (o / datei).write_text(json.dumps(SET), encoding="utf-8")
         schleife(e, 2)
         assert [x["ticker"] for x in b.kaeufe()] == [A, B] and e.state.last_error is None, "nach der Korrektur geht es von selbst weiter"
+    b, e, o = mit_dateien()                           # es gilt der letzte gueltige Wert (2.5), nicht der Standard aus config.py (3.0)
+    for inhalt in ('{"swing_trail_atr": 2.5}', '{"swing_trail_atr": "2,5"}'):
+        (o / "settings.local.json").write_text(inhalt, encoding="utf-8")
+        assert e._einstellungen()["swing_trail_atr"] == 2.5, inhalt
     print("OK P14a: Einstellungen fehlerhaft -> offene Trades laufen mit den letzten gueltigen Werten weiter, keine neuen Einstiege")
 
 
