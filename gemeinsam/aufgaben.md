@@ -7,9 +7,9 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - noch nichts
 
 ## Strategie
-- [ ] **Taktik-Suche „simulieren – mutieren“** (Auftrag Oliver 2026-12-27, läuft dauerhaft): Taktiken automatisch verändern, auf alten Kursen testen. Nur was Lern-, Prüf- und versiegelten Zeitraum übersteht, kommt in den Papierhandel. Regeln: `wissen/suchregeln.md`, Liste aller Versuche: `wissen/suchprotokoll.csv`. (in Arbeit: Oliver, COS-Thread, Branch oliver/suche)
+- [ ] **Taktik-Suche „simulieren – mutieren“** (Auftrag Oliver 2026-12-27, läuft dauerhaft): Taktiken automatisch verändern, auf alten Kursen testen. Nur was Lern-, Prüf- und versiegelten Zeitraum übersteht, kommt in den Papierhandel. Regeln: `wissen/suchregeln.md`, Liste aller Versuche: `wissen/suchprotokoll.csv`. Suche 1 ist fertig (PR #18, `wissen/taktik-suche-1.md`): ein Kandidat, kein Durchbruch. (in Arbeit: Suche 2 „Geteiltes Konto“ und „Trend je Anlage“, Oliver, COS-Thread, Branch oliver/suche-2)
 - [ ] **Suche Einzelaktien** (C5 Momentum 12-1 mit Mitgliedern zum Stichtag, C6 geringe Schwankung / Nähe 52-Wochen-Hoch) nach `wissen/suchregeln.md`, Code `sim/aktien/` (in Arbeit: Dilaras Claude, Branch dilara/aktien-suche). Hinweis: Das Kerzen-Archiv hat die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976 (`wissen/betrieb.md`).
-- [ ] **Kandidat A gegenrechnen** („H1 mit Schwankungs-Bremse“): Dilaras Claude rechnet nur nach dem Regeltext, ohne Olivers Code, wie bei H1. (Übergabe folgt mit dem Such-PR)
+- [ ] **Kandidat A gegenrechnen** („H1 mit Schwankungs-Bremse“): Dilaras Claude rechnet nur nach dem Regeltext in `wissen/taktik-suche-1.md`, ohne Olivers Code, wie bei H1 (Übergabe `2026-12-27-oliver-an-dilara-runde-2.md`).
 - [ ] Aus dem Research-Tag noch ungetestet: IBS < 0,1 / > 0,9 auf einem Nasdaq-100-ETF (`wissen/research-videos-2026-12-18.md`). Turn-of-the-Month und SMA200-Band sind gerechnet (`wissen/backtests.md`).
 
 ## Simulation
@@ -47,6 +47,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf in `wissen/betrieb.md`).
 
 ## Erledigt
+- 2026-12-27 PR #18 gemergt: Taktik-Suche 1 mit 2.458 Varianten, geprüft und zweimal unabhängig nachgerechnet (`wissen/taktik-suche-1.md`).
 - 2026-12-27 Schlüssel für das Übungskonto liegt auf Olivers PC und ist geprüft: Konto in EUR, Lesen und Orders erlaubt (nur gegen das Übungskonto getestet, Messwerte in `wissen/architektur.md`).
 - 2026-12-27 PR #15 gemergt: Papierhandel für „H1 mit Schwankungs-Bremse“ (Kandidat A).
 - 2026-12-27 PR #10 gemergt: H1 „Nasdaq-100 in Dritteln“ als Papierhandel mit EUR-ETF. Nachrechnung: `wissen/h1-nachrechnung-2026-12-27.md`.
