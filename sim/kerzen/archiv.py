@@ -1,7 +1,8 @@
 """Kerzen-Archiv: selbst Kurse aufnehmen und dauerhaft speichern (Auftrag Oliver 2026-12-19).
 
   python -m sim.kerzen holen          alles abrufen, was ohne Schluessel geht (Yahoo, Wikipedia), wiederholbar
-  python -m sim.kerzen holen --voll   dasselbe, aber Tageskerzen und Dividenden aller Titel ab 1990 neu (selten noetig)
+  python -m sim.kerzen holen --voll   dasselbe, aber Tageskerzen und Dividenden aller Titel ab 1990 neu (macht der erste Lauf
+                                      jedes Monats von selbst, das schliesst alte Loecher)
   python -m sim.kerzen bestand        was liegt im Archiv
 
 Datenbank: eigene SQLite-Datei, Pfad aus der Umgebungsvariable KERZEN_DB, sonst data/kerzen/kerzen.db
@@ -10,9 +11,9 @@ endgueltiger). Unfertige Kerzen (Ende in der Zukunft) werden nicht gespeichert.
 
 Was geholt wird (Yahoo, nur regulaere Handelszeit, Kurse nicht dividendenbereinigt):
   - Kern (Watchlist + Index, ETFs, Hebel-ETFs, Waehrung, siehe KERN_EXTRA):
-      1m  so weit Yahoo reicht (rund 30 Tage), werktags nur ab dem Tag der letzten Kerze, am Wochenende wieder alles
+      1m  Dienstag bis Freitag ab dem Tag der letzten Kerze, sonst alles, was Yahoo hat (rund 30 Tage)
       5m  immer die vollen 59 Tage
-      1h  wie 1m, am Wochenende die vollen 729 Tage
+      1h  wie 1m, die vollen 729 Tage
       1d  ab 1990, dazu Splits und Dividenden
     So schliessen sich Luecken von selbst, solange der Sammler mindestens alle rund 25 Tage laeuft.
   - S&P-500-Mitglieder von heute und fruehere Mitglieder, solange Yahoo sie liefert: 1d ab 1990
@@ -23,6 +24,9 @@ Split im angefragten Zeitraum lag, Intraday-Volumen nie. Deshalb:
   - 1d: Passen neue und gespeicherte Kerzen derselben Tage nicht zusammen, wird die ganze Historie des Titels neu geholt.
   - 1m, 5m, 1h: Umgerechnet wird erst beim Lesen (`lesen`), mit der Tabelle `splits` und der Spalte `geholt`: Bis zu diesem
     Zeitpunkt hat Yahoo Splits in die Kerze eingerechnet. Wer die Datenbank direkt mit SQL liest, bekommt das nicht.
+
+Volumen (gemessen 2026-12-27): Bei aelteren Intraday-Kerzen meldet Yahoo stellenweise das aufgelaufene Tagesvolumen. Ein
+mehr als dreimal so grosses Volumen ersetzt deshalb kein vorhandenes. Kam schon der erste Abruf falsch an, bleibt die Spitze.
 
 Was man nicht verwenden sollte (Fehlspitzen, falsche Eroeffnungen, ...): gemeinsam/wissen/kerzen-nicht-verwenden.csv
 Nicht frei abrufbar: Geld/Brief-Spannen (bid/ask) und die Kosten bei Trading 212, aeltere 1m-Kerzen
@@ -115,7 +119,8 @@ def _sekunden(index) -> np.ndarray:
 
 def speichern(con, symbol: str, intervall: str, df: pd.DataFrame, quelle: str = "yahoo",
               jetzt: datetime | None = None, stand: datetime | None = None) -> int:
-    """Fertige Kerzen speichern. Eine vorhandene Kerze wird ersetzt, ihr Volumen aber nie durch 0 (Yahoo meldet manchmal 0).
+    """Fertige Kerzen speichern. Eine vorhandene Kerze wird ersetzt. Ihr Volumen aber nie durch 0 (Yahoo meldet manchmal 0)
+    und intraday nie durch mehr als das Dreifache (aufgelaufenes Tagesvolumen, siehe Modultext).
     `stand`: Ende des angefragten Zeitraums, wenn es vor `jetzt` liegt. Nur bis dahin hat Yahoo Splits eingerechnet."""
     if df is None or df.empty:
         return 0
@@ -132,7 +137,8 @@ def speichern(con, symbol: str, intervall: str, df: pd.DataFrame, quelle: str = 
             if ok]
     con.executemany("INSERT INTO kerzen VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET open=excluded.open, "
                     "high=excluded.high, low=excluded.low, close=excluded.close, geholt=excluded.geholt, "
-                    "volume=CASE WHEN excluded.volume>0 THEN excluded.volume ELSE volume END", rows)
+                    "volume=CASE WHEN excluded.volume>0 AND (excluded.intervall='1d' OR volume<=0 OR excluded.volume<=3*volume) "
+                    "THEN excluded.volume ELSE volume END", rows)
     con.commit()
     return len(rows)
 
@@ -163,7 +169,7 @@ def auf_1d_basis(df: pd.DataFrame, geholt: pd.Series, tage: pd.DataFrame, splits
     for t, faktor in splits:
         vor = tag < pd.Timestamp(t, unit="s")                 # Kerzen vor dem Split
         alle[vor] *= faktor
-        fehlt[vor & (stand < pd.Timestamp(t, unit="s"))] *= faktor
+        fehlt[vor & (stand <= pd.Timestamp(t, unit="s"))] *= faktor      # Ende genau am Split-Tag: Yahoo zaehlt ihn nicht mit
     if (alle == 1.0).all():
         return df
     mass = df["close"] / fehlt / tage["close"].reindex(tag, method="ffill").to_numpy()       # 1 = gleiche Basis wie die Tageskerze
@@ -171,7 +177,7 @@ def auf_1d_basis(df: pd.DataFrame, geholt: pd.Series, tage: pd.DataFrame, splits
     for t, faktor in sorted(splits, reverse=True):            # juengster zuerst, nur grosse Splits
         if 0.67 < faktor < 1.5:
             continue
-        m = (tag < pd.Timestamp(t, unit="s")) & (stand >= pd.Timestamp(t, unit="s"))
+        m = (tag < pd.Timestamp(t, unit="s")) & (stand > pd.Timestamp(t, unit="s"))
         k[m] *= faktor
         naeher = m & (np.log(mass / k).abs() < abstand)
         zusatz[naeher], abstand[naeher] = k[naeher], np.log(mass / k).abs()[naeher]
@@ -295,8 +301,13 @@ def hole_intervall(con, symbols: list[str], intervall: str, fehler: list[str],
             else:
                 # Immer um Mitternacht UTC anfangen: Beginnt ein Abruf mitten im Handel, meldet Yahoo fuer die erste Kerze Volumen 0
                 a = (jetzt - timedelta(days=GRENZE_TAGE[intervall])).replace(hour=0, minute=0, second=0, microsecond=0)
-                if letzte is not None and intervall != "5m" and jetzt.weekday() < 5:   # Wochenende: alles, sonst ab dem letzten Tag
-                    a = max(a, datetime.fromtimestamp(letzte - letzte % 86400, timezone.utc))
+                if letzte is not None:
+                    letzter_tag = datetime.fromtimestamp(letzte - letzte % 86400, timezone.utc)
+                    if letzter_tag < a - timedelta(days=1):
+                        fehler.append(f"{intervall} {teil[0]}..: Luecke vom {letzter_tag:%Y-%m-%d} bis {a:%Y-%m-%d}, so weit reicht Yahoo nicht zurueck")
+                    # Samstag bis Montag: alles, das schliesst Loecher. Montag gehoert dazu, falls der PC am Wochenende aus war.
+                    if intervall != "5m" and jetzt.weekday() in (1, 2, 3, 4):
+                        a = max(a, letzter_tag)
                 stuecke = abschnitte(a, jetzt, STUECK_TAGE[intervall])
             offen = set(teil)                                # Titel ohne Luecke in diesem Lauf
             for a, b in stuecke:
@@ -326,6 +337,8 @@ def hole_intervall(con, symbols: list[str], intervall: str, fehler: list[str],
                 con.executemany("INSERT OR REPLACE INTO dividenden VALUES (?,?,?)", [z for z in div if z[0] in offen])
                 for s, k in data.items():
                     if s in offen:
+                        if s in bruch and (rest := _rest_umrechnen(con, s, k)):
+                            fehler.append(f"1d {s}: {rest} Tage fehlen in der neuen Historie, aus der alten umgerechnet")
                         n += speichern(con, s, intervall, k, "yahoo", jetzt, stand=b)
                 con.commit()
         except Exception as e:
@@ -333,6 +346,19 @@ def hole_intervall(con, symbols: list[str], intervall: str, fehler: list[str],
             log(f"  Fehler {intervall} {teil[0]}..: {e}")
     log(f"  {intervall}: {n} Kerzen gespeichert ({len(symbols)} Titel)")
     return n
+
+
+def _rest_umrechnen(con, symbol: str, historie: pd.DataFrame) -> int:
+    """Nach einem Split: Tage, die Yahoo in der neuen Historie auslaesst, stehen noch auf der alten Kursbasis. Sie werden mit
+    dem Verhaeltnis der gemeinsamen Tage umgerechnet. Rueckgabe: Zahl dieser Tage."""
+    alt = dict(con.execute("SELECT ts, close FROM kerzen WHERE symbol=? AND intervall='1d' AND quelle='yahoo'", (symbol,)))
+    neu = dict(zip(_sekunden(historie.index).tolist(), historie["close"]))
+    rest, gemeinsam = sorted(set(alt) - set(neu)), [neu[t] / alt[t] for t in alt if t in neu and alt[t]]
+    if rest and gemeinsam:
+        v = float(np.median(gemeinsam))
+        con.executemany("UPDATE kerzen SET open=open*?, high=high*?, low=low*?, close=close*?, volume=volume/? "
+                        "WHERE symbol=? AND intervall='1d' AND quelle='yahoo' AND ts=?", [(v, v, v, v, v, symbol, t) for t in rest])
+    return len(rest)
 
 
 def _seite(url: str) -> str:
@@ -362,9 +388,15 @@ def sp500_mitglieder(con, fehler: list[str], jetzt: datetime | None = None) -> l
     return syms
 
 
+def _voriger_lauf(con) -> datetime | None:
+    start = con.execute("SELECT MAX(start) FROM laeufe").fetchone()[0]
+    return datetime.fromisoformat(start) if start else None
+
+
 def _fruehere(con, jetzt: datetime) -> list[str]:
-    """Titel mit Tageskerzen im Archiv, die Yahoo in den letzten 30 Tagen noch geliefert hat (z. B. S&P-500-Abgaenge)."""
-    grenze = int((jetzt - timedelta(days=30)).timestamp())
+    """Titel mit Tageskerzen im Archiv, die Yahoo zuletzt noch geliefert hat (z. B. S&P-500-Abgaenge). Gemessen wird am vorigen
+    Lauf, nicht an heute: Sonst fielen sie nach 30 Tagen Pause des Sammlers alle heraus."""
+    grenze = int(((_voriger_lauf(con) or jetzt) - timedelta(days=30)).timestamp())
     return [s for s, in con.execute("SELECT symbol FROM kerzen WHERE intervall='1d' AND quelle='yahoo' "
                                     "GROUP BY symbol HAVING MAX(ts)>=? ORDER BY symbol", (grenze,))]
 
@@ -373,6 +405,8 @@ def holen(db: Path | None = None, voll: bool = False, jetzt: datetime | None = N
     t0 = jetzt or datetime.now(timezone.utc)
     con = verbindung(db)
     fehler: list[str] = []
+    vorher = _voriger_lauf(con)
+    voll = voll or vorher is None or (vorher.year, vorher.month) != (t0.year, t0.month)       # erster Lauf im Monat
     kern = list(dict.fromkeys(md.us_universe() + KERN_EXTRA))
     log(f"Kerzen-Archiv {db or db_pfad()}: Kern {len(kern)} Titel{', volle Tageshistorie' if voll else ''}")
     n = 0
