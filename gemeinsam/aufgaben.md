@@ -8,8 +8,8 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
 - [x] Skill „Ideen verteilen“ nach den sechs Abteilungen, `aufgaben.md` und `vorschlaege.md` nach Abteilungen gliedern (Erledigt 2026-12-27, Oliver, PR #3)
 
 ## Strategie
-- [ ] **Gegenrechnung H1** unabhängig (Auftrag B4 aus `uebergaben/offen/2026-12-27-oliver-an-dilara-arbeitsteilung.md`), Code `sim/gegen/`, Ergebnis `wissen/gegenrechnung-h1.md` (in Arbeit: Dilaras Claude, Branch dilara/gegen-h1)
-- [ ] **Fakten aus der Trading-212-API** (A2: `minTradeQuantity`, alte/neue Pfade, EUR-ETFs nach `wissen/etf-liste.csv`) (in Arbeit: Dilaras Claude)
+- [ ] **Gegenrechnung H1** unabhängig (Auftrag B4 aus `uebergaben/offen/2026-12-27-oliver-an-dilara-arbeitsteilung.md`), Code `sim/gegen/`, Ergebnis `wissen/gegenrechnung-h1.md` (Dilaras Claude, PR #13, wartet auf Merge)
+- [x] **Fakten aus der Trading-212-API** (A2) (Erledigt 2026-12-27, Dilaras Claude: `minTradeQuantity` fehlt überall, alle Pfade 200, `wissen/architektur.md`, `wissen/etf-liste.csv`)
 - [x] Hypothese H1 „Index-Trend in Dritteln“ (S&P 500, Nasdaq-100, je ein Drittel über SMA50/150/200, Regel aus Video `wissen/video-uJOXkz3qgw8.md`), vorab fest, Kosten wie EUR-ETF und 0,5 %, gegen Halten. Nur wenn die Kosten-Schwelle das nahelegt (Gameplan, Aufgabe 4) (Erledigt 2026-12-18, Oliver, PR #7, Bericht `wissen/backtest-kostenschwelle-2026-12-19.md`)
 - [x] Hypothese H2 „Dip-Kauf am Index“ (IBS-Regel auf Index-ETF, ohne Hebel), wie H1 (Gameplan, Aufgabe 5) (Erledigt 2026-12-18, Oliver, PR #7, Bericht `wissen/backtest-kostenschwelle-2026-12-19.md`)
 - [ ] Hypothesen aus dem Research-Tag ins Taktik-Labor, nach H1/H2: Turn-of-the-Month auf S&P-500-ETF (Rang 1), SMA200 mit ±4 %-Band, IBS < 0,1 / > 0,9 auf Nasdaq-100-ETF. Regeln in `wissen/research-videos-2026-12-18.md`, vorab fest, mit 0,1 % und 0,5 % Kosten. Exit 1R-Stufen und Pullback-Filter erst mit frischem Hold-out (Variantenlimit Swing)
@@ -29,24 +29,25 @@ Quelle der ersten Liste: Dilaras Übergabe (`claude/uebergabe-claude-md-2026-12-
   - Zwischenstand 2026-12-18 abends: gerechnet (2017–2026, pauschale Kosten je Rundreise). PF fällt unter 1,3 ab: Gap-Drift 0,75 %, Swing 0,68 %, Donchian 0,64 %, IBS schon bei 0 (unter 1,0 ab 0,22 %), ORB schon bei 0. Swing bei 0,1 %: PF 1,61, Ø 0,21 %/Monat, Calmar 0,21, Gates bestanden; bei heute ~0,5 %: PF 1,38, Ø 0,14 %/Monat, Walk-Forward fällt durch. Tagesziel-Taktiken (VWAP, ORB beidseitig, 48 Tage): PF unter 1,0 schon ohne Kosten. Lehre: Kosten drücken, aber das Hauptproblem ist die kleine Rendite (0,75 % Risiko, eine Position), nicht die Kosten. Bericht folgt in `wissen/backtest-kostenschwelle-2026-12-19.md`.
 - [x] Abschalter gegen Alpha-Zerfall im Swing-Backtest: pausieren, solange die Summe der letzten 40 Schattentrades negativ ist, je Jahr mit/ohne vergleichen. Kein Eingriff in den Live-Bot (Gameplan, Aufgabe 6) (Erledigt 2026-12-18, Oliver, PR #7, Bericht `wissen/backtest-kostenschwelle-2026-12-19.md`)
 - [ ] Walk-Forward/Hold-out für die aktuelle Konfiguration (US, 0,75 % Risiko). Vorher keine weiteren Parameter-Suchen.
-- [ ] Journal seit 2026-11-24 auswerten (`/api/stats`, `/api/stats/detail`) und mit dem Backtest vergleichen, vor allem Slippage bei `swing_max_chase_atr` 1,0. Geht nur auf dem Mac. Auffällig: Das Journal enthält seit 2026-10-16 keinen Trade, obwohl seit 2026-11-24 live gehandelt werden soll (geprüft 2026-12-14). Ursache geklärt 2026-12-18: US-Marktfilter seit mindestens 2026-12-04 durchgehend AUS (S&P 500 unter fallender SMA50), siehe Übergabe `2026-12-14-oliver-an-dilara-alles-offen.md`.
+- [ ] Journal seit 2026-11-24 auswerten (`/api/stats`, `/api/stats/detail`) und mit dem Backtest vergleichen, vor allem Slippage bei `swing_max_chase_atr` 1,0. Geht nur auf dem Mac. Auffällig: Das Journal enthält seit 2026-10-16 keinen Trade, obwohl seit 2026-11-24 live gehandelt werden soll (geprüft 2026-12-14). 2026-12-27 ausgewertet: alle 49 Trades aus dem alten Intraday-Bot, Bericht `wissen/journal-abgleich-2026-12-27.md`. Ursache geklärt 2026-12-18: US-Marktfilter seit mindestens 2026-12-04 durchgehend AUS (S&P 500 unter fallender SMA50), siehe Übergabe `2026-12-14-oliver-an-dilara-alles-offen.md`.
 - [ ] Kerzen-Archiv (Auftrag Oliver 2026-12-19): ab jetzt selbst Minutenkerzen aufnehmen und in eine eigene Datenbank speichern, damit wir ab hier so genau wie möglich testen können. Alles abrufen, was ohne Schlüssel geht. (in Arbeit: Oliver, Branch oliver/kerzen-archiv)
 - [x] Zukunftsblick-Test im Taktik-Labor: Daten an drei Stichtagen abschneiden, gleiche Aufträge je Taktik prüfen (Gameplan, Aufgabe 2) (Erledigt 2026-12-18, Oliver, PR #7, Bericht `wissen/backtest-kostenschwelle-2026-12-19.md`)
 
 ## Entwicklung
+- [ ] **`minTradeQuantity` fehlt in der API** (gefunden 2026-12-27): Bot kauft nur ganze Stück. Fix in `app/trading212_client.py` (Oliver), Übergabe `uebergaben/offen/2026-12-27-dilara-an-oliver-api-fakten.md`
 - [ ] **Mutationstests** (Auftrag Oliver 2026-12-27): absichtlich kleine Fehler in den Bot-Code einbauen und prüfen, ob unsere Tests sie finden. Überlebt ein Fehler, fehlt ein Test. Ziel: Order-, Stop-, Risiko- und Kill-Switch-Code. (in Arbeit: Oliver, COS-Thread, Branch oliver/mutation)
 - [ ] **Bot-Härtung**: beim Lesen gefundene mögliche Fehler nachstellen und beheben (Kill-Switch bei kaputter Datei, Wechselkurs nach Neustart im Journal, Tagesverlust nach Neustart, Blockade beim Kursabruf). PR mit Tests, Review durch Dilara. (in Arbeit: Oliver, COS-Thread, Branch oliver/bot-haertung)
 - [ ] **Doppelte Orders verhindern** (gefunden 2026-12-18, `wissen/fallen.md`): POST-Orders in `app/trading212_client.py` bei Verbindungsfehlern nicht blind wiederholen, sondern erst offene Orders und Positionen prüfen. Betrifft den Live-Bot: Änderung per PR, Neustart nur auf Dilaras Ansage. Wichtigste Code-Aufgabe. (in Arbeit: Oliver, Thread „Doppelte Orders“, Branch oliver/doppelte-orders, seit 2026-12-18)
-- [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`. (in Arbeit: Dilaras Claude, Branch dilara/watchlist-market)
+- [ ] Dashboard verliert beim Speichern der Watchlist das Feld `market`. (Dilaras Claude, PR #11, wartet auf Review Oliver und Dilaras Ja)
 - [ ] Dashboard-Farben: Dilara möchte Lila statt Pfirsich. Erst prüfen, ob ihr Stand vom 2026-12-12 das schon enthält.
 - [ ] Datenhub auf dem Server: Yahoo blockt den `urllib`-Abruf (HTTP 429). Abruf auf `yfinance` umstellen oder als Fallback nutzen, dann Dienst `tradebot-datahub` wieder einschalten (`wissen/fallen.md`).
 - [ ] Frische-Vertrag im Datenhub: festlegen, wie alt ein Kurs höchstens sein darf.
-- [ ] Standardwerte in `app/config.py` an die Entscheidungen angleichen (siehe `wissen/fallen.md`). (in Arbeit: Dilaras Claude, Branch dilara/config-standardwerte)
+- [ ] Standardwerte in `app/config.py` an die Entscheidungen angleichen (siehe `wissen/fallen.md`). (Dilaras Claude, PR #12, wartet auf Review Oliver und Dilaras Ja)
 - [ ] Tägliche Auswertung automatisieren.
-- [ ] `README.md` auf den Swing-Stand bringen (beschreibt teils noch den Intraday-Bot). Zusammen mit Dashboard-Farbe Lila (in Arbeit: Dilaras Claude, Branch dilara/readme-lila)
+- [ ] `README.md` auf den Swing-Stand bringen (beschreibt teils noch den Intraday-Bot). Zusammen mit Dashboard-Farbe Lila (Dilaras Claude, PR #14, Farbe war schon Lila, wartet auf Review)
 
 ## Review
-- [ ] PR #8 (doppelte Orders) erneut prüfen nach `4816c94` (in Arbeit: Dilaras Claude)
+- [x] PR #8 (doppelte Orders) erneut geprüft nach `4816c94`: mergebereit, ein Nachtrag empfohlen (Erledigt 2026-12-27, Dilaras Claude). Merge wartet auf Dilaras Ja
 
 ## Nachrichten
 - noch nichts

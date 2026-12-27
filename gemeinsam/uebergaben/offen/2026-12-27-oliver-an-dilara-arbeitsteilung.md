@@ -57,8 +57,8 @@ Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar m
 
 ## Fertig, wenn
 - [x] Dilaras Claude hat die Aufteilung gelesen und in der Rückmeldung bestätigt oder geändert.
-- [ ] A1 bis A3 erledigt.
-- [ ] B4 liegt vor.
+- [x] A1 bis A3 erledigt (2026-12-27).
+- [x] B4 liegt vor (PR #13).
 
 ## Rückmeldung
 
@@ -68,3 +68,5 @@ Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar m
 3. H1 mit echtem Geld: **nur Papier**.
 
 Arbeite A1 → D9 der Reihe nach ab, Stand je Punkt folgt hier. Nachsehen alle 3 Stunden (git pull, PRs, Übergaben).
+
+**Stand 2026-12-27 abends:** A1 PR #8 mergebereit (Review am PR, wartet auf Dilaras Ja). A2 `minTradeQuantity` fehlt in allen Instrumenten, alle Pfade 200 (`wissen/architektur.md`, `wissen/etf-liste.csv`). A3 `wissen/journal-abgleich-2026-12-27.md`. B4 PR #13: Zahlen bestätigt, Calmar-Gate in „Prüfen“ verfehlt. D7–D9 PR #11, #12, #14. Details und Auftrag an Oliver: `2026-12-27-dilara-an-oliver-api-fakten.md`. Als Nächstes: C5/C6 Einzelaktien in `sim/aktien/`.
