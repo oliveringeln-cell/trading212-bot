@@ -7,6 +7,7 @@ import contextlib, json, os, sqlite3, sys, threading, time
 
 from nachbau_t212 import (A, B, ECHTES_SLEEP, KURS, MELDUNGEN, SET, WL, Absturz, Uhr, be, bot, broker, gesperrt, im_journal, iso,
                           journal, kerzen, letzter_trade, tick)
+from app.config import load_json, load_settings
 from app.state import BotStatus
 from app.trading212_client import OrderStatusUnknownError, Trading212ApiError, order_ausgang
 
@@ -1291,6 +1292,54 @@ def test_n12e_storno_gescheitert_und_spurlos():
     assert len(b.kaeufe()) == 1 and gesperrt(o), f"{len(b.kaeufe())} Kauf-Orders, Sperre {gesperrt(o)}"
     assert any("unklar" in t for t in titel_der_meldungen()), MELDUNGEN
     print("OK N12e: Storno gescheitert und Order nirgends zu finden -> gesperrt, bis ein Mensch nachsieht")
+
+
+# ================================================================ Punkt 14) Kaputte Dateien, waehrend ein Trade offen ist
+class Runden:
+    """Laesst die echte Schleife (_run_loop) genau n Durchlaeufe machen. Gewartet wird mit der virtuellen Uhr."""
+
+    def __init__(self, n):
+        self.n, self.pausen = n, []
+
+    def is_set(self):
+        return self.n <= 0
+
+    def wait(self, s):
+        if s > threading.TIMEOUT_MAX:
+            raise OverflowError("timestamp out of range for platform time_t")      # so antwortet das echte Event.wait
+        Uhr.vor(s); self.pausen.append(s); self.n -= 1
+
+
+def schleife(e, n=1):
+    echt, e._stop_event = e._stop_event, Runden(n)
+    e._run_loop()
+    runden, e._stop_event = e._stop_event, echt
+    return runden.pausen
+
+
+def mit_dateien(kaufen=True, wl=WL):
+    """Bot, der settings.json, settings.local.json und watchlist.json wirklich liest. Auf Wunsch mit offenem Trade in A."""
+    b = broker(); e, o = bot(b)
+    (o / "settings.json").write_text(json.dumps(SET), encoding="utf-8")
+    (o / "watchlist.json").write_text(json.dumps(wl), encoding="utf-8")
+    e.settings_getter = lambda: load_settings(o / "settings.json", o / "settings.local.json")
+    e.watchlist_getter = lambda: load_json(o / "watchlist.json", WL)
+    if kaufen:
+        schleife(e)
+        assert im_journal(e) == b.bestand(A) == 1.53 and not e.state.last_error, e.state.last_error
+        MELDUNGEN.clear()
+    return b, e, o
+
+
+def test_p14f_fehler_bleibt_im_dashboard_sichtbar():
+    b, e, o = mit_dateien()
+    b.bei_get = lambda pfad, n: "502" if pfad == "/equity/portfolio" else None
+    schleife(e, 2)
+    assert "502" in (e.state.last_error or ""), f"das Depot ist nicht abrufbar, im Dashboard steht: {e.state.last_error}"
+    b.bei_get = lambda pfad, n: None
+    schleife(e)
+    assert e.state.last_error is None
+    print("OK P14f: ein Fehler im Durchlauf bleibt im Dashboard stehen, bis ein Durchlauf klappt")
 
 
 if __name__ == "__main__":

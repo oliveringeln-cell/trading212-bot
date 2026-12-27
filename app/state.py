@@ -60,10 +60,11 @@ class BotState:
                 "time": datetime.now(timezone.utc).isoformat(),
             }
 
-    def touch_loop(self) -> None:
+    def touch_loop(self, fehler: str | None = None) -> None:
+        """Ein Durchlauf ist zu Ende. fehler: Was schiefging, bleibt im Dashboard stehen, bis ein Durchlauf klappt."""
         with self._lock:
             self.last_loop_at = datetime.now(timezone.utc)
-            self.last_error = None
+            self.last_error = fehler
 
     def set_error(self, message: str) -> None:
         with self._lock:

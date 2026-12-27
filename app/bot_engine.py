@@ -292,7 +292,7 @@ class BotEngine:
         # STOPPED an.
         interval = 60
         while not self._stop_event.is_set():
-            settings = {}
+            settings, fehler = {}, None
             try:
                 settings = self.settings_getter()
                 self.risk_manager.settings = settings
@@ -300,7 +300,7 @@ class BotEngine:
                 self._consecutive_tick_errors = 0
             except Trading212ApiError as exc:
                 logger.exception("Trading212-API-Fehler im Bot-Loop")
-                self.state.set_error(str(exc))
+                fehler = str(exc)
                 self._consecutive_tick_errors += 1
                 if self._consecutive_tick_errors % self._TICK_ERROR_NOTIFY_THRESHOLD == 0:
                     notify("Trading212-Bot: API-Fehler",
@@ -314,11 +314,11 @@ class BotEngine:
                     )
             except Exception as exc:  # Engine darf NIE unbehandelt crashen
                 logger.exception("Unerwarteter Fehler im Bot-Loop")
-                self.state.set_error(f"Unerwarteter Fehler: {exc}")
+                fehler = f"Unerwarteter Fehler: {exc}"
                 notify("Trading212-Bot: Fehler", f"Unerwarteter Fehler: {exc}",
                        enabled=settings.get("desktop_notifications_enabled", True))
 
-            self.state.touch_loop()
+            self.state.touch_loop(fehler)
             interval = max(5, int(settings.get("poll_interval_seconds", interval)))
             self._stop_event.wait(interval)
         if self._kill_nachholen:      # Ein haengender Kauf wurde erst nach dem Notverkauf fertig: jetzt mitverkaufen
