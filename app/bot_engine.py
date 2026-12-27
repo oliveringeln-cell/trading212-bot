@@ -2132,7 +2132,10 @@ class BotEngine:
                 hi = max(float(trade.get("max_price") or 0.0), live)
                 new_stop = max(new_stop, hi - trail_atr * float(atr_v))
         if new_stop > stop + 1e-9:
-            self.journal.update_stop_loss(trade["id"], new_stop)
+            try:
+                self.journal.update_stop_loss(trade["id"], new_stop)
+            except Exception:      # Datenbank gesperrt, Platte voll: Der neue Stop gilt trotzdem, naechstes Mal wird er gespeichert
+                logger.warning("Stop fuer %s nicht speicherbar.", t212, exc_info=True)
             logger.info("Swing: Stop fuer %s nachgezogen: %.4f -> %.4f (Kurs %.4f)", t212, stop, new_stop, live)
             trade["stop_loss"] = new_stop
             stop = new_stop

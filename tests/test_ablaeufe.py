@@ -1331,6 +1331,31 @@ def mit_dateien(kaufen=True, wl=WL):
     return b, e, o
 
 
+def test_p14d_nachgezogener_stop_nicht_speicherbar():
+    """Das Journal ist gerade nicht beschreibbar (Datenbank gesperrt, Platte voll), waehrend der Stop nachgezogen wird."""
+    b, e, o = gekauft()
+    alt = b.stops()[0]["stopPrice"]
+    kurs_steigt(b, e)
+    with journal_gesperrt(o):
+        tick(e)
+        assert len(b.stops()) == 1 and b.stops()[0]["stopPrice"] > alt, "der Stop im Markt blieb auf dem alten Stand"
+    tick(e)
+    neu = journal(e)[0]["stop_loss"]
+    assert neu > alt, "gespeichert wird er, sobald es wieder geht"
+
+    b, e, o = gekauft()                               # der Kurs faellt sofort wieder, unter den neuen Stop
+    kurs_steigt(b, e)
+    with sqlite3.connect(o / "journal.db") as db:
+        db.execute("UPDATE trades SET max_price = ?", (b.kurs[A],))
+    b.kurs[A] = round(journal(e)[0]["entry_price"] - 0.3, 2)
+    with journal_gesperrt(o):
+        tick(e)
+    assert b.bestand(A) == 0 and len(verkaufs_posts(b)) == 1, "Kurs unter dem nachgezogenen Stop, aber nicht verkauft"
+    tick(e)
+    assert not journal(e) and letzter_trade(e)["exit_price"] == b.kurs[A] and len(verkaufs_posts(b)) == 1
+    print("OK P14d: Stop nicht speicherbar -> er gilt trotzdem, auch im Markt")
+
+
 def test_p14f_fehler_bleibt_im_dashboard_sichtbar():
     b, e, o = mit_dateien()
     b.bei_get = lambda pfad, n: "502" if pfad == "/equity/portfolio" else None
