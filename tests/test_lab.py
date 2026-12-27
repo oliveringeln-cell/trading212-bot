@@ -286,6 +286,10 @@ x.sell("X", str(D), "stop", 99.0)
 assert x.log[-1]["zeit"] == str(D)
 t_hit = x._erste_minute("X", D, x.kauf_zeit["X"][1], None, 99.0, oben=False)[0]
 assert t_hit.hour == 9 and t_hit.minute == 59, t_hit                           # nicht die 9:30-Kerze vor dem Kauf
+# ... und sell() benutzt das auch: Kurs aus der 9:59-Kerze (Spanne 1,5), nicht aus der 9:30-Kerze (Spanne 2,1)
+sig = PARKINSON * 1.5 / ((100 + 98.5) / 2) / math.sqrt(60)
+hs59 = P["spread_bps"] * (P["spread_faktor_eroeffnung"] if x._halbspread(D, t_hit) * 2e4 > P["spread_bps"] * 1.01 else 1.0) / 2 / 1e4
+assert abs(x.log[-1]["kurs"] - 99.0 * (1 - hs59 - P["stop_schwankung_z"] * sig * math.sqrt(P["verzoegerung_s"]))) < 1e-9, x.log[-1]
 # Preisgrenze nach dem modellierten Kurs: Modell kauft ueber max_entry -> kein Kauf
 class Teuer:
     p = dict(spread_bps=0.0)
@@ -294,6 +298,22 @@ class Teuer:
 acc = Account(executor=Teuer())
 assert acc.buy("X", str(D), 100.0, 90.0, kind="open", max_entry=104.0) is None
 assert acc.buy("X", str(D), 100.0, 90.0, kind="open", max_entry=106.0) is not None
+# ... und die Preisgrenze des Auftrags kommt in der Tages-Engine auch wirklich beim Konto an
+for grenze, gekauft in ((104.0, False), (106.0, True)):
+    eng = DailyEngine(Dummy(), Account(executor=Teuer()))
+    eng.pending = [Order("X", "open", stop=90.0, max_entry=grenze)]
+    eng.process_day(idx[0], {"X": df})
+    assert (eng.acc.pos is not None) == gekauft, grenze
+# Abgelehnter Kauf zaehlt nicht in der Kostenstatistik
+x = Ausfuehrung(None, tage, dict(P))
+acc = Account(1000, executor=x)
+assert acc.buy("Y", str(D), 50.0, 48.0, kind="open", max_entry=50.0) is None and not x.log and not x.kauf_zeit
+assert acc.buy("Y", str(D), 50.0, 48.0, kind="open") is not None and len(x.log) == 1
+# Kostensaetze ueberleben Speichern und Laden; alte Dateien ohne diese Felder bekommen den Standard
+a = Account.from_dict(Account(500, slippage=0.0005, fx=0.0).to_dict())
+assert (a.start, a.slippage, a.fx) == (500, 0.0005, 0.0)
+a = Account.from_dict(dict(start=1000, cash=900, pos=None))
+assert (a.slippage, a.fx, a.cash) == (Account().slippage, FX_FEE, 900)
 # Bewertung mit Ausstiegskosten: mit Modell zieht value() den halben Spread ab
 acc2 = Account(executor=Teuer()); acc2.executor.p = dict(spread_bps=20.0)
 acc2.buy("X", str(D), 100.0, 90.0, kind="open")
@@ -305,7 +325,76 @@ gx = pd.bdate_range("2020-01-01", periods=60)
 dfx = pd.DataFrame(dict(open=100.0, high=101.0, low=np.r_[np.full(59, 99.0), 90.0], close=100.0, volume=1e6), index=gx)
 ind = Donchian55().prepare({"A": dfx}, dfx)
 assert ind["A"]["ll20"].iloc[-1] == 99.0                                       # heutiges Tief 90 zaehlt nicht mit
-print("OK 9: Kauf-Stop >= Trigger, Stop-Suche ab Kauf, Preisgrenze nach Modellkurs, Bewertung mit Spread, Donchian ll20")
+print("OK 9: Kauf-Stop >= Trigger, Stop-Suche ab Kauf, Preisgrenze nach Modellkurs, Bewertung mit Spread, Donchian ll20, Kosten im Konto")
+
+# ------------------------------------------------------------------ 11 H1 gegen eine zweite, bewusst einfache Rechnung
+# Prueft Signal erst am naechsten Tag, Kosten bei Kauf und Verkauf, ein Drittel je Linie, Laengen 50/150/200, Ruecksetzer.
+# Kurse mit vielen Auf- und Abwaertsphasen. Die Eroeffnung liegt absichtlich neben dem Vortagesschluss, sonst faellt ein
+# falscher Handelskurs nicht auf.
+z = np.random.default_rng(7)
+N, START = 900, 250                                   # START: ab hier gibt es alle drei Durchschnitte
+schluss = 100 * np.exp(np.cumsum(z.normal(0.0003, 0.012, N)))
+eroeff = np.r_[100.0, schluss[:-1]] * (1 + z.normal(0, 0.004, N))
+kurse = pd.DataFrame(dict(open=eroeff, high=np.maximum(eroeff, schluss), low=np.minimum(eroeff, schluss),
+                          close=schluss, volume=1.0), index=pd.bdate_range("2019-01-01", periods=N))
+
+
+def h1_einfach(kosten_pct):
+    """Je Linie ein Drittel. Lag der Schluss gestern ueber der Linie, ist das Drittel ab heute zur Eroeffnung dabei."""
+    halb = kosten_pct / 200                           # halbe Rundreise je Kauf und je Verkauf
+    bar, stueck, verkaeufe, hoch, schlimmster = 1.0, {50: 0.0, 150: 0.0, 200: 0.0}, 0, 1.0, 0.0
+    for t in range(START, N):
+        soll = {L: schluss[t - 1] > schluss[t - L:t].mean() for L in stueck}     # nur Kurse bis gestern
+        wert = bar + sum(stueck.values()) * eroeff[t]
+        for L in stueck:                              # erst verkaufen
+            if stueck[L] and not soll[L]:
+                bar += stueck[L] * eroeff[t] * (1 - halb)
+                stueck[L], verkaeufe = 0.0, verkaeufe + 1
+        for L in stueck:                              # dann kaufen
+            if soll[L] and not stueck[L]:
+                betrag = min(wert / 3, bar / (1 + halb))
+                stueck[L] = betrag / eroeff[t]
+                bar -= betrag * (1 + halb)
+        konto = bar + sum(stueck.values()) * schluss[t] * (1 - halb)
+        hoch = max(hoch, konto)
+        schlimmster = min(schlimmster, konto / hoch - 1)
+    return (konto - 1) * 100, schlimmster * 100, verkaeufe, sum(1 for s in stueck.values() if s)
+
+
+von, bis = str(kurse.index[START].date()), str(kurse.index[-1].date())
+for kosten_pct in (0.0, 0.1, 0.5):
+    r = ih.h1(kurse, von, bis, kosten_pct)
+    rendite, dd, verkaeufe, offen = h1_einfach(kosten_pct)
+    assert verkaeufe >= 20, verkaeufe                 # der Test ist nur etwas wert, wenn wirklich gehandelt wird
+    assert r["trades"] == verkaeufe and len(ih.h1_verlauf(kurse, von, bis, kosten_pct)[2]) == offen
+    assert abs(r["rendite_pct"] - rendite) < 0.01, (kosten_pct, r["rendite_pct"], rendite)
+    assert abs(r["max_dd_pct"] - dd) < 0.01, (kosten_pct, r["max_dd_pct"], dd)
+    halb = kosten_pct / 200                           # Halten: Kauf zur ersten Eroeffnung, bewertet zum Schluss
+    soll_halten = (schluss[-1] / eroeff[START] * (1 - halb) / (1 + halb) - 1) * 100
+    assert abs(ih.halten(kurse, von, bis, kosten_pct)["rendite_pct"] - soll_halten) < 0.01
+print(f"OK 11: H1 und Halten gegen zweite Rechnung ({verkaeufe} Verkaeufe, Kosten 0 / 0,1 / 0,5 %)")
+
+# ------------------------------------------------------------------ 12 Index-Kurse: nie still mit altem Stand, Investitionsgrad
+ih.CACHE = pathlib.Path(tempfile.mkdtemp()) / "index.pkl"
+abrufe = []
+def abruf(ende):
+    def f():
+        abrufe.append(ende)
+        return {s: kurse[kurse.index <= ende] for s in ih.INDIZES}
+    return f
+frueh, spaet = kurse.index[500], kurse.index[600]
+ih._abrufen = abruf(frueh); ih.laden(neu=True, bis=frueh.date())
+assert len(ih.laden(bis=frueh.date())["^NDX"]) == 501 and len(abrufe) == 1        # reicht: kein neuer Abruf
+ih._abrufen = abruf(spaet)
+assert ih.laden(bis=spaet.date())["^NDX"].index[-1] == spaet and len(abrufe) == 2  # zu alt: neu geladen
+try:
+    ih.laden(bis=kurse.index[700].date())
+    raise AssertionError("alter Stand muss auffallen")
+except RuntimeError as exc:
+    assert "endet am" in str(exc)
+r = ih.aus_trades(dfj, [dict(ein="2026-01-05", aus="2026-01-06", ein_px=100.0, aus_px=110.0, brutto=0.1, grund="t")], 0.0)
+assert r["investiert_pct"] == 33.3, r["investiert_pct"]                              # eine Nacht von drei Tagen
+print("OK 12: alte Index-Kurse werden neu geladen oder melden einen Fehler, Investitionsgrad in Naechten")
 
 assert "app.trading212_client" not in sys.modules
 print("ALLE LAB-TESTS BESTANDEN")

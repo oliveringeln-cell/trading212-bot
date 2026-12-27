@@ -45,11 +45,12 @@ from __future__ import annotations
 
 import json
 import pickle
-from datetime import datetime
+from datetime import date, datetime
 
 import numpy as np
 import pandas as pd
 
+from sim import marketdata as md
 from sim.lab import daten as dl
 from sim.metrics import GATE_DD, GATE_PF, GATE_TRADES, GATE_WF_SHARE, fmt, pf
 
@@ -61,20 +62,41 @@ CACHE = dl.ROOT / "data" / "lab" / "index_1d.pkl"
 
 
 # ---------------------------------------------------------------------------
-def laden(neu: bool = False) -> dict[str, pd.DataFrame]:
-    if CACHE.exists() and not neu:
-        return pickle.loads(CACHE.read_bytes())
+def laden(neu: bool = False, bis: date | None = None) -> dict[str, pd.DataFrame]:
+    """Index-Tageskerzen, moeglichst aus dem Zwischenspeicher.
+
+    `bis` ist der Tag, der mindestens dabei sein muss (Standard: letzter fertiger US-Handelstag). Ist der Speicher aelter,
+    wird neu geladen. Reicht auch das nicht: Fehler, wenn `bis` verlangt war, sonst eine Warnung. Nie still mit alten Kursen."""
+    muss = bis or md.last_final_day()
+    alt = pickle.loads(CACHE.read_bytes()) if CACHE.exists() and not neu else None
+    if alt is not None and not _zu_alt(alt, muss):
+        return alt
+    out = _abrufen()
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    CACHE.write_bytes(pickle.dumps(out))
+    fehlt = _zu_alt(out, muss)
+    if fehlt and bis is not None:
+        raise RuntimeError(f"Index-Kurse reichen nicht bis {muss}: {fehlt}")
+    if fehlt:
+        print(f"WARNUNG: Index-Kurse reichen nicht bis {muss}: {fehlt}")
+    return out
+
+
+def _zu_alt(daten: dict[str, pd.DataFrame], bis: date) -> str:
+    """Leerer Text, wenn alle Reihen bis `bis` reichen."""
+    return ", ".join(f"{INDIZES.get(s, s)} endet am {d.index[-1].date()}" for s, d in daten.items() if d.index[-1].date() < bis)
+
+
+def _abrufen() -> dict[str, pd.DataFrame]:
     import yfinance as yf
-    out = {}
+    out, fertig = {}, pd.Timestamp(md.last_final_day())
     for s in INDIZES:
         d = yf.download(s, start="2010-01-01", interval="1d", auto_adjust=False, progress=False)
         if isinstance(d.columns, pd.MultiIndex):
             d.columns = d.columns.get_level_values(0)
         d = d.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]].dropna(subset=["open", "close"])
         d.index = pd.to_datetime(d.index).tz_localize(None)
-        out[s] = d[d.index.normalize() < pd.Timestamp.now().normalize()]   # heutige (unfertige) Kerze weg
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    CACHE.write_bytes(pickle.dumps(out))
+        out[s] = d[d.index.normalize() <= fertig]                          # laufende (unfertige) Kerze weg
     return out
 
 
@@ -85,7 +107,9 @@ def _netto(g: float, c_pct: float) -> float:
 
 # ---------------------------------------------------------------------------
 # H1
-def h1(d: pd.DataFrame, von: str, bis: str, c_pct: float) -> dict:
+def h1_verlauf(d: pd.DataFrame, von: str, bis: str, c_pct: float) -> tuple[pd.Series, list[float], list[float], float]:
+    """H1 Tag fuer Tag. Rueckgabe: Kontokurve (Start 1,0), Ergebnis je verkauftem Drittel, Ergebnis je noch offenem Drittel
+    (zum letzten Schluss bewertet), Investitionsgrad."""
     c = d["close"]
     stufen = pd.concat([(c > c.rolling(n).mean()).astype(float) for n in (50, 150, 200)], axis=1)
     stufen.columns = [50, 150, 200]
@@ -114,7 +138,13 @@ def h1(d: pd.DataFrame, von: str, bis: str, c_pct: float) -> dict:
                     offen[k] = px
             soll_alt = soll.copy()
         eq.append(cash + units.sum() * cl[j] * (1 - h))
-    return _auswertung(pd.Series(eq, index=x.index), trades, exposure=float(st.mean(axis=1).mean()))
+    noch_offen = [_netto(cl[-1] / e - 1, c_pct) for e in offen if e is not None]
+    return pd.Series(eq, index=x.index), trades, noch_offen, float(st.mean(axis=1).mean())
+
+
+def h1(d: pd.DataFrame, von: str, bis: str, c_pct: float) -> dict:
+    eq, trades, _, investiert = h1_verlauf(d, von, bis, c_pct)
+    return _auswertung(eq, trades, exposure=investiert)
 
 
 def _h1_original(d: pd.DataFrame, von: str, bis: str, c_pct: float) -> dict:
@@ -226,7 +256,8 @@ def aus_trades(x: pd.DataFrame, trades: list[dict], c_pct: float) -> dict:
     eq[eq.index > letzt] = wert
     eq = eq.ffill().fillna(1.0)
     netto = [_netto(t["brutto"], c_pct) for t in trades]
-    tage_inv = sum(len(x.loc[t["ein"]:t["aus"]]) for t in trades)
+    # Investitionsgrad in gehaltenen Naechten: Kauf- und Verkaufstag zusammen zaehlen als ein Tag, nicht als zwei
+    tage_inv = sum(len(x.loc[t["ein"]:t["aus"]]) - 1 for t in trades)
     r = _auswertung(eq, netto, exposure=tage_inv / max(len(x), 1))
     r["brutto_avg_trade_pct"] = round(float(np.mean([t["brutto"] for t in trades]) * 100), 4) if trades else None
     r["gruende"] = pd.Series([t["grund"] for t in trades]).value_counts().to_dict() if trades else {}

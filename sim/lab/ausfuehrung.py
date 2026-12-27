@@ -167,6 +167,11 @@ class Ausfuehrung:
         self._merke(sym, when, kind, "kauf", ref, px, verz)
         return px
 
+    def verwerfen(self) -> None:
+        """Der zuletzt berechnete Kauf kam nicht zustande (z. B. Preisgrenze): aus Protokoll und Kaufzeiten streichen."""
+        if self.log and self.log[-1]["seite"] == "kauf":
+            self.kauf_zeit.pop(self.log.pop()["sym"], None)
+
     # -- Verkauf ------------------------------------------------------------
     def sell(self, sym: str, when, kind: str, ref: float) -> float:
         d, t = self._zeit(when)
