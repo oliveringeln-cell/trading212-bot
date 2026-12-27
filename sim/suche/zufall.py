@@ -1,0 +1,159 @@
+"""Zufallsvergleich: dieselbe Suche auf Märkten, in denen es nichts zu finden gibt.
+
+Zufallsmarkt (Block-Bootstrap, `mische`)
+  - Die echte Zeit wird in Stücke von 4 Wochen zerlegt. Jedes Stück bekommt die Tagesbewegungen eines zufällig gezogenen
+    anderen 4-Wochen-Stücks (gleiche Wochentage, ganze Handelstage mit Übernacht- und Tagesanteil).
+  - Alle Märkte ziehen dasselbe Stück. So bleibt erhalten, was zusammen fällt und steigt.
+  - Trends über mehr als vier Wochen, auf die alle unsere Regeln setzen, sind damit zerstört.
+  - Schwankungs-Schübe bleiben: Jeder Tag wird auf die Schwankungs-Stärke gestreckt, die der Markt an diesem Datum
+    wirklich hatte (Schätzung aus den 60 Tagen davor). 1929, 1987 und 2008 bleiben wilde Zeiten, nur die Richtung ist
+    Zufall. „Weniger Einsatz, wenn es wild wird“ senkt also auch hier den Rücksetzer. Gefunden wird nur etwas, wenn
+    Trends echt sind oder hohe Schwankung wirklich Verluste ankündigt.
+  - Der Mittelwert jedes Marktes ist genau so hoch wie in seiner ganzen echten Geschichte (bis 2020). Halten lohnt sich
+    im Zufallsmarkt also genauso.
+  - Gezogen wird nur aus Zeiten, in denen es alle Märkte gab, die auch am Zielort da sind. Geldmarktzinsen bleiben echt.
+Zusatzprobe (`ART["zusatzprobe"]`): Stücke von 12 Wochen, ohne Streckung. Sie lässt kurze Trends bis drei Monate stehen und
+ist deshalb strenger als nötig. Sie wird nur berichtet.
+Warum 4 Wochen: vorab an künstlichen Märkten geprüft (2026-12-27, vor jeder echten Rechnung). Fehlalarme ohne Trend bei
+beiden Längen 0 bis 10 %. Ein eingebauter mäßiger Trend wird mit 4 Wochen in 60 bis 70 % der Fälle erkannt, mit 12 Wochen
+nur in 30 bis 40 %.
+
+p-Wert = Anteil der Zufalls-Suchen, deren bester Fund mindestens so gut ist wie der echte Kandidat:
+  p = (1 + Zahl der mindestens so guten) / (1 + Zahl der Läufe). Bestanden bei p <= 5 %.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from sim.suche.daten import SIEGEL_AB, Reihe, tag
+
+ART = {"zufall": dict(block=28, schub=True), "zusatzprobe": dict(block=84, schub=False)}      # block = Kalendertage
+P_GRENZE = 0.05
+GEMISCHT = ("sp500", "nasdaq", "dax", "ftse", "nikkei", "hsi", "cac", "smi", "aex", "eur_je_usd", "gold", "anleihen")
+LUECKEN = {"gold": ("1998-12-31", "2000-08-30")}
+
+
+class Quelle:
+    """Echte Reihen, zerlegt in Tagesbewegungen (Logarithmus)."""
+
+    def __init__(self, R: dict[str, Reihe], art: str = "zufall", namen=GEMISCHT):
+        self.R, self.block, self.schub = R, ART[art]["block"], ART[art]["schub"]
+        self.namen = [n for n in namen if n in R]
+        self.ende = tag(SIEGEL_AB) - 1
+        self.x = {}
+        for n in self.namen:
+            r = R[n]
+            on, idt = np.zeros(len(r.tage)), np.log(r.close / r.handel)
+            on[1:] = np.log(r.handel[1:] / r.close[:-1])
+            div = np.log(r.div)
+            ges = on + idt
+            ges[0] = 0.0
+            on[0] = idt[0] = div[0] = 0.0
+            c1, c2 = np.cumsum(ges), np.cumsum(ges ** 2)
+            s = np.full(len(ges), np.nan)
+            m = 60
+            s[m:] = np.sqrt(np.maximum((c2[m:] - c2[:-m]) / m - ((c1[m:] - c1[:-m]) / m) ** 2, 1e-12))
+            s = np.concatenate([[np.nan], s[:-1]])                      # nur Vergangenheit
+            s = np.where(np.isfinite(s), s, np.nanmedian(s))
+            self.x[n] = dict(tage=r.tage, on=on, idt=idt, div=div, sigma=s, summe=np.cumsum(ges + div),
+                             mittel=(ges + div)[1:].mean(), ab=int(r.tage[0]), start=float(r.close[0]))
+        self.t0 = min(v["ab"] for v in self.x.values())
+        self.t0 -= (self.t0 + 3) % 7                                    # Montag
+        self.bloecke = np.arange(self.t0, self.ende + 1, self.block)
+        self._ziele()
+
+    def _luecke(self, n):
+        return tuple(tag(d) for d in LUECKEN[n]) if n in LUECKEN else None
+
+    def _ziele(self):
+        """Je Zielblock: welche Reihen gibt es dort, und welche Startmontage kommen als Quelle in Frage?"""
+        self.moeglich, self.muster = [], []
+        merk, BLOCK = {}, self.block
+        for T in self.bloecke:
+            da = []
+            for n in self.namen:
+                l = self._luecke(n)
+                if self.x[n]["ab"] <= T + BLOCK - 1 and not (l and l[0] <= T and T + BLOCK <= l[1]):
+                    da.append(n)
+            da = tuple(da)
+            if da not in merk:
+                a = max(self.x[n]["ab"] for n in da) + 1
+                a += (self.t0 - a) % 7
+                S = np.arange(a, self.ende - BLOCK + 2, 7)
+                for n in da:
+                    l = self._luecke(n)
+                    if l:
+                        S = S[(S + BLOCK <= l[0]) | (S >= l[1])]
+                # Mittelwert der erlaubten Quelltage je Reihe
+                mittel = {}
+                for n in da:
+                    v = self.x[n]
+                    i, j = np.searchsorted(v["tage"], S), np.searchsorted(v["tage"], S + BLOCK)
+                    s = np.concatenate([[0.0], v["summe"]])
+                    mittel[n] = float((s[j] - s[i]).sum() / np.maximum((j - i).sum(), 1))
+                merk[da] = (S, mittel)
+            self.muster.append(da)
+            self.moeglich.append(merk[da])
+
+    def mische(self, rng) -> dict[str, Reihe]:
+        """Ein Zufallsmarkt mit denselben Reihen, Kalenderzeiten und Startjahren wie der echte."""
+        quelle = np.array([S[int(rng.integers(len(S)))] for S, _ in self.moeglich])
+        out = dict(self.R)
+        for n in self.namen:
+            v = self.x[n]
+            hier = [i for i, da in enumerate(self.muster) if n in da]
+            a = np.searchsorted(v["tage"], quelle[hier])
+            b = np.searchsorted(v["tage"], quelle[hier] + self.block)
+            idx = np.concatenate([np.arange(i, j) for i, j in zip(a, b)])
+            wdh = b - a
+            versatz = np.repeat(self.bloecke[hier] - quelle[hier], wdh)
+            plus = np.repeat([v["mittel"] - self.moeglich[i][1][n] for i in hier], wdh)
+            t = v["tage"][idx] + versatz
+            gut = (t >= v["ab"]) & (t <= self.ende)
+            l = self._luecke(n)
+            if l:
+                gut &= (t < l[0]) | (t >= l[1])
+            t, idx, plus = t[gut], idx[gut], plus[gut]
+            on, idt, div = v["on"][idx], v["idt"][idx], v["div"][idx]
+            if self.schub:
+                i = np.clip(np.searchsorted(v["tage"], t, side="right") - 1, 0, len(v["tage"]) - 1)
+                f = np.clip(v["sigma"][i] / v["sigma"][idx], 0.2, 5.0)
+                on, idt = on * f, idt * f
+            on = on + plus
+            on[0] = idt[0] = div[0] = 0.0
+            on[1:] += v["mittel"] - (on + idt + div)[1:].mean()          # ganze Reihe genau auf den echten Mittelwert
+            lc = np.cumsum(on + idt)
+            close = v["start"] * np.exp(lc)
+            out[n] = Reihe(n, t, close * np.exp(-idt), close, np.exp(div))
+        return out
+
+
+# ---------------------------------------------------------------------------
+_Q: dict = {}
+
+
+def _ein_lauf(auftrag):
+    """Eine komplette Suche auf einem Zufallsmarkt (läuft in einem eigenen Prozess)."""
+    familie, nummer, art = auftrag
+    from sim.suche import daten, suche
+    if art not in _Q:
+        _Q[art] = Quelle(daten.reihen(), art)
+    rng = np.random.default_rng([suche.SAAT, nummer, list(ART).index(art)])
+    e = suche.durchlauf(suche.lade_familie(familie), _Q[art].mische(rng), rng)
+    return dict(nummer=nummer, statistik=e["statistik"], lernen=e["bester_lernwert"], varianten=e["varianten"], bester=e["bester"])
+
+
+def laeufe(familie: str, n: int, art: str = "zufall", prozesse: int = 10, ab: int = 0, melde=print) -> list[dict]:
+    from concurrent.futures import ProcessPoolExecutor
+    out = []
+    with ProcessPoolExecutor(min(int(prozesse), 10)) as ex:
+        for i, r in enumerate(ex.map(_ein_lauf, [(familie, k, art) for k in range(ab, ab + n)], chunksize=1)):
+            out.append(r)
+            if melde and (i + 1) % max(n // 10, 1) == 0:
+                melde(f"  {familie} {art}: {i + 1}/{n}")
+    return out
+
+
+def p_wert(echt: float, zufall: list[float]) -> float:
+    z = np.asarray(zufall, float)
+    return float((1 + (z >= echt).sum()) / (1 + len(z)))
