@@ -1051,6 +1051,9 @@ def test_48_uhren_gehen_verschieden():
         assert w.b.nr == 1 and len(w.b.offen) == 1 and not w.lose, (uhr, w.b.nr)
         w.b.ausfuehren(); w.tick(2)
         assert w.orders == [1.66] and w.journal == 1.66 and not w.sperre.exists(), (uhr, w.orders)
+        w = Welt(); Boerse.lage = "hoch"; w.tick()            # dasselbe beim Verkauf: nie ein zweiter
+        w.b.uhr = uhr; Boerse.lage = "tief"; w.b.plan = ["unklar_wartet"]; w.am("2027-01-13 10:00", 20)
+        assert w.b.nr == 2 and len(w.b.offen) == 1, (uhr, w.b.nr)
     print("OK 48: eine wartende Order wird auch erkannt, wenn die Uhren verschieden gehen")
 
 
@@ -1086,7 +1089,7 @@ def test_49_kill_mitten_in_der_order():
     w = Welt(); Boerse.lage = "hoch"; w.tick()                # ein Verkauf wartet: kein zweiter daneben
     Boerse.lage = "tief"; w.b.plan = ["wartet"]; Uhr.stelle("2027-01-13 10:00")
     res = kill_beim_warten(w)
-    assert w.b.nr == 2 and len(w.b.offen) == 1 and len(w.lose) == 1 and any("unterwegs" in f for f in res["errors"]), res
+    assert w.b.nr == 2 and len(w.b.offen) == 1 and len(w.lose) == 1 and all(any(x in f for f in res["errors"]) for x in ("unterwegs", "noch ungeklärt")), res
     print("OK 49: Kill-Switch mitten in einer Order -> Kauf storniert oder mitverkauft, Verkauf nie doppelt")
 
 
@@ -1116,6 +1119,13 @@ def test_51_kill_oder_pause_beim_kursabruf():
         assert knopf_gedrueckt and w.b.nr == 0 and not w.zustand.get("absicht"), "nach dem Knopf geht nichts mehr raus"
         w.e._pause_event.clear(); w.tick(2)
         assert w.orders == danach, w.orders                   # nach dem Kill nie, nach der Pause im naechsten Durchlauf
+    w = Welt(); Boerse.lage = "hoch"; w.tick()                # der Bot hat die Verkaufsmenge schon gerechnet, da kommt ihm der Kill zuvor
+    w.b._fuelle("hand", TK, 5.0)                              # so viele Stuecke gehoeren einem Menschen
+    Boerse.lage = "tief"; Uhr.stelle("2027-01-13 10:00")
+    etf = w.e._etf; speichern = etf._speichern
+    etf._speichern = lambda: (speichern(), w.e.kill() if etf.st.get("schritte") and not w.e._stop_event.is_set() else None)
+    w.tick()
+    assert w.orders[-1] == -5.0 and w.broker == 5.0 and not w.lose, "nur einmal verkauft, die Stuecke des Menschen bleiben"
     print("OK 51: Kill-Switch oder Pause, waehrend Kurse geladen werden -> die Order geht nicht mehr raus")
 
 
@@ -1125,6 +1135,18 @@ def test_52_nachkommastellen_bekannt():
     c._stellen[TK] = 3                                        # aus einer Ablehnung gelernt: geht vor
     assert c.menge_abrunden(TK, -0.123456789) == -0.123
     print("OK 52: SXRV startet mit 5 Nachkommastellen, Gelerntes geht vor")
+
+
+def test_53_order_nur_mit_sperre():
+    """Senden und Klaeren geschieht immer unter der gemeinsamen Order-Sperre. Sonst koennte der Kill-Switch dazwischenkommen."""
+    w = Welt(); gesperrt = {"place_market_order": [], "get_open_orders": []}
+    for name, liste in gesperrt.items():
+        echt = getattr(w.b, name)
+        setattr(w.b, name, lambda *a, echt=echt, liste=liste: (liste.append(w.e._order_lock._is_owned()), echt(*a))[1])
+    w.b.plan = ["wartet"]; w.tick(5)
+    assert all(liste and all(liste) for liste in gesperrt.values()), gesperrt
+    assert not w.e._order_lock._is_owned(), "und danach wieder frei"
+    print("OK 53: Orders gehen nur unter der gemeinsamen Sperre raus")
 
 
 if __name__ == "__main__":
