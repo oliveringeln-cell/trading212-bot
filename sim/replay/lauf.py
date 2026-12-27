@@ -49,8 +49,7 @@ class Plan:
     fein: bool = True                             # echte 5m- und 1h-Kerzen benutzen, wo es sie gibt
     springen: bool = True
     nacht_min: float = 12.0
-    schritt: float = 0.001                        # kleinste Stückzahl beim Broker
-    schritt_melden: bool = True                   # minTradeQuantity im Verzeichnis? Die echte API liefert es nicht mehr
+    bruchteile: bool = False                      # minTradeQuantity nennen (fehlt in der echten API), siehe broker.py
     spanne_bp: float = 4.0
     rutscher_bp: float = 5.0                      # je Ausführung, siehe broker.py
     twelvedata: bool = False
@@ -67,7 +66,8 @@ class Plan:
         """Womit gerechnet wurde, für den Kopf jedes Berichts."""
         z = [f"Spanne {self.spanne_bp:g} bp, Rutscher {self.rutscher_bp:g} bp je Ausführung"]
         for an, text in ((self.vorsichtig, "nach jedem Kauf zuerst das Tagestief"), (not self.fein, "nur Tageskerzen"),
-                         (not self.schritt_melden, "nur ganze Aktien (minTradeQuantity fehlt)"),
+                         (self.bruchteile, "minTradeQuantity vorhanden (der Bot kauft Bruchteile)"),
+                         (not self.bruchteile, "minTradeQuantity fehlt wie in der echten API"),
                          (self.kill_freigabe_tage is not None, f"Freigabe des Kill-Switch nach {self.kill_freigabe_tage} Tagen"),
                          (not self.springen, "auch nachts wach")):
             if an:
@@ -126,8 +126,7 @@ class Replay:
             self.kurse = Kurse.aus_archiv(self.uhr, us, von, bis, plan.db, fein=plan.fein, **mehr)
         self.broker = Broker(self.uhr, self.kurse, [e for e in self.watchlist if e.get("market", "US") == "US"]
                              + [e for e in self.watchlist if e.get("market", "US") != "US"], kapital=plan.kapital,
-                             spanne_bp=plan.spanne_bp, rutscher_bp=plan.rutscher_bp, schritt=plan.schritt,
-                             schritt_melden=plan.schritt_melden)
+                             spanne_bp=plan.spanne_bp, rutscher_bp=plan.rutscher_bp, bruchteile=plan.bruchteile)
         self.protokoll = umgebung.Protokoll(self.uhr, self.ordner / "ablauf.log" if plan.protokoll else None)
         self.broker.protokoll = self.protokoll
         self.melder = umgebung.Meldungen(self.uhr, self._meldung)

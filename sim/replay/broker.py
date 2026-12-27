@@ -6,8 +6,10 @@ Zwei Schichten:
   - die HTTP-Schnittstelle davor (für httpx.MockTransport): gleiche Pfade und Feldnamen wie die echte API,
     mit Rate-Limits. So läuft auch der echte Trading212Client unverändert mit.
 
-Annahmen, wo die Doku nichts sagt: Verkaufs-Stops lösen am Geldkurs aus und werden dann wie eine Marktorder
-ausgeführt. Rate-Limits für Konto, Portfolio und Instrumente stehen so im Bot-Code.
+Am echten Übungskonto gemessen (2026-12-27): erlaubte Nachkommastellen, Mindestwert je Order, Fehlertexte, leere
+Antwort beim Storno, Zeitformate, fehlende minTradeQuantity.
+Annahmen, wo weder Messung noch Doku etwas sagen: Verkaufs-Stops lösen am Geldkurs aus und werden dann wie eine
+Marktorder ausgeführt. Rate-Limits für Konto, Portfolio und Instrumente stehen so im Bot-Code.
 Rutscher: Jede Ausführung ist 5 Basispunkte schlechter als Geld bzw. Brief. So liegen Verkäufe wie im echten Journal
 im Mittel rund 6 Basispunkte unter dem Signalkurs (23 Verkäufe, gemeinsam/wissen/journal-abgleich-2026-12-27.md).
 """
@@ -18,6 +20,7 @@ import json
 import math
 from dataclasses import dataclass, field
 from typing import Callable, Optional
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -26,15 +29,21 @@ from sim.replay.kurse import NY, UTC, Kurse
 BASIS_URL = "https://replay.invalid/api/v0"      # .invalid kann es im Netz nie geben
 RATEN = {                                        # (Aufrufe, Sekunden)
     "GET /equity/account/cash": (1, 2), "GET /equity/account/info": (1, 30), "GET /equity/portfolio": (1, 5),
-    "GET /equity/metadata/instruments": (1, 50), "GET /equity/orders": (1, 5), "GET /equity/history/orders": (20, 60),
+    "GET /equity/metadata/instruments": (1, 50), "GET /equity/orders": (1, 5), "GET /equity/orders/id": (1, 1),
+    "GET /equity/history/orders": (20, 60),
     "POST /equity/orders/market": (50, 60), "POST /equity/orders/limit": (1, 2), "POST /equity/orders/stop": (1, 2),
     "DELETE /equity/orders": (50, 60),
 }
+STELLEN = {"SXRVd_EQ": 5, "XNASd_EQ": 3, "AAPL_US_EQ": 4}      # erlaubte Nachkommastellen der Stückzahl
+STELLEN_SONST = 4
+MINDESTWERT = 1.0                                # EUR je Order
+SOFIA = ZoneInfo("Europe/Sofia")                 # Antworten auf Orders tragen die Ortszeit von Trading 212, die Historie UTC
+TITEL = {"entity-not-found": "Requested entity not found"}
 EPS = 1e-9
 
 
-def iso(ts: float) -> str:
-    return dt.datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+def iso(ts: float, zone=UTC) -> str:
+    return dt.datetime.fromtimestamp(ts, zone).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 @dataclass
@@ -149,7 +158,8 @@ class Abgelehnt(Exception):
 class Broker:
     def __init__(self, uhr, kurse: Kurse, watchlist: list[dict], *, kapital: float = 1000.0, gebuehr: float = 0.0015,
                  spanne_bp: float = 4.0, spanne_anfang: float = 3.0, anfang_min: float = 15.0, rutscher_bp: float = 5.0,
-                 latenz_s: float = 0.2, ausfuehrung_s: float = 1.0, schritt: float = 0.001, schritt_melden: bool = True):
+                 latenz_s: float = 0.2, ausfuehrung_s: float = 1.0, bruchteile: bool = False):
+        """bruchteile: minTradeQuantity im Verzeichnis nennen. Die echte API tut das nicht, siehe _instrumente."""
         self.uhr, self.kurse = uhr, kurse
         self.start_kapital = float(kapital)
         self.bargeld = float(kapital)
@@ -158,7 +168,7 @@ class Broker:
         self.rutscher = rutscher_bp / 1e4
         self.anfang_s = anfang_min * 60.0
         self.latenz_s, self.ausfuehrung_s = float(latenz_s), float(ausfuehrung_s)
-        self.schritt, self.schritt_melden = float(schritt), bool(schritt_melden)
+        self.bruchteile = bool(bruchteile)
         self.symbol = {e["t212_ticker"]: e["yf_symbol"] for e in watchlist}
         self.instrumente = self._instrumente(watchlist)
         self.pos: dict[str, Position] = {}
@@ -289,7 +299,7 @@ class Broker:
         warten = 0.0
         if o.teile:                                 # Teilausführung (Störung)
             anteil, warten = o.teile.pop(0)
-            menge = min(menge, max(self._runde(abs(o.menge) * anteil), self.schritt))
+            menge = min(menge, max(self._runde(abs(o.menge) * anteil, o.ticker), self._schritt(o.ticker)))
         ab = sp / 2 + self.rutscher
         preis = mitte * (1 + ab) if o.kauf else mitte * (1 - ab)
         if o.art == "LIMIT":
@@ -338,7 +348,7 @@ class Broker:
         self.fills.append(f)
         ep = self._offene_episode[o.ticker]
         ep.fills.append(f)
-        if o.rest <= self.schritt / 2 or (not o.kauf and p.menge <= EPS):
+        if o.rest <= self._schritt(o.ticker) / 2 or (not o.kauf and p.menge <= EPS):
             self._beende(o, "FILLED", "", ts)
         else:
             o.status = "PARTIALLY_FILLED"
@@ -361,8 +371,14 @@ class Broker:
         self.historie.append(o)
 
     # -- Orders annehmen --------------------------------------------------
-    def _runde(self, m: float) -> float:
-        return math.floor(m / self.schritt + 1e-6) * self.schritt
+    @staticmethod
+    def _schritt(ticker: str) -> float:
+        """Kleinster Schritt der Stückzahl."""
+        return 10.0 ** -STELLEN.get(ticker, STELLEN_SONST)
+
+    def _runde(self, m: float, ticker: str) -> float:
+        s = self._schritt(ticker)
+        return math.floor(m / s + 1e-6) * s
 
     def nimm_order(self, art: str, ticker: str, menge: float, *, limit: Optional[float] = None,
                    stop: Optional[float] = None, gueltig: str = "DAY", herkunft: str = "API") -> Order:
@@ -399,10 +415,13 @@ class Broker:
         if o.ticker not in self.symbol or o.sym not in self.kurse.titel:
             raise Abgelehnt(404, "entity-not-found")
         m = abs(o.menge)
-        if m < self.schritt - EPS:
-            raise Abgelehnt(400, "min-quantity-exceeded")
-        if abs(m / self.schritt - round(m / self.schritt)) > 1e-4:
-            raise Abgelehnt(400, "quantity-precision-mismatch")
+        if o.herkunft == "API":
+            stellen = STELLEN.get(o.ticker, STELLEN_SONST)
+            if abs(m - round(m, stellen)) > EPS:
+                raise Abgelehnt(400, "quantity-precision-mismatch", f"invalid quantity precision {stellen}")
+            preis = o.limit or o.stop or (self.brief(o.ticker) if o.kauf else self.geld(o.ticker))
+            if m * preis / self.kurse.eurusd(self.uhr.jetzt) < MINDESTWERT:
+                raise Abgelehnt(400, "min-quantity-exceeded")
         if o.kauf:
             preis = o.limit if o.limit else self.brief(o.ticker)
             bedarf = m * preis / self.kurse.eurusd(self.uhr.jetzt) * (1 + self.gebuehr)
@@ -410,14 +429,15 @@ class Broker:
                 raise Abgelehnt(400, "insufficient-free-for-stocks-buy")
         else:
             p = self.pos.get(o.ticker)
-            if m > (p.menge if p else 0.0) - self.reserviert(o.ticker) + 1e-6:
-                raise Abgelehnt(400, "selling-equity-not-owned")
+            frei = max((p.menge if p else 0.0) - self.reserviert(o.ticker), 0.0)
+            if m > frei + 1e-6:                     # gemessen ohne Position. Annahme: Reservierte Stücke zählen hier nicht mit
+                raise Abgelehnt(400, "selling-equity-not-owned", f"Selling more equities than owned, owned: {frei:g}")
 
     def storniere(self, oid: int, wer: str = "Bot") -> Order:
         self.bis(self.uhr.jetzt)
         o = self.offen.get(oid)
-        if o is None:
-            raise Abgelehnt(404, "order-not-found")
+        if o is None:                               # auch wenn sie inzwischen ausgeführt wurde
+            raise Abgelehnt(404, "entity-not-found", "Order not found")
         if o.ausgeloest is not None:
             raise Abgelehnt(400, "order-already-triggered")
         if not o.kauf:
@@ -436,8 +456,8 @@ class Broker:
         for o in [x for x in self.offen.values() if x.ticker == ticker and not x.kauf and x.ausgeloest is None]:
             self.storniere(o.id, "Mensch")
         self._gesperrt = [g for g in self._gesperrt if g[1] != ticker]
-        menge = p.menge if anteil >= 1 else self._runde(p.menge * anteil)
-        if menge < self.schritt or menge > p.menge - self.reserviert(ticker) + 1e-6:
+        menge = p.menge if anteil >= 1 else self._runde(p.menge * anteil, ticker)
+        if menge <= EPS or menge > p.menge - self.reserviert(ticker) + 1e-6:
             return False
         self.log("Mensch", "verkauf_app", ticker, f"verkauft {menge:g} von {p.menge:g} Stk von Hand in der App")
         self.nimm_order("MARKET", ticker, -menge, herkunft="APP")
@@ -452,7 +472,7 @@ class Broker:
             self.log("Broker", "storniert", ticker, f"{o.kurz()} wegen Aktiensplit")
         p = self.pos.get(ticker)
         if p is not None:
-            p.menge = round(p.menge * verhaeltnis, 6)
+            p.menge = self._runde(p.menge * verhaeltnis, ticker)        # krumme Reste zahlt der Broker aus (hier vernachlässigt)
             self._offene_episode[ticker].split *= verhaeltnis
         self.kurse.split(self.symbol[ticker], verhaeltnis)
 
@@ -464,8 +484,8 @@ class Broker:
             e = {"ticker": ticker, "type": "STOCK", "workingScheduleId": 71, "isin": "US0000000000",
                  "currencyCode": waehrung, "name": name, "shortName": ticker.split("_")[0],
                  "maxOpenQuantity": 100000.0, "addedOn": "2018-07-12T07:10:11.000+03:00", "extendedHours": True}
-            if self.schritt_melden:                 # fehlt in der echten API (geprüft 2026-12-27, wissen/architektur.md)
-                e["minTradeQuantity"] = self.schritt
+            if self.bruchteile:                     # fehlt in der echten API: Der Bot kauft dann nur ganze Aktien
+                e["minTradeQuantity"] = self._schritt(ticker)
             return e
         liste = [eintrag(e["t212_ticker"], e.get("name", ""), "USD" if e.get("market", "US") == "US" else "EUR")
                  for e in watchlist]
@@ -513,7 +533,7 @@ class Broker:
         oid = None
         if pfad.startswith("/equity/orders/") and pfad.rsplit("/", 1)[1].isdigit():
             oid = int(pfad.rsplit("/", 1)[1])
-            schluessel = f"{methode} /equity/orders"
+            schluessel = "GET /equity/orders/id" if methode == "GET" else f"{methode} /equity/orders"
         if schluessel not in RATEN:
             return 404, {"code": "not-found", "path": pfad}, {}
         frei, kopf = self._rate(schluessel)
@@ -526,12 +546,12 @@ class Broker:
                     self.storniere(oid)
                     return 200, None, kopf
                 if oid not in self.offen:
-                    raise Abgelehnt(404, "order-not-found")
+                    raise Abgelehnt(404, "entity-not-found", "Order not found")
                 return 200, self.order_json(self.offen[oid]), kopf
             return 200, getattr(self, "_" + self._WEGE[schluessel])(params, koerper), kopf
         except Abgelehnt as exc:
-            return exc.status, {"type": f"/api-errors/{exc.code}", "title": exc.text, "status": exc.status,
-                                "code": exc.code}, kopf
+            return exc.status, {"type": f"/api-errors/{exc.code}", "title": TITEL.get(exc.code, exc.code), "status": exc.status,
+                                "detail": exc.text}, kopf
 
     _WEGE = {
         "GET /equity/account/cash": "konto", "GET /equity/account/info": "info", "GET /equity/portfolio": "portfolio",
@@ -577,12 +597,16 @@ class Broker:
     def _verzeichnis(self, params, koerper) -> list:
         return self.instrumente
 
-    def order_json(self, o: Order) -> dict:
+    def order_json(self, o: Order, historie: bool = False) -> dict:
         d = {"id": o.id, "ticker": o.ticker, "type": o.art, "side": "BUY" if o.kauf else "SELL", "quantity": round(o.menge, 6),
-             "filledQuantity": round(o.gefuellt, 6), "filledValue": round(o.wert, 6), "status": o.status,
-             "strategy": "QUANTITY", "timeInForce": o.gueltig, "createdAt": iso(o.erstellt), "currency": "USD",
+             "filledQuantity": round(o.gefuellt, 6), "status": o.status, "strategy": "QUANTITY", "currency": "USD",
+             "createdAt": iso(math.floor(o.erstellt)) if historie else iso(o.erstellt, SOFIA),
              "extendedHours": False, "initiatedFrom": "API" if o.herkunft == "API" else "IOS",
              "instrument": {"ticker": o.ticker, "name": o.sym, "currency": "USD", "isin": "US0000000000"}}
+        if not historie:
+            d["timeInForce"] = o.gueltig
+        if o.gefuellt:
+            d["filledValue"] = round(o.wert, 6)
         if o.limit:
             d["limitPrice"] = o.limit
         if o.stop:
@@ -599,9 +623,11 @@ class Broker:
         for o in reversed(self.historie):
             if len(items) >= n:
                 break
+            if params.get("ticker") not in (None, o.ticker):
+                continue
             if o.fills and o.fills[-1].sichtbar_ab > t:
                 continue                            # Störung: Historie hängt hinterher
-            it = {"order": self.order_json(o)}
+            it = {"order": self.order_json(o, historie=True)}
             if o.fills:
                 netto = sum(f.eur for f in o.fills)
                 it["fill"] = {"id": o.id + 1, "price": round(o.schnitt, 6), "quantity": round(math.copysign(o.gefuellt, o.menge), 6),

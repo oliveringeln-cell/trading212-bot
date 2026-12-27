@@ -4,6 +4,7 @@
   python -m sim.replay stoerung --laeufe 380
   python -m sim.replay vergleich
   python -m sim.replay zukunft --stichtag 2023-06-14
+  python -m sim.replay eichung
 
 Alle Befehle kennen --app <Ordner>: prüft den Bot-Code aus einem anderen Checkout, z. B. einem Pull Request.
 Ausgaben: data/replay/<Name>_<Zeit>/ (liegt nicht im Repo).
@@ -25,6 +26,7 @@ from sim.replay.lauf import MAX_PROZESSE, Plan, dauer_text, jahre, parallel, pla
 from sim.replay.pruefer import REGELN
 
 AUSGABE = Path(__file__).resolve().parents[2] / "data" / "replay"
+VON, BIS = "2017-01-01", "2026-12-24"
 
 
 def neuer_ordner(name: str) -> Path:
@@ -49,13 +51,14 @@ def _gemeinsam(p: argparse.ArgumentParser) -> None:
                    help="Jede Ausführung ist um so viele Basispunkte schlechter (Standard 5, gemessen im echten Journal)")
     p.add_argument("--setze", action="append", default=[], metavar="NAME=WERT",
                    help="Einstellung nur für diesen Lauf ändern, z. B. --setze swing_entry_delay_min=5 (mehrfach möglich)")
-    p.add_argument("--ohne-mindestmenge", action="store_true",
-                   help="minTradeQuantity fehlt wie in der echten API (geprüft 2026-12-27): der Bot kauft dann nur ganze Aktien")
+    p.add_argument("--bruchteile", action="store_true",
+                   help="minTradeQuantity nennen. In der echten API fehlt es (geprüft 2026-12-27), deshalb kauft der Bot von heute "
+                        "nur ganze Aktien. Mit diesem Schalter kauft er auch Teile, so wie es gedacht ist")
 
 
 def _zeitraum(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--von", default="2017-01-01")
-    p.add_argument("--bis", default="2026-12-24")
+    p.add_argument("--von", default=VON)
+    p.add_argument("--bis", default=BIS)
 
 
 def _lauf_optionen(p: argparse.ArgumentParser) -> None:
@@ -82,8 +85,17 @@ def grundplan(a, ordner: Path) -> Plan:
         return bool(getattr(a, name, False))
     return Plan(von=a.von, bis=a.bis, ordner=str(ordner), app=a.app, db=a.db, kapital=a.kapital, startwert=a.startwert,
                 vorsichtig=an("vorsichtig"), fein=not an("nur_tageskerzen"), springen=not an("durchgehend_wach"),
-                gedaechtnis=not an("ohne_gedaechtnis"), spanne_bp=a.spanne, rutscher_bp=a.rutscher, schritt_melden=not a.ohne_mindestmenge,
+                gedaechtnis=not an("ohne_gedaechtnis"), spanne_bp=a.spanne, rutscher_bp=a.rutscher, bruchteile=a.bruchteile,
                 kill_freigabe_tage=getattr(a, "freigabe_tage", None), einstellungen=neu)
+
+
+def schalter(a) -> str:
+    """Alles, was vom Standard abweicht: So rechnet der Befehl zum Nachstellen wirklich dasselbe."""
+    z = [f'--app "{a.app}"'] if a.app else []
+    z += ["--bruchteile"] if a.bruchteile else []
+    z += [f"--{n} {getattr(a, n)}" for n, standard in (("von", VON), ("bis", BIS), ("kapital", 1000.0), ("spanne", 4.0), ("rutscher", 5.0))
+          if getattr(a, n) != standard]
+    return "".join(" " + x for x in z + [f"--setze {x}" for x in a.setze])
 
 
 def _pruefe_fehler(ergebnisse: list[dict]) -> None:
@@ -97,7 +109,7 @@ def _pruefe_fehler(ergebnisse: list[dict]) -> None:
 # ---------------------------------------------------------------------------
 def rechne_lauf(a, ordner: Path) -> list[dict]:
     """Rechnet den Zeitraum, je Jahr ein Prozess oder am Stück. Ein Ergebnis je Startwert (Standard: nur einer)."""
-    grund, t0 = grundplan(a, ordner), time.time()
+    grund, code, t0 = grundplan(a, ordner), code_stand(a.app), time.time()
     teile = [(a.von, a.bis)] if a.am_stueck else jahre(a.von, a.bis)
     werte = [a.startwert + i for i in range(getattr(a, "startwerte", 1))]
     plaene = [plan_kopie(grund, von=v, bis=b, startwert=w, name=v[:4], ordner=str(lauf_ordner(ordner, werte, w) / v[:4]))
@@ -114,7 +126,7 @@ def rechne_lauf(a, ordner: Path) -> list[dict]:
         stuecke = alle[i * len(teile):(i + 1) * len(teile)]
         erg = bericht.verkette(stuecke)
         erg.update(startwert=w, sekunden=round(time.time() - t0, 1), abbrueche=[e["abbruch"] for e in stuecke if e["abbruch"]],
-                   code=code_stand(a.app), einstellungen=grund.einstellungen, annahmen=grund.annahmen())
+                   code=code, einstellungen=grund.einstellungen, annahmen=grund.annahmen())
         ergebnisse.append(erg)
     return ergebnisse
 
@@ -152,7 +164,7 @@ def befehl_stoerung(a) -> int:
     tage = stoerungen.starttage(a.von, a.bis, a.db)
     ordner = neuer_ordner(a.name or "stoerung")
     print(f"{a.laeufe} Störungsläufe, Startwerte {a.startwert} bis {a.startwert + a.laeufe - 1}. Ausgabe: {ordner}", flush=True)
-    grund, plaene = grundplan(a, ordner), []
+    grund, code, plaene = grundplan(a, ordner), code_stand(a.app), []
     for i in range(a.laeufe):
         nr = a.startwert + i
         art = arten[nr % len(arten)]
@@ -167,12 +179,12 @@ def befehl_stoerung(a) -> int:
             print(f"  {fertig[0]} von {len(plaene)} fertig", flush=True)
     ergebnisse = parallel(plaene, a.prozesse, melden)
     _pruefe_fehler(ergebnisse)
-    zeilen, alle, woher = [], [], f" --app {a.app}" if a.app else ""
+    zeilen, alle, mehr = [], [], schalter(a)
     for e in ergebnisse:
         st = e["stoerungen"]
         for v in e["verstoesse"]:
             alle.append({**v, "lauf": e["name"], "art": st["art"],
-                         "befehl": f"python -m sim.replay stoerung --art {st['art']} --startwert {e['name'].rsplit('-', 1)[1]} --laeufe 1 --zeige{woher}"})
+                         "befehl": f"python -m sim.replay stoerung --art {st['art']} --startwert {e['name'].rsplit('-', 1)[1]} --laeufe 1 --zeige{mehr}"})
         zeilen.append(dict(lauf=e["name"], art=st["art"], von=e["von"], trades=len(e["trades"]), neustarts=e["neustarts"],
                            stoerungen=sum(st["ausgeloest"].values()), hoch=sum(v["schwere"] == "hoch" for v in e["verstoesse"]),
                            verstoesse=len(e["verstoesse"]), abbruch=e["abbruch"] or "", fingerabdruck=e["fingerabdruck"]))
@@ -180,7 +192,7 @@ def befehl_stoerung(a) -> int:
     bericht.schreibe_csv(ordner / "verstoesse.csv", alle, ["lauf", "schwere", "regel", "zeit", "titel", "dauer_min", "gemeldet",
                                                           "text", "befehl"])
     (ordner / "verstoesse.json").write_text(json.dumps(alle, ensure_ascii=False, indent=1), encoding="utf-8")
-    kopf = dict(app=a.app or "", code=code_stand(a.app), annahmen=grund.annahmen(), startwert=a.startwert, laeufe=a.laeufe, arten=arten,
+    kopf = dict(app=a.app or "", code=code, annahmen=grund.annahmen(), startwert=a.startwert, laeufe=a.laeufe, arten=arten,
                 zeilen=zeilen)
     (ordner / "laeufe.json").write_text(json.dumps(kopf, ensure_ascii=False, indent=1), encoding="utf-8")
     text = stoerungs_bericht(zeilen, alle, kopf)
@@ -226,7 +238,8 @@ def gegen_bericht(ordner: Path, alle: list[dict], zeilen: list[dict]) -> str:
     alt = json.loads((ordner / "verstoesse.json").read_text(encoding="utf-8"))
     gemeinsam = {r["lauf"] for r in kopf["zeilen"]} & {r["lauf"] for r in zeilen}
     z = [f"## Gegenüberstellung ({len(gemeinsam)} gleiche Läufe)", "",
-         f"Vorher: {kopf.get('code') or ordner.name}. Gezählt sind Läufe mit dem Verstoß, in Klammern: davon vom Bot gemeldet.", "",
+         f"Vorher: {kopf.get('code') or ordner.name}. Annahmen dort: {kopf.get('annahmen', 'unbekannt')}. "
+         "Gezählt sind Läufe mit dem Verstoß, in Klammern: davon vom Bot gemeldet.", "",
          "| Schwere | Regel | vorher | jetzt |", "|---|---|---|---|"]
 
     def zaehle(vs, regel):
@@ -256,6 +269,15 @@ def befehl_zukunft(a) -> int:
     (ordner / "bericht.md").write_text(text, encoding="utf-8")
     print(text)
     return 0 if ok else 1
+
+
+def befehl_eichung(a) -> int:
+    from sim.replay.eichung import pruefe
+    ordner = neuer_ordner(a.name or "eichung")
+    text = pruefe(a.von, a.bis, a.db, a.app)
+    (ordner / "bericht.md").write_text(text, encoding="utf-8")
+    print(text)
+    return 0
 
 
 def befehl_vergleich(a) -> int:
@@ -303,6 +325,9 @@ def main(argv=None) -> int:
     p.add_argument("--stichtag", required=True)
     p.add_argument("--von", help="Beginn, Standard: 90 Tage vor dem Stichtag")
     p.set_defaults(fn=befehl_zukunft)
+    p = sub.add_parser("eichung", help="Taugen die erzeugten Tagesverläufe? Vergleich mit echten 5m- und 1h-Kerzen")
+    _gemeinsam(p), _zeitraum(p)
+    p.set_defaults(fn=befehl_eichung, von="2024-12-02", bis="2026-12-23")
     a = ap.parse_args(argv)
     return a.fn(a)
 

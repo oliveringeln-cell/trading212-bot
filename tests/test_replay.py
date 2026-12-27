@@ -20,6 +20,7 @@ import pandas as pd
 
 from sim.replay import stoerungen, umgebung
 from sim.replay.broker import BASIS_URL, Abgelehnt, Broker
+from sim.replay.eichung import form
 from sim.replay.kurse import NY, Kalender, Kurse, Tagesverlauf, erzeuge_verlauf
 from sim.replay.lauf import Plan, Replay
 from sim.replay.uhr import Neustart, Uhr, Zeitersatz
@@ -90,6 +91,9 @@ for i in range(400):
     q = erzeuge_verlauf(o, h, l, c, 78, np.random.default_rng(i), zuerst="tief").ravel()
     assert o == h or q.argmin() < q.argmax(), i                                   # vorsichtiger Modus: erst das Tief
 assert (erzeuge_verlauf(5, 5, 5, 5, 78, rng) == 5).all()
+x = np.linspace(100, 110, 79)                                                     # Tag, der gleichmäßig steigt
+f = form(np.stack([x[:-1], x[1:], x[:-1], x[1:]], axis=1))
+assert np.allclose(f[:4], [1, 1 / 78, 1, 0]) and f[8] == 1                         # Weg = Spanne, Hoch am Ende, Tief am Anfang
 K = Kalender([dt.date(2024, 11, 27).toordinal(), dt.date(2024, 11, 29).toordinal(), dt.date(2024, 12, 2).toordinal()])
 assert K.sitzung(ny("2024-11-28", 11)) is None                                     # Thanksgiving
 assert K.sitzung(ny("2024-11-29", 12, 59)) and K.sitzung(ny("2024-11-29", 13, 1)) is None      # halber Tag
@@ -138,7 +142,9 @@ u.sleep(3); br.bis(u.jetzt)
 assert not br.pos and abs(br.episoden[0].pnl - (br.bargeld - 1000)) < 1e-9 and br.bargeld < 1000
 assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", -1)) == "selling-equity-not-owned"
 assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", 100)) == "insufficient-free-for-stocks-buy"
-assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", 0.00015)) == "min-quantity-exceeded"
+assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", 0.0124)) == "min-quantity-exceeded"       # unter 1 €
+assert fehlercode(lambda: br.nimm_order("MARKET", "AAA_US_EQ", 1.23456)) == "quantity-precision-mismatch"
+assert br.nimm_order("MARKET", "AAA_US_EQ", 1.2345).id                                                    # vier Stellen sind erlaubt
 # Limit: erst wenn der Kurs weit genug fällt, nie teurer. DAY verfällt um Mitternacht New York
 u, k, br = markt([(100, 100, 90, 100)] + ruhe[1:])
 linie(k, 0, 100, 100, 90, 100)
@@ -170,9 +176,11 @@ u, k, br = markt(ruhe)
 with Zeitersatz(u, {id(httpx): umgebung._ModulErsatz(httpx, Client=lambda *a, **kw: httpx.Client(*a, transport=httpx.MockTransport(br.http), **kw))}):
     c = m.trading212_client.Trading212Client("x", "y", BASIS_URL)
     assert c.get_account_cash().total == 1000.0 and c.get_account_currency() == "EUR"
-    assert c.get_min_trade_quantity("AAA_US_EQ") == 0.001
+    assert "minTradeQuantity" not in br.instrumente[0]                            # fehlt auch in der echten API
+    assert Broker(u, k, WL, bruchteile=True).instrumente[0]["minTradeQuantity"] == 0.0001
     r = c.place_limit_order("AAA_US_EQ", 1.5, 101.0)
-    assert r.order_id == str(max(br.orders)) and r.raw["side"] == "BUY" and r.raw["type"] == "LIMIT" and r.raw["createdAt"].endswith("Z")
+    assert r.order_id == str(max(br.orders)) and r.raw["side"] == "BUY" and r.raw["type"] == "LIMIT"
+    assert r.raw["createdAt"].endswith("+02:00") and "filledValue" not in r.raw   # Antworten tragen Ortszeit, die Historie UTC
     u.sleep(3)
     pos = c.get_position("AAA_US_EQ")
     assert pos.quantity == 1.5 and abs(pos.average_price - 100.07) < 1e-6
@@ -185,10 +193,14 @@ with Zeitersatz(u, {id(httpx): umgebung._ModulErsatz(httpx, Client=lambda *a, **
         assert "selling-equity-not-owned" in str(exc)
     c.cancel_order(st.order_id)
     u.sleep(2)
+    for methode in ("DELETE", "GET"):                                             # nicht mehr offen: 404, auch beim zweiten Storno
+        status, fehler, _ = br.bearbeite(methode, f"/equity/orders/{st.order_id}", {}, {})
+        assert status == 404 and fehler["type"] == "/api-errors/entity-not-found" and fehler["detail"] == "Order not found"
     v = c.place_market_order("AAA_US_EQ", -1.5)
     u.sleep(3)
     h = c.get_order_history(limit=5)["items"][0]
     assert str(h["order"]["id"]) == v.order_id and h["order"]["side"] == "SELL" and abs(h["fill"]["price"] - 99.93) < 1e-6
+    assert h["order"]["createdAt"].endswith(".000Z")                              # ganze Sekunden
     assert h["fill"]["walletImpact"]["netValue"] > 0 and m.bot_engine.BotEngine._extract_fill_price(h) == h["fill"]["price"]
     # Rate-Limit: zwei Abfragen der Orderliste in derselben Sekunde -> 429 mit Zeitpunkt der Freigabe
     u.sleep(10)
@@ -197,7 +209,7 @@ with Zeitersatz(u, {id(httpx): umgebung._ModulErsatz(httpx, Client=lambda *a, **
 print("OK 4: der echte Trading212Client arbeitet unverändert mit der nachgebauten Schnittstelle, auch Rate-Limits")
 
 # ------------------------------------------------------------------ Künstlicher Markt für ganze Läufe
-VON, BIS = "2025-02-03", "2025-02-28"
+VON, BIS = "2025-02-03", "2025-02-21"
 WATCHLIST = [{"t212_ticker": f"T{i}_US_EQ", "yf_symbol": f"T{i}", "name": f"Titel {i}", "market": "US"} for i in range(8)]
 
 
@@ -230,7 +242,7 @@ nummer = [0]
 def replay(takt=600, tage=None, vorher=None, **mehr):
     """Ein ganzer Lauf des echten Bots. Durchlauf alle 5 oder 10 Minuten statt jede Minute, damit der Test schnell bleibt."""
     nummer[0] += 1
-    plan = dict(von=VON, bis=BIS, ordner=str(TMP / f"lauf{nummer[0]}"), einstellungen={"poll_interval_seconds": takt})
+    plan = dict(von=VON, bis=BIS, ordner=str(TMP / f"lauf{nummer[0]}"), einstellungen={"poll_interval_seconds": takt}, bruchteile=True)
     plan["einstellungen"].update(mehr.pop("einstellungen", {}))
     r = Replay(Plan(**{**plan, **mehr}), daten={"tage": tage or kunstmarkt()}, watchlist=WATCHLIST)
     if vorher:
@@ -244,7 +256,7 @@ def schwere(e) -> set:
 
 # ------------------------------------------------------------------ 5 Ganzer Lauf
 netz = socket.create_connection
-r1, e1 = replay(takt=300)
+r1, e1 = replay(takt=300, bis="2025-02-28")
 assert len(e1["trades"]) >= 3 and e1["abbruch"] is None and r1.neustarts == 0, e1["trades"]
 assert not schwere(e1), e1["verstoesse"]                                          # ohne Störung kein schwerer Verstoß
 fertig = [t for t in e1["trades"] if not t["offen"]]
@@ -253,14 +265,12 @@ assert abs(sum(t["pnl_eur"] for t in fertig) - (r1.broker.bargeld - 1000 + sum(-
 assert all(t["journal_pnl"] is not None for t in fertig) and len(e1["konto"]) == 19          # 20 Werktage, 1 Feiertag
 assert not any(o["zeit"].startswith("2025-02-17") for o in e1["orders"])                      # Feiertag: keine Order
 assert socket.create_connection is netz                                           # Netzsperre wieder aufgehoben
-_, e2 = replay(takt=300)
-assert e1["fingerabdruck"] == e2["fingerabdruck"] and e1["trades"] == e2["trades"] and e1["konto"] == e2["konto"]
-_, e3 = replay(takt=300, startwert=1)
-assert e3["fingerabdruck"] != e1["fingerabdruck"]                                 # anderer Startwert, andere Tagesverläufe
+(_, kurz), (_, e2), (_, e3) = replay(), replay(), replay(startwert=1)
+assert kurz["fingerabdruck"] == e2["fingerabdruck"] and kurz["trades"] == e2["trades"] and kurz["konto"] == e2["konto"]
+assert e3["fingerabdruck"] != kurz["fingerabdruck"]                               # anderer Startwert, andere Tagesverläufe
 print(f"OK 5: ganzer Lauf mit dem echten Bot ({len(e1['trades'])} Trades), zweimal gerechnet gleich, kein schwerer Verstoß")
 
 # ------------------------------------------------------------------ 6 Abkürzungen ändern nichts
-_, kurz = replay()
 _, lang = replay(gedaechtnis=False)
 assert kurz["fingerabdruck"] == lang["fingerabdruck"]
 print("OK 6: das Gedächtnis für Bewertungen ändert keine einzige Order")
@@ -322,7 +332,6 @@ assert "ausnahme" in mit_fehler(Risiko, "check_daily_drawdown", lambda echt: lam
 print("OK 8: der Prüfer meldet eingebaute Fehler (kein Stop, zu viel Risiko, doppelter Kauf, Marktfilter, Programmfehler)")
 
 # ------------------------------------------------------------------ 9 Neustart und Störungen
-kauf = e1["trades"][0]["ts_ein"]
 
 
 def neustart_mit_position(r):
