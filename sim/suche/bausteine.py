@@ -1,0 +1,269 @@
+"""Bausteine: Eine Taktik ist eine Liste von Bausteinen mit Zahlen, z. B.
+
+  {"trend": {"laengen": (50, 150, 200), "band": 0}, "schwankung": {"fenster": 20, "ziel": 15}, "schwelle": {"punkte": 10}}
+
+Reihenfolge beim Rechnen, egal in welcher Reihenfolge sie notiert sind:
+  1 Kern        trend | momentum | rotation     wie viel Prozent des Kontos in welche Anlage (mehrere Kerne: Mittelwert)
+  2 Schwankung  schwankung                      Einsatz kürzen, wenn der Markt stark schwankt
+  3 Ausweichen  ausweich                        freies Geld in Gold oder Anleihen, solange sie steigen
+  4 Geldmarkt   geldmarkt                       der Rest in den Geldmarkt-ETF, solange er mehr bringt als er kostet
+  5 Takt        takt                            nur wöchentlich oder monatlich entscheiden (fehlt = täglich)
+  - Schwelle    schwelle                        gehört zum Rechner: erst handeln ab x Punkten Abstand
+
+Alle Signale eines Handelstags stammen aus Schlusskursen VOR diesem Tag (siehe welten.py).
+Neuer Baustein: Funktion schreiben und mit `registriere` anmelden, mehr ist nicht nötig.
+"""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+
+from sim.suche.daten import kalender
+
+TAGE_JE_MONAT = 21
+BAUSTEINE: dict[str, dict] = {}
+
+
+def registriere(name: str, stufe: int, f, zahlen) -> None:
+    """stufe 1: f(p, korb) -> Gewichte (T,K). stufe 2 bis 5: f(W, p, korb) -> neue Gewichte.
+    zahlen: Funktion p -> Anzahl frei wählbarer Zahlen (für die Komplexitäts-Strafe)."""
+    BAUSTEINE[name] = dict(stufe=stufe, f=f, zahlen=zahlen)
+
+
+def schluessel(taktik: dict) -> str:
+    """Eindeutiger Name einer Taktik (zum Zählen und Vergleichen)."""
+    return json.dumps(taktik, sort_keys=True, ensure_ascii=False)
+
+
+def aus_json(text_oder_dict) -> dict:
+    d = json.loads(text_oder_dict) if isinstance(text_oder_dict, str) else text_oder_dict
+    return {b: {k: tuple(v) if isinstance(v, list) else v for k, v in p.items()} for b, p in d.items()}
+
+
+def zahlen(taktik: dict) -> int:
+    return sum(int(BAUSTEINE[b]["zahlen"](p)) for b, p in taktik.items())
+
+
+def schwelle(taktik: dict) -> float:
+    return taktik.get("schwelle", {}).get("punkte", 0) / 100.0
+
+
+def kurz(taktik: dict) -> str:
+    """Lesbare Kurzform."""
+    t = []
+    for b, p in taktik.items():
+        t.append(b + "(" + ", ".join(f"{k} {'/'.join(map(str, v)) if isinstance(v, tuple) else v}" for k, v in p.items()) + ")")
+    return " + ".join(t)
+
+
+# ---------------------------------------------------------------------------
+# Rechenhilfen (jeder Wert nutzt nur Werte bis zu seinem eigenen Tag)
+def gleitmittel(x: np.ndarray, n: int) -> np.ndarray:
+    """Durchschnitt der letzten n Werte, leer solange nicht alle n da sind."""
+    gut = np.isfinite(x)
+    s = np.concatenate([[0.0], np.cumsum(np.where(gut, x, 0.0))])
+    c = np.concatenate([[0], np.cumsum(gut)])
+    m = np.full(len(x), np.nan)
+    if len(x) >= n:
+        voll = c[n:] - c[:-n] == n
+        m[n - 1:] = np.where(voll, (s[n:] - s[:-n]) / n, np.nan)
+    return m
+
+
+def schwankung_je_jahr(x: np.ndarray, n: int) -> np.ndarray:
+    """Standardabweichung der letzten n Tagesrenditen (Logarithmus, Stichprobe n-1) mal Wurzel 252, in %."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r = np.concatenate([[np.nan], np.log(x[1:] / x[:-1])])
+    m1, m2 = gleitmittel(r, n), gleitmittel(r * r, n)
+    var = np.maximum(m2 - m1 * m1, 0.0) * n / (n - 1)
+    return 100 * np.sqrt(var * 252)
+
+
+def ueber_durchschnitt(x: np.ndarray, n: int, band: float = 0.0) -> np.ndarray:
+    """1 = Aufwärtstrend. band in %: rein erst über Durchschnitt + band, raus erst unter Durchschnitt - band."""
+    m = gleitmittel(x, n)
+    with np.errstate(invalid="ignore"):
+        if not band:
+            return (x > m).astype(float)
+        rein, raus = x > m * (1 + band / 100), x < m * (1 - band / 100)
+    raus |= ~np.isfinite(m)
+    i = np.where(rein | raus, np.arange(len(x)), 0)
+    i = np.maximum.accumulate(i)
+    return (rein[i]).astype(float)
+
+
+def _am_handelstag(welt, k: int, x: np.ndarray, leer: float) -> np.ndarray:
+    """Wert auf dem Signal-Kalender -> Wert, der an jedem Handelstag schon bekannt ist."""
+    karte = welt.sig[k][1]
+    return np.where(karte >= 0, x[np.maximum(karte, 0)], leer)
+
+
+def trend(welt, k: int, n: int, band: float = 0.0) -> np.ndarray:
+    return welt.merke(("trend", k, n, band), lambda: _am_handelstag(welt, k, ueber_durchschnitt(welt.sig[k][0], n, band), 0.0))
+
+
+def schwankung(welt, k: int, n: int) -> np.ndarray:
+    return welt.merke(("schw", k, n), lambda: _am_handelstag(welt, k, schwankung_je_jahr(welt.sig[k][0], n), np.nan))
+
+
+def rendite(welt, tage: int) -> np.ndarray:
+    """Rendite jeder Anlage über `tage` Handelstage bis zum Vortag (T,K), mit Dividenden, in der Währung der Welt."""
+    def f():
+        out = np.full((welt.T, welt.K), np.nan)
+        if welt.T > tage + 1:
+            out[tage + 1:] = welt.wert[tage:-1] / welt.wert[:-tage - 1] - 1
+        return out
+    return welt.merke(("rend", tage), f)
+
+
+def staerke(welt, monate: tuple) -> np.ndarray:
+    """Trendstärke: Mittel der Renditen über mehrere Monatslängen."""
+    return welt.merke(("staerke", monate), lambda: sum(rendite(welt, TAGE_JE_MONAT * m) for m in monate) / len(monate))
+
+
+# ---------------------------------------------------------------------------
+# 1 Kern
+def _kern_trend(p, korb):
+    """Anteil der Durchschnitte, über denen der Schluss des Kern-Marktes liegt."""
+    w = korb.welt
+    W = np.zeros((w.T, w.K))
+    W[:, korb.kern] = sum(trend(w, korb.kern, n, p.get("band", 0)) for n in p["laengen"]) / len(p["laengen"])
+    return W
+
+
+def _kern_momentum(p, korb):
+    """Anteil der Rückblick-Längen (Monate), über die der Kern-Markt im Plus liegt."""
+    w = korb.welt
+    W = np.zeros((w.T, w.K))
+    with np.errstate(invalid="ignore"):
+        W[:, korb.kern] = sum((rendite(w, TAGE_JE_MONAT * m)[:, korb.kern] > 0).astype(float) for m in p["monate"]) / len(p["monate"])
+    return W
+
+
+def _kern_rotation(p, korb):
+    """Die `anzahl` stärksten Risiko-Anlagen, jede nur, wenn sie den Filter besteht. Jeder Platz ist gleich groß."""
+    w = korb.welt
+
+    def f():
+        M = staerke(w, p["monate"])
+        with np.errstate(invalid="ignore"):
+            if p["filter"] == "plus":
+                gut = M > 0
+            elif p["filter"] == "geldmarkt":
+                g = M[:, korb.geld] if korb.geld is not None else np.zeros(w.T)
+                gut = M > np.nan_to_num(g)[:, None]
+            else:                                           # Schluss über dem 200-Tage-Durchschnitt
+                gut = np.stack([trend_wert(w, k, 200) for k in range(w.K)], axis=1) > 0
+        gestern = np.concatenate([np.zeros((1, w.K), bool), w.da[:-1]])
+        gut = gut & np.isfinite(M) & gestern & w.da & korb.risiko
+        plaetze = np.minimum(p["anzahl"], np.maximum((gestern & w.da & korb.risiko).sum(1), 1))
+        S = np.where(gut, M, -np.inf)
+        rang = np.argsort(np.argsort(-S, axis=1, kind="stable"), axis=1, kind="stable")
+        nimm = gut & (rang < plaetze[:, None])
+        if p.get("gewichtung", "gleich") == "gleich":
+            return nimm / plaetze[:, None]
+        s = np.stack([w.merke(("schw_wert", k, 63), lambda k=k: _verschoben(schwankung_je_jahr(w.wert[:, k], 63))) for k in range(w.K)], 1)
+        kehr = np.where(nimm & (s > 0), 1 / np.where(s > 0, s, 1), 0.0)
+        summe = kehr.sum(1, keepdims=True)
+        return np.where(summe > 0, kehr / np.where(summe > 0, summe, 1), 0.0) * (nimm.sum(1) / plaetze)[:, None]
+    return w.merke(("rotation", korb.ohne, tuple(sorted(p.items()))), f).copy()
+
+
+def _verschoben(x):
+    return np.concatenate([[np.nan], x[:-1]])
+
+
+def trend_wert(w, k, n):
+    """Trend auf dem Wert der Anlage in der Währung der Welt (nicht auf dem Heimatkurs)."""
+    return w.merke(("trend_wert", k, n), lambda: np.nan_to_num(_verschoben(ueber_durchschnitt(w.wert[:, k], n))))
+
+
+# 2 Schwankung
+def _schwankung(W, p, korb):
+    """Einsatz = Anteil x min(1, Zielschwankung / gemessene Schwankung), je Anlage."""
+    w = korb.welt
+    for k in np.flatnonzero(korb.risiko):
+        if (W[:, k] > 0).any():
+            s = schwankung(w, k, p["fenster"])
+            with np.errstate(invalid="ignore", divide="ignore"):
+                W[:, k] *= np.where(np.isfinite(s), np.minimum(1.0, p["ziel"] / np.maximum(s, 1e-9)), 0.0)
+    return W
+
+
+# 3 Ausweichen
+def _ausweich(W, p, korb):
+    """Der freie Teil geht zu gleichen Teilen an die Ausweich-Anlagen, aber nur an die im Aufwärtstrend."""
+    w = korb.welt
+    ks = [k for k in (korb.rolle(a) for a in p["anlagen"]) if k is not None]
+    if not ks:
+        return W
+    frei = np.maximum(1 - W.sum(1), 0.0)
+    gestern = np.concatenate([np.zeros((1, w.K), bool), w.da[:-1]]) & w.da
+    n = np.maximum(gestern[:, ks].sum(1), 1)
+    laengen = (50, 150, 200) if p["filter"] == "drittel" else (p["filter"],)
+    for k in ks:
+        an = sum(trend_wert(w, k, m) for m in laengen) / len(laengen)
+        W[:, k] += np.where(gestern[:, k], frei * an / n, 0.0)
+    return W
+
+
+# 4 Geldmarkt
+def _geldmarkt(W, p, korb):
+    """Rest in den Geldmarkt, wenn er in den letzten 63 Handelstagen mehr als eine Rundreise (0,1 %) gebracht hat."""
+    if korb.geld is not None:
+        w = korb.welt
+        with np.errstate(invalid="ignore"):
+            an = rendite(w, 63)[:, korb.geld] > p.get("huerde", 0.1) / 100
+        W[:, korb.geld] = np.where(an & w.da[:, korb.geld], np.maximum(1 - W.sum(1), 0.0), 0.0)
+    return W
+
+
+# 5 Takt
+def entscheidungstage(welt, takt: str) -> np.ndarray:
+    """Erster Handelstag jeder Woche bzw. jedes Monats. An den anderen Tagen wird nicht gehandelt."""
+    def f():
+        k = kalender(welt.tage)
+        x = k.year.to_numpy() * 100 + k.month.to_numpy() if takt == "monat" else (welt.tage + 3) // 7
+        return np.concatenate([[True], x[1:] != x[:-1]])
+    return welt.merke(("takt", takt), f)
+
+
+def _takt(W, p, korb):
+    W[~entscheidungstage(korb.welt, p["takt"])] = np.nan
+    return W
+
+
+registriere("trend", 1, _kern_trend, lambda p: len(p["laengen"]) + (1 if p.get("band") else 0))
+registriere("momentum", 1, _kern_momentum, lambda p: len(p["monate"]))
+registriere("rotation", 1, _kern_rotation, lambda p: len(p["monate"]) + 2 + (p.get("gewichtung", "gleich") != "gleich"))
+registriere("schwankung", 2, _schwankung, lambda p: 2)
+registriere("ausweich", 3, _ausweich, lambda p: len(p["anlagen"]) + 1)
+registriere("geldmarkt", 4, _geldmarkt, lambda p: 1)
+registriere("takt", 5, _takt, lambda p: 1)
+registriere("schwelle", 9, lambda W, p, korb: W, lambda p: 1)
+
+
+# ---------------------------------------------------------------------------
+def gewichte(taktik: dict, korb) -> np.ndarray:
+    """Zielgewichte (T,K) für jeden Handelstag. NaN = heute keine Entscheidung."""
+    kerne = [BAUSTEINE[b]["f"](p, korb) for b, p in taktik.items() if BAUSTEINE[b]["stufe"] == 1]
+    if not kerne:
+        raise ValueError("Taktik ohne Kern")
+    W = kerne[0] if len(kerne) == 1 else sum(kerne) / len(kerne)
+    for b, p in sorted(taktik.items(), key=lambda x: BAUSTEINE[x[0]]["stufe"]):
+        if BAUSTEINE[b]["stufe"] > 1:
+            W = BAUSTEINE[b]["f"](W, p, korb)
+    return W
+
+
+def nutzt(taktik: dict, korb) -> list[int]:
+    """Risiko-Anlagen, die diese Taktik überhaupt halten kann (für den Vergleich mit einer festen Mischung)."""
+    if "rotation" in taktik or any(BAUSTEINE[b].get("alle") for b in taktik):
+        return [int(k) for k in np.flatnonzero(korb.risiko)]
+    ks = [korb.kern]
+    for a in taktik.get("ausweich", {}).get("anlagen", ()):
+        k = korb.rolle(a)
+        if k is not None and k not in ks:
+            ks.append(k)
+    return ks
