@@ -3,10 +3,11 @@ der Bot vorher doppelt gekauft, eine Position vergessen oder zu viel verkauft ha
 Echter Client, echte Engine, nur Trading 212 ist nachgebaut (tests/nachbau_t212.py). Kein Netz, kein Konto.
 Start:  python tests/test_ablaeufe.py             alle Tests
         python tests/test_ablaeufe.py test_n01    nur Tests, deren Name so beginnt"""
-import contextlib, json, os, sqlite3, sys, time
+import contextlib, json, os, sqlite3, sys, threading, time
 
-from nachbau_t212 import (A, B, KURS, MELDUNGEN, SET, WL, Absturz, Uhr, be, bot, broker, gesperrt, im_journal, iso, journal,
-                          kerzen, letzter_trade, tick)
+from nachbau_t212 import (A, B, ECHTES_SLEEP, KURS, MELDUNGEN, SET, WL, Absturz, Uhr, be, bot, broker, gesperrt, im_journal, iso,
+                          journal, kerzen, letzter_trade, tick)
+from app.state import BotStatus
 from app.trading212_client import Trading212ApiError, order_ausgang
 
 NUR_A = WL[:1]                                        # Watchlist mit nur einem Titel
@@ -898,6 +899,295 @@ def test_p10e_mensch_verkauft_nur_eigene_stuecke():
     tick(e)
     assert not journal(e) and b.bestand(A) == 0.53
     print("OK P10e: eigene Stuecke fehlen, der Verkauf des Bots steht nirgends -> Trade wird normal weiter verwaltet")
+
+
+# ================================================================ N8) Kill-Switch waehrend eines Durchlaufs
+class Knopf:
+    """Der Kill-Switch im Dashboard: laeuft in einem eigenen Thread, waehrend der Bot-Thread mitten in etwas steckt."""
+    def __init__(self, e):
+        self.e, self.antwort = e, None
+        self.thread = threading.Thread(target=self._druecken, daemon=True)
+
+    def _druecken(self):
+        self.antwort = self.e.kill()
+
+    def druecken(self):
+        """Druecken und den Bot-Thread weiterlaufen lassen, sobald der Stopp gesetzt ist."""
+        if not self.thread.is_alive() and self.antwort is None:
+            self.thread.start()
+            assert self.e._stop_event.wait(10)
+
+    def ergebnis(self):
+        self.thread.join(60)
+        assert self.antwort is not None, "der Kill-Switch haengt"
+        return self.antwort
+
+
+def test_n08a_kill_waehrend_der_kursabfrage():
+    """Kill (oder Pause) kommt, waehrend der Bot Kurse laedt. Vorher ging die Kauf-Order danach trotzdem noch raus."""
+    for was in ("kill", "pause"):
+        b = broker(); e, o = bot(b)
+        knopf = Knopf(e)
+
+        def kurs(sym, tf, period=None, timeout_seconds=20):
+            if tf == "5m":
+                knopf.druecken() if was == "kill" else e.pause()
+            return kerzen(sym, tf, period, timeout_seconds)
+        be.fetch_candles = kurs
+        tick(e)
+        if was == "kill":
+            assert knopf.ergebnis() == {"closed_positions": [], "errors": []}
+        assert not b.posts, f"{was}: {len(b.posts)} Orders gingen danach noch raus"
+        assert not journal(e) and not gesperrt(o)
+    print("OK N8a: Kill oder Pause waehrend der Kursabfrage -> danach geht kein Kauf mehr raus")
+
+
+def test_n08b_kill_mitten_im_kauf():
+    """Kill, waehrend der Bot auf die Ausfuehrung wartet. Vorher meldete er "keine Position", und danach wurde gekauft."""
+    for fall in ("wird nicht ausgefuehrt", "ausgefuehrt, dann Storno 404", "Storno bestaetigt, trotzdem ausgefuehrt"):
+        b = broker(); e, o = bot(b)
+        knopf = Knopf(e)
+        b.fuellplan = lambda x: [(0.5, abs(x["quantity"]))] if x["quantity"] < 0 else []
+
+        def bei_get(pfad, n):
+            if pfad == "/equity/portfolio" and b.kaeufe():
+                knopf.druecken()
+
+        def bei_delete(x, n):
+            if x["quantity"] > 0 and "404" in fall:
+                b.fuelle(x, x["quantity"])
+            if x["quantity"] > 0 and "trotzdem" in fall:
+                Uhr.wecker.append((Uhr.mono + 2.0, lambda: b.fuelle(x, x["quantity"])))
+                return "zu_spaet"
+        b.bei_get, b.bei_delete = bei_get, bei_delete
+        tick(e)
+        antwort = knopf.ergebnis()
+        Uhr.vor(120)
+        assert b.bestand(A) == 0 and not b.offen(), f"{fall}: nach dem Kill liegen {b.bestand(A)} Stueck beim Broker, offen {b.offen()}"
+        assert not journal(e) and not gesperrt(o), fall
+        assert antwort == {"closed_positions": [] if "nicht" in fall else [A], "errors": []}, f"{fall}: {antwort}"
+        assert len(b.kaeufe()) == 1 and not b.stops(), fall
+    print("OK N8b: Kill mitten im Kauf -> wartet auf das Ergebnis, storniert oder verkauft mit")
+
+
+def test_n08c_kill_mitten_im_verkauf():
+    """Bot verkauft gerade selbst (Stop-Loss), da kommt der Kill-Switch. Im selben Titel liegen eigene Stuecke eines Menschen."""
+    b, e, o = gekauft(1.53)
+    knopf = Knopf(e)
+    b.bei_post = lambda x: knopf.druecken() if x["type"] == "MARKET" else None
+    unter_den_stop(b, e)
+    tick(e)
+    antwort = knopf.ergebnis()
+    assert b.bestand(A) == 1.53 and len(verkaufs_posts(b)) == 1, f"Bestand {b.bestand(A)}, {len(verkaufs_posts(b))} Verkaeufe"
+    assert not journal(e) and not antwort["errors"], antwort
+    print("OK N8c: Kill mitten im Verkauf -> nur einmal verkauft, fremde Stuecke unberuehrt")
+
+
+def test_n08d_kill_wartet_nicht_ewig():
+    """Der Bot-Thread haengt in einem Kauf (Netz tot). Dann verkauft der Kill-Switch, was er kennt, und sagt, was offen ist."""
+    b, e, o = gekauft()
+    e._KILL_WARTEZEIT_S = 0.2
+    fertig = threading.Event()
+
+    def haengt():
+        with e._order_lock:
+            fertig.wait(20)
+    th = threading.Thread(target=haengt, daemon=True); th.start()
+    r = e.kill()
+    fertig.set(); th.join()
+    assert r["closed_positions"] == [A] and b.bestand(A) == 0 and "läuft noch" in r["errors"][0], r
+
+    b = broker(); e, o = bot(b)                       # vor dem Kill war ein Kauf unklar und ist es noch
+    stirbt(e, "vor dem Senden")
+    e, _ = bot(b, o)
+    r = e.kill()
+    assert r["closed_positions"] == [] and A in r["errors"][0] and "ungeklärt" in r["errors"][0], r
+    print("OK N8d: Kill wartet begrenzt und nennt offene Kaeufe")
+
+
+def test_n08e_start_direkt_nach_dem_kill():
+    """Kill und gleich wieder Start, waehrend der alte Durchlauf noch laeuft. Vorher stand RUNNING im Dashboard, aber der alte
+    Thread beendete sich danach, und es lief gar kein Bot mehr."""
+    b = broker(); e, o = bot(b)
+    im_durchlauf, weiter = threading.Event(), threading.Event()
+
+    def kurs(sym, tf, period=None, timeout_seconds=20):
+        if tf == "5m":
+            im_durchlauf.set()
+            assert weiter.wait(20)
+        return kerzen(sym, tf, period, timeout_seconds)
+    be.fetch_candles = kurs
+    e.start()
+    assert im_durchlauf.wait(20)
+    alt = e._thread
+    e.kill()
+    assert e.state.status == BotStatus.STOPPED and not e.is_running()
+    starten = threading.Thread(target=e.start, daemon=True); starten.start()
+    weiter.set()
+    starten.join(20); alt.join(20)
+    assert e.is_running() and e._thread is not alt and e.state.status == BotStatus.RUNNING, (e.is_running(), e.state.status)
+    e.kill(); e._thread.join(20)
+    assert e.state.status == BotStatus.STOPPED and not e._thread.is_alive()
+    print("OK N8e: Start direkt nach dem Kill -> wartet auf den alten Durchlauf, dann laeuft der Bot wirklich")
+
+
+def test_n08f_status_nach_dem_kill():
+    b = broker(); e, o = bot(b)
+    knopf = Knopf(e)
+    b.bei_get = lambda pfad, n: knopf.druecken() if pfad == "/equity/account/cash" else None
+    tick(e)
+    knopf.ergebnis()
+    assert e.state.status == BotStatus.STOPPED and not b.posts, f"nach dem Kill steht {e.state.status} im Dashboard"
+    e.resume()
+    assert e.state.status == BotStatus.STOPPED, "Fortsetzen ohne laufenden Bot darf nicht RUNNING anzeigen"
+    e.pause()
+    assert e.state.status == BotStatus.STOPPED
+    print("OK N8f: nach dem Kill bleibt STOPPED stehen, auch bei Pause und Fortsetzen")
+
+
+def im_durchlauf_angehalten(e):
+    """Startet den Bot und haelt ihn mitten im ersten Durchlauf an. Rueckgabe: Schalter, der ihn weiterlaufen laesst."""
+    da, weiter = threading.Event(), threading.Event()
+
+    def kurs(sym, tf, period=None, timeout_seconds=20):
+        if tf == "5m":
+            da.set()
+            assert weiter.wait(20)
+        return kerzen(sym, tf, period, timeout_seconds)
+    be.fetch_candles = kurs
+    e.start()
+    assert da.wait(20)
+    return weiter
+
+
+def bot_threads(e):
+    return [t for t in threading.enumerate() if getattr(t, "_target", None) == e._run_loop]
+
+
+def test_n08g_start_und_kill_kurz_nacheinander():
+    """Waehrend der alte Durchlauf noch ausklingt, wird mehrfach gedrueckt. Zwei Bot-Threads auf einem Konto waeren wie zwei
+    Live-Instanzen: Jeder kauft fuer sich."""
+    b = broker(); e, o = bot(b)
+    weiter = im_durchlauf_angehalten(e)
+    e.kill()
+    starts = [threading.Thread(target=e.start, daemon=True) for _ in range(3)]
+    for th in starts:
+        th.start()
+    ECHTES_SLEEP(0.3)
+    weiter.set()
+    for th in starts:
+        th.join(30)
+    laufend = len(bot_threads(e))
+    assert laufend == 1 and e.is_running(), f"{laufend} Bot-Threads laufen gleichzeitig"
+    e.kill(); e._thread.join(20)
+
+    b = broker(); e, o = bot(b)                       # Kill, Start, wieder Kill: Der letzte Knopf zaehlt
+    weiter = im_durchlauf_angehalten(e)
+    e.kill()
+    th = threading.Thread(target=e.start, daemon=True); th.start()
+    ECHTES_SLEEP(0.3)
+    e.kill()
+    weiter.set(); th.join(30)
+    assert not e.is_running() and e.state.status == BotStatus.STOPPED, "nach dem zweiten Kill lief der Bot weiter"
+    for t in bot_threads(e):
+        t.join(20)
+    print("OK N8g: mehrfach Start -> genau ein Bot-Thread; Kill waehrend des Startens -> bleibt gestoppt")
+
+
+def test_n08h_kill_waehrend_ein_kauf_nachgetragen_wird():
+    """Nach einem Absturz traegt der Bot-Thread den Kauf gerade nach, da kommt der Kill-Switch und sieht denselben Kauf."""
+    b = broker(); e, o = bot(b)
+    stirbt(e, "vor dem Journal-Eintrag")
+    e, _ = bot(b, o)
+    knopf, zweiter = Knopf(e), threading.Event()
+
+    def bei_get(pfad, n):
+        if pfad == "/equity/history/orders":
+            if threading.current_thread() is knopf.thread:
+                zweiter.set()
+            else:
+                knopf.druecken()
+                zweiter.wait(1.5)                     # so weit kommt der Kill-Switch nur, wenn er nicht wartet
+    b.bei_get = bei_get
+    tick(e)
+    antwort = knopf.ergebnis()
+    alle = e.journal.get_trades(limit=9)
+    assert len(alle) == 1, f"{len(alle)} Eintraege fuer einen Kauf"
+    assert antwort == {"closed_positions": [A], "errors": []} and b.bestand(A) == 0 and len(verkaufs_posts(b)) == 1, antwort
+    print("OK N8h: Kill, waehrend ein Kauf nachgetragen wird -> ein Eintrag, ein Verkauf")
+
+
+def test_n08i_kill_laesst_keinen_stop_zurueck():
+    """Der Stop laesst sich nicht stornieren, verkauft wird trotzdem (im selben Titel liegen eigene Stuecke eines Menschen).
+    Danach laeuft kein Bot mehr. Der vergessene Stop wuerde spaeter die eigenen Stuecke verkaufen."""
+    b, e, o = gekauft(3.0)
+    b.bei_delete = lambda x, n: "502" if n <= 3 else None      # erst beim zweiten Anlauf klappt es
+    r = e.kill()
+    assert r == {"closed_positions": [A], "errors": []} and not b.stops() and b.bestand(A) == 3.0, (r, b.stops())
+
+    b, e, o = gekauft(3.0)
+    b.bei_delete = lambda x, n: "502"
+    r = e.kill()
+    assert r["closed_positions"] == [A] and len(b.stops()) == 1
+    assert len(r["errors"]) == 1 and A in r["errors"][0] and "Stop" in r["errors"][0], f"der Stop liegt noch im Markt, gesagt wird: {r}"
+    print("OK N8i: Kill storniert den Stop noch einmal oder sagt, dass er noch im Markt liegt")
+
+
+def test_n08j_haengender_kauf_wird_nach_dem_kill_noch_verkauft():
+    """Der Kauf haengt so lange, dass der Kill-Switch nicht mehr auf ihn wartet. Danach kommt die Verbindung wieder, und es
+    wurde doch gekauft. Der Bot ist dann gestoppt: Ohne Notverkauf bliebe die Position ganz ohne Schutz liegen."""
+    b = broker(); e, o = bot(b)
+    e._KILL_WARTEZEIT_S = 0.2
+    haengt, weiter = threading.Event(), threading.Event()
+
+    def bei_get(pfad, n):
+        if pfad == "/equity/portfolio" and b.kaeufe() and not haengt.is_set():
+            haengt.set()
+            assert weiter.wait(20)
+    b.bei_get = bei_get
+    b.fuellplan = lambda x: [(0.1, abs(x["quantity"]))]
+    e.start()
+    assert haengt.wait(20)
+    r = e.kill()
+    assert r["closed_positions"] == [] and "läuft noch" in r["errors"][0] and not verkaufs_posts(b), r
+    MELDUNGEN.clear()
+    weiter.set(); e._thread.join(20)
+    assert b.bestand(A) == 0 and not journal(e), f"nach dem Kill liegen {b.bestand(A)} Stueck ohne Stop und ohne Bot im Depot"
+    assert len(b.kaeufe()) == len(verkaufs_posts(b)) == 1 and not b.stops() and not gesperrt(o)
+    assert e.state.status == BotStatus.STOPPED and A in MELDUNGEN[-1][1] and "Fehler" not in MELDUNGEN[-1][1], MELDUNGEN
+    print("OK N8j: ein haengender Kauf, der erst nach dem Kill fertig wird -> wird auch noch verkauft")
+
+
+def test_n08k_kill_waehrend_der_bot_seinen_verkauf_vorbereitet():
+    """Der Bot will gerade verkaufen und hat schon nachgesehen, dass noch kein Verkauf unterwegs ist. Kommt da der Kill-Switch
+    und wartet nicht mehr, darf nur einer von beiden senden."""
+    b, e, o = gekauft(1.53)
+    e._KILL_WARTEZEIT_S = 0.2
+    knopf, nachgesehen = Knopf(e), []
+
+    def bei_get(pfad, n):
+        if pfad == "/equity/history/orders":
+            nachgesehen.append(1)
+        elif pfad == "/equity/account/cash" and nachgesehen and knopf.antwort is None and not knopf.thread.is_alive():
+            knopf.druecken(); knopf.thread.join(20)      # letzte Abfrage vor dem Senden
+    unter_den_stop(b, e)
+    b.bei_get = bei_get
+    tick(e)
+    assert b.bestand(A) == 1.53 and len(verkaufs_posts(b)) == 1, f"{len(verkaufs_posts(b))} Verkaeufe, von 1.53 eigenen Stuecken sind {b.bestand(A)} uebrig"
+    assert not journal(e)
+    print("OK N8k: Kill und eigener Verkauf im selben Moment -> genau ein Verkauf")
+
+
+def test_n08l_geschlossen_bleibt_geschlossen():
+    """Kill-Switch und Abgleich finden denselben Verkauf. Der zweite Eintrag darf den ersten nicht ueberschreiben."""
+    b, e, o = gekauft()
+    nr = journal(e)[0]["id"]
+    pnl = e.journal.log_exit(nr, exit_price=150.0, exit_reason="Kill-Switch", t212_exit_order_id="1", exit_price_source="broker", fx_rate=0.8)
+    noch_mal = e.journal.log_exit(nr, exit_price=99.0, exit_reason="Abgleich geschaetzt", t212_exit_order_id=None, exit_price_source="schaetzung")
+    t = letzter_trade(e)
+    assert (t["exit_price"], t["exit_reason"], t["exit_price_source"], t["pnl_abs"]) == (150.0, "Kill-Switch", "broker", pnl), t
+    assert noch_mal == pnl
+    print("OK N8l: ein geschlossener Trade wird nicht ueberschrieben")
 
 
 if __name__ == "__main__":

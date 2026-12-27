@@ -15,6 +15,7 @@ erheblichen Verlustrisiko verbunden. Immer zuerst ausgiebig im "practice"
 from __future__ import annotations
 
 import bisect
+import functools
 import json
 import logging
 import threading
@@ -66,11 +67,23 @@ _TZ_CLOSE_MINUTES = {
 _DEFAULT_MARKET = "US"
 
 
+def _einzeln(fn):
+    """Kauf, Verkauf und Stop-Orders laufen nie gleichzeitig: Der Kill-Switch kommt aus dem Dashboard-Thread, waehrend der
+    Bot-Thread mitten in einem Kauf stecken kann."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        with self._order_lock:
+            return fn(self, *args, **kwargs)
+    return wrapper
+
+
 class BotEngine:
     # Anzahl aufeinanderfolgender API-Fehler im Haupt-Loop, ab der eine Desktop-
     # Benachrichtigung ausgeloest wird (statt schon beim ersten kurzen Netzwerk-
     # Aussetzer, z.B. "[Errno 8] nodename nor servname provided, or not known").
     _TICK_ERROR_NOTIFY_THRESHOLD = 3
+    # So lange wartet der Kill-Switch hoechstens auf einen laufenden Kauf oder Verkauf, bevor er trotzdem verkauft.
+    _KILL_WARTEZEIT_S = 90.0
 
     def __init__(self, client: Trading212Client, state: BotState,
                  settings_getter, watchlist_getter, dry_run: bool = False):
@@ -94,6 +107,10 @@ class BotEngine:
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._pause_event = threading.Event()  # gesetzt = pausiert
+        self._order_lock = threading.RLock()   # siehe _einzeln
+        self._schalter_lock = threading.Lock() # Start und Notverkauf nacheinander
+        self._kills = 0                        # so oft wurde der Kill-Switch gedrueckt (siehe start)
+        self._kill_nachholen = False           # Notverkauf lief, ohne auf einen haengenden Kauf zu warten (siehe _run_loop)
         self._daily_limit_notified = False
         # Zaehlt aufeinanderfolgende Trading212-API-Fehler im Haupt-Loop (z.B. kurze
         # DNS-/Netzwerk-Aussetzer). Verhindert, dass jeder einzelne kurze Aussetzer
@@ -138,32 +155,56 @@ class BotEngine:
     # Lifecycle
     # ------------------------------------------------------------------
     def start(self) -> None:
-        if self._thread and self._thread.is_alive():
+        if self.is_running():
             self._pause_event.clear()
             self.state.update(status=BotStatus.RUNNING)
             return
-        self._stop_event.clear()
-        self._pause_event.clear()
-        self.state.update(status=BotStatus.RUNNING, last_error=None)
-        self._thread = threading.Thread(target=self._run_loop, daemon=True)
-        self._thread.start()
+        # Nach dem Kill-Switch erst den alten Durchlauf und den Notverkauf zu Ende kommen lassen. Nie zwei Bot-Threads zugleich.
+        alt, kills = self._thread, self._kills
+        if alt is not None:
+            alt.join(timeout=60)
+        if (alt is not None and alt.is_alive()) or not self._schalter_lock.acquire(timeout=60):
+            self.state.set_error("Nicht gestartet: Der alte Durchlauf läuft noch. Bitte in einer Minute noch einmal starten.")
+            logger.warning("Start abgelehnt: der alte Durchlauf laeuft noch.")
+            return
+        try:
+            if self._thread is not alt:
+                return      # zweimal auf Start gedrueckt: Der erste Klick war schneller
+            self._stop_event.clear()
+            if self._kills != kills:
+                self._stop_event.set()      # waehrend des Wartens kam noch ein Kill: Der letzte Knopf zaehlt
+                return
+            self._pause_event.clear()
+            self.state.update(status=BotStatus.RUNNING, last_error=None)
+            self._thread = threading.Thread(target=self._run_loop, daemon=True)
+            self._thread.start()
+        finally:
+            self._schalter_lock.release()
         logger.info("Bot-Engine gestartet (dry_run=%s)", self.dry_run)
 
     def pause(self) -> None:
         self._pause_event.set()
+        if not self.is_running():      # gestoppt bleibt gestoppt, sonst stimmt die Anzeige im Dashboard nicht
+            return
         self.state.update(status=BotStatus.PAUSED)
         logger.info("Bot-Engine pausiert")
 
     def resume(self) -> None:
         self._pause_event.clear()
+        if not self.is_running():
+            return
         self.state.update(status=BotStatus.RUNNING)
         logger.info("Bot-Engine fortgesetzt")
 
-    def kill(self, liquidate_all: bool = False) -> dict:
+    def kill(self, liquidate_all: bool = False, nachgeholt: bool = False) -> dict:
         """Notfall-Stopp: hält die Loop an und schließt alle vom Bot geöffneten Positionen
         sofort per Market-Order. Mit liquidate_all=True werden zusätzlich auch alle
-        anderen im Trading212-Portfolio vorhandenen Positionen verkauft (Vorsicht!)."""
-        logger.warning("KILL-SWITCH ausgelöst (liquidate_all=%s)", liquidate_all)
+        anderen im Trading212-Portfolio vorhandenen Positionen verkauft (Vorsicht!).
+        Steckt der Bot-Thread gerade in einem Kauf oder Verkauf, wird erst dessen Ergebnis abgewartet (meist Sekunden).
+        nachgeholt: Aufruf aus _run_loop, nicht vom Knopf."""
+        logger.warning("KILL-SWITCH %s (liquidate_all=%s)", "wird nachgeholt" if nachgeholt else "ausgelöst", liquidate_all)
+        if not nachgeholt:
+            self._kills += 1      # vor _stop_event: siehe start
         self._stop_event.set()
         self._pause_event.clear()
         self.state.update(status=BotStatus.STOPPED)
@@ -173,7 +214,18 @@ class BotEngine:
         except Exception:      # kaputte settings.json darf den Notverkauf nicht verhindern: zuletzt gelesene Werte nehmen
             logger.exception("Kill-Switch: Einstellungen nicht lesbar, nutze die zuletzt gelesenen.")
             settings = self.risk_manager.settings
-        closed, errors = self._liquidate_positions(liquidate_all, settings)
+        with self._schalter_lock:
+            frei = self._order_lock.acquire(timeout=self._KILL_WARTEZEIT_S)
+            self._kill_nachholen = not frei
+            try:
+                offen = (self._kill_kauf_klaeren(settings) if frei else
+                         ["Ein Kauf oder Verkauf des Bots läuft noch (Verbindung?). Was dabei noch gekauft wird, verkauft der "
+                          "Bot danach selbst. Bitte in der App prüfen."])
+                closed, errors = self._liquidate_positions(liquidate_all, settings)
+                errors = offen + errors + self._kill_stops_pruefen()
+            finally:
+                if frei:
+                    self._order_lock.release()
         notify(
             "Trading212-Bot: KILL-SWITCH ausgelöst",
             f"Bot gestoppt. Geschlossen: {', '.join(closed) if closed else 'keine Position'}."
@@ -181,6 +233,32 @@ class BotEngine:
             enabled=settings.get("desktop_notifications_enabled", True),
         )
         return {"closed_positions": closed, "errors": errors}
+
+    def _kill_kauf_klaeren(self, settings: dict) -> list[str]:
+        """Kill-Switch mitten in einem Kauf: offene Kauf-Order stornieren und nachsehen, ob doch gekauft wurde. Ein gefundener
+        Kauf steht danach im Journal und wird mitverkauft. Rueckgabe: Text, falls es ungeklaert bleibt."""
+        for versuch in range(4):
+            info = self._order_unklar_lesen()
+            if self.dry_run or not info or info.get("art") == "bestand":
+                return []
+            if versuch == 3 or not isinstance(info.get("kauf"), dict):
+                break
+            if versuch:
+                time.sleep(3.0)
+            try:
+                self._kauf_nachsehen(self.client.get_portfolio(), settings)
+            except Exception:
+                logger.warning("Kill-Switch: Depot nicht abrufbar, der letzte Kauf ist noch ungeklaert.", exc_info=True)
+        return [f"Der Kauf von {info.get('ticker', '?')} ist ungeklärt. Bitte in der App prüfen, ob dort Stücke oder eine Order liegen."]
+
+    def _kill_stops_pruefen(self) -> list[str]:
+        """Nach dem Notverkauf laeuft kein Bot mehr, der einen liegengebliebenen Stop spaeter noch stornieren koennte."""
+        try:
+            return [f"{tk}: Der Stop im Markt ließ sich nicht stornieren. Bitte in der App löschen, sonst verkauft er später "
+                    f"Stücke, die dir gehören." for tk in self._verwaiste_stops_stornieren()]
+        except Exception:
+            logger.warning("Kill-Switch: Stops im Markt nicht pruefbar.", exc_info=True)
+            return []
 
     def is_running(self) -> bool:
         return bool(self._thread and self._thread.is_alive() and not self._stop_event.is_set())
@@ -241,10 +319,18 @@ class BotEngine:
             self.state.touch_loop()
             interval = max(5, int(settings.get("poll_interval_seconds", interval)))
             self._stop_event.wait(interval)
+        if self._kill_nachholen:      # Ein haengender Kauf wurde erst nach dem Notverkauf fertig: jetzt mitverkaufen
+            try:
+                self.kill(nachgeholt=True)
+            except Exception:
+                logger.exception("Notverkauf nach dem Kill-Switch gescheitert.")
+        self.state.update(status=BotStatus.STOPPED)      # der letzte Durchlauf kann nach dem Kill noch RUNNING gesetzt haben
 
     def _tick(self, settings: dict) -> None:
         cash = self.client.get_account_cash()
         positions = self.client.get_portfolio()
+        if self._stop_event.is_set():
+            return      # Kill-Switch waehrend des Abrufs: nichts mehr anfangen
         equity = cash.total if cash.total else (cash.free + cash.invested)
 
         self.risk_manager.register_equity_snapshot(equity)
@@ -568,6 +654,7 @@ class BotEngine:
                                         swing_low=swing_low)
         return 0.0
 
+    @_einzeln
     def _enter_position(self, yf_symbol: str, t212_ticker: str, price: float, atr_value: Optional[float],
                          equity: float, free_cash: float, reason: str, settings: dict,
                          swing_low: Optional[float] = None) -> None:
@@ -768,6 +855,7 @@ class BotEngine:
             self._kaufsperre_loesen()
         return True
 
+    @_einzeln
     def _kauf_nachsehen(self, positions: list, settings: dict) -> None:
         """Ist noch ein Kauf vorgemerkt? Dann wurde der Bot mitten im Kauf beendet, das Journal war gesperrt, die Order wurde
         gerade erst storniert oder nur teilweise ausgefuehrt, oder der Ausgang war unklar. Hier sieht der Bot nach, was
@@ -960,6 +1048,11 @@ class BotEngine:
             logger.info("Kauf %s: unbekannte Stuecke im Depot (%s) - kein Kauf.", t212_ticker, ", ".join(fremd))
         return not fremd
 
+    def _kauf_noch_erlaubt(self) -> None:
+        """Direkt vor jedem Senden: Kill-Switch und Pause werden oft mitten in einem Durchlauf gedrueckt."""
+        if self._stop_event.is_set() or self._pause_event.is_set():
+            raise OrderNotSentError("Bot wurde gestoppt oder pausiert, nichts gesendet")
+
     def _buy_inner(self, t212_ticker: str, quantity: float, price: float, settings: dict):
         """Eigentlicher Kauf (siehe _buy). Wirft OrderStatusUnknownError, sobald unklar ist, ob gekauft wurde."""
         buffer_pct = float(settings.get("entry_limit_buffer_pct", 0.15))
@@ -968,9 +1061,11 @@ class BotEngine:
         art = f"Limit-Order @ {limit_price:.2f}"
         if str(settings.get("entry_order_type", "limit")) != "limit":
             art = "Marktorder"
+            self._kauf_noch_erlaubt()
             order = self.client.place_market_order(t212_ticker, quantity)
         else:
             self._kaufsperre_aendern(limit=limit_price)      # hilft beim Wiederfinden, falls die Antwort fehlt
+            self._kauf_noch_erlaubt()
             try:
                 order = self.client.place_limit_order(t212_ticker, quantity, limit_price)
             except (OrderStatusUnknownError, OrderNotSentError):
@@ -980,6 +1075,7 @@ class BotEngine:
             except Trading212ApiError as exc:
                 logger.warning("Limit-Order fuer %s abgelehnt (%s) - nutze Marktorder.", t212_ticker, exc)
                 art = "Marktorder (Limit abgelehnt)"
+                self._kauf_noch_erlaubt()
                 order = self.client.place_market_order(t212_ticker, quantity)
 
         self._kaufsperre_aendern(order_id=order.order_id)
@@ -995,7 +1091,7 @@ class BotEngine:
                 pos = None
             if pos is not None and pos.quantity >= quantity * 0.999:
                 return order.order_id, pos.quantity, pos.average_price or price, f"{art} ausgefuehrt"
-            if waited >= timeout:
+            if waited >= timeout or self._stop_event.is_set():      # beim Kill-Switch nicht weiter warten: stornieren
                 break
             time.sleep(2.0)
             waited += 2.0
@@ -1160,9 +1256,10 @@ class BotEngine:
     def _broker_stop_on(self, settings: dict) -> bool:
         return (not self.dry_run) and bool(settings.get("swing_broker_stop_enabled", False))
 
+    @_einzeln
     def _broker_stop_sync(self, trade: dict, ticker: str, stop: float, live: float, settings: dict) -> None:
         """Stop im Markt setzen/nachziehen (Fehler werden abgefangen, Software-Stop bleibt)."""
-        if not self._broker_stop_on(settings) or not stop:
+        if not self._broker_stop_on(settings) or not stop or self._stop_event.is_set():      # der Kill-Switch verkauft gleich
             return
         had = self.broker_stops.record(ticker) is not None
         res = self.broker_stops.sync(ticker, float(trade["quantity"]), float(stop), float(live),
@@ -1179,14 +1276,17 @@ class BotEngine:
                    f"Stop-Order bei Trading212 aktiv (Stop {stop:.2f}).",
                    enabled=settings.get("desktop_notifications_enabled", True))
 
-    def _verwaiste_stops_stornieren(self) -> None:
+    def _verwaiste_stops_stornieren(self) -> list[str]:
         """Ein Stop im Markt ohne offenen Trade (sein Storno war gescheitert) muss weg: Er gilt unbefristet und wuerde spaeter
-        Stuecke verkaufen, die einem Menschen gehoeren. Steht ein Kauf noch nicht im Journal, bleibt dessen Stop."""
+        Stuecke verkaufen, die einem Menschen gehoeren. Steht ein Kauf noch nicht im Journal, bleibt dessen Stop.
+        Rueckgabe: Titel, bei denen das Storno wieder scheiterte."""
         if self.dry_run or not self.broker_stops.orders:
-            return
+            return []
         gebraucht = {t["ticker"] for t in self.journal.get_all_open_trades()} | {(self._order_unklar_lesen() or {}).get("ticker")}
-        for tk in [tk for tk in self.broker_stops.orders if tk not in gebraucht]:
+        verwaist = [tk for tk in self.broker_stops.orders if tk not in gebraucht]
+        for tk in verwaist:
             self.broker_stops.cancel(tk)
+        return [tk for tk in verwaist if tk in self.broker_stops.orders]
 
     def _notify_selten(self, key: str, titel: str, text: str, settings: dict, abstand_s: float = 3600.0) -> None:
         """Wie notify, aber je `key` hoechstens einmal pro `abstand_s`."""
@@ -1262,6 +1362,7 @@ class BotEngine:
                 self.broker_stops.release(t212_ticker, quantity)
                 menge = min(menge, pos.quantity)                # ein Mensch hat evtl. schon einen Teil verkauft
 
+    @_einzeln
     def _exit_position(self, open_trade, t212_ticker: str, price: float, reason: str, settings: dict,
                        signal_price: Optional[float] = None, nur_klaeren: bool = False) -> bool:
         """Verkauft und schliesst den Trade im Journal. True = geschlossen. False = noch nicht verkauft, Trade bleibt offen.
@@ -1293,6 +1394,8 @@ class BotEngine:
                     cash_before = self.client.get_account_cash().free
                 except Exception:
                     pass
+                if self._stop_event.is_set():
+                    return False      # Kill-Switch gedrueckt: Der verkauft alles, was im Journal offen ist. Nie beide.
                 order_id, menge = self._verkaufen(t212_ticker, quantity)
             except OrderStatusUnknownError:
                 # Unklar, ob verkauft wurde. Kein sofortiger zweiter Versuch hier. Der naechste Durchlauf sieht erst nach,
@@ -1917,6 +2020,7 @@ class BotEngine:
                 logger.exception("Swing: unerwarteter Fehler bei der Einstiegspruefung von %s", t212)
 
     # ------------------------------------------------------------------
+    @_einzeln
     def _enter_swing(self, entry: dict, setup: SwingSetup, price: float, data_age: float,
                      equity: float, free_cash: float, settings: dict) -> float:
         """Kauf nach Ausbruch. Gibt den ausgegebenen Betrag in Kontowaehrung zurueck (0.0 = kein Einstieg)."""

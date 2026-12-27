@@ -130,6 +130,8 @@ class Journal:
             row = conn.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone()
             if row is None:
                 return 0.0
+            if row["status"] != "open":
+                return row["pnl_abs"] or 0.0      # schon geschlossen: den ersten Eintrag nicht ueberschreiben
             entry_price = row["entry_price"]
             quantity = row["quantity"]
             # fx_rate: Instrument -> Kontowaehrung (1.0 = gleiche Waehrung). Preise sind in Instrumentenwaehrung,
