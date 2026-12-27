@@ -1,0 +1,51 @@
+{
+ "familie": "geteiltes_konto",
+ "taktik": {
+  "geteilt": {
+   "anteil": 70,
+   "monate": [
+    6
+   ],
+   "anzahl": 2
+  },
+  "schwelle": {
+   "punkte": 5
+  }
+ },
+ "kurz": "geteilt(anteil 70, monate 6, anzahl 2) + schwelle(punkte 5)",
+ "schluessel": "{\"geteilt\": {\"anteil\": 70, \"anzahl\": 2, \"monate\": [6]}, \"schwelle\": {\"punkte\": 5}}",
+ "festgeschrieben": "2026-12-27T22:55:18",
+ "beleg": {
+  "varianten": 18,
+  "gates_bestanden": true,
+  "p": 0.0001999600079984003,
+  "p_grenze": 0.01,
+  "zufalls_suchen": 5000,
+  "p_zusatzprobe": 0.006798640271945611,
+  "zusatzprobe_suchen": 5000,
+  "zufall_bestanden": true,
+  "zufall_regel": {
+   "zufall": {
+    "p": 0.01,
+    "suchen": 1000
+   },
+   "zusatzprobe": {
+    "p": 0.05,
+    "suchen": 1000
+   }
+  },
+  "glatt_lernen": 0.7714024260854283,
+  "glatt_gesamt": 0.857116857576665,
+  "pruefen": {
+   "monat": 1.0360586107721836,
+   "dd": -15.066833223059263,
+   "calmar": 0.8738535353705976,
+   "massstab": {
+    "halten": 0.8350860748913638,
+    "mischung": 0.5376576438639868
+   }
+  }
+ },
+ "geoeffnet": null,
+ "ergebnis": null
+}
