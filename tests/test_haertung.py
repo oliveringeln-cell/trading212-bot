@@ -11,6 +11,7 @@ import pandas as pd
 import app.bot_engine as be
 from app.config import load_shared_settings
 from app.state import BotState
+from app.strategy.swing_pullback import SwingSetup
 from fake_broker import FakeBroker
 
 ECHTES_SLEEP = time.sleep
@@ -52,6 +53,13 @@ def offener_trade(e, ticker=T, menge=10.0, kauf=100.0, stop=96.0):
                         entry_reason="Test", stop_loss=stop, take_profit=kauf * 1.5, t212_entry_order_id="1",
                         initial_stop_loss=stop)
     return dict(e.journal.get_open_trade_for_ticker(ticker))
+
+
+def kaufen(e, ticker=T, kurs=100.0, stop=96.0):
+    """Laesst den Bot kaufen wie nach einem Ausbruch. Rueckgabe: ausgegebener Betrag in EUR (0 = kein Kauf)."""
+    setup = SwingSetup(True, "Test-Setup", trigger=kurs, stop=stop, atr=2.0, close=kurs)
+    return e._enter_swing({"t212_ticker": ticker, "yf_symbol": ticker.split("_")[0], "market": "US"}, setup, kurs, 1.0,
+                          1000.0, e.client.bar, dict(S))
 
 
 def letzter_trade(e):
@@ -186,6 +194,40 @@ def test_02b_unsinnige_stop_datei_blockiert_nicht_den_verkauf():
         e._exit_position(trade, T, 95.0, "Stop-Loss", S)
         assert T not in b.pos and not b.offen, f"Inhalt {inhalt!r}: nicht verkauft"
     print("OK 2b: Stop-Datei leer/halb/unsinnig -> vorhandener Stop wird beim Broker gefunden, Verkauf geht")
+
+
+# ================================================================ 3) Wechselkurs nach einem Neustart
+def test_03a_usd_gewinn_nach_neustart_in_euro():
+    ordner, b = ordner_neu(), FakeBroker()
+    b.halten(T, 10.0, 100.0, 110.0)
+    offener_trade(bot(b, ordner))
+    e = bot(b, ordner)                                  # Neustart mit offener USD-Position
+    e._exit_position(dict(e.journal.get_open_trade_for_ticker(T)), T, 110.0, "Test", S)
+    soll = 10 * 10 * 0.8 - 10 * 100 * 0.8 * 0.003       # 100 USD Gewinn = 80 EUR, minus 0,3 % Gebuehr
+    ist = letzter_trade(e)["pnl_abs"]
+    assert abs(ist - soll) < 0.01, f"Gewinn {ist:.2f} statt {soll:.2f} EUR gebucht"
+    assert abs(e.journal.get_today_realized_pnl() - soll) < 0.01, "auch der Tagesgewinn muss stimmen"
+    print("OK 3a: USD-Gewinn wird auch nach einem Neustart in EUR gebucht")
+
+
+def test_03b_ohne_yahoo_gilt_der_kurs_vom_kauf():
+    ordner, b = ordner_neu(), FakeBroker()
+    e = bot(b, ordner)
+    assert kaufen(e) > 0
+    menge = b.pos[T][0]
+    YAHOO["geht"] = False
+    e = bot(b, ordner)
+    trade = dict(e.journal.get_open_trade_for_ticker(T))
+    b.kurs[T] = 110.0
+    e._exit_position(trade, T, 110.0, "Test", S)
+    soll = menge * ((110.0 - trade["entry_price"]) - trade["entry_price"] * 0.003) * 0.8
+    ist = letzter_trade(e)["pnl_abs"]
+    assert abs(ist - soll) < 0.01, f"{ist:.2f} statt {soll:.2f} EUR"
+    # Alter Trade ohne gespeicherten Kurs und Yahoo weg: laesst sich nicht umrechnen, muss aber dabeistehen
+    b.halten(T, 10.0, 100.0, 110.0)
+    e._exit_position(offener_trade(e), T, 110.0, "Test", S)
+    assert "Wechselkurs" in letzter_trade(e)["exit_reason"], letzter_trade(e)["exit_reason"]
+    print("OK 3b: Yahoo nicht erreichbar -> Kurs vom Kauf. Ist auch der unbekannt, steht es im Journal")
 
 
 if __name__ == "__main__":

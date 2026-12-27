@@ -69,6 +69,7 @@ class Journal:
         "mfe_pct": "REAL",             # max. Buchgewinn in % (wie weit lief der Kurs fuer uns)
         "mae_pct": "REAL",             # max. Buchverlust in % (wie weit gegen uns)
         "exit_price_source": "TEXT",   # broker / kontostand / schaetzung
+        "fx_rate": "REAL",             # Wechselkurs Aktie -> Konto beim Kauf (Rueckfall fuer die P&L beim Verkauf)
     }
 
     def _migrate_add_measure_columns(self) -> None:
@@ -92,7 +93,7 @@ class Journal:
                   entry_reason: str, stop_loss: float, take_profit: float,
                   t212_entry_order_id: Optional[str], initial_stop_loss: Optional[float] = None,
                   signal_price: Optional[float] = None, atr_at_entry: Optional[float] = None,
-                  data_age_min: Optional[float] = None) -> int:
+                  data_age_min: Optional[float] = None, fx_rate: Optional[float] = None) -> int:
         now = datetime.now(timezone.utc).isoformat()
         # initial_stop_loss ist der Stop-Loss-Preis zum Einstiegszeitpunkt, unveraendert ueber
         # die Laufzeit des Trades - wird fuer die Breakeven-Stop-Logik gebraucht (RiskManager),
@@ -105,11 +106,11 @@ class Journal:
                 """INSERT INTO trades
                    (ticker, yf_symbol, quantity, entry_time, entry_price, entry_reason,
                     status, stop_loss, initial_stop_loss, take_profit, t212_entry_order_id,
-                    signal_price, atr_at_entry, data_age_min, max_price, min_price)
-                   VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    signal_price, atr_at_entry, data_age_min, max_price, min_price, fx_rate)
+                   VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (ticker, yf_symbol, quantity, now, entry_price, entry_reason,
                  stop_loss, initial_stop_loss, take_profit, t212_entry_order_id,
-                 signal_price, atr_at_entry, data_age_min, entry_price, entry_price),
+                 signal_price, atr_at_entry, data_age_min, entry_price, entry_price, fx_rate),
             )
             conn.commit()
             return cur.lastrowid

@@ -822,6 +822,9 @@ class BotEngine:
         ist zu diesem Zeitpunkt schon passiert. Bei einem Fehler (z.B. DB gesperrt) wird erneut
         versucht; scheitert auch das, bleibt der Trade offen und der Abgleich (_reconcile_journal)
         holt es im naechsten Tick nach."""
+        fx = self._journal_fx(open_trade, t212_ticker, settings)
+        if not fx:
+            reason, fx = f"{reason} | Wechselkurs unbekannt: P&L nicht in Kontowährung umgerechnet", 1.0
         last_exc: Optional[Exception] = None
         for attempt in range(3):
             try:
@@ -829,7 +832,7 @@ class BotEngine:
                 return self.journal.log_exit(open_trade["id"], exit_price=price, exit_reason=reason,
                                               t212_exit_order_id=order_id, round_trip_fee_pct=fee_pct,
                                               exit_signal_price=signal_price, exit_price_source=price_source,
-                                              fx_rate=self._journal_fx(t212_ticker))
+                                              fx_rate=fx)
             except Exception as exc:
                 last_exc = exc
                 logger.exception("Journal-Eintrag fuer Verkauf %s fehlgeschlagen (Versuch %d/3)", t212_ticker, attempt + 1)
@@ -1297,18 +1300,16 @@ class BotEngine:
         self._fx_cache[pair] = (today, 1.0 / rate)
         return 1.0 / rate
 
-    def _journal_fx(self, t212_ticker: str) -> float:
-        """Nur aus dem Cache (kein Netzwerk): Faktor Instrument -> Konto fuer die P&L-Berechnung im Journal."""
+    def _journal_fx(self, open_trade, t212_ticker: str, settings: dict) -> Optional[float]:
+        """Faktor Instrument -> Konto fuer die P&L im Journal: Tageskurs, sonst der beim Kauf gespeicherte Kurs.
+        None = unbekannt. Nie still 1,0 annehmen: Nach einem Neustart ist der Zwischenspeicher leer, und ein
+        USD-Gewinn stuende dann als EUR im Journal."""
         try:
-            info = self.client.get_instrument_metadata(t212_ticker) or {}
-            ic = (info.get("currencyCode") or "").upper()
-            ac = (self.client.get_account_currency() or "").upper()
+            fx = self._fx_to_account(t212_ticker, self._market_for(t212_ticker, None), settings)
         except Exception:
-            return 1.0
-        if not ic or not ac or ic == ac:
-            return 1.0
-        cached = self._fx_cache.get(f"{ac}{ic}=X")
-        return cached[1] if cached else 1.0
+            logger.warning("Wechselkurs fuer %s nicht abrufbar.", t212_ticker, exc_info=True)
+            fx = None
+        return fx or dict(open_trade).get("fx_rate")
 
     # ------------------------------------------------------------------
     def _tick_swing(self, settings: dict, positions: list, equity: float, free_cash: float,
@@ -1535,7 +1536,7 @@ class BotEngine:
             ticker=t212, yf_symbol=sym, quantity=fill_qty, entry_price=fill_price,
             entry_reason=f"Swing-Pullback: {setup.reason} | {sizing.reason} | {note}",
             stop_loss=stop, take_profit=tp, t212_entry_order_id=order_id, initial_stop_loss=stop,
-            signal_price=price, atr_at_entry=setup.atr, data_age_min=data_age)
+            signal_price=price, atr_at_entry=setup.atr, data_age_min=data_age, fx_rate=fx)
         logger.info("SWING-BUY %s x%.4f @ %.4f (Signal %.4f, Stop %.4f, Ziel-Cap %.4f) dry_run=%s",
                     t212, fill_qty, fill_price, price, stop, tp, self.dry_run)
         self._broker_stop_sync({"quantity": fill_qty}, t212, stop, fill_price, settings)
