@@ -762,6 +762,44 @@ def test_n07b_kein_verwaister_stop():
     print("OK N7b: Stop ohne offenen Trade -> wird weiter storniert, bis er weg ist")
 
 
+# ================================================================ N10) Beim Wiederfinden zaehlt auch der Preis
+def test_n10_alter_stop_wird_nicht_fuer_den_neuen_gehalten():
+    """Stop nachziehen: Das Storno ist bestaetigt, der alte steht aber noch in der Liste. Die Antwort auf den neuen fehlt.
+    Vorher galt der alte als der neue. Der Bot glaubte dann an einen hoeheren Stop, als im Markt lag."""
+    b, e, o = gekauft()
+    alt = b.stops()[0]
+    b.bei_delete = lambda x, n: "zu_spaet" if x is alt else None
+    b.bei_post = lambda x: "weg" if x["type"] == "STOP" else None
+    kurs_steigt(b, e)
+    tick(e)
+    gemerkt = e.broker_stops.record(A)
+    assert gemerkt is None or gemerkt["price"] == alt["stopPrice"], f"im Markt {alt['stopPrice']}, der Bot glaubt {gemerkt['price']}"
+    b.bei_post = b.bei_delete = lambda *a: None
+    for _ in range(3):
+        tick(e)
+    assert len(b.stops()) == 1 and b.stops()[0]["stopPrice"] == e.broker_stops.record(A)["price"] > alt["stopPrice"]
+    print("OK N10a: alter Stop mit gleicher Menge -> am Preis als der alte erkannt")
+
+
+def test_n10b_fremde_limit_order_ist_nicht_unsere():
+    """Ein Mensch hat eben selbst eine Limit-Order mit derselben Menge gestellt, nur zu einem anderen Preis."""
+    b = broker(); e, o = bot(b, wl=NUR_A)
+    b.fuellplan = lambda x: []
+
+    def post(x):
+        b.orders.append({**x, "id": 77, "limitPrice": round(x["limitPrice"] * 0.9, 2)})
+        return "weg"
+    b.bei_post = post
+    tick(e)
+    assert gesperrt(o) and any("unklar" in m for m in titel_der_meldungen())
+    tick(e)
+    assert b.orders[0]["status"] == "NEW", "die Order des Menschen darf der Bot nicht stornieren"
+    b.fuelle(b.orders[0], b.orders[0]["quantity"])
+    tick(e)
+    assert not journal(e) and gesperrt(o), "und seine Stuecke auch nicht als eigenen Kauf eintragen"
+    print("OK N10b: Limit-Order eines Menschen mit gleicher Menge -> am Preis erkannt, nicht angefasst")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     for name, fn in list(globals().items()):

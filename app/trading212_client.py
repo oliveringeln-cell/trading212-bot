@@ -472,7 +472,7 @@ class Trading212Client:
     @staticmethod
     def _order_matches(order: Any, order_type: str, body: dict, not_before: float) -> str:
         """Ist `order` (aus einer Broker-Liste) die Order, die wir gesendet haben?
-        "yes" = gleicher Ticker, gleiche Art, gleiche Menge und nach dem Senden angelegt.
+        "yes" = gleicher Ticker, gleiche Art, gleiche Menge, gleicher Preis und nach dem Senden angelegt.
         "maybe" = sieht passend aus, aber die Anlage-Zeit ist nicht lesbar.
         "no" = passt nicht."""
         if not isinstance(order, dict) or order.get("ticker") != body.get("ticker"):
@@ -490,6 +490,11 @@ class Trading212Client:
                 return "no"
         except (TypeError, ValueError):
             return "maybe"
+        # Preis: Der eben ersetzte alte Stop hat dieselbe Menge. Nennt die Liste keinen Preis, entscheidet der Rest.
+        for feld in ("limitPrice", "stopPrice"):
+            gesendet, dort = zahl(body.get(feld)), zahl(order.get(feld))
+            if gesendet and dort and abs(dort - gesendet) > max(0.005, gesendet * 0.0005):      # etwas Spielraum fuers Runden
+                return "no"
         # Richtung: Ein Kauf und kurz danach ein Verkauf derselben Menge duerfen nicht verwechselt werden.
         side = str(order.get("side") or "").upper()          # laut API-Doku "BUY" oder "SELL"
         if side in ("BUY", "SELL"):
@@ -522,9 +527,9 @@ class Trading212Client:
 
 def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[str] = None, menge: float = 0.0,
                   seit: float = 0.0, bis: float = float("inf"), nur_ausgefuehrt: bool = False,
-                  ohne: Collection[str] = ()) -> Optional[OrderAusgang]:
+                  ohne: Collection[str] = (), limit: Optional[float] = None) -> Optional[OrderAusgang]:
     """Sieht in der Order-Historie nach, was aus einer Order geworden ist. Gesucht wird ueber die Order-ID. Ist keine
-    bekannt, dann ueber Titel, bestellte Menge (+ Kauf, - Verkauf) und den Zeitraum, in dem sie angelegt wurde.
+    bekannt, dann ueber Titel, bestellte Menge (+ Kauf, - Verkauf), Limit-Preis und den Zeitraum, in dem sie angelegt wurde.
     None = steht (noch) nicht als erledigt in der Historie. Das heisst NICHT, dass nichts passiert ist.
     nur_ausgefuehrt: stornierte und abgelehnte Orders ueberspringen (z. B. ersetzte Stops derselben Menge).
     ohne: Order-IDs, die nicht gemeint sein koennen (gehoeren schon zu einem anderen Trade).
@@ -542,7 +547,8 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
                 continue
         else:
             typ = str(order.get("type") or "").upper()        # jede Order-Art zaehlt, auch eine schon stornierte
-            if (Trading212Client._order_matches({**order, "status": None}, typ, {"ticker": ticker, "quantity": menge}, seit) != "yes"
+            gesucht = {"ticker": ticker, "quantity": menge, "limitPrice": limit}
+            if (Trading212Client._order_matches({**order, "status": None}, typ, gesucht, seit) != "yes"
                     or _angelegt(order) > bis):
                 continue
         fill = item["fill"] if isinstance(item.get("fill"), dict) else {}

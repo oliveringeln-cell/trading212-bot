@@ -793,8 +793,8 @@ class BotEngine:
             if oid:
                 unsere = str(o.get("id")) == str(oid)
             else:
-                unsere = Trading212Client._order_matches(o, str(o.get("type") or "").upper(),
-                                                         {"ticker": tk, "quantity": menge}, ts - 120) == "yes"
+                gesucht = {"ticker": tk, "quantity": menge, "limitPrice": kauf.get("limit")}
+                unsere = Trading212Client._order_matches(o, str(o.get("type") or "").upper(), gesucht, ts - 120) == "yes"
             if unsere:
                 self.client.cancel_order(str(o["id"]))
                 self._kaufsperre_aendern(order_id=str(o["id"]), storniert=time.time())
@@ -803,7 +803,7 @@ class BotEngine:
         # 2) Was sagt die Order-Historie? Ohne Order-ID (Absturz direkt nach dem Senden) zaehlen Titel, Menge und Zeit.
         try:
             ausgang = (order_ausgang(self.client, order_id=oid) if oid else
-                       order_ausgang(self.client, ticker=tk, menge=menge, seit=ts - 120, bis=ts + 600))
+                       order_ausgang(self.client, ticker=tk, menge=menge, limit=kauf.get("limit"), seit=ts - 120, bis=ts + 600))
         except Exception:
             if not kauf.get("storniert"):
                 raise
@@ -970,6 +970,7 @@ class BotEngine:
             art = "Marktorder"
             order = self.client.place_market_order(t212_ticker, quantity)
         else:
+            self._kaufsperre_aendern(limit=limit_price)      # hilft beim Wiederfinden, falls die Antwort fehlt
             try:
                 order = self.client.place_limit_order(t212_ticker, quantity, limit_price)
             except (OrderStatusUnknownError, OrderNotSentError):
