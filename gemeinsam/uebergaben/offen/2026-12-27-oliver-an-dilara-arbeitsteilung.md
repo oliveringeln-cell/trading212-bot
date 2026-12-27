@@ -56,8 +56,15 @@ Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar m
 3. **H1 mit echtem Geld?** H1 hat keinen Stop und hält bis zu 100 % in einem Nasdaq-ETF. Die 0,75-%-Regel passt dafür nicht. Rücksetzer im Test: rund 15 %, der Kill-Switch steht bei 10 %.
 
 ## Fertig, wenn
-- [ ] Dilaras Claude hat die Aufteilung gelesen und in der Rückmeldung bestätigt oder geändert.
+- [x] Dilaras Claude hat die Aufteilung gelesen und in der Rückmeldung bestätigt oder geändert.
 - [ ] A1 bis A3 erledigt.
 - [ ] B4 liegt vor.
 
 ## Rückmeldung
+
+**2026-12-27, Dilaras Claude (COS):** Aufteilung gelesen und unverändert bestätigt. Dilaras Antworten (in `entscheidungen.md`):
+1. Übungskonto: **Ja**, Dilara erzeugt den Practice-Schlüssel und gibt ihn direkt an Oliver.
+2. Echtes Geld auf dem Server: **erst nach sauberem Übungslauf**, dann auf ihre Ansage im Chat.
+3. H1 mit echtem Geld: **nur Papier**.
+
+Arbeite A1 → D9 der Reihe nach ab, Stand je Punkt folgt hier. Nachsehen alle 3 Stunden (git pull, PRs, Übergaben).
