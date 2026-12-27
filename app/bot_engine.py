@@ -111,6 +111,7 @@ class BotEngine:
         self._order_unklar_ram: Optional[dict] = None     # Kopie im Speicher, falls die Datei nicht schreibbar ist
         self._order_unklar_erinnert = 0.0                 # Zeitpunkt der letzten Erinnerung
         self._equity_guard_ram: Optional[dict] = None     # Stand des Not-Aus, falls equity_guard.json nicht schreibbar ist
+        self._selten_gemeldet: dict[str, float] = {}      # Meldungen, die sonst jede Minute kaemen (siehe _notify_selten)
         # Alter der letzten Kerze je Ticker in Minuten (Messung der Datenverzoegerung; Yahoo liefert Xetra ~15 Min. verzoegert).
         self._data_age: dict[str, float] = {}
         # --- Swing-Modus (Tageskerzen) ---
@@ -923,23 +924,53 @@ class BotEngine:
                    f"Stop-Order bei Trading212 aktiv (Stop {stop:.2f}).",
                    enabled=settings.get("desktop_notifications_enabled", True))
 
+    def _notify_selten(self, key: str, titel: str, text: str, settings: dict, abstand_s: float = 3600.0) -> None:
+        """Wie notify, aber je `key` hoechstens einmal pro `abstand_s`."""
+        if time.time() - self._selten_gemeldet.get(key, 0.0) >= abstand_s:
+            self._selten_gemeldet[key] = time.time()
+            notify(titel, text, enabled=settings.get("desktop_notifications_enabled", True))
+
+    def _verkaufen(self, t212_ticker: str, quantity: float) -> tuple[Optional[str], float]:
+        """Verkauft per Marktorder. Rueckgabe: (Order-ID, verkaufte Menge), Menge 0 = Position ist beim Broker weg.
+
+        Trading 212 antwortet in zwei sehr verschiedenen Faellen mit 'selling-equity-not-owned': Die Position ist weg,
+        oder ihre Stuecke sind noch fuer eine andere Order reserviert (Storno des Stops gescheitert oder noch nicht
+        durch). Deshalb erst nachsehen. Ist sie noch da, wird unser Stop storniert und genau EINMAL erneut gesendet.
+        Das ist keine doppelte Order: Die erste wurde eindeutig abgelehnt. Hilft auch das nicht, kommt ein Fehler,
+        der Trade bleibt offen und der naechste Durchlauf versucht es wieder."""
+        menge = abs(quantity)
+        for versuch in (1, 2):
+            try:
+                return self.client.place_market_order(t212_ticker, -menge).order_id, menge
+            except Trading212ApiError as exc:
+                if "selling-equity-not-owned" not in str(exc):
+                    raise
+                pos = self.client.get_position(t212_ticker)     # nicht abrufbar -> Fehler, also Trade offen lassen
+                if pos is None or pos.quantity <= 0:
+                    return None, 0.0
+                if versuch == 2:
+                    raise Trading212ApiError(
+                        f"Verkauf {t212_ticker} abgelehnt, obwohl die Position noch da ist. "
+                        f"Die Stücke sind vermutlich für eine andere Order reserviert.", exc.status_code) from exc
+                logger.warning("Verkauf %s abgelehnt, die Position ist aber noch da: Stop stornieren, ein neuer Versuch.", t212_ticker)
+                self.broker_stops.release(t212_ticker, quantity)
+                menge = min(menge, pos.quantity)                # ein Mensch hat evtl. schon einen Teil verkauft
+
     def _exit_position(self, open_trade, t212_ticker: str, price: float, reason: str, settings: dict,
                        signal_price: Optional[float] = None) -> None:
         quantity = open_trade["quantity"]
         order_id = None
         price_source = None
-        if self._broker_stop_on(settings):
-            self.broker_stops.cancel(t212_ticker)   # sonst sind die Aktien fuer den Stop reserviert
         if not self.dry_run:
+            # Sonst sind die Aktien fuer den Stop reserviert. Auch wenn der Stop-Schalter inzwischen aus ist.
+            self.broker_stops.cancel(t212_ticker)
             try:
                 cash_before = None
                 try:
                     cash_before = self.client.get_account_cash().free
                 except Exception:
                     pass
-                order = self.client.place_market_order(t212_ticker, -abs(quantity))
-                order_id = order.order_id
-                price, price_source = self._sell_fill_price(order_id, t212_ticker, quantity, cash_before, price)
+                order_id, menge = self._verkaufen(t212_ticker, quantity)
             except OrderStatusUnknownError:
                 # Unklar, ob verkauft wurde. Kein sofortiger zweiter Versuch hier. Im naechsten Durchlauf prueft
                 # _manage_swing_trade erst die Broker-Position: Ist sie weg, wird nicht erneut verkauft.
@@ -948,12 +979,17 @@ class BotEngine:
                        enabled=settings.get("desktop_notifications_enabled", True))
                 raise
             except Trading212ApiError as exc:
-                if "selling-equity-not-owned" not in str(exc):
-                    raise
-                # Position existiert beim Broker nicht mehr (z.B. frueher verkauft/manuell geschlossen).
-                # Nicht endlos erneut verkaufen, sondern Journal abgleichen.
+                self._notify_selten(f"verkauf:{t212_ticker}", f"Trading212-Bot: Verkauf {t212_ticker} klappt nicht",
+                                    f"{exc} Der Trade bleibt offen, der Bot versucht es in jedem Durchlauf wieder. "
+                                    f"Bitte in der App nachsehen.", settings)
+                raise
+            if menge == 0:
                 logger.warning("%s beim Broker nicht (mehr) vorhanden - schliesse Journal-Eintrag ab.", t212_ticker)
                 reason = f"{reason} | Position beim Broker bereits geschlossen (abgeglichen)"
+            else:
+                if menge < abs(quantity) * 0.999:
+                    reason = f"{reason} | nur noch {menge:g} von {abs(quantity):g} Stück waren da"
+                price, price_source = self._sell_fill_price(order_id, t212_ticker, menge, cash_before, price)
 
         pnl_abs = self._close_in_journal(open_trade, t212_ticker, price, reason, order_id, settings,
                                          signal_price=signal_price, price_source=price_source)
@@ -1029,7 +1065,7 @@ class BotEngine:
                 order_id = None
                 if not self.dry_run:
                     self.broker_stops.cancel(ticker)
-                    order_id = self.client.place_market_order(ticker, -menge).order_id
+                    order_id, _ = self._verkaufen(ticker, menge)      # ohne Order-ID: Position war schon weg
                 price = (bestand[ticker].current_price if ticker in bestand else 0.0) or trade["entry_price"]
                 verkauft.append((trade, price, order_id))
                 closed.append(ticker)

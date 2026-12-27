@@ -279,6 +279,111 @@ def test_04c_alles_verkaufen_verkauft_die_bot_position_nur_einmal():
     print("OK 4c: 'Alles verkaufen' verkauft jedes Stueck genau einmal, auch von Hand gekaufte im selben Titel")
 
 
+# ================================================================ 5) Verkauf abgelehnt, weil die Stuecke reserviert sind
+def position_mit_stop(ordner=None, menge=10.0):
+    """Offener Trade mit aktivem Broker-Stop, Kurs 95 (unter dem Software-Stop 96, ueber dem Broker-Stop)."""
+    ordner, b = ordner or ordner_neu(), FakeBroker()
+    b.halten(T, menge, 100.0, 110.0)
+    e = bot(b, ordner)
+    trade = offener_trade(e, menge=menge)
+    assert e.broker_stops.sync(T, menge, 96.0, 110.0) == "placed"
+    b.kurs[T] = 95.9
+    return b, e, trade
+
+
+def verkauf_versuchen(e, trade, settings=S):
+    try:
+        e._exit_position(trade, T, 95.9, "Stop-Loss ausgelöst", settings)
+    except be.Trading212ApiError:
+        pass                                             # so faengt es auch _tick_swing ab
+
+
+def pruefe_verkauft(b, e):
+    assert T not in b.pos, f"Position liegt noch beim Broker, Journal offen: {e.journal.get_open_trade_for_ticker(T) is not None}"
+    assert e.journal.get_open_trade_for_ticker(T) is None and not b.offen
+
+
+def test_05a_storno_gescheitert_position_bleibt_verwaltet():
+    b, e, trade = position_mit_stop()
+    b.fehler["cancel_order"] = [be.Trading212ApiError("Netz weg")]      # der Stop liegt also noch im Markt
+    verkauf_versuchen(e, trade)
+    pruefe_verkauft(b, e)
+    print("OK 5a: Storno des Stops gescheitert -> nachsehen, noch einmal stornieren, verkaufen")
+
+
+def test_05b_storno_noch_nicht_durch():
+    b, e, trade = position_mit_stop()
+    b.storno_verspaetet = 2                              # Storno angenommen, die Stuecke werden erst etwas spaeter frei
+    verkauf_versuchen(e, trade)
+    pruefe_verkauft(b, e)
+    print("OK 5b: Storno braucht laenger -> zweiter Versuch klappt")
+
+
+def test_05c_im_zweifel_bleibt_der_trade_offen():
+    """Position gerade nicht abrufbar: nichts annehmen, naechster Durchlauf."""
+    b, e, trade = position_mit_stop()
+    b.fehler["cancel_order"] = [be.Trading212ApiError("Netz weg")]
+    b.fehler["get_position"] = [be.Trading212ApiError("Netz weg")]
+    verkauf_versuchen(e, trade)
+    assert e.journal.get_open_trade_for_ticker(T) is not None, "Journal geschlossen, obwohl niemand nachsehen konnte"
+    verkauf_versuchen(e, trade)
+    pruefe_verkauft(b, e)
+    print("OK 5c: Position nicht abrufbar -> Trade bleibt offen, der naechste Durchlauf verkauft")
+
+
+def test_05d_fremde_order_blockiert():
+    """Ein Mensch hat in der App selbst eine Verkaufs-Order liegen: nicht anfassen, aber melden."""
+    ordner, b = ordner_neu(), FakeBroker()
+    b.halten(T, 10.0, 100.0, 95.0)
+    b.offen.append({"id": 7, "ticker": T, "quantity": 10.0, "type": "LIMIT", "side": "SELL", "status": "NEW", "limitPrice": 120.0})
+    e = bot(b, ordner)
+    trade = offener_trade(e)
+    for _ in range(3):
+        verkauf_versuchen(e, trade)
+    assert e.journal.get_open_trade_for_ticker(T) is not None and T in b.pos
+    assert [o["id"] for o in b.offen] == [7] and "7" not in b.storniert, "Order des Menschen darf nicht storniert werden"
+    assert len(MELDUNGEN) == 1 and T in MELDUNGEN[0][0], MELDUNGEN
+    print("OK 5d: fremde Order reserviert die Stuecke -> Trade bleibt offen, eine Meldung statt einer je Minute")
+
+
+def test_05e_weniger_stuecke_als_im_journal():
+    ordner, b = ordner_neu(), FakeBroker()
+    b.halten(T, 4.0, 100.0, 95.0)                       # im Journal stehen 10, ein Mensch hat 6 verkauft
+    e = bot(b, ordner)
+    verkauf_versuchen(e, offener_trade(e))
+    pruefe_verkauft(b, e)
+    assert "4 von 10" in letzter_trade(e)["exit_reason"], letzter_trade(e)["exit_reason"]
+    print("OK 5e: nur noch ein Teil da -> der Rest wird verkauft, steht so im Journal")
+
+
+def test_05f_stop_schalter_inzwischen_aus():
+    b, e, trade = position_mit_stop()
+    verkauf_versuchen(e, trade, {**S, "swing_broker_stop_enabled": False})
+    pruefe_verkauft(b, e)
+    print("OK 5f: Broker-Stop im Dashboard abgeschaltet -> alter Stop wird trotzdem vor dem Verkauf storniert")
+
+
+def test_05g_kill_switch_mit_reservierten_stuecken():
+    b, e, trade = position_mit_stop()
+    b.fehler["cancel_order"] = [be.Trading212ApiError("Netz weg")]
+    erg = e.kill()
+    assert erg["closed_positions"] == [T] and not erg["errors"], erg
+    pruefe_verkauft(b, e)
+    print("OK 5g: Kill-Switch verkauft auch, wenn das erste Storno scheitert")
+
+
+def test_05h_position_wirklich_weg():
+    """Was bleiben muss: Ist die Position weg, wird das Journal geschlossen."""
+    ordner, b = ordner_neu(), FakeBroker()
+    e = bot(b, ordner)
+    verkauf_versuchen(e, offener_trade(e))
+    assert e.journal.get_open_trade_for_ticker(T) is None and "bereits geschlossen" in letzter_trade(e)["exit_reason"]
+    offener_trade(e)
+    erg = e.kill()
+    assert e.journal.get_open_trade_for_ticker(T) is None and not erg["errors"], erg
+    print("OK 5h: Position wirklich weg -> Journal wird geschlossen, auch beim Kill-Switch")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)

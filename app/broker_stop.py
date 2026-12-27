@@ -62,6 +62,14 @@ class BrokerStopGuard:
         time.sleep(3.0)
         return True
 
+    def release(self, ticker: str, quantity: float) -> None:
+        """Nach einem abgelehnten Verkauf, obwohl die Position noch da ist: Liegt unser Stop doch noch beim Broker
+        (Storno gescheitert), erneut stornieren. Sonst nur kurz warten, bis das Storno dort durch ist."""
+        if ticker in self.orders or self._adopt_open_stop(ticker, abs(quantity)):
+            self.cancel(ticker)
+        else:
+            time.sleep(3.0)
+
     def _verify(self) -> None:
         """Prueft alle ~5 Min., ob die gemerkten Stop-Orders noch aktiv sind; fehlende werden vergessen (dann neu gesetzt)."""
         now = time.monotonic()
