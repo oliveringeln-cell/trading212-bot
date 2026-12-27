@@ -1,4 +1,4 @@
-"""Papierhandel fuer Taktiken mit Zielgewicht (ETF), z. B. H1 „Nasdaq-100 in Dritteln“. Nur virtuelles Geld.
+"""Papierhandel fuer Taktiken mit Zielgewicht (ETF), z. B. „H1 mit Schwankungs-Bremse“. Nur virtuelles Geld.
 
   python -m sim.etf_papier backtest [--ab 2021-01-01]   Taktiken ueber alte Kurse (gleicher Code wie der Papierhandel)
   python -m sim.etf_papier abgleich                     Papierkonto gegen Nachrechnung seit dem Start
@@ -14,13 +14,17 @@ ABLAUF EINES TAGES
   4. Aus dem neuen Nasdaq-Schluss folgt das Ziel fuer den naechsten Xetra-Tag. Es wird gespeichert, BEVOR der
      naechste Kurs bekannt ist. Deshalb zaehlt dieser Papierhandel als echter Test. War der Dienst aus und das Ziel
      entstand erst nach der Eroeffnung, steht die Order in orders.csv als „nachgeholt“ und zaehlt nicht als Test.
-Gehandelt wird nur, wenn sich das Ziel aendert oder das Konto mehr als SCHWELLE davon abweicht.
+Gehandelt wird nur, wenn das Konto um mehr als die Schwelle der Taktik (10 Punkte bei vollem Einsatz) vom Ziel
+abweicht. Ist das Ziel 0, wird immer alles verkauft.
 
 STOERUNGEN
   - Xetra-Tageskerze fehlt bei Yahoo (kam 2026-12-18 und 12-21 vor): wird aus 5-Minuten-Kerzen gebaut (Eroeffnung
     exakt, Schluss im Mittel 0,07 % daneben, weil die Schlussauktion fehlt).
   - Kurssprung ueber 20 %: nichts abrechnen, melden, spaeter noch einmal. Yahoo stellt Aktiensplits oft erst Stunden
-    spaeter um.
+    spaeter um. Geprueft werden auch die letzten Schlusskurse des Nasdaq-100: Die Bremse rechnet mit den letzten 21, ein
+    einziger falscher wuerde fast alles verkaufen und kurz darauf zurueckkaufen (groesster echter Sprung seit 1990: 18,8 %).
+  - Keine Eroeffnung an Xetra: Yahoo setzt dann als Eroeffnung den Vortagesschluss ein, gerechnet wird damit. Der Unterschied
+    zum Schlusskurs desselben Tages ist winzig (2013 bis 2020: 1,083 statt 1,081 % im Monat).
   - konto.json kaputt: es gilt der Stand vom Vortag (konto.alt.json), der fehlende Tag wird nachgerechnet.
 
 Kosten: 0,05 % je Richtung (halber Spread eines grossen EUR-ETF, Annahme). Keine Waehrungsgebuehr, weil der ETF in
@@ -47,7 +51,6 @@ BERLIN = ZoneInfo("Europe/Berlin")
 DATA = Path(__file__).resolve().parent / "data"
 START_CAPITAL = 1000.0
 KOSTEN = 0.0005          # je Richtung
-SCHWELLE = 0.10          # Umschichten erst ab 10 Prozentpunkten Abweichung (Zielwechsel wird immer gehandelt)
 HISTORIE = "2y"
 NACH_US_SCHLUSS_MIN = 90 # so lange nach US-Schluss warten, bis der Schlusskurs des Nasdaq-100 endgueltig ist
 SPRUNG = 0.20            # groesserer Kurssprung von Tag zu Tag: Split oder Datenfehler, nicht abrechnen
@@ -176,7 +179,6 @@ class Konto:
         self.t = taktik
         self.depot = Depot(bargeld)
         self.auftrag: dict | None = None      # Ziel fuer den naechsten Xetra-Tag
-        self.gehandeltes_ziel: dict | None = None
         self.orders: list[dict] = []
         self.verlauf: list[tuple[str, float]] = []
         self.start = ""
@@ -195,14 +197,13 @@ class Konto:
             if self.auftrag is not None:
                 auf = {s: float(kerzen[s].at[tag, "open"]) for s in self.t.etfs}
                 ziel = self.auftrag["ziel"]
-                abw = max((abs(ziel.get(s, 0.0) - self.depot.anteil(s, auf)) for s in self.t.etfs), default=0.0)
-                if ziel != self.gehandeltes_ziel or abw > SCHWELLE:
+                if any(abs(ziel.get(s, 0.0) - self.depot.anteil(s, auf)) > self.t.schwelle
+                       or (ziel.get(s, 0.0) == 0 and self.depot.stueck.get(s)) for s in self.t.etfs):
                     neu = self.depot.umschichten(t, ziel, auf, self.auftrag["grund"])
                     zu_spaet = bool(jetzt) and self.auftrag["erstellt"] >= _utc(eroeffnung_nach(tag.date() - timedelta(days=1)))
                     for o in neu:
                         o["nachgeholt"] = "ja" if zu_spaet else ""
                     self.orders += neu
-                    self.gehandeltes_ziel = dict(ziel)
             # 2. Bewertung zum Xetra-Schluss
             for s in self.t.etfs:
                 self.depot.kurs[s], self.depot.kurs_tag[s] = float(kerzen[s].at[tag, "close"]), t
@@ -312,8 +313,7 @@ class EtfPapier:
                 d = json.loads(p.with_name("konto.alt.json").read_text(encoding="utf-8"))
                 k.depot = Depot.aus_dict(d["depot"])
                 self.log(f"FEHLER {k.t.key}: konto.json unlesbar ({type(e).__name__}). Weiter mit der Reserve, Stand {d['letzter_tag']}")
-            k.auftrag, k.gehandeltes_ziel = d["auftrag"], d["gehandeltes_ziel"]
-            k.orders, k.verlauf = d["orders"], [tuple(x) for x in d["verlauf"]]
+            k.auftrag, k.orders, k.verlauf = d["auftrag"], d["orders"], [tuple(x) for x in d["verlauf"]]
             k.start, k.letzter_tag = d["start"], d["letzter_tag"]
         return k
 
@@ -323,7 +323,7 @@ class EtfPapier:
         _write_json(self._pfad(k), dict(
             taktik=k.t.key, titel=k.t.titel, art="zielgewicht", aktualisiert=datetime.now(timezone.utc).isoformat(),
             konto_eur=round(k.depot.wert(), 2), start=k.start, letzter_tag=k.letzter_tag, auftrag=k.auftrag,
-            gehandeltes_ziel=k.gehandeltes_ziel, depot=k.depot.als_dict(), orders=k.orders, verlauf=k.verlauf))
+            depot=k.depot.als_dict(), orders=k.orders, verlauf=k.verlauf))
         ordner = self._pfad(k).parent
         with (ordner / "orders.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=ORDER_FELDER, delimiter=";", extrasaction="ignore")
@@ -432,7 +432,16 @@ class EtfPapier:
     @staticmethod
     def _sprung_pruefen(k: Konto, kz: dict, fd: date) -> None:
         """Springt ein ETF um mehr als 20 %, ist das ein Split, den Yahoo noch nicht ueberall eingerechnet hat, oder ein
-        Datenfehler. Dann nicht abrechnen, sondern warten, bis die Kurse zusammenpassen."""
+        Datenfehler. Dann nicht abrechnen, sondern warten, bis die Kurse zusammenpassen. Dasselbe gilt fuer die Schlusskurse,
+        aus denen die Taktik ihr Ziel bildet: geprueft ab 25 Boersentagen vor dem letzten abgerechneten Tag."""
+        for s in k.t.signale:
+            c = kz[s]["close"].dropna()
+            c = c[c.index <= pd.Timestamp(fd)]
+            c = c.iloc[max(0, int((c.index <= pd.Timestamp(k.letzter_tag)).sum()) - 25):]
+            sprung = c.pct_change().abs()
+            if (c <= 0).any() or (sprung > SPRUNG).any():
+                tag = c.index[c <= 0][0] if (c <= 0).any() else sprung.idxmax()
+                raise RuntimeError(f"{s}: Schlusskurs {c[tag]:.2f} am {tag.date()} passt nicht zum Vortag: Datenfehler, nicht abgerechnet")
         for s in k.t.etfs:
             alt = k.depot.kurs.get(s)
             for d in tage({s: kz[s]}, k.depot.kurs_tag.get(s, ""), fd) if alt else []:
@@ -475,7 +484,7 @@ def bericht_zeilen(ordner: Path | None = None) -> list[str]:
         L.append(f"| {t.titel} | {d.get('start', '–')} | {fmt(dep.wert())} € | {fmt(z['rendite_pct'], 2, ' %')} | "
                  f"{fmt(z['max_dd_pct'], 1, ' %')} | {fmt(sum(dep.anteil(s) for s in t.etfs) * 100, 0, ' %')} | "
                  f"{_ziel_text(a.get('ziel', {})) if a else '–'} | {len(d.get('orders', []))} | {a.get('grund', '–')} |")
-    return L
+    return L + ["", "Das Ziel ändert sich fast täglich, gehandelt wird erst ab 10 Punkten Abstand (bei halbem Einsatz 5) oder bei Ziel 0."]
 
 
 def _laden_lang(ab: str) -> dict[str, pd.DataFrame]:

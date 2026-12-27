@@ -4,11 +4,12 @@ Eine Taktik kennt keine Orders und kein Konto. Sie beantwortet nur eine Frage:
 „Wie viel Prozent des Kontos gehoeren morgen in welchen ETF?“ Das Umschichten macht ein anderer Teil
 (Papierhandel: sim/etf_papier.py). So rechnen Backtest, Papierhandel und spaeter der Bot mit derselben Regel.
 
-Neue Taktik: Klasse mit den Feldern key, titel, signale, etfs, historie und der Funktion ziel(schluss) anlegen
-und unten in TAKTIKEN eintragen.
+Neue Taktik: Klasse mit den Feldern key, titel, signale, etfs, historie, schwelle und der Funktion ziel(schluss) anlegen
+und unten in TAKTIKEN eintragen. schwelle = ab wie viel Abweichung vom Ziel gehandelt wird (0.10 = 10 Prozentpunkte).
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 NASDAQ = "^NDX"          # Nasdaq-100, Kursindex in USD, Schluss 22 Uhr
@@ -28,12 +29,14 @@ class H1Drittel:
     Kleiner Unterschied zur angemeldeten Regel: Dort wird nur das Drittel gehandelt, das gerade kippt. Hier wird die ganze
     Position auf das neue Ziel gestellt. Seit 2021 macht das 1,202 statt 1,199 % pro Monat und -14,7 statt -15,0 % Drawdown."""
     LAENGEN = (50, 150, 200)
+    NAME = "H1 Nasdaq in Dritteln"
 
     def __init__(self, key: str = "h1_nasdaq", einsatz: float = 1.0):
         if not 0 < einsatz <= 1:
             raise ValueError("einsatz muss zwischen 0 und 1 liegen (kein Hebel)")
         self.key, self.einsatz = key, einsatz
-        self.titel = "H1 Nasdaq in Dritteln" + ("" if einsatz == 1 else f", Einsatz {einsatz:.0%}")
+        self.schwelle = 0.10 * einsatz             # halber Einsatz, halbe Schwelle
+        self.titel = self.NAME + ("" if einsatz == 1 else f", Einsatz {einsatz:.0%}")
         self.signale, self.etfs, self.historie = (NASDAQ,), (NASDAQ_ETF,), max(self.LAENGEN)
 
     def ziel(self, schluss: dict[str, pd.Series]) -> tuple[dict[str, float], str]:
@@ -46,9 +49,29 @@ class H1Drittel:
         return {NASDAQ_ETF: self.einsatz * sum(an.values()) / len(an)}, text
 
 
+class H1Bremse(H1Drittel):
+    """H1 mit Schwankungs-Bremse. Kandidat A der Taktik-Suche vom 2026-12-27 (Regeltext: wissen/taktik-suche-1.md).
+
+    Ziel = Anteil aus H1 x min(1, 20 / Schwankung). Schwankung = Standardabweichung der letzten 20 Tagesrenditen (ln, der
+    heutige Schluss zaehlt mit), aufs Jahr gerechnet, in Prozent. Schwankt der Nasdaq staerker als 20 % im Jahr, ist
+    entsprechend weniger Geld im Markt. Das Ziel aendert sich fast taeglich, gehandelt wird nur ueber der Schwelle."""
+    NAME = "H1 mit Schwankungs-Bremse"
+    FENSTER, GRENZE = 20, 20.0                     # Tage, Prozent pro Jahr
+
+    def __init__(self, key: str = "h1_bremse", einsatz: float = 1.0):
+        super().__init__(key, einsatz)
+
+    def ziel(self, schluss: dict[str, pd.Series]) -> tuple[dict[str, float], str]:
+        ziel, text = super().ziel(schluss)
+        c = schluss[NASDAQ].dropna().iloc[-self.FENSTER - 1:].to_numpy(float)
+        schwankung = float(np.std(np.diff(np.log(c)), ddof=1) * np.sqrt(252) * 100)
+        bremse = self.GRENZE / schwankung if schwankung > self.GRENZE else 1.0
+        return {NASDAQ_ETF: ziel[NASDAQ_ETF] * bremse}, f"{text}, Schwankung {schwankung:.0f} %"
+
+
 class Halten:
     """Vergleich: ETF am ersten Tag kaufen und liegen lassen. Jede Taktik muss sich daran messen."""
-    signale, etfs, historie = (NASDAQ,), (NASDAQ_ETF,), 1
+    signale, etfs, historie, schwelle = (NASDAQ,), (NASDAQ_ETF,), 1, 0.10
 
     def __init__(self, key: str = "halten_nasdaq"):
         self.key, self.titel = key, "Vergleich: Nasdaq-ETF halten"
@@ -61,4 +84,4 @@ class Halten:
 
 def TAKTIKEN() -> list:
     """Alle Taktiken, die im Papierhandel laufen. Reihenfolge = Reihenfolge im Bericht."""
-    return [H1Drittel(), H1Drittel("h1_nasdaq_50", 0.5), Halten()]
+    return [H1Bremse(), H1Bremse("h1_bremse_50", 0.5), H1Drittel(), Halten()]
