@@ -7,21 +7,32 @@
 Laeuft im Dienst `tradebot-sim` mit (sim/paper.py ruft EtfPapier.lauf auf). Kein Broker, keine Schluessel.
 
 ABLAUF EINES TAGES
-  1. Abends nach US-Schluss (+20 Min.) sind beide Tageskerzen fertig: ETF an Xetra und Nasdaq-100.
+  1. Abends nach US-Schluss (+90 Min., vorher aendert Yahoo den Nasdaq-Schluss noch) sind beide Tageskerzen fertig:
+     ETF an Xetra und Nasdaq-100.
   2. Der Auftrag vom Vorabend wird abgerechnet: gehandelt zur Xetra-EROEFFNUNG dieses Tages.
   3. Das Konto wird mit dem Xetra-Schluss bewertet.
   4. Aus dem neuen Nasdaq-Schluss folgt das Ziel fuer den naechsten Xetra-Tag. Es wird gespeichert, BEVOR der
-     naechste Kurs bekannt ist. Deshalb zaehlt dieser Papierhandel als echter Test.
+     naechste Kurs bekannt ist. Deshalb zaehlt dieser Papierhandel als echter Test. War der Dienst aus und das Ziel
+     entstand erst nach der Eroeffnung, steht die Order in orders.csv als „nachgeholt“ und zaehlt nicht als Test.
 Gehandelt wird nur, wenn sich das Ziel aendert oder das Konto mehr als SCHWELLE davon abweicht.
+
+STOERUNGEN
+  - Xetra-Tageskerze fehlt bei Yahoo (kam 2026-12-18 und 12-21 vor): wird aus 5-Minuten-Kerzen gebaut (Eroeffnung
+    exakt, Schluss im Mittel 0,07 % daneben, weil die Schlussauktion fehlt).
+  - Kurssprung ueber 20 %: nichts abrechnen, melden, spaeter noch einmal. Yahoo stellt Aktiensplits oft erst Stunden
+    spaeter um.
+  - konto.json kaputt: es gilt der Stand vom Vortag (konto.alt.json), der fehlende Tag wird nachgerechnet.
 
 Kosten: 0,05 % je Richtung (halber Spread eines grossen EUR-ETF, Annahme). Keine Waehrungsgebuehr, weil der ETF in
 EUR gehandelt wird. Bargeld ohne Zinsen. Steuern nicht gerechnet.
 """
 from __future__ import annotations
 
+import copy
 import csv
 import json
 import os
+import shutil
 import sys
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from pathlib import Path
@@ -38,8 +49,10 @@ START_CAPITAL = 1000.0
 KOSTEN = 0.0005          # je Richtung
 SCHWELLE = 0.10          # Umschichten erst ab 10 Prozentpunkten Abweichung (Zielwechsel wird immer gehandelt)
 HISTORIE = "2y"
+NACH_US_SCHLUSS_MIN = 90 # so lange nach US-Schluss warten, bis der Schlusskurs des Nasdaq-100 endgueltig ist
+SPRUNG = 0.20            # groesserer Kurssprung von Tag zu Tag: Split oder Datenfehler, nicht abrechnen
 ORDER_FELDER = ["datum", "etf", "seite", "stueck", "kurs", "betrag_eur", "kosten_eur", "anteil_vorher", "anteil_nachher",
-                "gewinn_eur", "grund"]
+                "gewinn_eur", "nachgeholt", "grund"]
 
 
 # ---------------------------------------------------------------------------
@@ -63,6 +76,31 @@ def xetra_offen(d: date) -> bool:
         return False
     o = _ostern(d.year)
     return d not in (o - timedelta(days=2), o + timedelta(days=1))
+
+
+def _utc(zeit: datetime) -> str:
+    """Uhrzeit als Text in UTC, damit man zwei Zeiten einfach vergleichen kann."""
+    return zeit.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def eroeffnung_nach(d: date) -> datetime:
+    """Naechste Xetra-Eroeffnung nach dem Tag d (9 Uhr Berlin)."""
+    d += timedelta(days=1)
+    while not xetra_offen(d):
+        d += timedelta(days=1)
+    return datetime.combine(d, dtime(9, 0), BERLIN)
+
+
+def tage_aus_5m(minuten: pd.DataFrame) -> pd.DataFrame:
+    """Xetra-Tageskerzen aus 5-Minuten-Kerzen. Tage, an denen Anfang oder Ende fehlt, werden weggelassen."""
+    b = minuten.tz_convert(BERLIN)
+    tag = b.index.tz_localize(None).normalize()
+    t = b.groupby(tag).agg(open=("open", "first"), high=("high", "max"), low=("low", "min"), close=("close", "last"),
+                           volume=("volume", "sum"))
+    zeit = pd.Series(b.index.tz_localize(None), index=b.index).groupby(tag)
+    ende = [dtime(13, 30) if (d.month, d.day) == (12, 30) else dtime(17, 0) for d in t.index]     # 30.12.: Schluss 14 Uhr
+    ganz = [a.time() <= dtime(9, 30) and z.time() >= e for a, z, e in zip(zeit.first(), zeit.last(), ende)]
+    return t[ganz]
 
 
 # ---------------------------------------------------------------------------
@@ -144,8 +182,9 @@ class Konto:
         self.start = ""
         self.letzter_tag = ""
 
-    def tag_verarbeiten(self, tag: pd.Timestamp, kerzen: dict[str, pd.DataFrame]) -> list[dict]:
-        """kerzen: Tageskerzen je Symbol. Benutzt werden nur Zeilen bis einschliesslich `tag`."""
+    def tag_verarbeiten(self, tag: pd.Timestamp, kerzen: dict[str, pd.DataFrame], jetzt: str = "") -> list[dict]:
+        """kerzen: Tageskerzen je Symbol. Benutzt werden nur Zeilen bis einschliesslich `tag`.
+        jetzt: Uhrzeit des Laufs (siehe _utc), nur im Papierhandel. Daran erkennt man nachgeholte Orders."""
         neu: list[dict] = []
         t = str(tag.date())
         if self.letzter_tag and t <= self.letzter_tag:
@@ -159,6 +198,9 @@ class Konto:
                 abw = max((abs(ziel.get(s, 0.0) - self.depot.anteil(s, auf)) for s in self.t.etfs), default=0.0)
                 if ziel != self.gehandeltes_ziel or abw > SCHWELLE:
                     neu = self.depot.umschichten(t, ziel, auf, self.auftrag["grund"])
+                    zu_spaet = bool(jetzt) and self.auftrag["erstellt"] >= _utc(eroeffnung_nach(tag.date() - timedelta(days=1)))
+                    for o in neu:
+                        o["nachgeholt"] = "ja" if zu_spaet else ""
                     self.orders += neu
                     self.gehandeltes_ziel = dict(ziel)
             # 2. Bewertung zum Xetra-Schluss
@@ -169,7 +211,7 @@ class Konto:
         if all(tag in kerzen[s].index for s in self.t.signale):
             try:
                 ziel, grund = self.t.ziel({s: kerzen[s]["close"].loc[:tag] for s in self.t.signale})
-                self.auftrag = dict(ziel=ziel, grund=grund, signal_tag=t)
+                self.auftrag = dict(ziel=ziel, grund=grund, signal_tag=t, erstellt=jetzt)
             except ZuWenigDaten:
                 self.auftrag = None
         self.letzter_tag = t
@@ -242,11 +284,17 @@ def _write_json(p: Path, obj) -> None:
 class EtfPapier:
     """Alle Zielgewicht-Taktiken im Papierhandel, je Taktik ein Ordner sim/data/<key>/ (konto.json, orders.csv, equity.csv)."""
 
-    def __init__(self, taktiken: list | None = None, ordner: Path | None = None, log=print, holen=None):
+    def __init__(self, taktiken: list | None = None, ordner: Path | None = None, log=print, holen=None, holen_5m=None):
         self.ordner = ordner or DATA
         self.log = log
-        self.holen = holen or (lambda syms: md.download(syms, "1d", period=HISTORIE))
-        self.konten = [self._laden(Konto(t)) for t in (taktiken if taktiken is not None else TAKTIKEN())]
+        self.holen = holen or (lambda syms, start=None: md.download(syms, "1d", **(dict(start=start) if start else dict(period=HISTORIE))))
+        self.holen_5m = holen_5m or (lambda syms: md.download(syms, "5m", period="60d"))
+        self.konten = []
+        for t in (taktiken if taktiken is not None else TAKTIKEN()):
+            try:
+                self.konten.append(self._laden(Konto(t)))
+            except Exception as e:       # ein kaputtes Konto darf den Dienst nicht aufhalten
+                self.log(f"FEHLER {t.key}: konto.json und Reserve unlesbar ({type(e).__name__}: {e}). Taktik ruht, Dateien bleiben liegen.")
         self.naechster_versuch = 0.0
         self.pause = 60.0
 
@@ -257,14 +305,21 @@ class EtfPapier:
     def _laden(self, k: Konto) -> Konto:
         p = self._pfad(k)
         if p.exists():
-            d = json.loads(p.read_text(encoding="utf-8"))
-            k.depot = Depot.aus_dict(d["depot"])
-            k.auftrag, k.gehandeltes_ziel = d.get("auftrag"), d.get("gehandeltes_ziel")
-            k.orders, k.verlauf = d.get("orders", []), [tuple(x) for x in d.get("verlauf", [])]
-            k.start, k.letzter_tag = d.get("start", ""), d.get("letzter_tag", "")
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                k.depot = Depot.aus_dict(d["depot"])
+            except Exception as e:
+                d = json.loads(p.with_name("konto.alt.json").read_text(encoding="utf-8"))
+                k.depot = Depot.aus_dict(d["depot"])
+                self.log(f"FEHLER {k.t.key}: konto.json unlesbar ({type(e).__name__}). Weiter mit der Reserve, Stand {d['letzter_tag']}")
+            k.auftrag, k.gehandeltes_ziel = d["auftrag"], d["gehandeltes_ziel"]
+            k.orders, k.verlauf = d["orders"], [tuple(x) for x in d["verlauf"]]
+            k.start, k.letzter_tag = d["start"], d["letzter_tag"]
         return k
 
     def _speichern(self, k: Konto) -> None:
+        if self._pfad(k).exists():
+            shutil.copyfile(self._pfad(k), self._pfad(k).with_name("konto.alt.json"))      # Reserve, siehe _laden
         _write_json(self._pfad(k), dict(
             taktik=k.t.key, titel=k.t.titel, art="zielgewicht", aktualisiert=datetime.now(timezone.utc).isoformat(),
             konto_eur=round(k.depot.wert(), 2), start=k.start, letzter_tag=k.letzter_tag, auftrag=k.auftrag,
@@ -282,65 +337,110 @@ class EtfPapier:
     # -- Takt ------------------------------------------------------------------
     def lauf(self, now_utc: datetime | None = None) -> bool:
         """Vom Dauerlauf alle paar Sekunden aufgerufen. Tut nur etwas, wenn ein US-Handelstag neu abgeschlossen ist.
-        Rueckgabe: True, wenn abgerechnet wurde."""
+        Rueckgabe: True, wenn mindestens eine Taktik abgerechnet wurde."""
         now_utc = now_utc or datetime.now(timezone.utc)
-        fd = md.last_final_day(now_utc)
+        fd = md.last_final_day(now_utc, NACH_US_SCHLUSS_MIN)
         offen = [k for k in self.konten if k.letzter_tag < str(fd)]
+        if now_utc >= eroeffnung_nach(fd):
+            offen = [k for k in offen if k.letzter_tag]       # Erststart erst heute Abend: Der Kaufkurs waere schon bekannt
         if not offen or now_utc.timestamp() < self.naechster_versuch:
             return False
         try:
-            syms = sorted({s for k in offen for s in (*k.t.signale, *k.t.etfs)})
-            kerzen = md.drop_unfinished_daily(self.holen(syms), fd)
-            self._pruefen(kerzen, offen, fd, now_utc)
+            kerzen = md.drop_unfinished_daily(self.holen(sorted({s for k in offen for s in (*k.t.signale, *k.t.etfs)})), fd)
         except Exception as e:
-            self.log(f"FEHLER Abruf ETF-Taktiken: {type(e).__name__}: {e} | neuer Versuch in {self.pause:.0f} s")
-            self.naechster_versuch = now_utc.timestamp() + self.pause
-            self.pause = min(self.pause * 2, 1800.0)
+            self._spaeter(now_utc, f"FEHLER Abruf ETF-Taktiken: {type(e).__name__}: {e}")
             return False
-        self.pause, self.naechster_versuch = 60.0, 0.0
+        fertig, fehler, minuten = 0, [], {}
         for k in offen:
-            try:
-                self._abrechnen(k, kerzen, fd)
-            except Exception as e:       # eine kaputte Taktik darf die anderen nicht aufhalten
-                self.log(f"FEHLER {k.t.key}: {type(e).__name__}: {e}")
-        return True
+            try:                         # jede Taktik fuer sich: eine kaputte oder ein fehlender Titel haelt die anderen nicht auf
+                neu = copy.deepcopy(k)   # erst wenn alles geklappt hat und gespeichert ist, gilt der neue Stand
+                self._abrechnen(neu, self._kerzen(k, kerzen, minuten, fd, now_utc), fd, now_utc)
+                self.konten[self.konten.index(k)] = neu
+                fertig += 1
+            except Exception as e:
+                fehler.append(f"FEHLER {k.t.key}: {type(e).__name__}: {e}")
+        if fehler:
+            self._spaeter(now_utc, " | ".join(fehler))
+        else:
+            self.pause, self.naechster_versuch = 60.0, 0.0
+        return fertig > 0
 
-    def _pruefen(self, kerzen: dict, offen: list[Konto], fd: date, now_utc: datetime) -> None:
-        """Fehlt eine Kerze, die es geben muesste? Dann spaeter noch einmal, aber hoechstens bis zum naechsten Morgen."""
-        for k in offen:
-            for s in k.t.signale:
-                if s not in kerzen or pd.Timestamp(fd) not in kerzen[s].index:
-                    raise RuntimeError(f"Tageskerze {fd} fuer {s} noch nicht bei Yahoo")
-            for s in k.t.etfs:
-                if s not in kerzen:
-                    raise RuntimeError(f"keine Kurse fuer {s}")
-                spaet = now_utc.astimezone(BERLIN) >= datetime.combine(fd + timedelta(days=1), dtime(8, 0), BERLIN)
-                if xetra_offen(fd) and pd.Timestamp(fd) not in kerzen[s].index:
+    def _spaeter(self, now_utc: datetime, grund: str) -> None:
+        """Nicht in jedem Takt neu bei Yahoo fragen: Pause verdoppeln, hoechstens 30 Minuten."""
+        self.log(f"{grund} | neuer Versuch in {self.pause:.0f} s")
+        self.naechster_versuch = now_utc.timestamp() + self.pause
+        self.pause = min(self.pause * 2, 1800.0)
+
+    def _kerzen(self, k: Konto, kerzen: dict, minuten: dict, fd: date, now_utc: datetime) -> dict[str, pd.DataFrame]:
+        """Kerzen fuer eine Taktik, geprueft. Fehlt eine, die es geben muesste: Fehler, dann spaeter noch einmal."""
+        kz = {}
+        for s in k.t.signale:
+            if s not in kerzen or pd.Timestamp(fd) not in kerzen[s].index:
+                raise RuntimeError(f"Tageskerze {fd} fuer {s} noch nicht bei Yahoo")
+            if len(kerzen[s]) < k.t.historie:                 # abgeschnittene Antwort, nicht als „kein Signal“ verbuchen
+                raise RuntimeError(f"nur {len(kerzen[s])} Kerzen fuer {s}, {k.t.historie} noetig")
+            kz[s] = kerzen[s]
+        spaet = now_utc.astimezone(BERLIN) >= datetime.combine(fd + timedelta(days=1), dtime(8, 0), BERLIN)
+        ab = date.fromisoformat(k.letzter_tag) + timedelta(days=1) if k.letzter_tag else fd
+        for s in k.t.etfs:
+            if s not in kerzen:
+                raise RuntimeError(f"keine Kurse fuer {s}")
+            d1 = kerzen[s]
+            fehlt = [d for d in pd.date_range(ab, fd) if xetra_offen(d.date()) and d not in d1.index]
+            if fehlt:
+                if s not in minuten:                          # hoechstens ein Zusatzabruf je Lauf
+                    try:
+                        minuten[s] = tage_aus_5m(self.holen_5m([s])[s])
+                    except Exception as e:
+                        minuten[s] = d1.iloc[:0]
+                        self.log(f"{s}: 5-Minuten-Kerzen nicht geladen ({type(e).__name__}: {e})")
+                ersatz = minuten[s][minuten[s].index.isin(fehlt)]
+                d1 = pd.concat([d1, ersatz]).sort_index()
+                if len(ersatz):
+                    self.log(f"{s}: Tageskerze fehlt bei Yahoo, aus 5-Minuten-Kerzen gebaut: {', '.join(str(d.date()) for d in ersatz.index)}")
+                if pd.Timestamp(fd) in fehlt and pd.Timestamp(fd) not in d1.index:
                     if not spaet:
                         raise RuntimeError(f"Xetra-Kerze {fd} fuer {s} noch nicht bei Yahoo")
                     self.log(f"{s}: keine Xetra-Kerze fuer {fd} bei Yahoo, der Auftrag gilt am naechsten Handelstag")
+            kz[s] = d1
+        return kz
 
-    def _abrechnen(self, k: Konto, kerzen: dict, fd: date) -> None:
-        kz = {s: kerzen[s] for s in (*k.t.signale, *k.t.etfs)}
+    def _abrechnen(self, k: Konto, kz: dict, fd: date, now_utc: datetime) -> None:
+        jetzt = _utc(now_utc)
         if not k.letzter_tag:
             # Erster Lauf: nichts nachspielen, nur das Ziel fuer den naechsten Xetra-Tag bilden
             ziel, grund = k.t.ziel({s: kz[s]["close"] for s in k.t.signale})
-            k.auftrag = dict(ziel=ziel, grund=grund, signal_tag=str(fd))
+            k.auftrag = dict(ziel=ziel, grund=grund, signal_tag=str(fd), erstellt=jetzt)
             k.start = k.letzter_tag = str(fd)
             for s in k.t.etfs:
                 k.depot.kurs[s], k.depot.kurs_tag[s] = float(kz[s]["close"].iloc[-1]), str(kz[s].index[-1].date())
-            self.log(f"{k.t.key}: gestartet mit {k.depot.wert():.0f} EUR, Ziel ab naechstem Handelstag: {_ziel_text(ziel)} ({grund})")
+            meldungen = [f"gestartet mit {k.depot.wert():.0f} EUR, Ziel ab naechstem Handelstag: {_ziel_text(ziel)} ({grund})"]
         else:
-            for m in k.kurs_korrektur(kz):
-                self.log(f"{k.t.key}: {m}")
+            meldungen = k.kurs_korrektur(kz)
+            self._sprung_pruefen(k, kz, fd)
             for d in tage(kz, k.letzter_tag, fd):
-                for o in k.tag_verarbeiten(d, kz):
-                    self.log(f"{k.t.key}: {o['seite']} {o['stueck']:.4f} {o['etf']} zu {o['kurs']:.2f} am {o['datum']}, "
-                             f"Anteil {o['anteil_vorher']:.0%} -> {o['anteil_nachher']:.0%} ({o['grund']})")
+                meldungen += [f"{o['seite']} {o['stueck']:.4f} {o['etf']} zu {o['kurs']:.2f} am {o['datum']}"
+                              f"{' (nachgeholt)' if o['nachgeholt'] else ''}, Anteil {o['anteil_vorher']:.0%} -> "
+                              f"{o['anteil_nachher']:.0%} ({o['grund']})" for o in k.tag_verarbeiten(d, kz, jetzt)]
             k.letzter_tag = max(k.letzter_tag, str(fd))
-            self.log(f"{k.t.key}: bis {fd} abgerechnet, Konto {k.depot.wert():.2f} EUR, Ziel "
-                     f"{_ziel_text(k.auftrag['ziel']) if k.auftrag else 'keins (zu wenig Daten)'}")
+            meldungen.append(f"bis {fd} abgerechnet, Konto {k.depot.wert():.2f} EUR, Ziel "
+                             f"{_ziel_text(k.auftrag['ziel']) if k.auftrag else 'keins (zu wenig Daten)'}")
         self._speichern(k)
+        for m in meldungen:
+            self.log(f"{k.t.key}: {m}")
+
+    @staticmethod
+    def _sprung_pruefen(k: Konto, kz: dict, fd: date) -> None:
+        """Springt ein ETF um mehr als 20 %, ist das ein Split, den Yahoo noch nicht ueberall eingerechnet hat, oder ein
+        Datenfehler. Dann nicht abrechnen, sondern warten, bis die Kurse zusammenpassen."""
+        for s in k.t.etfs:
+            alt = k.depot.kurs.get(s)
+            for d in tage({s: kz[s]}, k.depot.kurs_tag.get(s, ""), fd) if alt else []:
+                for feld in ("open", "close"):
+                    neu = float(kz[s].at[d, feld])
+                    if abs(neu / alt - 1) > SPRUNG:
+                        raise RuntimeError(f"{s} springt am {d.date()} von {alt:.2f} auf {neu:.2f}: Split oder Datenfehler, nicht abgerechnet")
+                    alt = neu
 
     def lebenszeichen(self) -> list[str]:
         return [f"{k.t.key} {k.depot.wert():.2f}" + "".join(f" [{s} {k.depot.anteil(s):.0%}]" for s in k.t.etfs
@@ -364,8 +464,12 @@ def bericht_zeilen(ordner: Path | None = None) -> list[str]:
         if not p.exists():
             L.append(f"| {t.titel} | noch nicht gestartet | | | | | | | |")
             continue
-        d = json.loads(p.read_text(encoding="utf-8"))
-        dep = Depot.aus_dict(d["depot"])
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            dep = Depot.aus_dict(d["depot"])
+        except Exception as e:
+            L.append(f"| {t.titel} | konto.json unlesbar ({type(e).__name__}) | | | | | | | |")
+            continue
         z = kennzahlen([tuple(x) for x in d.get("verlauf", [])])
         a = d.get("auftrag") or {}
         L.append(f"| {t.titel} | {d.get('start', '–')} | {fmt(dep.wert())} € | {fmt(z['rendite_pct'], 2, ' %')} | "
@@ -408,13 +512,17 @@ def backtest(ab: str) -> str:
     return "\n".join(L)
 
 
-def abgleich(ordner: Path | None = None, holen=None) -> str:
+def abgleich(ordner: Path | None = None, holen=None, holen_5m=None) -> str:
     """Rechnet das Papierkonto seit dem Start nach. Weicht es ab, stimmt etwas mit Kursen oder Code nicht."""
-    ep = EtfPapier(ordner=ordner, log=lambda m: None, holen=holen)
+    ep = EtfPapier(ordner=ordner, log=lambda m: None, holen=holen, holen_5m=holen_5m)
     aktiv = [k for k in ep.konten if k.start]
     if not aktiv:
         return "Noch kein Papierkonto gestartet."
-    kerzen = ep.holen(sorted({s for k in aktiv for s in (*k.t.signale, *k.t.etfs)}))
+    von = date.fromisoformat(min(k.start for k in aktiv)) - timedelta(days=400)       # genug fuer den 200-Tage-Durchschnitt
+    kerzen = ep.holen(sorted({s for k in aktiv for s in (*k.t.signale, *k.t.etfs)}), von.isoformat())
+    for s in {s for k in aktiv for s in k.t.etfs}:                                     # fehlende Tage fuellen wie im Papierhandel
+        ersatz = tage_aus_5m(ep.holen_5m([s])[s])
+        kerzen[s] = pd.concat([kerzen[s], ersatz[~ersatz.index.isin(kerzen[s].index)]]).sort_index()
     L = []
     for k in aktiv:
         ab = (date.fromisoformat(k.start) + timedelta(days=1)).isoformat()

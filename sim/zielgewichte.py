@@ -23,7 +23,10 @@ class H1Drittel:
     """H1 „Nasdaq-100 in Dritteln“ (Regel vorab fest seit 2026-12-18, wissen/backtest-kostenschwelle-2026-12-19.md).
 
     Je ein Drittel ist investiert, solange der Schluss des Nasdaq-100 STRIKT ueber dem Durchschnitt der letzten
-    50, 150 und 200 Schlusskurse liegt (heutiger Schluss inklusive). Kein Stop. einsatz = 0.5 halbiert alles."""
+    50, 150 und 200 Schlusskurse liegt (heutiger Schluss inklusive). Kein Stop. einsatz = 0.5 halbiert alles.
+
+    Kleiner Unterschied zur angemeldeten Regel: Dort wird nur das Drittel gehandelt, das gerade kippt. Hier wird die ganze
+    Position auf das neue Ziel gestellt. Seit 2021 macht das 1,202 statt 1,199 % pro Monat und -14,7 statt -15,0 % Drawdown."""
     LAENGEN = (50, 150, 200)
 
     def __init__(self, key: str = "h1_nasdaq", einsatz: float = 1.0):
