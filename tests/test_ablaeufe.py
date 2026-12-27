@@ -298,6 +298,58 @@ def test_n02f_alte_freigabe_hebelt_nichts_aus():
     print("OK N2f: eine alte Freigabe in der Datei gilt nicht fuer den naechsten Kauf")
 
 
+# ================================================================ N3) Gekauft trotz Storno, Teilausfuehrung
+def test_n03a_storno_und_trotzdem_gekauft():
+    """Doku von Trading 212: Ein Storno ist nicht garantiert. Und "nicht gefunden" kann auch "schon ausgefuehrt" heissen."""
+    for art in ("bestaetigt, aber zu spaet", "Antwort fehlt, dann 404"):
+        for verzug in (0.0, 2.0, 8.0):                # so viele Sekunden hinkt das Depot hinterher
+            b = broker(); e, o = bot(b)
+            erste = lambda x: x is not None and x["id"] == 5001
+            b.fuellplan = lambda x: [] if erste(x) else [(0.5, abs(x["quantity"]))]
+
+            def fuellen(x):
+                b.verzug = verzug; b.fuelle(x, x["quantity"]); b.verzug = 0.0
+
+            def bei_delete(x, n):
+                if not erste(x):
+                    return None
+                if art.startswith("bestaetigt"):
+                    fuellen(x)
+                    return "zu_spaet"
+                if n == 1:
+                    Uhr.wecker.append((Uhr.mono + 16.4, lambda: fuellen(x)))      # kurz vor dem zweiten Versuch
+                    return "timeout"
+            b.bei_delete = bei_delete
+            for _ in range(3):
+                tick(e)
+            wo = f"Storno {art}, Depot {verzug:g} s verspaetet"
+            assert b.hat() == [A] and len(b.kaeufe()) == 1, f"{wo}: Broker {b.hat()}, {len(b.kaeufe())} Kaeufe"
+            assert im_journal(e) == b.bestand(A) and len(b.stops()) == 1 and not gesperrt(o), f"{wo}: Journal {im_journal(e)}"
+    print("OK N3a: trotz Storno gekauft -> erkannt, im Journal, mit Stop, kein zweiter Titel")
+
+
+def test_n03b_teilausfuehrung_und_storno_scheitert():
+    """Erst 0,5 Stueck gekauft, der Rest laesst sich nicht stornieren. Vorher wurde er spaeter gekauft und gehoerte niemandem."""
+    for rest_wird_gekauft in (True, False):
+        b = broker(); e, o = bot(b, wl=NUR_A)
+        b.fuellplan = lambda x: ([(1.0, 0.5)] + ([(160.0, x["quantity"] - 0.5)] if rest_wird_gekauft else [])
+                                 if x["quantity"] > 0 else [(0.5, abs(x["quantity"]))])
+        b.bei_delete = lambda x, n: "502" if x["quantity"] > 0 and n <= 6 else None
+        tick(e)
+        assert im_journal(e) == 0.5 == b.bestand(A), "der gekaufte Teil gehoert sofort ins Journal"
+        assert gesperrt(o), "solange der Rest im Markt liegt, darf nichts anderes gekauft werden"
+        for _ in range(5):
+            tick(e)
+        assert not [x for x in b.offen() if x["quantity"] > 0]
+        assert im_journal(e) == b.bestand(A) == (1.53 if rest_wird_gekauft else 0.5), f"Journal {im_journal(e)}, Broker {b.bestand(A)}"
+        assert [abs(x["quantity"]) for x in b.stops()] == [b.bestand(A)], "der Stop muss alles abdecken"
+        assert not gesperrt(o)
+        b.kurs[A] = journal(e)[0]["stop_loss"] - 0.01
+        tick(e); tick(e)
+        assert b.bestand(A) == 0 and not journal(e), "beim Ausstieg darf nichts liegen bleiben"
+    print("OK N3b: Teil gekauft, Rest nicht stornierbar -> Teil im Journal, gesperrt, Rest wird nachgetragen oder storniert")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     for name, fn in list(globals().items()):

@@ -165,6 +165,13 @@ class Journal:
             )
             conn.commit()
 
+    def update_quantity(self, trade_id: int, quantity: float, entry_price: float) -> None:
+        """Vom selben Kauf wurde nachtraeglich noch mehr ausgefuehrt: Menge und Durchschnittskurs anpassen."""
+        with self._connect() as conn:
+            conn.execute("UPDATE trades SET quantity = ?, entry_price = ? WHERE id = ? AND status = 'open'",
+                         (quantity, entry_price, trade_id))
+            conn.commit()
+
     def update_extremes(self, trade_id: int, price: float) -> None:
         """Merkt hoechsten/tiefsten Broker-Kurs eines offenen Trades (fuer MFE/MAE)."""
         with self._connect() as conn:

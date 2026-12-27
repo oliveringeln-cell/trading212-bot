@@ -745,8 +745,9 @@ class BotEngine:
         return False
 
     def _kauf_ins_journal(self, settings: dict, **eintrag) -> bool:
-        """Traegt einen Kauf ein und loest erst DANACH die Sperre. False = Journal nicht beschreibbar (Datenbank gesperrt,
-        Platte voll). Dann bleibt gesperrt, und _kauf_nachsehen holt den Eintrag im naechsten Durchlauf nach."""
+        """Traegt einen Kauf ein und loest erst DANACH die Sperre. Wurde nur ein Teil gekauft, bleibt sie noch, bis
+        _kauf_nachsehen den Rest geklaert hat. False = Journal nicht beschreibbar (Datenbank gesperrt, Platte voll).
+        Dann bleibt gesperrt, und _kauf_nachsehen holt den Eintrag im naechsten Durchlauf nach."""
         try:
             self.journal.log_entry(**eintrag)
         except Exception as exc:
@@ -756,14 +757,15 @@ class BotEngine:
                                 f"{eintrag['ticker']} ist gekauft, steht aber noch nicht im Journal ({exc}). Der Bot holt das "
                                 f"nach, sobald es geht, und kauft bis dahin nichts Neues.", settings)
             return False
-        if not self.dry_run:
+        kauf = (self._order_unklar_lesen() or {}).get("kauf") or {}
+        if not self.dry_run and not kauf.get("rest"):
             self._kaufsperre_loesen()
         return True
 
     def _kauf_nachsehen(self, positions: list, settings: dict) -> None:
         """Ist noch ein Kauf vorgemerkt? Dann wurde der Bot mitten im Kauf beendet, das Journal war gesperrt, die Order wurde
-        gerade erst storniert oder der Ausgang war unklar. Hier sieht der Bot nach, was daraus wurde. Was er nicht sicher
-        erkennt, bleibt gesperrt, bis ein Mensch nachgesehen hat."""
+        gerade erst storniert oder nur teilweise ausgefuehrt, oder der Ausgang war unklar. Hier sieht der Bot nach, was
+        daraus wurde. Was er nicht sicher erkennt, bleibt gesperrt, bis ein Mensch nachgesehen hat."""
         info = self._order_unklar_lesen()
         if self.dry_run or not info or not isinstance(info.get("kauf"), dict):
             return
@@ -774,8 +776,9 @@ class BotEngine:
 
     def _kauf_klaeren(self, tk: str, kauf: dict, positions: list, settings: dict) -> None:
         oid, menge, ts = kauf.get("order_id"), float(kauf["menge"]), float(kauf["ts"])
-        if self.journal.get_open_trade_for_ticker(tk) is not None or (
-                oid and any(str(t["t212_entry_order_id"]) == str(oid) for t in self.journal.get_trades(limit=50))):
+        trade = self.journal.get_open_trade_for_ticker(tk)
+        gebucht = sum(t["quantity"] for t in self.journal.get_trades(limit=50) if oid and str(t["t212_entry_order_id"]) == str(oid))
+        if (trade is not None or gebucht) and not kauf.get("rest"):
             self._kaufsperre_loesen()      # steht schon im Journal (Absturz zwischen Eintrag und Freigabe)
             return
 
@@ -801,26 +804,37 @@ class BotEngine:
             logger.warning("Order-Historie nicht abrufbar, Storno %s wird am Bestand geprueft.", tk, exc_info=True)
             ausgang = None
         da = next((p for p in positions if p.ticker == tk and p.quantity > 0), None)
-        if ausgang is not None and ausgang.menge > 0:
-            if da is None or da.quantity < ausgang.menge * 0.999:
-                return                     # gekauft, aber die Position ist noch nicht (ganz) zu sehen
-            nur_unsere = da.quantity <= ausgang.menge * 1.001
-            kurs = (da.average_price if nur_unsere else None) or self._extract_fill_price(ausgang.eintrag) or da.average_price
-            plan = kauf["plan"]
+        im_depot, im_journal = (da.quantity if da else 0.0), (trade["quantity"] if trade else 0.0)
+        if ausgang is None:
+            if kauf.get("storniert") and im_depot <= im_journal + 1e-4 and time.time() - float(kauf["storniert"]) >= 30:
+                self._kaufsperre_loesen()  # Storno bestaetigt, keine offene Order, auch jetzt nichts Neues im Depot
+            return
+        fehlt = ausgang.menge - gebucht
+        if fehlt <= 1e-4:
+            if oid:                        # ohne Order-ID koennte das auch eine fruehere, stornierte Order gewesen sein
+                self._kaufsperre_loesen()  # nichts (mehr) gekauft: storniert, abgelehnt oder schon eingetragen
+            return
+        if im_depot < (im_journal + fehlt) * 0.999:
+            return                         # gekauft, aber noch nicht (ganz) im Depot zu sehen
+        plan, stueck = kauf["plan"], im_journal + fehlt
+        kurs = ((da.average_price if im_depot <= stueck * 1.001 else None)          # nur unsere Stuecke im Depot
+                or self._extract_fill_price(ausgang.eintrag) or da.average_price)
+        if trade is not None:
+            self.journal.update_quantity(trade["id"], stueck, kurs)
+            self._kaufsperre_loesen()
+        else:
+            self._kaufsperre_aendern(rest=False)
             ziel = self._rebase_target(plan["signal_price"], kurs, plan["stop_loss"], plan["take_profit"])
-            if self._kauf_ins_journal(settings, **{
-                    **plan, "quantity": ausgang.menge, "entry_price": kurs, "take_profit": ziel,
+            if not self._kauf_ins_journal(settings, **{
+                    **plan, "quantity": stueck, "entry_price": kurs, "take_profit": ziel,
                     "entry_reason": f"{plan['entry_reason']} | nach einer Unterbrechung nachgetragen",
                     "t212_entry_order_id": ausgang.order_id, "entry_time": datetime.fromtimestamp(ts, timezone.utc).isoformat()}):
-                logger.warning("Kauf %s x%g @ %.4f nachgetragen.", tk, ausgang.menge, kurs)
-                notify(f"Trading212-Bot: Kauf {tk} nachgetragen",
-                       f"{ausgang.menge:g} Stk @ {kurs:.2f} | Stop {plan['stop_loss']:.2f}. Der Bot war beim Kauf unterbrochen "
-                       f"worden. Der Kauf steht jetzt im Journal und wird normal verwaltet.",
-                       enabled=settings.get("desktop_notifications_enabled", True))
-        elif ausgang is not None and oid:
-            self._kaufsperre_loesen()      # storniert oder abgelehnt, nichts ausgefuehrt
-        elif kauf.get("storniert") and da is None and time.time() - float(kauf["storniert"]) >= 30:
-            self._kaufsperre_loesen()      # Storno bestaetigt, keine offene Order, auch jetzt keine Position
+                return
+        logger.warning("Kauf %s nachgetragen: jetzt %g Stk @ %.4f im Journal.", tk, stueck, kurs)
+        notify(f"Trading212-Bot: Kauf {tk} nachgetragen",
+               f"{stueck:g} Stk @ {kurs:.2f} | Stop {plan['stop_loss']:.2f}. Der Bot war beim Kauf unterbrochen worden. "
+               f"Der Kauf steht jetzt im Journal und wird normal verwaltet.",
+               enabled=settings.get("desktop_notifications_enabled", True))
 
     def _order_status_unknown(self, t212_ticker: str, exc: Exception, settings: dict) -> None:
         """Kauf mit unklarem Ausgang: Sperre setzen, dauerhaft speichern, Mensch benachrichtigen."""
@@ -851,7 +865,9 @@ class BotEngine:
             tk = info.get("ticker", "?")
             da = any(p.ticker == tk and abs(p.quantity) > 0 for p in positions)
             im_journal = self.journal.get_open_trade_for_ticker(tk) is not None
-            lage = (f"In {tk} liegt eine Position OHNE Eintrag im Journal und ohne Stop." if da and not im_journal
+            lage = (f"Von {tk} ist erst ein Teil gekauft und im Journal, der Rest der Order lässt sich nicht stornieren."
+                    if isinstance(kauf, dict) and kauf.get("rest")
+                    else f"In {tk} liegt eine Position OHNE Eintrag im Journal und ohne Stop." if da and not im_journal
                     else f"In {tk} ist keine unbekannte Position zu sehen.")
             logger.warning("Einstiege gesperrt seit %s: Kauf %s unklar. %s Freigabe: %s loeschen.",
                            info.get("zeit", "?"), tk, lage, self._order_unklar_datei())
@@ -918,6 +934,8 @@ class BotEngine:
                 logger.warning("Position %s nach dem Storno nicht abrufbar: %s", t212_ticker, exc)
                 continue
             if pos is not None and pos.quantity > 0:
+                if pos.quantity < quantity * 0.999:      # der Rest kann noch ausgefuehrt werden: gesperrt bleiben, nachsehen
+                    self._kaufsperre_aendern(rest=True, storniert=time.time() if storniert else None)
                 return order.order_id, pos.quantity, pos.average_price or price, f"Limit-Order @ {limit_price:.2f} teilweise/spaet ausgefuehrt"
             if storniert:
                 break   # storniert und keine Position: sicher nicht gekauft
