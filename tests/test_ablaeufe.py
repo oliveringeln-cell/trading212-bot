@@ -8,7 +8,7 @@ import contextlib, json, os, sqlite3, sys, threading, time
 from nachbau_t212 import (A, B, ECHTES_SLEEP, KURS, MELDUNGEN, SET, WL, Absturz, Uhr, be, bot, broker, gesperrt, im_journal, iso,
                           journal, kerzen, letzter_trade, tick)
 from app.state import BotStatus
-from app.trading212_client import Trading212ApiError, order_ausgang
+from app.trading212_client import OrderStatusUnknownError, Trading212ApiError, order_ausgang
 
 NUR_A = WL[:1]                                        # Watchlist mit nur einem Titel
 
@@ -1188,6 +1188,75 @@ def test_n08l_geschlossen_bleibt_geschlossen():
     assert (t["exit_price"], t["exit_reason"], t["exit_price_source"], t["pnl_abs"]) == (150.0, "Kill-Switch", "broker", pnl), t
     assert noch_mal == pnl
     print("OK N8l: ein geschlossener Trade wird nicht ueberschrieben")
+
+
+# ================================================================ N12) Luecken, die vorher kein Test bemerkt haette
+def stop_von_hand(b, t, menge, kurs=100.0):
+    """Ein Mensch setzt in der App selbst einen Stop fuer seine eigenen Stuecke."""
+    b.nid += 1
+    b.orders.append({"id": b.nid, "ticker": t, "quantity": -menge, "type": "STOP", "status": "NEW", "filledQuantity": 0.0, "side": "SELL",
+                     "createdAt": iso(), "limitPrice": None, "stopPrice": kurs})
+    return b.nid
+
+
+def test_n12a_andere_menge_ist_eine_andere_order():
+    """20 s vorher wurde schon 1 Stueck desselben Titels gekauft. Die neue Order ging verloren: Die alte ist nicht die neue."""
+    b = broker(); c = b.client()
+    c.place_market_order(A, 1.0)
+    Uhr.vor(20)
+    b.bei_post = lambda x: "weg"
+    try:
+        r = c.place_market_order(A, 2.5)
+        raise SystemExit(f"Order ueber {r.raw['quantity']} Stueck fuer die ueber 2.5 gehalten")
+    except OrderStatusUnknownError:
+        pass
+    print("OK N12a: Order mit anderer Menge gilt nicht als die gesuchte")
+
+
+def test_n12b_nur_der_eigene_stop_wird_uebernommen():
+    """broker_stops.json ging verloren. Beim Broker liegen auch Stops eines Menschen: anderer Titel oder andere Menge."""
+    for eigener_da in (True, False):
+        b, e, o = gekauft(0.5)
+        nr, menge = b.stops()[0]["id"], im_journal(e)
+        fremde = {stop_von_hand(b, A, 0.5), stop_von_hand(b, B, menge)}
+        if not eigener_da:
+            b.stops()[0]["status"] = "CANCELLED"      # in der App geloescht
+        (o / "broker_stops.json").unlink()
+        e, _ = bot(b, o, wl=NUR_A)
+        tick(e)
+        unsere = [(x["id"], x["ticker"], x["quantity"]) for x in b.stops() if x["id"] not in fremde]
+        assert len(unsere) == 1 and unsere[0][1:] == (A, -menge), f"eigener Stop: {unsere or 'KEINER'}"
+        assert (unsere[0][0] == nr) == eigener_da and e.broker_stops.record(A)["id"] == str(unsere[0][0])
+        assert fremde <= {x["id"] for x in b.stops()}, "Stops eines Menschen nicht anfassen"
+    print("OK N12b: nach Verlust der Datei wird nur der eigene Stop uebernommen, sonst ein neuer gesetzt")
+
+
+def test_n12c_unklare_marktorder_sperrt():
+    """Marktorder ohne Antwort, und auch das Nachsehen klappt nicht. Gilt fuer beide Wege zur Marktorder."""
+    for wie in ("Einstellung market", "Limit abgelehnt"):
+        b = broker()
+        e, o = bot(b, settings={**SET, "entry_order_type": "market"} if "market" in wie else None, wl=NUR_A)
+        netz = {"weg": True}
+        b.bei_post = lambda x: "abgelehnt" if x["type"] == "LIMIT" else "timeout" if x["quantity"] > 0 and x["type"] == "MARKET" else None
+        b.bei_get = lambda pfad, n: "timeout" if netz["weg"] and pfad in ("/equity/history/orders", "/equity/orders") else None
+        for _ in range(3):
+            tick(e)
+        assert len(b.kaeufe()) == 1 and gesperrt(o) and not journal(e), f"{wie}: {len(b.kaeufe())} Kaeufe, Sperre {gesperrt(o)}"
+        netz["weg"] = False
+        tick(e); tick(e)
+        assert len(b.kaeufe()) == 1 and im_journal(e) == b.bestand(A) > 0 and not gesperrt(o) and len(b.stops()) == 1, wie
+    print("OK N12c: unklare Marktorder -> gesperrt, spaeter nachgetragen, nie ein zweiter Kauf")
+
+
+def test_n12d_teil_gekauft_rest_storniert():
+    """0,5 Stueck ausgefuehrt, dann laeuft der Kurs davon, der Rest wird storniert. Der Teil muss mit Stop ins Journal."""
+    b = broker(); e, o = bot(b, wl=NUR_A)
+    b.fuellplan = lambda x: [(1.0, 0.5)] if x["quantity"] > 0 else [(0.5, abs(x["quantity"]))]
+    for _ in range(3):
+        assert tick(e) == "ok"
+    assert b.bestand(A) == im_journal(e) == 0.5 and len(b.kaeufe()) == 1, f"Broker {b.bestand(A)}, Journal {im_journal(e)}"
+    assert [x["quantity"] for x in b.stops()] == [-0.5] and not gesperrt(o) and b.kaeufe()[0]["status"] == "CANCELLED"
+    print("OK N12d: Teilausfuehrung, Rest storniert -> Teil steht mit Stop im Journal")
 
 
 if __name__ == "__main__":
