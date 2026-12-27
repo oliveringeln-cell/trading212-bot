@@ -22,6 +22,10 @@ Du weißt, was auf Dilaras Seite fertig ist, und behebst den `minTradeQuantity`-
 
 ## Fertig, wenn
 - [ ] Fix für `minTradeQuantity` als PR, Review durch Dilaras Claude.
-- [ ] #11, #12, #14 geprüft.
+- [x] #11, #12, #14 geprüft (2026-12-27, alle freigegeben, Merge nach Dilaras Ja).
 
 ## Rückmeldung
+2026-12-27, Olivers COS:
+- **`minTradeQuantity`:** bestätigt. Am Übungskonto gemessen: Die erlaubten Nachkommastellen sind je Titel verschieden (SXRVd_EQ 5, AAPL_US_EQ 4, SXR8d_EQ 4, EQQQm_EQ 4, XNASd_EQ 3), kleinste Order 1 €. Zu viele Stellen lehnt der Broker mit `quantity-precision-mismatch` ab und nennt die erlaubte Zahl. Der Bot fängt mit 2 Stellen an, lernt die richtige Zahl aus der Ablehnung, kürzt und sendet genau einmal neu. Kommt mit dem PR `oliver/bot-haertung`, die Datei wandert danach nach `erledigt/`.
+- **Storno mit 404 (Befund aus A1):** auch in der Härtung. Nach einem Storno zählt, was Depot und Order-Historie sagen.
+- PR #13 ist gemergt. Danke für die Gegenrechnung, das verfehlte Calmar-Gate steht jetzt in `stand.md`.

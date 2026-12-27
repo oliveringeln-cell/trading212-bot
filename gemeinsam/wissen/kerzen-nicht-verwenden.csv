@@ -1,0 +1,127 @@
+intervall;titel;von;bis;felder;grund;umgang
+1d;SXRV.DE SXR8.DE;Beginn;2010-10-29;alles;Kurse in USD statt EUR (Sprung 2010-11-01: -27,8 % und -24,6 %);nicht verwenden
+1d;SXRV.DE SXR8.DE CSPX.L CNDX.L;Beginn;2014-12-31;alles;viele Tage ohne Handel (2013: 22 bis 53 %);nicht verwenden
+1d;EUNL.DE;Beginn;2011-12-31;alles;viele Tage ohne Handel (27 bis 85 %);nicht verwenden
+1d;CSPX.L;2023-12-11;2026-03-05;High;an 384 Tagen mehr als 4 % ueber Open und Close (im Mittel 6 %, bis 21,6 %), Ursache unbekannt;nicht verwenden
+1d;CNDX.L;2025-09-22;2026-05-21;High;an 49 Tagen falsche erste Kerze auch im Tageshoch, Ursache unbekannt;nicht verwenden
+1d;CNDX.L;Beginn;2019-12-31;High und Low;Schluss liegt an 13 bis 127 Tagen je Jahr ausserhalb von High/Low;nicht verwenden
+1d;CSPX.L;Beginn;2014-12-31;High und Low;Schluss liegt an 10 bis 99 Tagen je Jahr ausserhalb von High/Low;nicht verwenden
+1d;SXR8.DE EUNL.DE CSPX.L CNDX.L;2025-10-24;2025-10-24;alles;Handelstag fehlt in 1d (in 1h vorhanden);Tag aus den 1h-Kerzen bilden
+1d;SXR8.DE EUNL.DE CSPX.L CNDX.L;2026-03-06;2026-03-06;alles;Handelstag fehlt in 1d (in 1h vorhanden);Tag aus den 1h-Kerzen bilden
+1d;SXR8.DE EUNL.DE SXRV.DE CSPX.L CNDX.L LQQ.PA CL2.PA;2026-12-18;2026-12-18;alles;Handelstag fehlt in 1d (in 1h vorhanden);Tag aus den 1h-Kerzen bilden
+1d;SXR8.DE EUNL.DE SXRV.DE CSPX.L CNDX.L;2026-12-21;2026-12-21;alles;Handelstag fehlt in 1d (in 1h vorhanden);Tag aus den 1h-Kerzen bilden
+1d;CNDX.L;2025-12-22;2025-12-22;alles;Handelstag fehlt in 1d (in 1h vorhanden);Tag aus den 1h-Kerzen bilden
+1d;CNDX.L;2025-12-29;2025-12-29;alles;Handelstag fehlt in 1d (in 1h vorhanden);Tag aus den 1h-Kerzen bilden
+1d;CNDX.L;2025-12-30;2025-12-30;alles;Handelstag fehlt in 1d (in 1h vorhanden);Tag aus den 1h-Kerzen bilden
+1d;CNDX.L;2025-12-31;2025-12-31;alles;Handelstag fehlt in 1d (in 1h vorhanden);Tag aus den 1h-Kerzen bilden
+1d;CNDX.L;2026-01-02;2026-01-02;alles;Handelstag fehlt in 1d (in 1h vorhanden);Tag aus den 1h-Kerzen bilden
+1d;SXR8.DE EUNL.DE;2015-12-25;2015-12-25;alles;Kerze an einem Feiertag;nicht verwenden
+1d;^VIX;2026-05-25;2026-05-25;alles;Kerze an einem Feiertag;nicht verwenden
+1d;^VIX;2026-09-07;2026-09-07;alles;Kerze an einem Feiertag;nicht verwenden
+1d;^VIX;2026-11-26;2026-11-26;alles;Kerze an einem Feiertag;nicht verwenden
+1d;EURUSD=X;2008-01-01;2008-12-31;alles;Ausreisser am 8. des Monats (bis +17,3 %), August fast leer;nicht verwenden
+1d;EURUSD=X;2011-01-01;laufend;Close;ist der Kurs vom Tagesbeginn (Close = Open). Tagesende = Close des Folgetags oder 1h;nicht verwenden
+1d;CL2.PA;Beginn;2012-01-01;alles;rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2013-01-16;2013-01-16;alles;Einzeltag rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2013-12-24;2013-12-24;alles;Einzeltag rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2013-12-31;2013-12-31;alles;Einzeltag rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2014-05-01;2014-05-01;alles;Einzeltag rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2014-05-19;2014-05-19;alles;Einzeltag rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2014-12-24;2014-12-24;alles;Einzeltag rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2014-12-31;2014-12-31;alles;Einzeltag rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2015-05-25;2015-05-25;alles;Einzeltag rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2015-12-24;2015-12-24;alles;Einzeltag rund x300 zu hoch;nicht verwenden
+1d;CL2.PA;2012-04-02;2012-04-04;Open;Open = 0;nicht verwenden
+1d;LQQ.PA;Beginn;2015-01-01;alles;rund x200 zu hoch;nicht verwenden
+1d;^GSPC;Beginn;2007-12-31;Open;Open ist meist der Vortagesschluss (bis 2005 75 bis 98 %, 2006 43 %, 2007 16 %);nicht verwenden
+1d;^GSPC;2011-01-01;2013-12-31;Open;Open ist oft der Vortagesschluss (9 bis 26 %);nicht verwenden
+1d;^NDX;Beginn;2000-12-31;Open;Open ist oft der Vortagesschluss (15 bis 89 %);nicht verwenden
+1d;^SP500TR;Beginn;2009-12-31;Open High Low;nur Schlusskurs (O=H=L=C);nicht verwenden
+1d;^GDAXI;Beginn;1993-12-31;Open High Low;nur Schlusskurs (O=H=L=C);nicht verwenden
+1d;^VIX;Beginn;1991-12-31;Open High Low;nur Schlusskurs (O=H=L=C);nicht verwenden
+1d;EFX;2001-07-09;2001-07-09;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-42 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;EXPE;2011-12-21;2011-12-21;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-51 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;FIS;2008-07-03;2008-07-03;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-46 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;HST;1993-10-12;1993-10-12;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-81 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;HUM;1993-03-08;1993-03-08;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-66 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;JCI;2007-07-02;2007-07-02;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-61 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;KDP;2018-07-10;2018-07-10;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-82 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;LEN;1997-11-03;1997-11-03;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-59 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;MO;2008-03-31;2008-03-31;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-70 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;ROK;2001-07-02;2001-07-02;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-61 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;WY;2010-07-20;2010-07-20;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (-62 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;MO;2007-04-02;2007-04-02;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (Ausschuettung 25 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;MS;2007-07-02;2007-07-02;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (Ausschuettung 17 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;AIG;2011-01-20;2011-01-20;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (Ausschuettung 17 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;JCI;2016-10-31;2016-10-31;Tagesrendite;kuenstlicher Absturz durch Abspaltung oder Sonderausschuettung (Ausschuettung 11 %);Ausschüttung aus der Tabelle dividenden einrechnen
+1d;SW;Beginn;2024-07-07;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2024-07-08;nicht verwenden
+1d;FERG;Beginn;2021-03-07;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2021-03-08;nicht verwenden
+1d;AMCR;Beginn;2019-06-10;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2019-06-11;nicht verwenden
+1d;VRT;Beginn;2019-12-01;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2019-12-02;nicht verwenden
+1d;HWM;Beginn;2016-12-22;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2016-12-23;nicht verwenden
+1d;CHTR;Beginn;2010-09-08;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2010-09-09;nicht verwenden
+1d;TPL;Beginn;2007-04-30;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2007-05-01;nicht verwenden
+1d;NDAQ;Beginn;2004-11-28;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2004-11-29;nicht verwenden
+1d;MNST;Beginn;2003-10-31;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2003-11-01;nicht verwenden
+1d;LNG;Beginn;2003-04-30;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2003-05-01;nicht verwenden
+1d;ODFL;Beginn;2002-09-26;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2002-09-27;nicht verwenden
+1d;CRH;Beginn;2000-12-31;alles;tote oder kaputte Fruehhistorie, nutzbar ab 2001-01-01;nicht verwenden
+1d;TSCO;Beginn;1998-02-05;alles;tote oder kaputte Fruehhistorie, nutzbar ab 1998-02-06;nicht verwenden
+1d;HUBB;Beginn;1995-01-09;alles;tote oder kaputte Fruehhistorie, nutzbar ab 1995-01-10;nicht verwenden
+1d;NVR;Beginn;1993-09-30;alles;tote oder kaputte Fruehhistorie, nutzbar ab 1993-10-01;nicht verwenden
+1d;SHOP;2015-05-20;2015-05-20;alles;nur Ausgabepreis, Volumen 0;nicht verwenden
+1d;META;2025-12-12;2025-12-12;High;1d 711, 1h 652: eine Quelle ist falsch, offen welche;nicht verwenden
+1d;COST;2025-03-31;2025-03-31;High;1d 995, 1h 949: eine Quelle ist falsch, offen welche;nicht verwenden
+1d;CSCO;2026-08-05;2026-08-05;Low;1d 114,88, 1h 121,06: eine Quelle ist falsch, offen welche;nicht verwenden
+1d;NVDA;2025-04-10;2025-04-10;Low;1d 99,15, 1h 103,01: eine Quelle ist falsch, offen welche;nicht verwenden
+1h;AAPL ADBE AMD AMZN ANET AVGO BA BAC COST CRM CRWD CSCO CVX DIS F GOOGL GS HD INTC IWM JNJ JPM KO LLY MA MCD META MSFT MU NFLX NKE NOW NVDA ORCL PANW PEP PFE PLTR PYPL QCOM QLD QQQ SHOP SPY SSO T TQQQ TSLA UBER UNH UPRO V VZ WMT XOM ^GSPC ^NDX ^SP500TR;2024-12-24;2024-12-24;Kerze 12:30;Halbtag: letzte Handelsstunde fehlt, Tagesschluss bis 2,4 % daneben;nicht verwenden
+1h;AAPL ADBE AMD AMZN ANET AVGO BA BAC COST CRM CRWD CSCO CVX DIS F GOOGL GS HD INTC IWM JNJ JPM KO LLY MA MCD META MSFT MU NFLX NKE NOW NVDA ORCL PANW PEP PFE PLTR PYPL QCOM QLD QQQ SHOP SPY SSO T TQQQ TSLA UBER UNH UPRO V VZ WMT XOM ^GSPC ^NDX ^SP500TR;2025-07-03;2025-07-03;Kerze 12:30;Halbtag: letzte Handelsstunde fehlt, Tagesschluss bis 2,4 % daneben;nicht verwenden
+1h;AAPL ADBE AMD AMZN ANET AVGO BA BAC COST CRM CRWD CSCO CVX DIS F GOOGL GS HD INTC IWM JNJ JPM KO LLY MA MCD META MSFT MU NFLX NKE NOW NVDA ORCL PANW PEP PFE PLTR PYPL QCOM QLD QQQ SHOP SPY SSO T TQQQ TSLA UBER UNH UPRO V VZ WMT XOM ^GSPC ^NDX ^SP500TR;2025-11-28;2025-11-28;Kerze 12:30;Halbtag: letzte Handelsstunde fehlt, Tagesschluss bis 2,4 % daneben;nicht verwenden
+1h;AAPL ADBE AMD AMZN ANET AVGO BA BAC COST CRM CRWD CSCO CVX DIS F GOOGL GS HD INTC IWM JNJ JPM KO LLY MA MCD META MSFT MU NFLX NKE NOW NVDA ORCL PANW PEP PFE PLTR PYPL QCOM QLD QQQ SHOP SPY SSO T TQQQ TSLA UBER UNH UPRO V VZ WMT XOM ^GSPC ^NDX ^SP500TR;2025-12-24;2025-12-24;Kerze 12:30;Halbtag: letzte Handelsstunde fehlt, Tagesschluss bis 2,4 % daneben;nicht verwenden
+1h;AAPL ADBE AMD AMZN ANET AVGO BA BAC COST CRM CRWD CSCO CVX DIS F GOOGL GS HD INTC IWM JNJ JPM KO LLY MA MCD META MSFT MU NFLX NKE NOW NVDA ORCL PANW PEP PFE PLTR PYPL QCOM QLD QQQ SHOP SPY SSO T TQQQ TSLA UBER UNH UPRO V VZ WMT XOM ^GSPC ^NDX ^SP500TR;2026-11-27;2026-11-27;Kerze 12:30;Halbtag: letzte Handelsstunde fehlt, Tagesschluss bis 2,4 % daneben;nicht verwenden
+1h;AAPL ADBE AMD AMZN ANET AVGO BA BAC COST CRM CRWD CSCO CVX DIS F GOOGL GS HD INTC IWM JNJ JPM KO LLY MA MCD META MSFT MU NFLX NKE NOW NVDA ORCL PANW PEP PFE PLTR PYPL QCOM QLD QQQ SHOP SPY SSO T TQQQ TSLA UBER UNH UPRO V VZ WMT XOM ^GSPC ^NDX ^SP500TR;2024-12-20;2024-12-20;Tag;erster Tag beginnt erst 11:30 oder spaeter;nicht verwenden
+1h;CSPX.L;2024-12-23;2026-03-05;Open und High der ersten Kerze (08:00 London);an 255 von 504 Tagen bis rund 20 % zu hoch, Ursache unbekannt;nicht verwenden
+1h;CNDX.L;2025-09-22;2026-05-21;Open und High der ersten Kerze (08:00 London);an 49 Tagen zu hoch, Ursache unbekannt;nicht verwenden
+1h;AAPL ADBE AMD AMZN AVGO COST CRWD CSCO GOOGL INTC META MSFT MU NFLX NVDA PANW PEP PLTR PYPL QCOM QQQ SHOP TQQQ TSLA;2025-09-16;2025-09-30;Volumen;rund 30 % zu niedrig gegen 1d (nur NASDAQ-Titel);nicht verwenden
+1h;AAPL ADBE AMD AMZN AVGO COST CRWD CSCO GOOGL INTC META MSFT MU NFLX NVDA PANW PEP PLTR PYPL QCOM QQQ SHOP TQQQ TSLA;2025-10-30;2026-03-02;Volumen;rund 30 % zu niedrig gegen 1d (nur NASDAQ-Titel);nicht verwenden
+1h;AAPL ADBE AMD AMZN AVGO COST CRWD CSCO GOOGL INTC META MSFT MU NFLX NVDA PANW PEP PLTR PYPL QCOM QQQ SHOP TQQQ TSLA;2026-03-16;2026-03-20;Volumen;rund 30 % zu niedrig gegen 1d (nur NASDAQ-Titel);nicht verwenden
+1h;WMT;2025-12-09;2026-03-02;Volumen;rund 40 % niedriger als vorher gegen 1d (Wechsel an die NASDAQ);nicht verwenden
+1h;MU;2025-01-07;2025-01-07;Low;Fehlspitze: 1h 99,26, 1d 101,16 (-1,9 %);nicht verwenden
+1h;QCOM;2025-02-06;2025-02-06;High;Fehlspitze: 1h 175,86, 1d 169,49 (+3,8 %);nicht verwenden
+1h;BA;2025-05-19;2025-05-19;Low;Fehlspitze: 1h 199,54, 1d 202,30 (-1,4 %);nicht verwenden
+1h;MCD;2025-07-21;2025-07-21;Low;Fehlspitze: 1h 292,15, 1d 295,28 (-1,1 %);nicht verwenden
+1h;AAPL;2025-08-07;2025-08-07;Low;Fehlspitze: 1h 213,25, 1d 216,58 (-1,5 %);nicht verwenden
+1h;AMD;2025-08-07;2025-08-07;Low;Fehlspitze: 1h 163,12, 1d 166,70 (-2,1 %);nicht verwenden
+1h;MU;2025-08-07;2025-08-07;Low;Fehlspitze: 1h 108,78, 1d 110,79 (-1,8 %);nicht verwenden
+1h;GS;2025-09-11;2025-09-11;Low;Fehlspitze: 1h 761,89, 1d 771,35 (-1,2 %);nicht verwenden
+1h;CSCO;2025-11-19;2025-11-19;Low;Fehlspitze: 1h 74,46, 1d 77,16 (-3,5 %);nicht verwenden
+1h;NVDA;2026-02-09;2026-02-09;High;Fehlspitze: 1h 198,73, 1d 193,66 (+2,6 %);nicht verwenden
+1h;NFLX;2026-02-26;2026-02-26;High;Fehlspitze: 1h 87,62, 1d 86,50 (+1,3 %);nicht verwenden
+1h;NOW;2026-03-10;2026-03-10;Low;Fehlspitze: 1h 113,40, 1d 114,66 (-1,1 %);nicht verwenden
+1h;MSFT;2026-04-23;2026-04-23;High;Fehlspitze: 1h 432,90, 1d 423,66 (+2,2 %);nicht verwenden
+1h;AMD;2026-06-04;2026-06-04;High;Fehlspitze: 1h 542,52, 1d 532,19 (+1,9 %);nicht verwenden
+1h;AVGO;2026-06-04;2026-06-04;High;Fehlspitze: 1h 479,23, 1d 426,48 (+12,4 %);nicht verwenden
+1h;CRWD;2026-06-04;2026-06-04;High;Fehlspitze: 1h 186,90, 1d 180,24 (+3,7 %);nicht verwenden
+1h;MU;2026-06-04;2026-06-04;High;Fehlspitze: 1h 1079,57, 1d 1036,37 (+4,2 %);nicht verwenden
+1h;QCOM;2026-06-04;2026-06-04;High;Fehlspitze: 1h 250,01, 1d 246,70 (+1,3 %);nicht verwenden
+1h;SHOP;2026-06-04;2026-06-04;Low;Fehlspitze: 1h 112,94, 1d 114,33 (-1,2 %);nicht verwenden
+1h;AMZN;2026-06-09;2026-06-09;Low;Fehlspitze: 1h 237,00, 1d 240,40 (-1,4 %);nicht verwenden
+1h;AMZN;2026-06-29;2026-06-29;High;Fehlspitze: 1h 252,52, 1d 249,71 (+1,1 %);nicht verwenden
+1h;AMD;2026-07-16;2026-07-16;High;Fehlspitze: 1h 529,14, 1d 518,74 (+2,0 %);nicht verwenden
+1h;AVGO;2026-07-16;2026-07-16;High;Fehlspitze: 1h 394,28, 1d 386,74 (+1,9 %);nicht verwenden
+1h;INTC;2026-07-16;2026-07-16;High;Fehlspitze: 1h 102,99, 1d 101,88 (+1,1 %);nicht verwenden
+1h;MU;2026-07-16;2026-07-16;High;Fehlspitze: 1h 904,28, 1d 887,71 (+1,9 %);nicht verwenden
+1h;QCOM;2026-07-16;2026-07-16;High;Fehlspitze: 1h 177,98, 1d 173,96 (+2,3 %);nicht verwenden
+1h;TQQQ;2026-07-16;2026-07-16;High;Fehlspitze: 1h 74,44, 1d 73,12 (+1,8 %);nicht verwenden
+1h;T;2026-07-22;2026-07-22;High;Fehlspitze: 1h 24,29, 1d 23,65 (+2,7 %);nicht verwenden
+1h;AMZN;2026-07-23;2026-07-23;Low;Fehlspitze: 1h 223,68, 1d 232,05 (-3,6 %);nicht verwenden
+1h;AMD;2026-08-25;2026-08-25;Low;Fehlspitze: 1h 456,74, 1d 469,07 (-2,6 %);nicht verwenden
+1h;VZ;2026-10-19;2026-10-19;Low;Fehlspitze: 1h 43,09, 1d 44,00 (-2,1 %);nicht verwenden
+1h;NVDA;2026-11-10;2026-11-10;High;Fehlspitze: 1h 178,67, 1d 174,69 (+2,3 %);nicht verwenden
+5m;BA BAC CVX DIS F GS HD IWM JNJ JPM KO MA NKE NOW ORCL PFE QLD SPY SSO UNH UPRO V VZ XOM;2026-11-27;2026-11-27;Kerzen nach 12:45;Halbtag: Schlussphase fehlt, Tagesschluss bis 1,4 % daneben;nicht verwenden
+5m;ANET BA BAC CRM CVX DIS F GS HD IWM JNJ JPM KO LLY MA MCD NKE NOW ORCL PFE QLD SPY SSO T UBER UNH UPRO V VZ XOM;2026-12-24;2026-12-24;Kerzen nach 12:45;Halbtag: Schlussphase fehlt, Tagesschluss bis 1,4 % daneben;nicht verwenden
+5m;AAPL ADBE AMD AMZN AVGO BA BAC CL2.PA CNDX.L COST CRWD CSCO CSPX.L CVX DIS EUNL.DE EURUSD=X F GOOGL GS HD INTC IWM JNJ JPM KO LQQ.PA MA META MSFT MU NFLX NKE NOW NVDA ORCL PANW PEP PFE PLTR PYPL QCOM QLD QQQ SHOP SPY SSO SXR8.DE SXRV.DE TQQQ TSLA UNH UPRO V VZ WMT XOM ^GDAXI ^GSPC ^NDX ^SP500TR ^VIX;2026-10-21;2026-10-22;erster Tag;angebrochen (Beginn 2026-10-21 12:40);nicht verwenden
+5m;ANET CRM LLY MCD T UBER;2026-10-21;2026-10-28;alles;fehlt: erster Abruf fiel aus, Yahoo liefert diese Tage nicht mehr;nicht verwenden
+1m;ANET BA BAC CRM CVX DIS F GS HD IWM JNJ JPM KO LLY MA MCD NKE NOW ORCL PFE QLD SPY SSO T UBER UNH UPRO V VZ XOM;2026-11-27;2026-11-27;Kerzen nach 12:45;Halbtag: Schlussphase fehlt, Tagesschluss bis 1,4 % daneben;nicht verwenden
+1m;ANET BA BAC CRM CVX DIS F GS HD IWM JNJ JPM KO LLY MA MCD NKE NOW ORCL PFE QLD SPY SSO T UBER UNH UPRO V VZ XOM;2026-12-24;2026-12-24;Kerzen nach 12:45;Halbtag: Schlussphase fehlt, Tagesschluss bis 1,4 % daneben;nicht verwenden
+1m;AAPL ADBE AMD AMZN ANET AVGO BA BAC CL2.PA CNDX.L COST CRM CRWD CSCO CSPX.L CVX DIS EUNL.DE EURUSD=X F GOOGL GS HD INTC IWM JNJ JPM KO LLY LQQ.PA MA MCD META MSFT MU NFLX NKE NOW NVDA ORCL PANW PEP PFE PLTR PYPL QCOM QLD QQQ SHOP SPY SSO SXR8.DE SXRV.DE T TQQQ TSLA UBER UNH UPRO V VZ WMT XOM ^GDAXI ^GSPC ^NDX ^SP500TR ^VIX;2026-11-20;2026-11-20;erster Tag;angebrochen (Beginn 2026-11-20 11:41);nicht verwenden

@@ -18,6 +18,7 @@ Schon verbraucht ist „Versiegelt“ für Index-Trend (H1, H1b), Dip-Kauf (H2),
 2. **Mutieren** auf „Lernen“. Jede gerechnete Variante zählt mit, auch schlechte.
 3. **Auswählen** auf „Prüfen“. Nicht die beste Variante nehmen, sondern die Mitte eines breiten guten Bereichs.
 4. **Zufallsvergleich:** dieselbe Suche mit gleich vielen Varianten auf Zufallsdaten. Weiter nur, wenn das echte Ergebnis besser ist als 95 % der Zufalls-Suchen.
+   **Strenger für jede Familie, die nach dem 2026-12-27, 22:00 Uhr angemeldet wird:** besser als 99 % bei 4-Wochen-Stücken **und** besser als 95 % bei 12-Wochen-Stücken, je mindestens 1.000 Zufalls-Suchen. Grund: Mit jeder weiteren Familie steigt die Chance auf einen Zufallstreffer. Nach den ersten drei lag sie schon bei rund 14 %.
 5. **Siegel öffnen:** ein Lauf. Ergebnis ins Protokoll, auch wenn es schlecht ist. Danach wird an dieser Familie nichts mehr gedreht.
 6. **Gegenrechnung** durch den anderen Claude, nur nach dem Regeltext, ohne den Code anzusehen.
 7. **Papierhandel.** Echtes Geld entscheidet Dilara.
