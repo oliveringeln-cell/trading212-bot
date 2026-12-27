@@ -50,7 +50,12 @@ def schreiben(path: Path, data: dict, mit_sicherung: bool = True) -> None:
             _ersetzen(sicherung(path), path.read_text(encoding="utf-8-sig"))
         except OSError:
             logger.warning("Sicherung von %s nicht schreibbar.", path.name, exc_info=True)
-    _ersetzen(path, json.dumps(data, ensure_ascii=False, indent=1))
+    _ersetzen(path, json.dumps(data, ensure_ascii=False, indent=1, default=float))      # default: Zahlen aus numpy
+
+
+def loeschen(path: Path) -> None:
+    """Entfernt eine Merk-Datei (z. B. eine geloeste Sperre). Gibt es sie nicht, ist das in Ordnung."""
+    _mit_geduld(lambda: Path(path).unlink(missing_ok=True))
 
 
 def _ersetzen(path: Path, text: str) -> None:
@@ -59,9 +64,13 @@ def _ersetzen(path: Path, text: str) -> None:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())                        # erst wirklich auf der Platte, dann umbenennen
+    _mit_geduld(lambda: os.replace(tmp, path))
+
+
+def _mit_geduld(aktion) -> None:
     for versuch in range(5):
         try:
-            os.replace(tmp, path)
+            aktion()
             return
         except PermissionError:                     # Windows: Virenscanner oder Editor haelt die Datei kurz offen
             if versuch == 4:

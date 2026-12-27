@@ -93,8 +93,9 @@ class Journal:
                   entry_reason: str, stop_loss: float, take_profit: float,
                   t212_entry_order_id: Optional[str], initial_stop_loss: Optional[float] = None,
                   signal_price: Optional[float] = None, atr_at_entry: Optional[float] = None,
-                  data_age_min: Optional[float] = None, fx_rate: Optional[float] = None) -> int:
-        now = datetime.now(timezone.utc).isoformat()
+                  data_age_min: Optional[float] = None, fx_rate: Optional[float] = None,
+                  entry_time: Optional[str] = None) -> int:
+        now = entry_time or datetime.now(timezone.utc).isoformat()      # entry_time: nur bei einem nachgetragenen Kauf
         # initial_stop_loss ist der Stop-Loss-Preis zum Einstiegszeitpunkt, unveraendert ueber
         # die Laufzeit des Trades - wird fuer die Breakeven-Stop-Logik gebraucht (RiskManager),
         # da `stop_loss` selbst spaeter vom Trailing-Stop ueberschrieben wird. Faellt auf

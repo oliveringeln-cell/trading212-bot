@@ -3,13 +3,76 @@ der Bot vorher doppelt gekauft, eine Position vergessen oder zu viel verkauft ha
 Echter Client, echte Engine, nur Trading 212 ist nachgebaut (tests/nachbau_t212.py). Kein Netz, kein Konto.
 Start:  python tests/test_ablaeufe.py             alle Tests
         python tests/test_ablaeufe.py test_n01    nur Tests, deren Name so beginnt"""
-import sys, time
+import contextlib, json, os, sqlite3, sys, time
 
 from nachbau_t212 import (A, B, KURS, MELDUNGEN, SET, WL, Absturz, Uhr, be, bot, broker, gesperrt, im_journal, iso, journal,
                           kerzen, letzter_trade, tick)
 from app.trading212_client import Trading212ApiError, order_ausgang
 
 NUR_A = WL[:1]                                        # Watchlist mit nur einem Titel
+
+
+def titel_der_meldungen():
+    return [m[0] for m in MELDUNGEN]
+
+
+def stirbt(e, stelle):
+    """Laesst den Bot-Prozess beim naechsten Kauf an einer bestimmten Stelle sterben."""
+    limit, eintrag = e.client.place_limit_order, e.journal.log_entry
+
+    def tot(*a, **k):
+        raise Absturz(stelle)
+
+    def danach(fn):
+        def wrapper(*a, **k):
+            fn(*a, **k)
+            raise Absturz(stelle)
+        return wrapper
+    if stelle == "vor dem Senden":
+        e.client.place_limit_order = tot
+    elif stelle == "direkt nach dem Senden":           # die Order-ID kennt der Bot noch nicht
+        e.client.place_limit_order = danach(limit)
+    elif stelle == "beim Warten auf die Ausfuehrung":
+        e.client.get_position = tot
+    elif stelle == "vor dem Journal-Eintrag":
+        e.journal.log_entry = tot
+    elif stelle == "nach dem Journal-Eintrag":
+        e.journal.log_entry = danach(eintrag)
+    try:
+        e._tick(e.TEST_SET)
+    except Absturz:
+        return
+    raise SystemExit(f"der Bot haette hier sterben muessen: {stelle}")
+
+
+@contextlib.contextmanager
+def nicht_schreibbar(name):
+    """Datentraeger voll oder keine Rechte: Die Datei `name` in data/ laesst sich nicht schreiben."""
+    echt = os.replace
+
+    def replace(quelle, ziel, *a, **k):
+        if os.path.basename(ziel) == name:
+            raise OSError(28, "No space left on device")
+        return echt(quelle, ziel, *a, **k)
+    os.replace = replace
+    try:
+        yield
+    finally:
+        os.replace = echt
+
+
+@contextlib.contextmanager
+def journal_gesperrt(ordner):
+    """Ein anderes Programm haelt journal.db im Schreibzugriff (z. B. ein Datenbank-Programm mit ungespeicherter Aenderung)."""
+    echt = sqlite3.connect
+    anderes = echt(ordner / "journal.db", isolation_level=None)
+    anderes.execute("BEGIN IMMEDIATE")
+    sqlite3.connect = lambda *a, **k: echt(*a, **{**k, "timeout": 0.02})      # sonst wartet SQLite jedes Mal 5 echte Sekunden
+    try:
+        yield
+    finally:
+        sqlite3.connect = echt
+        anderes.execute("ROLLBACK"); anderes.close()
 
 
 # ================================================================ Gegenprobe
@@ -128,6 +191,111 @@ def test_n05d_historie_richtig_lesen():
     except Trading212ApiError:
         pass
     print("OK N5d: Historie: gekauft, teilweise gekauft, storniert, abgelehnt, noch offen, fremde Order, unlesbar")
+
+
+# ================================================================ N2) Kaufsperre VOR dem Senden, Kauf nie vergessen (auch Punkt 8)
+def test_n02a_absturz_mitten_im_kauf():
+    """Der Prozess stirbt nach dem Senden (Fenster zu, Strom weg) und startet neu. Vorher: derselbe Titel wird noch einmal gekauft."""
+    b = broker(); e, o = bot(b); tick(e)
+    soll = journal(e)[0]                              # so sieht der Eintrag aus, wenn nichts passiert
+    felder = ("quantity", "entry_price", "stop_loss", "initial_stop_loss", "take_profit", "signal_price", "atr_at_entry",
+              "fx_rate", "yf_symbol", "t212_entry_order_id")
+    for stelle in ("direkt nach dem Senden", "beim Warten auf die Ausfuehrung", "vor dem Journal-Eintrag", "nach dem Journal-Eintrag"):
+        for dauer in (0.5, 12.0):                     # so lange braucht der Broker fuer die Ausfuehrung
+            if dauer > 1 and "Journal" in stelle:
+                continue
+            b = broker(); e, o = bot(b)
+            b.fuellplan = lambda x: [(dauer if len(b.kaeufe()) == 1 else 8.0, abs(x["quantity"]))]
+            stirbt(e, stelle)
+            Uhr.vor(15)                               # Bot-starten.command: Neustart nach 15 s
+            e, _ = bot(b, o)
+            for _ in range(3):
+                tick(e)
+            wo = f"Absturz {stelle}, Ausfuehrung nach {dauer:g} s"
+            assert len(b.kaeufe()) == 1, f"{wo}: {len(b.kaeufe())} Kauf-Orders"
+            assert b.hat() == [A] and im_journal(e) == b.bestand(A), f"{wo}: Journal {im_journal(e)}, Broker {b.bestand(A)}"
+            t = journal(e)[0]
+            assert {k: t[k] for k in felder} == {k: soll[k] for k in felder}, f"{wo}: {t}"
+            assert len(b.stops()) == 1, f"{wo}: kein Stop im Markt"
+            assert not gesperrt(o), f"{wo}: Sperre muss sich loesen, sobald der Kauf im Journal steht"
+            assert any("nachgetragen" in m for m in titel_der_meldungen()) == (stelle != "nach dem Journal-Eintrag"), MELDUNGEN
+    print("OK N2a: Absturz nach dem Senden -> Kauf wird nachgetragen, mit Stop und Ziel wie geplant, kein zweiter Kauf")
+
+
+def test_n02b_absturz_direkt_vor_dem_senden():
+    """Ging die Order noch raus oder nicht? Das kann der Bot nicht wissen. Also: gesperrt bleiben und melden."""
+    b = broker(); e, o = bot(b)
+    stirbt(e, "vor dem Senden")
+    e, _ = bot(b, o)
+    for _ in range(3):
+        tick(e)
+    assert not b.posts and gesperrt(o) and not MELDUNGEN, "in den ersten Minuten sieht der Bot erst selbst nach"
+    for _ in range(6):
+        tick(e)
+    assert not b.posts and titel_der_meldungen() == ["Trading212-Bot: Einstiege gesperrt"], MELDUNGEN
+    (o / "order_unklar.json").unlink()                # der Mensch hat nachgesehen: nichts da
+    tick(e)
+    assert im_journal(e) == b.bestand(A) > 0 and not gesperrt(o)
+    print("OK N2b: Absturz direkt vor dem Senden -> gesperrt, eine Meldung, nach der Freigabe geht es weiter")
+
+
+def test_n02c_nach_dem_absturz_wartet_die_order_noch():
+    """Die Limit-Order liegt nach dem Neustart noch unausgefuehrt beim Broker."""
+    b = broker(); e, o = bot(b)
+    b.fuellplan = lambda x: [] if len(b.kaeufe()) == 1 else [(0.5, abs(x["quantity"]))]
+    stirbt(e, "beim Warten auf die Ausfuehrung")
+    Uhr.vor(15)
+    e, _ = bot(b, o)
+    tick(e)
+    assert b.orders[0]["status"] == "CANCELLED" and len(b.kaeufe()) == 1, "erst stornieren, im selben Durchlauf nichts Neues kaufen"
+    tick(e); tick(e)
+    assert len(b.kaeufe()) == 2 and b.hat() == [A] and im_journal(e) == b.bestand(A) and not gesperrt(o)
+    assert not [x for x in b.offen() if x["quantity"] > 0]
+    print("OK N2c: Limit-Order wartet nach dem Neustart noch -> storniert, danach normal weiter")
+
+
+def test_n02d_journal_gesperrt():
+    """Gekauft, aber das Journal laesst sich nicht beschreiben. Vorher: kein Stop, und in jedem Durchlauf ein neuer Kauf."""
+    b = broker(); e, o = bot(b)
+    with journal_gesperrt(o):
+        for _ in range(3):
+            tick(e)
+        assert len(b.kaeufe()) == 1, f"{len(b.kaeufe())} Kauf-Orders"
+        assert gesperrt(o) and not journal(e)
+        assert len(b.stops()) == 1, "die Position muss trotzdem einen Stop im Markt haben"
+        assert titel_der_meldungen().count("Trading212-Bot: Journal nicht beschreibbar") == 1, MELDUNGEN
+    tick(e); tick(e)
+    assert len(b.kaeufe()) == 1 and im_journal(e) == b.bestand(A) > 0 and not gesperrt(o)
+    assert len(b.stops()) == 1 and len([x for x in b.orders if x["type"] == "STOP"]) == 1, "derselbe Stop, kein zweiter"
+    print("OK N2d: Journal gesperrt -> Stop trotzdem im Markt, kein zweiter Kauf, Eintrag wird nachgeholt")
+
+
+def test_n02e_sperre_nicht_speicherbar_heisst_nicht_kaufen():
+    """Datentraeger voll: Der Bot koennte sich den Kauf nicht merken. Auch eine alte Freigabe ("gesperrt": false) aendert nichts."""
+    for alt in (None, {"gesperrt": False, "ticker": "ALT_US_EQ", "grund": "vom Menschen freigegeben"}):
+        b = broker(); e, o = bot(b)
+        if alt:
+            (o / "order_unklar.json").write_text(json.dumps(alt), encoding="utf-8")
+        b.bei_post = lambda x: "weg" if len(b.posts) == 1 else None
+        with nicht_schreibbar("order_unklar.json"):
+            for _ in range(3):
+                tick(e)
+            assert not b.posts, "Kauf gesendet, obwohl die Sperre nicht gespeichert werden konnte"
+            assert titel_der_meldungen() == ["Trading212-Bot: Kauf nicht möglich"], MELDUNGEN
+        b.bei_post = lambda x: None
+        tick(e)
+        assert im_journal(e) == b.bestand(A) > 0 and not gesperrt(o), "Platz ist wieder da: es geht normal weiter"
+    print("OK N2e: Sperre nicht speicherbar -> gar nicht erst kaufen, eine Meldung")
+
+
+def test_n02f_alte_freigabe_hebelt_nichts_aus():
+    b = broker(); e, o = bot(b)
+    (o / "order_unklar.json").write_text(json.dumps({"gesperrt": False, "ticker": "ALT_US_EQ"}), encoding="utf-8")
+    b.bei_post = lambda x: "weg" if len(b.posts) == 1 else None
+    for _ in range(3):
+        tick(e)
+    assert len(b.posts) == 1 and gesperrt(o), "nach dem unklaren Kauf darf auch der naechste Titel nicht gekauft werden"
+    print("OK N2f: eine alte Freigabe in der Datei gilt nicht fuer den naechsten Kauf")
 
 
 if __name__ == "__main__":
