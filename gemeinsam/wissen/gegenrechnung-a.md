@@ -69,3 +69,6 @@ python -m sim.gegen.kandidat_a          # nutzt data/gegen_a/, sonst Abruf über
 python -m sim.gegen.kandidat_a --neu    # Kurse neu laden
 python tests/test_gegen_a.py            # Bausteine mit synthetischen Kursen, ohne Netz
 ```
+
+## Vergleich mit `taktik-suche-1.md` („Familie A im Detail“)
+Erst nach Commit `d79d7f1` (eigenes Ergebnis) gelesen. Alle vergleichbaren Zahlen stimmen auf die angegebene Stelle: Calmar A / Halten 0,88 / 0,84 (2013–2020) und 1,22 / 0,53 (ab 2021), Rücksetzer −15,6 % und −12,4 %, 107 und 83 Verkäufe, halber Einsatz 0,56 % / −8,1 % und 0,62 % / −6,4 %, Halten 2013–2020 −28,4 %. Auch die Jahresrenditen seit 2021 sind gleich (A: 25,9 · −9,6 · 35,5 · 28,5 · 7,9 · 8,3 %; Halten: 38,5 · −30,1 · 51,2 · 33,5 · 7,0 · 19,7 %). Nicht nachgerechnet: Nachbarn, doppelte Kosten, Einbrüche vor 2013, Kill-Switch, 12-Monats-Fenster, andere Märkte.
