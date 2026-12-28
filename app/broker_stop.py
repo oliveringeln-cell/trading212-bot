@@ -95,8 +95,12 @@ class BrokerStopGuard:
             if now - self._last_try.get(ticker, 0.0) < 60.0:
                 return "skip"
             self._last_try[ticker] = now
+            # Kein Stop gemerkt? Dann erst beim Broker nachsehen, ob doch schon einer liegt: nach einem unklaren
+            # Versuch (Antwort fehlte), nach einem Neustart oder wenn broker_stops.json verloren ging.
+            if not rec and self._adopt_open_stop(ticker, qty):
+                return "placed"
             replaced = self.cancel(ticker) if rec else False
-            res = self.client.place_stop_order(ticker, -qty, price)
+            res = self.client.place_stop_order(ticker, -qty, price)   # unklarer Ausgang -> "error", Suche beim naechsten Versuch
             if not res.order_id:
                 logger.warning("Broker-Stop fuer %s ohne Order-ID zurueckgekommen: %s", ticker, res.raw)
                 return "error"
@@ -107,3 +111,26 @@ class BrokerStopGuard:
         except Exception:
             logger.warning("Broker-Stop fuer %s fehlgeschlagen - Software-Stop bleibt aktiv.", ticker, exc_info=True)
             return "error"
+
+    def _adopt_open_stop(self, ticker: str, qty: float) -> bool:
+        """Liegt bei Trading 212 schon eine offene Verkaufs-Stop-Order fuer diesen Ticker mit dieser Menge, wird sie
+        uebernommen statt eine zweite zu setzen. True = uebernommen.
+        Wirft bei Abruffehlern weiter (sync faengt das ab und meldet "error", ohne einen Stop zu setzen)."""
+        for o in self.client.get_open_orders() or []:
+            if not isinstance(o, dict) or o.get("ticker") != ticker:
+                continue
+            if str(o.get("type") or "STOP").upper() != "STOP" or str(o.get("side") or "SELL").upper() != "SELL":
+                continue
+            if str(o.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED"):
+                continue
+            try:
+                if abs(abs(float(o.get("quantity"))) - qty) > 1e-6:
+                    continue
+                stop_price = float(o.get("stopPrice"))
+            except (TypeError, ValueError):
+                continue
+            self.orders[ticker] = {"id": str(o.get("id")), "price": stop_price, "qty": qty, "ts": time.time()}
+            self._save()
+            logger.warning("Broker-Stop %s fuer %s lag schon beim Broker und wurde uebernommen.", o.get("id"), ticker)
+            return True
+        return False

@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -32,6 +34,30 @@ class Trading212ApiError(RuntimeError):
         super().__init__(message)
         self.status_code = status_code
         self.payload = payload
+
+
+class OrderStatusUnknownError(Trading212ApiError):
+    """Eine Order wurde gesendet, aber es ist UNKLAR, ob sie beim Broker angekommen ist.
+
+    Wer diesen Fehler bekommt, darf dieselbe Order NICHT noch einmal senden (auch nicht als
+    andere Order-Art), sonst kann sie doppelt im Markt liegen. Ein Mensch muss bei Trading 212
+    nachsehen. Weil es eine Unterklasse von Trading212ApiError ist, fangen alle bisherigen
+    `except Trading212ApiError`-Stellen ihn weiterhin ab: der Bot stuerzt also nicht ab."""
+
+
+class OrderNotSentError(Trading212ApiError):
+    """Eine Order ist SICHER NICHT beim Broker angelegt worden: Die Verbindung kam gar nicht erst zustande,
+    oder der Broker hat wegen zu vieler Anfragen (HTTP 429) abgelehnt. Ein spaeterer neuer Versuch ist sicher."""
+
+
+class _AntwortUnklar(Exception):
+    """Nur intern: Eine Order-Anfrage ist rausgegangen, die Antwort fehlt, ist unlesbar oder ein Serverfehler (5xx).
+    Dann weiss niemand, ob der Broker die Order angelegt hat. Wird in `_place_order` behandelt."""
+
+
+class _NichtGesendet(Exception):
+    """Nur intern: Die Verbindung zum Broker kam nie zustande (httpx.ConnectError). Die Order ist also nie
+    rausgegangen, ein zweites Senden ist sicher. Wird in `_place_order` behandelt."""
 
 
 @dataclass
@@ -82,13 +108,31 @@ class Trading212Client:
         self._account_currency: Optional[str] = None
         self._last_call: dict[str, float] = {}
 
+    # Wie lange nach einer verlorenen Order-Antwort gewartet wird, bevor wir beim Broker nachsehen.
+    # Grund: Eine gerade angelegte Order taucht evtl. erst nach ein, zwei Sekunden in den Listen auf.
+    ORDER_CHECK_WAIT_S = 3.0
+    # Zeitfenster rueckwaerts ab dem ersten Sendeversuch, in dem eine gefundene Order als "unsere" zaehlt.
+    # Grosszuegig, weil die Uhr des Rechners und die des Brokers etwas auseinanderliegen koennen.
+    ORDER_MATCH_WINDOW_S = 120.0
+
     # -- internes Request-Handling mit einfachem Retry bei Rate-Limits (HTTP 429) --
     def _request(self, method: str, path: str, *, params: dict | None = None,
-                 json_body: dict | None = None, max_retries: int = 3) -> Any:
+                 json_body: dict | None = None, max_retries: int = 3, is_order: bool = False) -> Any:
+        """Schickt eine Anfrage an Trading 212 und gibt die Antwort (JSON) zurueck.
+
+        Wiederholungen:
+        - HTTP 429 (Rate-Limit): Der Broker hat die Anfrage abgelehnt, also ist nichts passiert.
+          Warten und erneut senden ist hier immer sicher, auch bei Orders.
+        - Verbindungsfehler (z. B. Timeout): Bei Abfragen (GET) und Stornos (DELETE) wird wiederholt.
+          Bei Orders (is_order=True) NICHT: Die Order kann trotzdem angekommen sein. Dann wird
+          `_AntwortUnklar` geworfen und `_place_order` sieht beim Broker nach.
+          Ausnahme: Kam die Verbindung nie zustande (httpx.ConnectError), ging nichts raus -> `_NichtGesendet`.
+        """
         last_exc: Exception | None = None
-        # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, portfolio 1/5 s, sonst 1/1 s)
+        had_connection_error = False   # gab es in diesem Aufruf schon einen Verbindungsfehler?
+        # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, portfolio und offene Orders 1/5 s, sonst 1/1 s)
         if method.upper() == "GET":
-            gap = 2.2 if path.endswith("/account/cash") else 5.2 if path.endswith("/portfolio") else 1.1
+            gap = 2.2 if path.endswith("/account/cash") else 5.2 if path.endswith(("/portfolio", "/equity/orders")) else 1.1
             last = self._last_call.get(path, 0.0)
             now = time.monotonic()
             if now - last < gap:
@@ -98,7 +142,14 @@ class Trading212Client:
             try:
                 resp = self._client.request(method, path, params=params, json=json_body)
             except httpx.HTTPError as exc:
+                if is_order and isinstance(exc, httpx.ConnectError):
+                    raise _NichtGesendet(f"{type(exc).__name__}: {exc}") from exc
+                if is_order:
+                    # Nicht blind wiederholen: Die Order kann beim Broker angekommen sein,
+                    # nur die Antwort ging verloren. Pruefung uebernimmt _place_order.
+                    raise _AntwortUnklar(f"{type(exc).__name__}: {exc}") from exc
                 last_exc = exc
+                had_connection_error = True
                 time.sleep(1.5 * (attempt + 1))
                 continue
 
@@ -115,6 +166,16 @@ class Trading212Client:
                 time.sleep(wait_s)
                 continue
 
+            if is_order and resp.status_code >= 500:
+                # Serverfehler (z. B. 502/504 Gateway-Timeout): Auch hier kann die Order angekommen sein.
+                raise _AntwortUnklar(f"HTTP {resp.status_code}")
+
+            if method.upper() == "DELETE" and resp.status_code == 404 and had_connection_error:
+                # Storno nach Verbindungsfehler wiederholt, jetzt "nicht gefunden": Sehr wahrscheinlich
+                # hat der erste Versuch die Order schon storniert. Das ist kein Fehler.
+                logger.info("Storno %s: Order nach Wiederholung nicht mehr gefunden, gilt als storniert.", path)
+                return None
+
             if resp.status_code >= 400:
                 try:
                     payload = resp.json()
@@ -128,8 +189,15 @@ class Trading212Client:
 
             if resp.status_code == 204 or not resp.content:
                 return None
-            return resp.json()
+            try:
+                return resp.json()
+            except ValueError as exc:
+                if is_order:   # Der Broker hat "ok" gesagt, aber die Antwort ist unlesbar: Order liegt vermutlich dort
+                    raise _AntwortUnklar(f"Antwort nicht lesbar: {exc}") from exc
+                raise
 
+        if is_order:   # hier kommt eine Order nur nach lauter 429-Antworten an: sicher nicht angelegt
+            raise OrderNotSentError(f"Order nicht angenommen: {max_retries}x Rate-Limit (HTTP 429)", status_code=429)
         raise Trading212ApiError(f"Request fehlgeschlagen nach {max_retries} Versuchen: {last_exc}")
 
     def close(self) -> None:
@@ -273,9 +341,7 @@ class Trading212Client:
     def place_market_order(self, ticker: str, quantity: float) -> OrderResult:
         """quantity > 0 = Kauf (Long-Einstieg), quantity < 0 = Verkauf (Ausstieg)."""
         body = {"ticker": ticker, "quantity": round(quantity, 6)}
-        data = self._request("POST", "/equity/orders/market", json_body=body) or {}
-        return OrderResult(order_id=str(data.get("id")) if data.get("id") is not None else None,
-                            status=data.get("status", "UNKNOWN"), raw=data)
+        return self._place_order("MARKET", "/equity/orders/market", body)
 
     def place_limit_order(self, ticker: str, quantity: float, limit_price: float,
                            time_validity: str = "DAY") -> OrderResult:
@@ -285,9 +351,7 @@ class Trading212Client:
             "limitPrice": round(limit_price, 4),
             "timeValidity": time_validity,
         }
-        data = self._request("POST", "/equity/orders/limit", json_body=body) or {}
-        return OrderResult(order_id=str(data.get("id")) if data.get("id") is not None else None,
-                            status=data.get("status", "UNKNOWN"), raw=data)
+        return self._place_order("LIMIT", "/equity/orders/limit", body)
 
     def place_stop_order(self, ticker: str, quantity: float, stop_price: float,
                          time_validity: str = "GOOD_TILL_CANCEL") -> OrderResult:
@@ -295,11 +359,144 @@ class Trading212Client:
         quantity < 0 = Verkaufs-Stop (Stop-Loss einer Long-Position)."""
         body = {"ticker": ticker, "quantity": round(quantity, 6), "stopPrice": round(stop_price, 4),
                 "timeValidity": time_validity}
-        data = self._request("POST", "/equity/orders/stop", json_body=body) or {}
+        return self._place_order("STOP", "/equity/orders/stop", body)
+
+    # ------------------------------------------------------------------
+    # Schutz gegen doppelte Orders
+    # ------------------------------------------------------------------
+    # Hintergrund: Trading 212 erkennt eine wiederholte Order-Anfrage nicht als Wiederholung
+    # (Order-Anfragen sind laut API-Doku nicht "idempotent"). Geht nach dem Senden die Antwort
+    # verloren (Timeout, Netz weg, Serverfehler), kann die Order trotzdem angelegt worden sein.
+    # Einfach nochmal senden waere dann eine ZWEITE Order mit echtem Geld.
+    #
+    # Regel (Review Dilara 2026-12-18): Eine Order geht hoechstens EINMAL raus.
+    #   1. Order senden. Kommt eine Antwort mit Order-ID: fertig.
+    #   2. Keine/kaputte Antwort: kurz warten, dann beim Broker nachsehen (offene Orders, Order-Historie).
+    #      - gefunden  -> diese Order zurueckgeben.
+    #      - sonst     -> OrderStatusUnknownError. Auch "nicht gefunden" reicht NICHT fuer ein zweites Senden,
+    #                     denn eine ausgefuehrte Order kann in den Listen verspaetet auftauchen.
+    #   Einzige Ausnahme: Kam die Verbindung nie zustande (ConnectError), ist nichts rausgegangen.
+    #   Dann gibt es genau einen zweiten Versuch, danach OrderNotSentError.
+
+    def _place_order(self, order_type: str, path: str, body: dict) -> OrderResult:
+        name = f"{order_type} {body.get('ticker')} x{body.get('quantity')}"
+        sent_at = time.time()
+        for attempt in (1, 2):
+            try:
+                data = self._request("POST", path, json_body=body, is_order=True) or {}
+                if isinstance(data, dict) and data.get("id") is not None:
+                    return self._order_result(data)
+                raise _AntwortUnklar("Antwort ohne Order-ID")
+            except _NichtGesendet as exc:
+                if attempt == 1:
+                    logger.warning("Order %s: keine Verbindung (%s), nichts gesendet. Ein zweiter Versuch folgt.", name, exc)
+                    time.sleep(self.ORDER_CHECK_WAIT_S)
+                    continue
+                raise OrderNotSentError(f"Order {name}: keine Verbindung zu Trading 212, nichts gesendet ({exc})") from exc
+            except _AntwortUnklar as exc:
+                logger.warning("Order %s: Antwort fehlt oder ist unklar (%s). Sehe beim Broker nach ...", name, exc)
+                break
+
+        verdict, found = self._find_sent_order(order_type, body, sent_at)
+        if verdict == "found":
+            logger.warning("Order %s ist trotz fehlender Antwort beim Broker angekommen (Order %s).", name, found.order_id)
+            return found
+        lage = "beim Broker nicht gefunden" if verdict == "missing" else "beim Broker nicht pruefbar"
+        msg = (f"Order {name}: unklar, ob sie bei Trading 212 angekommen ist ({lage}). "
+               f"Sie wird NICHT erneut gesendet. Bitte in der Trading-212-App pruefen.")
+        logger.error(msg)
+        raise OrderStatusUnknownError(msg)
+
+    @staticmethod
+    def _order_result(data: dict) -> OrderResult:
         return OrderResult(order_id=str(data.get("id")) if data.get("id") is not None else None,
                            status=data.get("status", "UNKNOWN"), raw=data)
 
+    def _find_sent_order(self, order_type: str, body: dict, sent_at: float) -> tuple[str, Optional[OrderResult]]:
+        """Sucht beim Broker nach der Order, deren Antwort verloren ging.
+        Rueckgabe: ("found", Order) | ("missing", None) | ("unclear", None).
+        "missing" gibt es nur, wenn BEIDE Listen (offene Orders und Historie) abrufbar waren
+        und darin nichts Passendes steht. Bei jedem Zweifel lautet das Ergebnis "unclear"."""
+        time.sleep(self.ORDER_CHECK_WAIT_S)
+        not_before = sent_at - self.ORDER_MATCH_WINDOW_S
+        unclear = False
+
+        # a) Offene Orders: Limit- und Stop-Orders liegen hier, solange sie nicht ausgefuehrt sind.
+        try:
+            open_orders = self.get_open_orders()
+        except Exception:
+            logger.warning("Offene Orders nicht abrufbar, Order-Status bleibt unklar.", exc_info=True)
+            return "unclear", None
+        if not isinstance(open_orders, list):
+            return "unclear", None
+        for item in open_orders:
+            match = self._order_matches(item, order_type, body, not_before)
+            if match == "yes":
+                return "found", self._order_result(item)
+            if match == "maybe":
+                unclear = True
+
+        # b) Order-Historie: Market-Orders (und sofort ausgefuehrte Limit-Orders) stehen nur noch hier.
+        try:
+            history = self.get_order_history(limit=20)
+        except Exception:
+            logger.warning("Order-Historie nicht abrufbar, Order-Status bleibt unklar.", exc_info=True)
+            return "unclear", None
+        items = history.get("items") if isinstance(history, dict) else history
+        if items is None and isinstance(history, dict):
+            items = history.get("data")
+        if not isinstance(items, list):
+            logger.warning("Order-Historie in unbekanntem Format, Order-Status bleibt unklar: %s", str(history)[:300])
+            return "unclear", None
+        for item in items:
+            # Die Historie liefert je nach API-Version die Order direkt oder verpackt unter "order".
+            order = item.get("order") if isinstance(item, dict) and isinstance(item.get("order"), dict) else item
+            match = self._order_matches(order, order_type, body, not_before)
+            if match == "yes":
+                return "found", self._order_result(order)
+            if match == "maybe":
+                unclear = True
+
+        return ("unclear", None) if unclear else ("missing", None)
+
+    @staticmethod
+    def _order_matches(order: Any, order_type: str, body: dict, not_before: float) -> str:
+        """Ist `order` (aus einer Broker-Liste) die Order, die wir gesendet haben?
+        "yes" = gleicher Ticker, gleiche Art, gleiche Menge und nach dem Senden angelegt.
+        "maybe" = sieht passend aus, aber die Anlage-Zeit ist nicht lesbar.
+        "no" = passt nicht."""
+        if not isinstance(order, dict) or order.get("ticker") != body.get("ticker"):
+            return "no"
+        if str(order.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED"):
+            return "no"   # z. B. der gerade ersetzte alte Stop: gleiche Menge, aber nicht mehr aktiv
+        typ = str(order.get("type") or "").upper()
+        if typ and typ != order_type:
+            return "no"
+        qty_raw = order.get("quantity", order.get("orderedQuantity"))
+        try:
+            qty, soll = float(qty_raw), float(body.get("quantity"))
+            # Betrag vergleichen: manche Listen zeigen Verkaeufe ohne Minuszeichen.
+            if abs(abs(qty) - abs(soll)) > 1e-6:
+                return "no"
+        except (TypeError, ValueError):
+            return "maybe"
+        # Richtung: Ein Kauf und kurz danach ein Verkauf derselben Menge duerfen nicht verwechselt werden.
+        side = str(order.get("side") or "").upper()          # laut API-Doku "BUY" oder "SELL"
+        if side in ("BUY", "SELL"):
+            if (side == "SELL") != (soll < 0):
+                return "no"
+        elif qty < 0 < soll:
+            return "no"
+        elif soll < 0 < qty:
+            return "maybe"                                   # Verkauf gesucht, Richtung in der Liste nicht erkennbar
+        created = _parse_time(order.get("creationTime") or order.get("createdAt") or order.get("dateCreated"))
+        if created is None:
+            return "maybe"
+        return "yes" if created >= not_before else "no"
+
     def cancel_order(self, order_id: str) -> None:
+        """Storniert eine offene Order. Darf bei Verbindungsfehlern wiederholt werden: zweimal
+        stornieren schadet nicht. Ein "nicht gefunden" nach einer Wiederholung gilt als Erfolg."""
         self._request("DELETE", f"/equity/orders/{order_id}")
 
     def get_open_orders(self) -> list[dict]:
@@ -310,3 +507,20 @@ class Trading212Client:
         if cursor:
             params["cursor"] = cursor
         return self._request("GET", "/equity/history/orders", params=params) or {}
+
+
+def _parse_time(value: Any) -> Optional[float]:
+    """Wandelt einen Zeitstempel des Brokers (z. B. "2026-12-18T15:30:01.123Z") in Sekunden
+    seit 1970 um. None, wenn der Wert fehlt oder nicht lesbar ist."""
+    if not value or not isinstance(value, str):
+        return None
+    text = value.strip().replace("Z", "+00:00")
+    # Python liest hoechstens 6 Nachkommastellen bei Sekunden; laengere werden gekuerzt.
+    text = re.sub(r"(\.\d{6})\d+", r"\1", text)
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)   # ohne Zeitzone: Broker-Zeit ist UTC
+    return parsed.timestamp()
