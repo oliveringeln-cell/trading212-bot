@@ -1056,6 +1056,104 @@ def test_a36_teilverkauf_ohne_antwort():
     print("OK A36: Teilverkauf ohne Antwort -> der Bot findet ihn wieder und verkauft nur noch seinen Rest")
 
 
+def test_a37_stop_bleibt_liegen_neben_nicht_eingetragenen_stuecken():
+    """Der Software-Stop greift, aber der Stop im Markt laesst sich nicht stornieren (HTTP 502). Verkauft der Bot trotzdem, loest danach auch
+    der Stop noch aus und nimmt Stuecke eines Menschen, die der nicht eingetragen hat (Zufallstest 1051304)."""
+    b, e, o = gekauft()
+    b.von_hand_kaufen(A, 17.0)
+    tick(e); tick(e)
+    b.bei_delete = lambda x, n: "502"
+    b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+    for _ in range(3):
+        tick(e)
+        assert not verkaufs_posts(b) and len(b.stops()) == 1 and im_journal(e) == b.gehoert("bot") > 0, (verkaufs_posts(b), b.stops())
+    assert meldung("wartet"), MELDUNGEN
+    stop_faellt(b)                                       # der Stop hat bis hierher geschuetzt und verkauft jetzt
+    b.bei_delete = lambda x, n: None
+    for _ in range(3):
+        tick(e)
+    assert b.bestand(A) == b.gehoert("mensch") == 17.0 and not verkaufs_posts(b) and not journal(e) and not b.offen(), (b.bestand(A), journal(e))
+
+    b, e, o = gekauft()                                  # klappt das Storno beim naechsten Mal, wird normal verkauft
+    b.von_hand_kaufen(A, 17.0)
+    tick(e); tick(e)
+    b.bei_delete = lambda x, n: "502"
+    b.auto_stop = False
+    b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+    tick(e)
+    b.bei_delete = lambda x, n: None
+    tick(e); tick(e)
+    assert b.bestand(A) == b.gehoert("mensch") == 17.0 and len(verkaufs_posts(b)) == 1 and not journal(e) and not b.offen(), b.bestand(A)
+    print("OK A37: Stop im Markt nicht stornierbar neben Stuecken eines Menschen -> der Stop schuetzt weiter, kein zweiter Verkauf")
+
+
+def test_a38_kill_im_kauf_und_nichts_ist_abrufbar():
+    """Kill-Switch mitten im Kauf. Ein Teil ist gekauft, das Depot zeigt ihn erst nach einer Minute, die Historie antwortet nicht. Vorher
+    galt der Kauf dann als storniert, und die Antwort des Kill-Switch sagte nichts von den Stuecken (Zufallstest 1051070)."""
+    b = broker(T212MitBuch); e, o = bot(b, wl=NUR_A)
+    b.verzug = 60.0
+    b.fuellplan = lambda x: [(0.5, 0.5)] if x["type"] == "LIMIT" else [(0.5, abs(x["quantity"]))]
+    b.bei_post = lambda x: e._stop_event.set()           # der Knopf, waehrend die Kauf-Order rausgeht
+    tick(e, pause=0)
+    assert b.gehoert("bot") == 0.5 and not journal(e), (b.bestand(A), journal(e))
+    b.bei_post = lambda x: None
+    b.bei_get = nur_historie(lambda: "timeout")
+    MELDUNGEN.clear()
+    r = e.kill()
+    assert A in str(r["errors"]) and "ungeklärt" in str(r["errors"]) and meldung("ungeklärt"), r
+    b.bei_get = lambda pfad, n: None
+    b.verzug = 0.0
+    Uhr.vor(120)
+    e = bot(b, o, wl=NUR_A)[0]                           # nach dem naechsten Start findet er ihn und verwaltet ihn
+    for _ in range(3):
+        tick(e)
+    assert im_journal(e) == b.gehoert("bot") == 0.5 and len(b.stops()) == 1, (journal(e), b.stops(), MELDUNGEN)
+    print("OK A38: Kill mitten im Kauf, Depot verspaetet, Historie stumm -> die Antwort nennt den ungeklaerten Kauf")
+
+
+def test_a39_bot_thread_bucht_nicht_waehrend_der_kill_switch_laeuft():
+    """Der Stop hat verkauft, der Mensch kauft eigene nach. Der Kill-Switch hat das Journal schon gelesen, da traegt der Bot-Thread den
+    Verkauf des Stops noch ein. Der Kill-Switch hielt ihn dadurch fuer fremd und verkaufte ein zweites Mal (Zufallstest 1051324)."""
+    for was in ("Stop hat verkauft", "von Hand verkauft"):
+        b, e, o = gekauft(EIGEN)
+        if "Stop" in was:
+            stop_faellt(b)
+        else:
+            vom_bot_verkauft(b, b.gehoert("bot"), stops_weg=True)
+        b.von_hand_kaufen(A, 15.0)                       # noch nicht eingetragen
+        gelesen, lesen = e.journal.get_all_open_trades(), e.journal.get_all_open_trades
+        trade = dict(gelesen[0])
+        e._stop_event.set()                              # Knopf gedrueckt. Der Durchlauf des Bot-Threads ist noch nicht zu Ende
+        da = b.bestand(A)
+        assert (e._abgleich_mit_historie(trade, A, SET) if "Stop" in was else e._handverkauf_buchen(trade, A, da, trade["quantity"], SET)) is None
+        assert len(journal(e)) == 1, "waehrend des Kill-Switch traegt der Bot-Thread nichts ein"
+        e.journal.get_all_open_trades = lambda: (setattr(e.journal, "get_all_open_trades", lesen), gelesen)[1]
+        r = e.kill()
+        assert not verkaufs_posts(b) and b.bestand(A) == b.gehoert("mensch") == EIGEN + 15.0, (was, r, b.bestand(A), verkaufs_posts(b))
+        z = letzter_trade(e)
+        assert not journal(e) and z["exit_price_source"] == "broker", (was, r, z)
+    print("OK A39: Der Bot-Thread traegt nichts mehr ein, sobald der Kill-Switch laeuft -> kein zweiter Verkauf")
+
+
+def test_a40_kill_ohne_journal():
+    """Das Journal ist nicht lesbar. Dann beweist nur der gemerkte Stop im Markt, welche Stuecke dem Bot gehoeren. Ist der weg, hat er
+    verkauft oder ein Mensch: nichts senden (Zufallstest 1051542). Und die Antwort nennt, was im Depot liegt (8884)."""
+    b, e, o = gekauft()
+    vom_bot_verkauft(b, b.gehoert("bot"), stops_weg=True)      # von Hand, Trading 212 gibt dafuer den Stop frei
+    b.von_hand_kaufen(A, 40.0)
+    journal_kaputt(e)
+    r = e.kill()
+    assert b.bestand(A) == 40.0 and not verkaufs_posts(b) and "Der Stop im Markt ist weg" in str(r["errors"]), r
+
+    b, e, o = gekauft(EIGEN)                             # der Bot hat seinen Stop gerade selbst storniert, um zu verkaufen
+    menge = b.gehoert("bot")
+    e.broker_stops.cancel(A)
+    journal_kaputt(e)
+    r = e.kill()
+    assert not verkaufs_posts(b) and f"{menge:g} Stück {A}" in r["errors"][0] and r["closed_positions"] == [], r
+    print("OK A40: Kill ohne lesbares Journal -> verkauft nur bei liegendem Stop, die Antwort nennt den Rest im Depot")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop
