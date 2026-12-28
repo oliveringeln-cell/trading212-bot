@@ -1,6 +1,6 @@
 # Taktik-Suche 2: „Geteiltes Konto“ und „Trend je Anlage“
 
-Stand: 2026-12-27 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md`
+Stand: 2026-12-28 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md`
 
 ## Kurzfassung
 
@@ -260,6 +260,7 @@ Keine der 20 geprüften Varianten besteht 2013–2020 die Gates. Alle scheitern 
    - Es gibt 85 mögliche Startmonate (Januar 2011 bis Januar 2018, Ende immer Dezember 2020). D schlägt das Halten nur in 21 davon, bei doppelten Kosten in 6 (A: 24 und 10). Mit Start im Januar 2011, 2014, 2015, 2017 oder 2018 liegt D darunter.
    - Ohne den Corona-Absturz (gerechnet nur bis Ende 2019) läge D ebenfalls darunter (0,91 gegen 0,97), A knapp darüber (1,00).
    - Von den 3 Nachbarn schlägt nur einer selbst das Halten (0,836, die anderen 0,831 und 0,745).
+   - Damit weicht D von Schritt 3 der Suchregeln ab. Dort steht: „Nicht die beste Variante nehmen, sondern die Mitte eines breiten guten Bereichs.“ Einen breiten guten Bereich gibt es hier nicht. Die Auswahlregel stand vorher fest (dieselbe wie in Suche 1), das Siegel durfte also aufgehen. D ist aber schwächer belegt, als „alle Gates bestanden“ klingt.
    - Misst man den Rücksetzer nur an Monatsenden, gewinnt Halten (1,47 gegen 1,36). Würfelt man diese Monate neu zusammen, liegt D nur in 14 % der Fälle vorn.
    - Ab 2021 hält das Gate bei allen 37 Startmonaten (Januar 2021 bis Januar 2024), auch bei doppelten Kosten, alle 3 Nachbarn liegen über Halten, und neu gewürfelt liegt D in 94 % der Fälle vorn.
 2. **D muss pünktlich zur Eröffnung handeln,** und dass die Rotation am ersten Handelstag des Monats entscheidet, war Glück. Einen Grund, warum dieser Tag besser sein soll als der 6., 11. oder 16., haben wir nicht.
@@ -316,6 +317,7 @@ Filter, gleich große Plätze und Monatstakt sind fest. Sie stammen von der Rota
 
 ### Familie E: Trend je Anlage (24 Varianten)
 - **Idee:** Nasdaq, S&P 500, DAX, Gold und US-Staatsanleihen bekommen je einen festen Platz im Konto. Jeder Platz ist zu dem Anteil investiert, zu dem die Anlage über ihren drei eigenen Durchschnitten liegt (0, ⅓, ⅔ oder ganz, wie H1). Freies Geld geht in den Geldmarkt, nie an die anderen Anlagen.
+- **Einschränkung:** Hat nur eine der Börsen geschlossen (z. B. ein deutscher Feiertag), rücken die anderen Anlagen an diesem Tag auf und danach wieder zurück. In der langen Rechnung mit Indizes aus mehreren Ländern kann das unnötige Orders erzeugen. Bei den Xetra-ETFs kommt es kaum vor. Am Urteil ändert es nichts, E ist an den Gates klar gescheitert.
 - **Warum es funktionieren sollte:** Aktien, Gold und Anleihen fallen selten zusammen, und lange Abstürze laufen unter dem eigenen Durchschnitt.
 - **Durchschnitt woraus:** Aktien aus dem Index in seiner Heimatwährung, Gold und Anleihen aus dem Kurs in Euro.
 
