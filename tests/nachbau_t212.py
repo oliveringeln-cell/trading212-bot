@@ -6,9 +6,10 @@ Orders) und die Felder von /equity/positions sind noch nach der Doku nachgebaut.
 
 Die Uhr ist virtuell: time.sleep() laesst nur die virtuelle Zeit laufen. So lassen sich Ablaeufe ueber Minuten in
 Sekunden durchspielen, samt Ereignissen, die nebenher passieren (Order wird nach 12 s ausgefuehrt)."""
-import json, logging, pathlib, sys, tempfile, time
+import json, logging, multiprocessing.connection, multiprocessing.pool, pathlib, sys, tempfile, time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WURZEL))
@@ -37,6 +38,9 @@ class Uhr:
 
 
 ECHTES_SLEEP = time.sleep
+# Python verwaltet mehrere Prozesse mit Wartezeiten. Dafuer gilt weiter die echte Uhr: Mit einer, die steht, enden nachbau_swing.py und
+# nachbau_etf.py unter Linux und auf dem Mac nie.
+multiprocessing.connection.time = multiprocessing.pool.time = SimpleNamespace(sleep=time.sleep, monotonic=time.monotonic)
 time.sleep = lambda s=0: Uhr.vor(s)
 time.monotonic = lambda: Uhr.mono
 time.time = lambda: Uhr.basis + Uhr.mono
