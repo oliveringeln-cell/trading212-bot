@@ -95,6 +95,13 @@ def _auto_start_if_configured() -> None:
         notify("Trading212-Bot: Auto-Start fehlgeschlagen", f"Der Bot läuft NICHT, offene Trades verwaltet gerade niemand: {exc}")
 
 
+@app.on_event("shutdown")
+def _sauber_beenden() -> None:
+    """Das Programm wird beendet (Dienst gestoppt, Strg+C): erst eine laufende Order fertig werden lassen (siehe BotEngine.herunterfahren)."""
+    if _engine is not None:
+        _engine.herunterfahren()
+
+
 # ---------------------------------------------------------------------------
 # Optionaler Basic-Auth-Schutz fürs Dashboard/API (siehe .env: DASHBOARD_USERNAME/PASSWORD)
 # ---------------------------------------------------------------------------

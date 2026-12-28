@@ -83,6 +83,26 @@ ALTE_PFADE = ("/equity/portfolio", "/equity/account/cash", "/equity/account/info
 NEUE_PFADE = ("/equity/positions", "/equity/account/summary")
 
 
+def historie_zeilen(order, teile, art):
+    """Eine Order, die in mehreren Teilen ausgefuehrt wurde, in der Order-Historie. Neueste Zeile zuerst, teile = [(Menge, Kurs), ...].
+    Wie Trading 212 so etwas zeigt, hat noch niemand gemessen (Stand 2026-12-28). Der Bot muss deshalb mit jeder Art zurechtkommen:
+      ""             eine Zeile je Order mit der ganzen Menge
+      "je Teil"      eine Zeile je Teilausfuehrung, unter `order` steht jedes Mal die ganze ausgefuehrte Menge
+      "Teil allein"  eine Zeile je Teilausfuehrung, auch unter `order` steht nur die Menge dieser Zeile (Verkaeufe mit Minuszeichen)
+      "ohne Summe"   eine Zeile je Teilausfuehrung, unter `order` fehlt die ausgefuehrte Menge"""
+    richtung = 1 if order["quantity"] > 0 else -1
+    if not teile:
+        return [{"order": order}]
+    if not art:
+        return [{"order": order, "fill": {"price": teile[-1][1], "quantity": richtung * order["filledQuantity"]}}]
+    zeilen = []
+    for nr, (menge, kurs) in reversed(list(enumerate(teile))):
+        summe = {"je Teil": order["filledQuantity"], "Teil allein": richtung * menge, "ohne Summe": None}[art]
+        zeilen.append({"order": {**order, "filledQuantity": summe},
+                       "fill": {"id": order["id"] * 100 + nr, "type": "TRADE", "price": kurs, "quantity": richtung * menge}})
+    return zeilen
+
+
 class Absturz(BaseException):
     """Der Prozess stirbt (Strg+C, Fenster zu, Stromausfall): laeuft an jedem `except Exception` vorbei."""
 
@@ -182,7 +202,10 @@ class T212:
         return httpx.Response(404, json={"pfad": pfad})
 
     def _get(self, req, pfad, n):
-        was = self.bei_get(pfad, n)
+        return self._antwort(req, pfad, self.bei_get(pfad, n))
+
+    def _antwort(self, req, pfad, was):
+        """was: die Stoerung aus bei_get, None = gesund."""
         if was == "timeout":
             Uhr.vor(15)
             raise httpx.ReadTimeout("Antwort kam nicht", request=req)
@@ -335,13 +358,16 @@ class T212:
 
 
 class T212MitBuch(T212):
-    """Fuehrt zusaetzlich Buch, wem jedes Stueck gehoert (Bot oder Mensch), und kennt zwei weitere Eigenheiten:
-      hist_verzug   erledigte Orders erscheinen erst nach so vielen Sekunden in der Order-Historie
-      auto_stop     Verkaufs-Stops loesen aus, sobald der Kurs den Stop-Preis erreicht (kurs_setzen)"""
+    """Fuehrt zusaetzlich Buch, wem jedes Stueck gehoert (Bot oder Mensch), und kennt weitere Eigenheiten:
+      hist_verzug       erledigte Orders erscheinen erst nach so vielen Sekunden in der Order-Historie
+      historie_art      so steht eine in Teilen ausgefuehrte Order in der Historie, siehe historie_zeilen
+      historie_laufend  auch Orders, die noch laufen und erst zum Teil ausgefuehrt sind, stehen schon darin
+      auto_stop         Verkaufs-Stops loesen aus, sobald der Kurs den Stop-Preis erreicht (kurs_setzen)"""
 
     def __init__(self, kurs):
         super().__init__(kurs)
         self.hist_verzug = 0.0
+        self.historie_art, self.historie_laufend = "", False
         self.auto_stop = True
         self.buchungen = []                           # (Titel, Stueck mit Vorzeichen, "bot" oder "mensch")
 
@@ -352,24 +378,27 @@ class T212MitBuch(T212):
         dazu = round(o["filledQuantity"] - vorher, 6)
         if dazu:
             o["_fertig"] = Uhr.mono
+            o.setdefault("_teile", []).append((dazu, self.kurs[o["ticker"]]))
             self.buchungen.append((o["ticker"], dazu if o["quantity"] > 0 else -dazu, "mensch" if o.get("_mensch") else "bot"))
 
-    def _von_hand(self, t, menge):
+    def _von_hand(self, t, menge, teile=1):
         self.nid += 1
         o = {"id": self.nid, "ticker": t, "quantity": menge, "type": "MARKET", "status": "NEW", "filledQuantity": 0.0,
              "side": "BUY" if menge > 0 else "SELL", "createdAt": iso(), "limitPrice": None, "stopPrice": None, "_mensch": True}
         self.orders.append(o)
-        self.fuelle(o, abs(menge))
+        for i in range(teile, 0, -1):
+            self.fuelle(o, abs(menge) - o["filledQuantity"] if i == 1 else round(abs(menge) / teile, 2))
 
     def von_hand_kaufen(self, t, menge):
         self._von_hand(t, menge)
 
-    def von_hand_verkaufen(self, t, menge, stops_weg=True):
-        """stops_weg: Trading 212 gibt die Stuecke des Stops nur frei, wenn sie fuer den Verkauf gebraucht werden."""
+    def von_hand_verkaufen(self, t, menge, stops_weg=True, teile=1):
+        """stops_weg: Trading 212 gibt die Stuecke des Stops nur frei, wenn sie fuer den Verkauf gebraucht werden.
+        teile: In so vielen Teilen wird die Order ausgefuehrt."""
         for o in self.stops() if stops_weg else []:
             if o["ticker"] == t:
                 o["status"], o["_fertig"] = "CANCELLED", Uhr.mono
-        self._von_hand(t, -menge)
+        self._von_hand(t, -menge, teile)
 
     def kurs_setzen(self, t, kurs):
         """Kurs aendern. Liegt ein Verkaufs-Stop darueber, loest er aus (zum neuen Kurs, wie bei einem Kurssprung)."""
@@ -380,18 +409,16 @@ class T212MitBuch(T212):
 
     # -- HTTP
     def _get(self, req, pfad, n):
-        if pfad == "/equity/history/orders" and self.hist_verzug > 0:
-            if (was := self.bei_get(pfad, n)) is None:
-                fertig = [o for o in reversed(self.orders) if o not in self.offen()
-                          and Uhr.mono - o.get("_fertig", float("-inf")) >= self.hist_verzug]      # ein Storno steht sofort drin
-                anzahl = int(req.url.params.get("limit", 20))
-                return httpx.Response(200, json={"items": [self._historie(o) for o in fertig][:anzahl], "nextPagePath": None})
-            echt, self.bei_get = self.bei_get, lambda pfad, n: was      # die Stoerung nur einmal ziehen
-            try:
-                return super()._get(req, pfad, n)
-            finally:
-                self.bei_get = echt
-        return super()._get(req, pfad, n)
+        was = self.bei_get(pfad, n)
+        if was is not None or pfad != "/equity/history/orders" or pfad in self.abgeschaltet:
+            return self._antwort(req, pfad, was)
+        offen, zeilen = self.offen(), []
+        for o in reversed(self.orders):
+            if o in offen and not (self.historie_laufend and o["filledQuantity"]):
+                continue
+            if Uhr.mono - o.get("_fertig", float("-inf")) >= self.hist_verzug:      # ein Storno steht sofort drin
+                zeilen += historie_zeilen(self._json(o, historie=True), o.get("_teile"), self.historie_art)
+        return httpx.Response(200, json={"items": zeilen[:int(req.url.params.get("limit", 20))], "nextPagePath": None})
 
     # -- Auswertung
     def gehoert(self, wem, t="AAA_US_EQ"):

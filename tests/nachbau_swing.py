@@ -10,6 +10,8 @@ mitten im Durchlauf, verspaetetes Depot, teilweise ausgefuehrte Orders, Kaeufe u
     python tests/nachbau_swing.py --saat 5136                    einen Ablauf genau ansehen
     python tests/nachbau_swing.py --saat 5136 --kuerzen I3b      die kuerzeste Folge mit diesem Verstoss
     python tests/nachbau_swing.py --ab 1000000                   ab diesem Startwert: Gedraenge in einem Titel (siehe gedraenge)
+    python tests/nachbau_swing.py --ab 2000000                   dieselben Ablaeufe wie ab 0, aber Orders gehen oft in Teilen durch und die
+                                                                 Order-Historie hat andere Formen (siehe erzeugen). Ab 3000000: Gedraenge
 
 Der Nachbau fuehrt Buch, wem jedes Stueck gehoert. Daraus folgen Regeln, die IMMER gelten muessen:
   I1  nie mehr als 1 Titel mit Bot-Stuecken oder offener Kauf-Order
@@ -313,12 +315,12 @@ class ZBroker(n.T212MitBuch):
 
     # -- Ausfuehrung
     def _plan(self, o):
-        q, plan = abs(o["quantity"]), self.plaene.pop(0) if self.plaene else "normal"
+        q, plan = abs(o["quantity"]), self.plaene.pop(0) if self.plaene else S.teile.choice(["normal", "zwei_teile", "teil", "teil_spaet"]) if S.teile else "normal"
         if o["quantity"] > 0:
             self.groesste[o["ticker"]] = max(self.groesste[o["ticker"]], q)
         o["_plan"] = plan
         teil = round(q * 0.4, 2)
-        for s, m in {"normal": [(0.4, q)], "langsam": [(12, q)], "sehr_langsam": [(45, q)], "teil": [(1, teil), (25, q - teil)],
+        for s, m in {"normal": [(0.4, q)], "zwei_teile": [(0.3, teil), (0.6, q - teil)], "langsam": [(12, q)], "sehr_langsam": [(45, q)], "teil": [(1, teil), (25, q - teil)],
                      "teil_spaet": [(1, teil), (150, q - teil)], "teil_nie": [(1, teil)], "teil_verworfen": [(1, teil)],
                      "nie": [], "verworfen": []}[plan]:
             Uhr.wecker.append((Uhr.mono + s, lambda m=round(m, 6): self._versuch(o, m)))
@@ -382,9 +384,10 @@ class ZBroker(n.T212MitBuch):
                 zu_schnell = o["type"] == "STOP" and o["id"] <= letzte and Uhr.mono < max(wann, S.gestoert_bis) + 300
                 # Auch das nicht: Er verkauft Stuecke des Bots und kauft gleich selbst welche, waehrend der Bot gerade verkauft.
                 getauscht = Uhr.mono - wann < 120 and Uhr.mono - S.hand_gekauft[t] < 60
-                # Im Notfall schuetzt er nur die bestaetigten: Beim Kill-Switch ist der Stop weg, und die Historie antwortet nicht. Dann
-                # verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf).
-                notfall = S.kill_laeuft and Uhr.mono - S.historie_weg < 5 and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
+                # Im Notfall schuetzt er nur die bestaetigten: Beim Kill-Switch ist der Stop weg, und die Historie antwortet nicht oder hinkt
+                # nach. Dann verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf).
+                stumm = Uhr.mono - S.historie_weg < 5 or self.hist_verzug > 1.0
+                notfall = S.kill_laeuft and stumm and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
                 if notfall:
                     S.zu_viel.add(t)
                 if not S.alles_erlaubt and not zu_schnell and not getauscht and not notfall:
@@ -573,7 +576,8 @@ def hand_verkauf(t, menge, vom_bot=False):
     o = {"id": b.nid, "ticker": t, "quantity": -menge, "type": "MARKET", "status": "NEW", "filledQuantity": 0.0, "side": "SELL",
          "createdAt": n.iso(), "limitPrice": None, "stopPrice": None, "_mensch": True, "_vom_bot": vom_bot}
     b.orders.append(o)
-    b.fuelle(o, menge)
+    for i in range(S.teile.choice([1, 2, 3]) if S.teile else 1, 0, -1):
+        b.fuelle(o, menge - o["filledQuantity"] if i == 1 else round(menge / 3, 2))
 
 
 # ---------------------------------------------------------------- Ereignisse
@@ -710,6 +714,9 @@ def gedraenge(seed):
 
 
 def erzeugen(seed):
+    if seed >= 2_000_000:                                       # derselbe Ablauf, aber Orders gehen oft in Teilen durch, und die Historie sieht anders aus
+        r = random.Random(f"Historie {seed}")
+        return {**erzeugen(seed - 2_000_000), "seed": seed, "historie": r.choice(["je Teil", "Teil allein", "ohne Summe"]), "laufend": r.random() < 0.6}
     if seed >= 1_000_000:
         return gedraenge(seed)
     r = random.Random(seed)
@@ -853,13 +860,14 @@ def lauf(sz, mit_spur=False):
                         event=-1, journal_bis=0.0, journal_art="", gestoert_bis=0.0, yahoo_bis=0.0, kerzen_alt=0, kerzen_alt_bis=0.0, bruch={},
                         nackt={t: None for t in TITEL}, nackt_max=0.0, ende=False, start_fehler=0, kills=[], gekillt=None, alles_erlaubt=False,
                         bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL}, zu_viel=set(), historie_weg=-1e9,
-                        hand_gekauft={t: -1e9 for t in TITEL}, mehrdeutig={},
+                        hand_gekauft={t: -1e9 for t in TITEL}, mehrdeutig={}, teile=random.Random(sz["seed"]) if sz.get("historie") else None,
                         zaehler={"absturz": 0, "kill": 0, "freigabe": 0, "not_aus": 0, "lebendig": 0, "kein_titel_frei": 0},
                         settings={**n.SET, "swing_reentry_cooldown_days": sz["sperrfrist"], "entry_order_type": sz["order"], "poll_interval_seconds": 60})
     be.notify, be.fetch_candles, be.fetch_next_earnings = melden, kerzen, lambda s, timeout_seconds=20: None
     be.JOURNAL_DB_FILE = S.ordner / "journal.db"
     b = S.b = ZBroker()
     b.hist_verzug = 1.0
+    b.historie_art, b.historie_laufend = sz.get("historie", ""), sz.get("laufend", False)
     if sz["b_kurs"] == "neutral":
         b.kurs[B] = round((n.KURS[B] + n.SETUP["BBB"].stop) / 2, 2)
     try:

@@ -58,6 +58,34 @@ def loeschen(path: Path) -> None:
     _mit_geduld(lambda: Path(path).unlink(missing_ok=True))
 
 
+class Merkzettel(dict):
+    """{Name: Eintrag}, jede Aenderung steht sofort auch in der Datei. So weiss der Bot nach einem Neustart noch davon.
+    felder: {Feld: erlaubte Typen}. Eintraege, die nicht dazu passen, gelten nicht, eine unlesbare Datei heisst: leer anfangen.
+    Ein Schreibfehler haelt nichts auf, dann gilt nur der Stand im Speicher."""
+
+    def __init__(self, path: Path, felder: dict[str, tuple]):
+        self.path = Path(path)
+        super().__init__({name: eintrag for name, eintrag in lesen(self.path)[1].items()
+                          if isinstance(eintrag, dict) and all(isinstance(eintrag.get(feld), typen) for feld, typen in felder.items())})
+
+    def __setitem__(self, name: str, eintrag: dict) -> None:
+        super().__setitem__(name, eintrag)
+        self._speichern()
+
+    def pop(self, name: str, sonst=None):
+        if name not in self:
+            return sonst
+        eintrag = super().pop(name)
+        self._speichern()
+        return eintrag
+
+    def _speichern(self) -> None:
+        try:
+            schreiben(self.path, dict(self), mit_sicherung=False)
+        except Exception:
+            logger.warning("%s nicht schreibbar.", self.path.name, exc_info=True)
+
+
 def _ersetzen(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:

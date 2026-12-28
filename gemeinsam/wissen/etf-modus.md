@@ -43,16 +43,22 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 | „Journal nicht beschreibbar“ | Die Order ist ausgeführt, `data/journal.db` aber gerade gesperrt | Anderes Programm schließen. Der Bot trägt es nach |
 | „kein Handel mit echtem Geld“ | Der Bot läuft mit echten Schlüsseln, `etf_echtgeld` steht nicht auf `true` | Nichts, so ist es gewollt |
 | „falsches Papier“, „handelt in …“, „Ticker … unbekannt“, „Einstellung falsch“ | `etf_ticker` oder eine andere Einstellung passt nicht | `python check_tickers.py`, Einstellung berichtigen |
+| „anderes Konto als bisher“ | Die Schlüssel gehören zu einem anderen Konto als der Ordner `data/`. Der Bot handelt nicht | `betrieb.md`, Abschnitt „Neues Konto“ |
+| „Uhr des Rechners geht falsch“ | Mehr als 100 Sekunden Abstand zur Uhr bei Trading 212 | Uhr automatisch stellen lassen |
 | „ohne Verwaltung“ | Der Bot hält Stücke eines ETF, den die Taktik nicht mehr handelt, oder er läuft in einem anderen Modus | Einstellung zurückstellen oder die Stücke von Hand verkaufen |
 
 ## Nie doppelt senden: wie der Bot das sicherstellt
 - Vor jeder Order schreibt er seine Absicht in `data/etf_modus.json`. Nach einem Absturz oder einer verlorenen Antwort zählt nur, was der Broker zeigt: Bestand, offene Orders, Order-Historie.
-- „Nirgends zu finden“ heißt für ihn nicht „nichts passiert“. Hat der Broker die Order angenommen, entscheidet der Bestand erst am nächsten Tag. Hat er sie nie bestätigt, nach 10 Minuten und fünf vergeblichen Blicken.
+- „Nirgends zu finden“ heißt für ihn nicht „nichts passiert“. Hat der Broker die Order angenommen, entscheidet der Bestand erst am nächsten Tag. Hat er sie nie bestätigt, nach 10 Minuten und fünf vergeblichen Blicken. Hat sich im Depot erst ein Teil bewegt, wartet der Bot immer bis zum nächsten Tag.
+- Ein Titel, der plötzlich nicht mehr im Depot steht, gilt erst als verkauft, wenn die Historie es zeigt oder ein zweiter Blick drei Sekunden später dasselbe sieht. Einmal leer kommt das Depot auch bei einer Störung an.
+- Bucht er eine Order nach dem Bestand, kennt er ihre Nummer nicht. Er sucht sie noch drei Tage in der Historie, damit sie nicht als Order eines Menschen gilt.
+- Geht die Uhr des Rechners mehr als 100 Sekunden falsch, handelt er nicht: Er fände seine eigenen Orders nicht wieder.
 - Was ein Mensch in der App kauft oder verkauft, erkennt der Bot am Feld `initiatedFrom` der Order und hält es nie für seine eigene.
 - Ein anderer Verkauf oder der Kill-Switch läuft nie gleichzeitig (gemeinsame Sperre mit dem Rest des Bots).
 
 ## Grenzen
+- Fehlen Stücke im Wert von weniger als 1 Euro, trägt der Bot sie ohne Rückfrage aus. So kleine Reste entstehen beim Runden.
 - Kurse kommen von Yahoo (rund 15 Minuten alt), nach dem ersten Kauf vom Broker. Weicht der Kurs mehr als 15 % vom letzten Schluss ab, handelt der Bot nicht.
 - Außerordentliche US-Feiertage kennt der Kalender nicht. Dann wartet der Bot vergeblich auf Kurse und handelt an dem Tag nicht.
 - Gerechnet ist die Taktik mit dem Eröffnungskurs. Der Bot handelt gegen 09:15, der Unterschied wird im Übungskonto gemessen.
-- Wie eine wirklich ausgeführte Order in der Historie aussieht, ist noch nie gemessen worden. Das ist die erste Aufgabe des Übungslaufs, davor kein echtes Geld.
+- Wie eine wirklich ausgeführte Order in der Historie aussieht, ist noch nie gemessen worden. Der Bot kommt mit allen acht Formen zurecht, die wir uns denken konnten (`formen_der_historie`). Nachmessen ist trotzdem die erste Aufgabe des Übungslaufs, davor kein echtes Geld.

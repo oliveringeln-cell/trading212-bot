@@ -189,13 +189,34 @@ def test_n7_not_aus_datei_nicht_schreibbar():
     datei = o / "equity_guard.json"
     e._equity_kill_halt(5000.0, S)
     with nicht_schreibbar("equity_guard.json"):
-        assert e._equity_kill_halt(4400.0, S) is True and not lies(datei)["halted"]
+        assert e._equity_kill_halt(4400.0, S) is True and e._equity_kill_halt(4400.0, S) is True and not lies(datei)["halted"]
         assert e._equity_kill_halt(4600.0, S) is True, "gilt auch ohne Datei weiter, solange der Bot laeuft"
     assert e._equity_kill_halt(4700.0, S) is True and lies(datei)["halted"] and lies(datei)["last_equity"] == 4700.0
     assert lies(datei)["grund"] == "Konto mehr als 10 % unter dem Hoch"
     datei.unlink()                                     # Freigabe
     assert e._equity_kill_halt(4700.0, S) is False and lies(datei)["peak"] == 4700.0, "die gemerkte Sperre darf nicht zurueckkommen"
     print("OK N7: Not-Aus-Datei nicht schreibbar -> er gilt trotzdem, wird nachgetragen, und die Freigabe klappt")
+
+
+def test_n7b_ein_einzelner_falscher_kontowert():
+    """Kurz nach einem Kauf kann das Bargeld schon weg sein und die Position im Gesamtwert noch fehlen. Vorher sperrte ein einziger solcher
+    Wert den Bot, bis ein Mensch die Datei loescht. Ein zu hoher Wert hob das Hoch an, und der Not-Aus kam spaeter ohne Grund."""
+    e, o = bot(broker(T212MitBuch), wl=NUR_A)
+    datei = o / "equity_guard.json"
+    for wert, ruht, gesperrt, hoch in ((5000.0, False, False, 5000.0), (2500.0, True, False, 5000.0), (5000.0, False, False, 5000.0),
+                                       (9000.0, False, False, 5000.0), (5100.0, False, False, 5100.0), (4400.0, True, False, 5100.0),
+                                       (4700.0, False, False, 5100.0), (4400.0, True, False, 5100.0), (4300.0, True, True, 5100.0),
+                                       (5100.0, True, True, 5100.0)):
+        assert e._equity_kill_halt(wert, S) is ruht, wert
+        assert (lies(datei)["halted"], lies(datei)["peak"]) == (gesperrt, hoch), (wert, lies(datei))
+    assert len(meldung("NOT-AUS")) == 1, MELDUNGEN
+    MELDUNGEN.clear()
+    e, o = bot(broker(T212MitBuch), wl=NUR_A)          # gleich nach dem Start: Der erste Wert ist noch nicht bestaetigt
+    datei = o / "equity_guard.json"
+    datei.write_text(json.dumps({"peak": 5000.0, "halted": False, "last_equity": 5000.0, "ts": 0}), encoding="utf-8")
+    assert e._equity_kill_halt(4400.0, S) is True and not lies(datei)["halted"] and not MELDUNGEN
+    assert e._equity_kill_halt(4400.0, S) is True and lies(datei)["halted"] and len(meldung("NOT-AUS")) == 1
+    print("OK N7b: ein einzelner falscher Kontowert haelt nur einen Durchlauf auf, zwei in Folge sperren")
 
 
 def test_n8_herzschlag():

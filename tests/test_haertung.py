@@ -136,6 +136,7 @@ def test_01b_absturz_beim_schreiben_der_not_aus_datei():
     e = bot(FakeBroker(), ordner)
     e._equity_kill_halt(1000.0, S)
     e._equity_kill_halt(890.0, S)
+    e._equity_kill_halt(890.0, S)      # erst der zweite Durchlauf in Folge loest ihn aus
     with absturz_beim_schreiben():
         e._equity_kill_halt(880.0, S)
     st = json.loads((ordner / "equity_guard.json").read_text())
@@ -163,7 +164,7 @@ def test_01d_not_aus_datei_nicht_schreibbar():
     e = bot(FakeBroker(), ordner_neu())
     with platte_voll():
         assert e._equity_kill_halt(1000.0, S) is False
-        assert e._equity_kill_halt(890.0, S) is True
+        assert e._equity_kill_halt(890.0, S) is True and e._equity_kill_halt(890.0, S) is True
         assert e._equity_kill_halt(990.0, S) is True, "der Not-Aus bleibt, auch wenn das Konto sich erholt"
     assert len(MELDUNGEN) == 1, "nicht in jedem Durchlauf melden"
     print("OK 1d: Datei nicht schreibbar -> Not-Aus gilt aus dem Speicher weiter")

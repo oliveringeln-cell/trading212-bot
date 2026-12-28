@@ -3,11 +3,11 @@ leer oder verspaetet ankommt, Aktiensplit, Verkauf von Hand, teilweise ausgefueh
 Echter Client, echte Engine, nur Trading 212 ist nachgebaut (tests/nachbau_t212.py). Kein Netz, kein Konto.
 Start:  python tests/test_befunde_pr19.py            alle Tests
         python tests/test_befunde_pr19.py test_a     nur Tests, deren Name so beginnt"""
-import json, os, pathlib, sqlite3, sys, tempfile, time
+import json, os, pathlib, sqlite3, sys, tempfile, threading, time
 
 import httpx
 
-from nachbau_t212 import (A, B, KURS, MELDUNGEN, SET, Absturz, T212MitBuch, Uhr, be, bot, broker, gesperrt, im_journal, journal,
+from nachbau_t212 import (A, B, ECHTES_SLEEP, KURS, MELDUNGEN, SET, Absturz, T212MitBuch, Uhr, be, bot, broker, gesperrt, im_journal, journal,
                           letzter_trade, tick)
 from test_ablaeufe import NUR_A, eigene, nicht_schreibbar, schleife, verkaufs_posts
 from app.config import DEFAULT_SETTINGS
@@ -29,6 +29,26 @@ def gekauft(mensch=0.0, bestaetigt=True, wl=NUR_A, **wie):
         tick(e); tick(e)
     MELDUNGEN.clear()
     return b, e, o
+
+
+def starten(e, auto=False):
+    """Start-Knopf oder auto_start. Der Bot-Thread laeuft hier nicht wirklich: Er liefe sonst neben tick() her und danach alle 60 Sekunden
+    in die naechsten Tests hinein."""
+    class Faden:
+        def __init__(self, target=None, daemon=None):
+            self.an = False
+        def start(self):
+            self.an = True
+        def is_alive(self):
+            return self.an
+        def join(self, timeout=None):
+            pass
+    echt = be.threading.Thread
+    be.threading.Thread = Faden
+    try:
+        e.start(auto=auto)
+    finally:
+        be.threading.Thread = echt
 
 
 def stop_faellt(b):
@@ -253,7 +273,7 @@ def test_a8_mensch_verkauft_stuecke_des_bots():
     b, e, o = verkauft(1.0, historie=False)
     r = e.kill()
     assert b.bestand(A) == 0.5 and [abs(x["quantity"]) for x in verkaufs_posts(b)] == [0.53], (r, b.bestand(A))
-    assert "nur 0.53 von 1.53 Stück verkauft" in r["errors"][0], r
+    assert "0.53 Stück zu viel" in r["errors"][0] and "nur 0.53 von 1.53 Stück verkauft" in r["errors"][1], r
     print("OK A8: Mensch verkauft Stuecke des Bots -> ausgetragen, Stop angepasst, seine eigenen bleiben liegen")
 
 
@@ -581,7 +601,7 @@ def test_a21_eigene_verkauft_und_der_rest_des_bots_ist_genau_so_gross():
                 b.buchungen += [(A, menge, "mensch"), (A, -menge, "bot")]
             if kill:
                 e.kill()
-                e.start()
+                starten(e)
             for _ in range(3):
                 tick(e)
                 assert im_journal(e) == b.gehoert("bot"), (menge, kill, journal(e), b.buchungen, MELDUNGEN)
@@ -652,7 +672,7 @@ def test_a23_unbestaetigte_stuecke_und_die_des_bots_sind_schon_weg():
     r = e.kill()
     assert b.bestand(A) == 0.8 and "gehört dann dir" in str(r["errors"]), (r, b.bestand(A))
     b.hist_verzug = 0.0
-    e.start()
+    starten(e)
     for _ in range(3):
         tick(e)
     assert not journal(e) and b.bestand(A) == 0.8 and letzter_trade(e)["exit_price_source"] == "broker", journal(e)
@@ -867,6 +887,461 @@ def test_a30_kill_ohne_historie_neben_unbestaetigten_stuecken():
     print("OK A30: Kill-Switch ohne Order-Historie neben Stuecken eines Menschen -> verkauft, und sagt, dass es zu viel sein kann")
 
 
+def test_a31_stop_weg_und_das_depot_hinkt_nach():
+    """Der Stop hat eben ausgeloest, danach hat ein Mensch im selben Titel gekauft und es noch nicht eingetragen. Das Depot zeigt noch den
+    alten Stand, die Historie antwortet nicht oder hinkt nach. Fuer den Bot passte alles zusammen, er verkaufte die Stuecke des Menschen.
+    Jetzt wartet er eine Minute, dann zeigt es das Depot (Zufallstest 1040380)."""
+    for fall in ("Historie tot", "Historie hinkt nach"):
+        b, e, o = gekauft()
+        b.verzug = 60.0
+        if "tot" in fall:
+            b.bei_get = nur_historie(lambda: "502")
+        else:
+            b.hist_verzug = 250.0
+        stop_faellt(b); b.von_hand_kaufen(A, 40.0)
+        for _ in range(4):
+            tick(e)
+            assert b.bestand(A) == 40.0 and not verkaufs_posts(b) and not b.stops(), (fall, b.bestand(A), MELDUNGEN)
+        b.bei_get, b.hist_verzug = (lambda pfad, n: None), 0.0
+        for _ in range(3):
+            tick(e)
+        assert not journal(e) and letzter_trade(e)["exit_price_source"] == "broker" and b.bestand(A) == 40.0, (fall, letzter_trade(e))
+
+    b, e, o = gekauft()                                # Der Stop ist weg, weil ihn jemand geloescht hat, die Historie ist tot:
+    b.auto_stop = False                                # Laenger als eine Minute haelt das den Stop-Loss nicht auf.
+    b.stops()[0]["status"] = "CANCELLED"
+    b.bei_get = nur_historie(lambda: "502")
+    b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+    tick(e); tick(e)
+    assert b.bestand(A) == 0 and len(verkaufs_posts(b)) == 1, (b.bestand(A), MELDUNGEN)
+    print("OK A31: Stop eben verschwunden, Depot und Historie hinken nach -> hoechstens eine Minute warten, kein zweiter Verkauf")
+
+
+def test_a32_verkauf_von_hand_neben_nicht_eingetragenen_stuecken():
+    """Ein Mensch hat Stuecke des Bots verkauft und danach selbst welche gekauft, ohne sie einzutragen. Beim Abgleich am Anfang des
+    Durchlaufs antwortet die Historie nicht, beim Stop-Loss gleich danach wieder. Dort sah der Bot nur nach, wenn eigene Stuecke
+    eingetragen waren, und verkaufte sonst seine alte Stueckzahl (Zufallstest 1040279)."""
+    b, e, o = gekauft()
+    Uhr.vor(700)
+    vom_bot_verkauft(b, 1.0, stops_weg=True); eigene(o, {}); Uhr.vor(70)
+    b.von_hand_kaufen(A, 15.0)
+    b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.5, 2))
+    fehler = []
+    b.bei_get = lambda pfad, n: fehler.append(1) or "502" if pfad == "/equity/history/orders" and len(fehler) < 3 else None
+    tick(e)
+    assert len(fehler) == 3 and b.gehoert("mensch") == 15.0, (len(fehler), b.bestand(A), MELDUNGEN)
+    tick(e); tick(e)
+    assert b.bestand(A) == b.gehoert("mensch") == 15.0 and not journal(e), (b.bestand(A), journal(e))
+    assert [abs(x["quantity"]) for x in verkaufs_posts(b)] == [0.53], verkaufs_posts(b)
+    print("OK A32: Verkauf von Hand, danach eigene gekauft und nicht eingetragen -> der Stop-Loss verkauft nur den Rest des Bots")
+
+
+def test_a33_neustart_mit_offenem_verkauf():
+    """Der Verkauf ist raus, aber weder Depot noch Historie zeigen ihn schon, da startet der Bot neu. Im selben Titel liegen Stuecke eines
+    Menschen, die er nicht eingetragen hat. Vorher wusste der neue Prozess nichts vom Verkauf und sendete einen zweiten. Jetzt steht er in
+    data/verkauf_unklar.json, schon bevor er rausgeht (Zufallstest 1040620)."""
+    for fall in ("Kill, nur ein Teil ausgefuehrt", "stirbt nach dem Senden", "stirbt vor dem Senden"):
+        b, e, o = gekauft()
+        b.von_hand_kaufen(A, 2.0)
+        b.hist_verzug, b.verzug = 200.0, 60.0
+        if "Kill" in fall:
+            b.auto_stop = False
+            teilverkauf(b, 0.4, 0.6)
+            r = e.kill()
+            assert "noch nicht ausgeführt" in str(r["errors"]) and b.gehoert("bot") == 0.92, (r, b.bestand(A))
+        else:
+            b.auto_stop = False
+            senden = e.client.place_market_order
+            def stirbt(*a, **k):
+                if "nach" in fall:
+                    senden(*a, **k)
+                raise Absturz()
+            e.client.place_market_order = stirbt
+            b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+            try:
+                tick(e)
+                raise SystemExit("Prozess lebt noch")
+            except Absturz:
+                pass
+        b.von_hand_kaufen(A, 15.0)
+        b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.02, 2)
+        e = bot(b, o, wl=NUR_A)[0]
+        assert A in e._verkauf_unklar, fall
+        for _ in range(14):
+            tick(e)
+            assert b.gehoert("mensch") == 17.0, (fall, b.bestand(A), verkaufs_posts(b), MELDUNGEN)
+        assert not journal(e) and b.bestand(A) == 17.0 and not e._verkauf_unklar, (fall, journal(e), b.bestand(A), MELDUNGEN)
+        assert len(verkaufs_posts(b)) == (2 if "Teil" in fall else 1), (fall, verkaufs_posts(b))
+        assert json.loads((o / "verkauf_unklar.json").read_text(encoding="utf-8")) == {}
+    for kaputt in ("", "[1]", json.dumps({A: 5, B: {"zeit": 1.0}}), json.dumps({A: {"order_id": "7", "zeit": "x", "grund": "y"}})):
+        (o / "verkauf_unklar.json").write_text(kaputt, encoding="utf-8")
+        assert bot(b, o, wl=NUR_A)[0]._verkauf_unklar == {}, kaputt
+    print("OK A33: Neustart, waehrend ein Verkauf unterwegs ist -> der Bot weiss noch davon und sendet keinen zweiten")
+
+
+def test_a34_kill_gleich_nach_dem_stop():
+    """Der Kurs stuerzt, der Stop loest aus, und der Mensch drueckt den Kill-Switch. Depot oder Historie zeigen den Verkauf noch nicht.
+    Vorher verkaufte der Kill-Switch, was von dem Titel sonst noch da lag, oder trug den Trade zum Kaufkurs aus, also ohne den Verlust
+    (Zufallstest 1041071)."""
+    for mensch in (0.0, 0.7):                          # nicht eingetragene Stuecke
+        for tot in (False, True):
+            b, e, o = gekauft()
+            if mensch:
+                b.von_hand_kaufen(A, mensch)
+            b.hist_verzug = 200.0
+            stop_faellt(b)
+            if tot:
+                b.bei_get = nur_historie(lambda: "502")
+            kurs = b.kurs[A]
+            r = e.kill()
+            text = "nicht gesendet: Im Depot liegen 0.7 Stück" if tot and mensch else "Der Stop im Markt hat wohl gerade verkauft"
+            assert b.bestand(A) == mensch and not b.offen() and text in r["errors"][0] and not r["closed_positions"], (mensch, tot, r)
+            assert len(journal(e)) == 1 and text in e.state.last_error
+            e._stop_event.clear()                      # gleich wieder gestartet: Es bleibt dabei, bis die Historie den Verkauf zeigt
+            for _ in range(2):
+                tick(e)
+                assert b.bestand(A) == mensch and not b.offen(), (mensch, tot, b.bestand(A), MELDUNGEN)
+            b.bei_get = lambda pfad, n: None
+            Uhr.vor(200)
+            tick(e); tick(e)
+            z = letzter_trade(e)
+            assert not journal(e) and (z["exit_price"], z["exit_price_source"]) == (kurs, "broker") and b.bestand(A) == mensch, (mensch, tot, z)
+    print("OK A34: Kill-Switch gleich nach dem Stop -> kein zweiter Verkauf, der echte Kurs kommt spaeter ins Journal")
+
+
+def test_a35_zweiter_verkauf_wird_storniert():
+    """Der Kill-Switch verkauft, weil Depot und Historie den Verkauf durch den Stop noch nicht zeigen. Der Handel ist ausgesetzt, seine Order
+    wartet beim Broker. Zeigt die Historie dann den Stop, muss sie weg: Sonst trifft sie spaeter Stuecke eines Menschen (Zufallstest 1043507)."""
+    b, e, o = gekauft()
+    b.von_hand_kaufen(A, 40.0)
+    tick(e)
+    b.hist_verzug = b.verzug = 60.0
+    stop_faellt(b)
+    b.fuellplan = lambda x: [(1200.0, abs(x["quantity"]))]
+    r = e.kill()
+    assert "1.53 Stück zu viel" in r["errors"][0] and len(b.offen()) == 1, (r, b.offen())
+    eigene(o, {A: 40.0})
+    e = bot(b, o, wl=NUR_A)[0]
+    Uhr.vor(60)
+    tick(e); tick(e)
+    assert not b.offen() and not journal(e) and not e._verkauf_unklar, (b.offen(), journal(e))
+    Uhr.vor(1300)
+    assert b.bestand(A) == 40.0 and letzter_trade(e)["exit_reason"].startswith("Stop-Loss im Markt ausgelöst"), (b.bestand(A), letzter_trade(e))
+
+    b, e, o = gekauft()                                # Der Stop hat einen Teil verkauft, der Kill-Switch verkauft den Rest, und der wartet:
+    b.auto_stop = False                                # Vom Rest muss der Bot auch nach einem Neustart noch wissen
+    stopp = b.stops()[0]
+    b.fuelle(stopp, 0.6); verworfen(stopp, 0.0); Uhr.vor(1)
+    b.fuellplan = lambda x: [(1200.0, abs(x["quantity"]))]
+    r = e.kill()
+    e = bot(b, o, wl=NUR_A)[0]
+    assert im_journal(e) == 0.93 and e._verkauf_unklar[A]["order_id"] == str(b.offen()[0]["id"]), (r, journal(e), e._verkauf_unklar)
+    for _ in range(22):
+        tick(e)
+    assert b.bestand(A) == 0 and not journal(e) and not e._verkauf_unklar and len(verkaufs_posts(b)) == 1, (b.bestand(A), journal(e))
+    print("OK A35: ueberfluessiger zweiter Verkauf wird storniert, von einem noetigen weiss der Bot auch nach dem Neustart")
+
+
+def test_a36_teilverkauf_ohne_antwort():
+    """Die Zahl in eigene_bestaende.json ist veraltet, deshalb verkauft der Bot vorsichtig nur einen Teil. Der kommt an, aber der Bot stirbt
+    vor der Antwort, oder sie geht verloren. Vorher suchte er danach nur einen Verkauf der vollen Menge, fand keinen und verkaufte alles
+    noch einmal, auch Stuecke des Menschen. Jetzt steht die gesendete Menge im Vermerk."""
+    for fall in ("stirbt vor der Antwort", "Antwort verloren"):
+        for verzug in (0.0, 45.0, 200.0):
+            b, e, o = gekauft(EIGEN)
+            ganz = b.gehoert("bot")
+            b.auto_stop = False
+            b.von_hand_verkaufen(A, 0.5)                 # eigene, die Datei berichtigt er nicht
+            e = bot(b, o, wl=NUR_A)[0]; tick(e)          # frisch gestartet, deshalb neben eigenen Stuecken vorsichtig
+            b.hist_verzug = b.verzug = verzug
+            senden = e.client.place_market_order
+            def stirbt(*a, **k):
+                senden(*a, **k)
+                raise Absturz()
+            if "stirbt" in fall:
+                e.client.place_market_order = stirbt
+            else:
+                b.bei_post = lambda x: "timeout" if x["type"] == "MARKET" else None
+            b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+            try:
+                tick(e)
+            except Absturz:
+                e = bot(b, o, wl=NUR_A)[0]
+            b.bei_post = lambda x: None
+            assert len(verkaufs_posts(b)) == 1 and abs(verkaufs_posts(b)[0]["quantity"]) < ganz, (fall, verkaufs_posts(b))
+            for _ in range(20):
+                tick(e)
+                assert b.gehoert("mensch") == EIGEN - 0.5 and b.gehoert("bot") >= 0, (fall, verzug, b.gehoert("bot"), verkaufs_posts(b), MELDUNGEN)
+            assert not journal(e) and b.bestand(A) == EIGEN - 0.5 and len(verkaufs_posts(b)) == 2, (fall, verzug, journal(e), b.bestand(A), verkaufs_posts(b))
+    print("OK A36: Teilverkauf ohne Antwort -> der Bot findet ihn wieder und verkauft nur noch seinen Rest")
+
+
+def test_a37_stop_bleibt_liegen_neben_nicht_eingetragenen_stuecken():
+    """Der Software-Stop greift, aber der Stop im Markt laesst sich nicht stornieren (HTTP 502). Verkauft der Bot trotzdem, loest danach auch
+    der Stop noch aus und nimmt Stuecke eines Menschen, die der nicht eingetragen hat (Zufallstest 1051304)."""
+    b, e, o = gekauft()
+    b.von_hand_kaufen(A, 17.0)
+    tick(e); tick(e)
+    b.bei_delete = lambda x, n: "502"
+    b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+    for _ in range(3):
+        tick(e)
+        assert not verkaufs_posts(b) and len(b.stops()) == 1 and im_journal(e) == b.gehoert("bot") > 0, (verkaufs_posts(b), b.stops())
+    assert meldung("wartet"), MELDUNGEN
+    stop_faellt(b)                                       # der Stop hat bis hierher geschuetzt und verkauft jetzt
+    b.bei_delete = lambda x, n: None
+    for _ in range(3):
+        tick(e)
+    assert b.bestand(A) == b.gehoert("mensch") == 17.0 and not verkaufs_posts(b) and not journal(e) and not b.offen(), (b.bestand(A), journal(e))
+
+    b, e, o = gekauft()                                  # klappt das Storno beim naechsten Mal, wird normal verkauft
+    b.von_hand_kaufen(A, 17.0)
+    tick(e); tick(e)
+    b.bei_delete = lambda x, n: "502"
+    b.auto_stop = False
+    b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+    tick(e)
+    b.bei_delete = lambda x, n: None
+    tick(e); tick(e)
+    assert b.bestand(A) == b.gehoert("mensch") == 17.0 and len(verkaufs_posts(b)) == 1 and not journal(e) and not b.offen(), b.bestand(A)
+    print("OK A37: Stop im Markt nicht stornierbar neben Stuecken eines Menschen -> der Stop schuetzt weiter, kein zweiter Verkauf")
+
+
+def test_a38_kill_im_kauf_und_nichts_ist_abrufbar():
+    """Kill-Switch mitten im Kauf. Ein Teil ist gekauft, das Depot zeigt ihn erst nach einer Minute, die Historie antwortet nicht. Vorher
+    galt der Kauf dann als storniert, und die Antwort des Kill-Switch sagte nichts von den Stuecken (Zufallstest 1051070)."""
+    b = broker(T212MitBuch); e, o = bot(b, wl=NUR_A)
+    b.verzug = 60.0
+    b.fuellplan = lambda x: [(0.5, 0.5)] if x["type"] == "LIMIT" else [(0.5, abs(x["quantity"]))]
+    b.bei_post = lambda x: e._stop_event.set()           # der Knopf, waehrend die Kauf-Order rausgeht
+    tick(e, pause=0)
+    assert b.gehoert("bot") == 0.5 and not journal(e), (b.bestand(A), journal(e))
+    b.bei_post = lambda x: None
+    b.bei_get = nur_historie(lambda: "timeout")
+    MELDUNGEN.clear()
+    r = e.kill()
+    assert A in str(r["errors"]) and "ungeklärt" in str(r["errors"]) and meldung("ungeklärt"), r
+    b.bei_get = lambda pfad, n: None
+    b.verzug = 0.0
+    Uhr.vor(120)
+    e = bot(b, o, wl=NUR_A)[0]                           # nach dem naechsten Start findet er ihn und verwaltet ihn
+    for _ in range(3):
+        tick(e)
+    assert im_journal(e) == b.gehoert("bot") == 0.5 and len(b.stops()) == 1, (journal(e), b.stops(), MELDUNGEN)
+    print("OK A38: Kill mitten im Kauf, Depot verspaetet, Historie stumm -> die Antwort nennt den ungeklaerten Kauf")
+
+
+def test_a39_bot_thread_bucht_nicht_waehrend_der_kill_switch_laeuft():
+    """Der Stop hat verkauft, der Mensch kauft eigene nach. Der Kill-Switch hat das Journal schon gelesen, da traegt der Bot-Thread den
+    Verkauf des Stops noch ein. Der Kill-Switch hielt ihn dadurch fuer fremd und verkaufte ein zweites Mal (Zufallstest 1051324)."""
+    for was in ("Stop hat verkauft", "von Hand verkauft"):
+        b, e, o = gekauft(EIGEN)
+        if "Stop" in was:
+            stop_faellt(b)
+        else:
+            vom_bot_verkauft(b, b.gehoert("bot"), stops_weg=True)
+        b.von_hand_kaufen(A, 15.0)                       # noch nicht eingetragen
+        gelesen, lesen = e.journal.get_all_open_trades(), e.journal.get_all_open_trades
+        trade = dict(gelesen[0])
+        e._stop_event.set()                              # Knopf gedrueckt. Der Durchlauf des Bot-Threads ist noch nicht zu Ende
+        da = b.bestand(A)
+        assert (e._abgleich_mit_historie(trade, A, SET) if "Stop" in was else e._handverkauf_buchen(trade, A, da, trade["quantity"], SET)) is None
+        assert len(journal(e)) == 1, "waehrend des Kill-Switch traegt der Bot-Thread nichts ein"
+        e.journal.get_all_open_trades = lambda: (setattr(e.journal, "get_all_open_trades", lesen), gelesen)[1]
+        r = e.kill()
+        assert not verkaufs_posts(b) and b.bestand(A) == b.gehoert("mensch") == EIGEN + 15.0, (was, r, b.bestand(A), verkaufs_posts(b))
+        z = letzter_trade(e)
+        assert not journal(e) and z["exit_price_source"] == "broker", (was, r, z)
+    print("OK A39: Der Bot-Thread traegt nichts mehr ein, sobald der Kill-Switch laeuft -> kein zweiter Verkauf")
+
+
+def test_a40_kill_ohne_journal():
+    """Das Journal ist nicht lesbar. Dann beweist nur der gemerkte Stop im Markt, welche Stuecke dem Bot gehoeren. Ist der weg, hat er
+    verkauft oder ein Mensch: nichts senden (Zufallstest 1051542). Und die Antwort nennt, was im Depot liegt (8884)."""
+    b, e, o = gekauft()
+    vom_bot_verkauft(b, b.gehoert("bot"), stops_weg=True)      # von Hand, Trading 212 gibt dafuer den Stop frei
+    b.von_hand_kaufen(A, 40.0)
+    journal_kaputt(e)
+    r = e.kill()
+    assert b.bestand(A) == 40.0 and not verkaufs_posts(b) and "Der Stop im Markt ist weg" in str(r["errors"]), r
+
+    b, e, o = gekauft(EIGEN)                             # der Bot hat seinen Stop gerade selbst storniert, um zu verkaufen
+    menge = b.gehoert("bot")
+    e.broker_stops.cancel(A)
+    journal_kaputt(e)
+    r = e.kill()
+    assert not verkaufs_posts(b) and f"{menge:g} Stück {A}" in r["errors"][0] and r["closed_positions"] == [], r
+    print("OK A40: Kill ohne lesbares Journal -> verkauft nur bei liegendem Stop, die Antwort nennt den Rest im Depot")
+
+
+def test_a41_die_historie_zeigt_den_stop_nur_einmal():
+    """Der Stop hat verkauft. Eine Antwort der Order-Historie zeigt es, die naechste ist wieder aelter und zeigt es nicht. Der Bot fragte in
+    einem Durchlauf zweimal, hielt den Stop fuer erledigt, fand keinen Verkauf und nahm die Stuecke des Menschen."""
+    leer = httpx.Response(200, json={"items": [], "nextPagePath": None})
+    for bestaetigt in (True, False):
+        for zeigt in (1, 2, 3, 4):
+            b, e, o = gekauft(EIGEN, bestaetigt)
+            stop_faellt(b)
+            abrufe = []
+            b.bei_get = lambda pfad, n: leer if pfad == "/equity/history/orders" and (abrufe.append(1) or len(abrufe) != zeigt) else None
+            for _ in range(4):
+                tick(e)
+            wo = f"bestaetigt {bestaetigt}, nur Abruf {zeigt} zeigt den Verkauf"
+            assert len(abrufe) >= zeigt and b.bestand(A) == EIGEN and not verkaufs_posts(b), f"{wo}: Depot {b.bestand(A)}, Abrufe {len(abrufe)}"
+            b.bei_get = lambda pfad, n: None
+            for _ in range(4):
+                tick(e)
+            assert b.bestand(A) == EIGEN and not verkaufs_posts(b) and not journal(e) and letzter_trade(e)["exit_price_source"] == "broker", wo
+    print("OK A41: die Historie zeigt den Verkauf des Stops nur in einer einzigen Antwort -> trotzdem kein zweiter Verkauf")
+
+
+def test_a42_kill_nach_einem_angebrochenen_stop():
+    """Der Stop im Markt hat gerade einen Teil verkauft, ein Mensch haelt selbst Stuecke, dann kommt der Kill-Switch. Er zaehlte den Verkauf des
+    eigenen Stops doppelt (auch noch als Verkauf eines Menschen), liess den Rest liegen und meldete die Position als geschlossen."""
+    for mensch in (0.0, EIGEN):
+        for teil in (0.61, 1.22):
+            for rest_liegt in (True, False):
+                b, e, o = gekauft(mensch)
+                stopp = b.stops()[0]
+                b.auto_stop = False
+                b.kurs_setzen(A, round(stopp["stopPrice"] - 0.05, 2))
+                b.fuelle(stopp, teil)
+                if not rest_liegt:
+                    stopp["status"] = "CANCELLED"
+                r = e.kill()
+                wo, rest = f"Mensch {mensch:g}, Stop hat {teil:g} von 1.53 verkauft, Rest liegt noch {rest_liegt}", round(1.53 - teil, 2)
+                assert r == {"closed_positions": [A], "errors": []} and not journal(e), f"{wo}: {r}"
+                assert b.gehoert("bot") == 0 and b.bestand(A) == mensch and not b.offen(), f"{wo}: Bot {b.gehoert('bot')}, Depot {b.bestand(A)}"
+                assert [abs(x["quantity"]) for x in verkaufs_posts(b)] == [rest] and [round(q, 6) for q, *_ in zu(e)] == sorted([teil, rest]), f"{wo}: {zu(e)}"
+    print("OK A42: Kill-Switch nach einem angebrochenen Stop -> verkauft genau den Rest, mit und ohne Stuecke eines Menschen")
+
+
+def test_a43_rest_nach_angebrochenem_stop():
+    """Der Stop im Markt wird zu 40 Prozent ausgefuehrt, den Rest verwirft der Broker, der Kurs erholt sich. Der Rest der Position bekam nie
+    wieder einen Stop in den Markt: Der Bot wartete weiter auf den alten."""
+    for vorlauf in range(6):                          # der Bot sieht nur alle paar Durchlaeufe nach, ob der Stop noch liegt
+        for neustart in (False, True):
+            b, e, o = gekauft()
+            for _ in range(vorlauf):
+                tick(e)
+            stopp, soft = b.stops()[0], journal(e)[0]["stop_loss"]
+            b.auto_stop = False
+            b.kurs_setzen(A, round(stopp["stopPrice"] - 0.05, 2))
+            b.fuelle(stopp, 0.61)
+            stopp["status"] = "CANCELLED"
+            b.kurs_setzen(A, round(soft * 1.03, 2))
+            if neustart:
+                e, _ = bot(b, o, wl=NUR_A)
+            for _ in range(8):
+                tick(e)
+            wo = f"Vorlauf {vorlauf}, Neustart {neustart}"
+            assert im_journal(e) == b.gehoert("bot") == 0.92 and [abs(x["quantity"]) for x in b.stops()] == [0.92], f"{wo}: {journal(e)} {b.stops()}"
+            assert not verkaufs_posts(b) and not gesperrt(o), wo
+    print("OK A43: Stop zum Teil ausgefuehrt, Rest verworfen, Kurs erholt -> der Rest bekommt in wenigen Minuten einen neuen Stop")
+
+
+def test_a44_kill_order_abgelehnt_und_das_depot_kommt_leer_an():
+    """Der Kill-Switch verkauft, der Broker lehnt die Order spaeter ab oder fuehrt nur einen Teil aus, und ein einziger Blick ins Depot kommt leer
+    an (HTTP 200, leere Liste). Er hielt das fuer „alles verkauft“ und meldete die Position als geschlossen."""
+    def einmal_leer(b, k):
+        blicke = []
+        return lambda pfad, n: httpx.Response(200, json=[]) if pfad == "/equity/portfolio" and (blicke.append(1) or len(blicke) == k) else None
+    for teil in (0.0, 0.61):
+        for spaet in (0.0, 10.0):                     # so lange hinkt die Order-Historie nach
+            for k in (1, 2, 3, 4):
+                b, e, o = gekauft()
+                b.hist_verzug = spaet
+
+                def plan(x):
+                    verworfen(x, 20)
+                    return [(0.5, teil)] if teil else []
+                b.fuellplan, b.bei_get = plan, einmal_leer(b, k)
+                r = e.kill()
+                b.bei_get = lambda pfad, n: None
+                Uhr.vor(600)
+                rest = round(1.53 - teil, 2)
+                wo = f"{teil:g} verkauft, {k}. Blick ins Depot leer, Historie {spaet:g} s spaeter"
+                assert b.gehoert("bot") == rest and A in str(r["errors"]) and not r["closed_positions"], f"{wo}: {r}"
+                assert im_journal(e) >= rest, f"{wo}: {journal(e)}"
+    print("OK A44: Kill-Switch, Order abgelehnt, Depot einmal leer -> die Antwort sagt, dass noch etwas da ist")
+
+
+def test_a45_stop_bleibt_beim_nachsehen_im_markt():
+    """Ein Verkauf ohne Antwort kam nie an, der Kurs erholt sich. Zehn Minuten lang stornierte der Bot in jedem Durchlauf seinen Stop im Markt,
+    nur um nachzusehen, und setzte ihn danach neu. Neben Stuecken eines Menschen nimmt er ihn weiter weg: Dort koennte er sie verkaufen."""
+    b, e, o = gekauft()
+    soft = journal(e)[0]["stop_loss"]
+    b.bei_post = lambda x: "weg" if x["type"] == "MARKET" else None
+    b.kurs_setzen(A, round(soft * 0.999, 2))
+    tick(e)
+    assert len(verkaufs_posts(b)) >= 1 and im_journal(e) == b.gehoert("bot") == 1.53
+    b.bei_post = lambda x: None
+    b.kurs_setzen(A, round(soft * 1.02, 2))
+    tick(e); tick(e)                                  # hier darf er ihn noch einmal neu setzen
+    stops, ohne = [x["id"] for x in b.stops()], []
+
+    def messen():
+        ohne.append(not b.stops())
+        Uhr.wecker.append((Uhr.mono + 1, messen))
+    messen()
+    for _ in range(14):
+        tick(e)
+    assert len(stops) == 1 and [x["id"] for x in b.stops()] == stops and not any(ohne), f"{sum(ohne)} Sekunden ohne Stop, {len(b.posts)} Orders"
+    assert im_journal(e) == b.gehoert("bot") == 1.53 and not gesperrt(o)
+    print("OK A45: Verkauf kam nie an, Kurs erholt sich -> waehrend der Bot nachsieht, bleibt sein Stop im Markt")
+
+
+def test_a46_anderes_konto_im_selben_ordner():
+    """Erst Uebungskonto, dann echtes Geld, und der Ordner data/ blieb liegen: Das Journal nennt Stuecke, die dem Bot im neuen Konto nicht
+    gehoeren. Haelt dort ein Mensch denselben Titel, hat der Bot dessen Stuecke verkauft."""
+    b, e, o = gekauft()
+    datei = o / "konto.json"
+    merk = json.loads(datei.read_text(encoding="utf-8"))
+    assert list(merk) == ["konto"] and len(merk["konto"]) == 16, merk
+
+    def konto(nummer, server="demo.invalid", ordner=o, antwort=None):
+        """Neustart mit anderen Schluesseln. Im neuen Konto hat ein Mensch genauso viele Stuecke, wie im Journal stehen."""
+        n = broker(T212MitBuch)
+        n.von_hand_kaufen(A, 1.53)
+        n.bei_get = lambda pfad, k: (antwort or httpx.Response(200, json={"currencyCode": "EUR", "id": nummer})) if pfad == "/equity/account/info" else None
+        x, _ = bot(n, ordner, wl=NUR_A)
+        x.client.server = server
+        return n, x
+
+    for nummer, server in ((987654321, "demo.invalid"), (1, "live.invalid")):
+        n, x = konto(nummer, server)
+        for kurs in (KURS[A], 100.0):                 # auch unter dem Stop-Loss: Es sind nicht seine Stuecke
+            n.kurs_setzen(A, kurs)
+            for _ in range(6):
+                assert tick(x) == "ok"
+        assert not n.posts and n.gehoert("mensch") == n.bestand(A) == 1.53 and im_journal(x) == 1.53, (n.posts, journal(x))
+        schleife(x)
+        assert x.ruhe_grund == "anderes Konto als bisher" and "data/ umbenennen" in x.state.last_error, (x.ruhe_grund, x.state.last_error)
+        assert len(meldung("anderes Konto als bisher")) == 1 and str(nummer) * 3 not in str(MELDUNGEN), MELDUNGEN
+        assert "987654321" not in str(MELDUNGEN) + datei.read_text(encoding="utf-8") + str(x.state.last_error), "nie die Kontonummer nennen"
+        r = x.kill()
+        assert r["closed_positions"] == [] and "anderen Konto" in r["errors"][0] and not n.posts and im_journal(x) == 1.53, r
+        r = x.kill(liquidate_all=True)                # ausdruecklich alles im Konto verkaufen: Das meint dieses Konto
+        Uhr.vor(5)
+        assert n.bestand(A) == 0 and "anderen Konto" in r["errors"][0], (r, n.bestand(A))
+        assert im_journal(x) == 1.53, "das Journal gehoert zum anderen Konto und bleibt, wie es ist"
+    assert json.loads(datei.read_text(encoding="utf-8")) == merk
+
+    e, _ = bot(b, o, wl=NUR_A)                        # zurueck zum ersten Konto: alles wie vorher
+    b.bei_get = lambda pfad, k: None
+    Uhr.wecker.clear()
+    tick(e)
+    assert im_journal(e) == b.gehoert("bot") == 1.53 and e.ruhe_grund != "anderes Konto als bisher"
+    n, x = konto(7, antwort=httpx.Response(502, text="Bad Gateway"))
+    tick(x)
+    assert x.ruhe_grund != "anderes Konto als bisher", "nicht abrufbar: Offene Trades brauchen ihren Stop, also weiter wie bisher"
+    n, x = konto(7)
+    datei.unlink()                                    # ein Mensch gibt frei
+    tick(x)
+    assert x.ruhe_grund != "anderes Konto als bisher" and json.loads(datei.read_text(encoding="utf-8")) != merk
+    print("OK A46: anderes Konto im selben Ordner -> der Bot handelt nicht, der Kill-Switch verkauft nichts nach dem alten Journal")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop
@@ -1040,24 +1515,9 @@ def test_c4_stop_im_markt_nur_zum_teil_ausgefuehrt():
 
 # ================================================================ D) Knoepfe und Neustart
 def neuer_prozess(b, o, monkey=None, **wie):
-    """Neustart des Programms mit auto_start. Der Bot-Thread laeuft hier nicht wirklich."""
+    """Neustart des Programms mit auto_start."""
     e, _ = bot(b, o, wl=NUR_A, **wie)
-
-    class Faden:
-        def __init__(self, target=None, daemon=None):
-            self.an = False
-        def start(self):
-            self.an = True
-        def is_alive(self):
-            return self.an
-        def join(self, timeout=None):
-            pass
-    echt = be.threading.Thread
-    be.threading.Thread = Faden
-    try:
-        e.start(auto=True)
-    finally:
-        be.threading.Thread = echt
+    starten(e, auto=True)
     return e
 
 
@@ -1134,6 +1594,66 @@ def test_d3_auto_start_scheitert():
     print("OK D3: gescheiterter Auto-Start steht im Dashboard und kommt als Meldung")
 
 
+def test_d4_programm_endet_mitten_im_kauf():
+    """Der Dienst wird gestoppt (Update, Neustart des Servers), waehrend der Bot auf die Ausfuehrung eines Kaufs wartet. Vorher war das
+    Programm sofort weg: Die Stuecke lagen ohne Stop im Depot, bis der Bot wieder lief."""
+    import app.main as m
+    b = broker(T212MitBuch); e, o = bot(b, wl=NUR_A)
+    im_kauf, weiter = threading.Event(), threading.Event()
+
+    def bei_get(pfad, n):
+        if pfad == "/equity/portfolio" and b.kaeufe() and not im_kauf.is_set():
+            im_kauf.set()
+            assert weiter.wait(20)
+    b.bei_get = bei_get
+    merk, m._engine = m._engine, None
+    try:
+        m._sauber_beenden()                           # Dashboard lief, der Bot nie: nichts zu tun
+        m._engine = e
+        e.start()
+        assert im_kauf.wait(20)
+        ende = threading.Thread(target=m._sauber_beenden, daemon=True); ende.start()
+        ende.join(0.3)
+        assert ende.is_alive() and not im_journal(e), "das Beenden wartet auf den Kauf"
+        weiter.set(); ende.join(20)
+    finally:
+        m._engine = merk
+    assert not ende.is_alive() and im_journal(e) == b.gehoert("bot") > 0 and len(b.stops()) == 1, (journal(e), b.stops())
+    # Danach geht keine Order mehr raus, auch kein Verkauf: Der Bot-Thread wuerde sonst mitten darin beendet.
+    verkauf = threading.Thread(target=lambda: e._exit_position(journal(e)[0], A, 100.0, "Test", SET), daemon=True); verkauf.start()
+    ECHTES_SLEEP(0.3)
+    assert verkauf.is_alive() and not verkaufs_posts(b)
+    e._stop_event.set()
+    e = neuer_prozess(b, o)                           # kein Druck auf einen Knopf: Der naechste Start laeuft wie immer
+    assert e.is_running() and e.state.status == BotStatus.RUNNING, e.state.last_error
+    print("OK D4: Programm endet mitten im Kauf -> erst fertig kaufen, buchen und den Stop setzen, danach keine Order mehr")
+
+
+def test_d5_programm_endet_nach_dem_kill_switch():
+    """Kill-Switch, waehrend ein Kauf haengt: Der Bot-Thread verkauft ihn, sobald er fertig ist. Wird das Programm genau dann beendet,
+    wartet es auch darauf. Und es wartet nie ewig."""
+    b = broker(T212MitBuch); e, o = bot(b, wl=NUR_A)
+    e._KILL_WARTEZEIT_S = 0.2
+    haengt, weiter = threading.Event(), threading.Event()
+
+    def bei_get(pfad, n):
+        if pfad == "/equity/portfolio" and b.kaeufe() and not haengt.is_set():
+            haengt.set()
+            assert weiter.wait(20)
+    b.bei_get = bei_get
+    e.start()
+    assert haengt.wait(20)
+    r = e.kill()
+    assert "läuft noch" in r["errors"][0] and not verkaufs_posts(b), r
+    assert e.herunterfahren(0.2) is False and e._schalter_lock.acquire(timeout=5), "nach Ablauf der Zeit gibt es auf"
+    e._schalter_lock.release()
+    ergebnis = []
+    ende = threading.Thread(target=lambda: ergebnis.append(e.herunterfahren(20)), daemon=True); ende.start()
+    weiter.set(); ende.join(25)
+    assert ergebnis == [True] and b.bestand(A) == 0 and len(verkaufs_posts(b)) == 1 and not journal(e), (ergebnis, b.bestand(A), journal(e))
+    print("OK D5: Programm endet direkt nach dem Kill-Switch -> der nachgeholte Notverkauf wird noch fertig")
+
+
 # ================================================================ E) Meldungen
 def test_e1_zeile_aus_der_mac_meldung_ist_brauchbar():
     """Die Meldung nennt eine Zeile fuer data/eigene_bestaende.json. Auf dem Mac standen darin einfache Anfuehrungszeichen, so
@@ -1207,6 +1727,109 @@ def test_f1_feiertag_und_halber_handelstag():
     for fall, (ist, soll) in ergebnis.items():
         assert ist == soll, (fall, ist, soll)
     print("OK F1: Feiertage und halbe Handelstage -> die Boerse gilt als zu, der Handelsschluss stimmt")
+
+
+# ================================================================ G) So koennte die Order-Historie auch aussehen
+# Wie Trading 212 eine Order zeigt, die in mehreren Teilen ausgefuehrt wurde, hat noch niemand gemessen (Stand 2026-12-28): eine Zeile je Order
+# oder je Teil, mit oder ohne Summe, mit oder ohne Orders, die noch laufen. Der Bot muss mit allem zurechtkommen.
+FORMEN = [(art, laufend) for art in ("", "je Teil", "Teil allein", "ohne Summe") for laufend in (False, True)]
+
+
+def in_teilen(b, *wann, anteil=0.4):
+    """Jede Order geht in zwei Teilen durch, wann = nach so vielen Sekunden."""
+    def plan(x):
+        erst = round(abs(x["quantity"]) * anteil, 2)
+        return [(wann[0], erst), (wann[1], round(abs(x["quantity"]) - erst, 6))]
+    b.fuellplan = plan
+
+
+def mit_form(art, laufend):
+    b = broker(T212MitBuch)
+    b.historie_art, b.historie_laufend = art, laufend
+    return b
+
+
+def test_g1_kauf_in_zwei_teilen():
+    for art, laufend in FORMEN:
+        for was in ("normal", "Antwort fehlt", "Absturz"):
+            b = mit_form(art, laufend)
+            in_teilen(b, 0.3, 0.6)
+            e, o = bot(b, wl=NUR_A)
+            if was == "Antwort fehlt":
+                b.bei_post = lambda x: "timeout" if x["quantity"] > 0 else None
+            if was == "Absturz":
+                def sterben(pfad, n):
+                    if b.kaeufe():
+                        raise Absturz()
+                b.bei_get = sterben
+            try:
+                tick(e); tick(e)
+            except Absturz:
+                b.bei_get = lambda pfad, n: None
+                Uhr.vor(20)
+                e, _ = bot(b, o, wl=NUR_A)
+            for _ in range(12):
+                tick(e)
+            wo = f"Historie {art!r}, laufende {laufend}, {was}"
+            assert im_journal(e) == b.gehoert("bot") > 0 and len(b.kaeufe()) == 1, f"{wo}: Bot {b.gehoert('bot')}, Journal {im_journal(e)}"
+            assert [abs(x["quantity"]) for x in b.stops()] == [im_journal(e)] and not gesperrt(o), f"{wo}: {b.stops()} {MELDUNGEN}"
+    print("OK G1: Kauf in zwei Teilen, acht Formen der Historie -> genau die Menge im Journal und im Stop")
+
+
+def test_g2_verkauf_in_zwei_teilen():
+    """Der Stop-Loss geht in zwei Teilen zu zwei Kursen durch, daneben liegen Stuecke eines Menschen."""
+    for art, laufend in FORMEN:
+        for wann in ((0.3, 0.6), (0.5, 40.0), (0.5, 400.0)):
+            for mensch in (0.0, EIGEN):
+                b, e, o = gekauft(mensch)
+                b.historie_art, b.historie_laufend, b.auto_stop = art, laufend, False
+                in_teilen(b, *wann)
+                erster = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+                zweiter = round(erster - 2.0, 2)
+                b.kurs_setzen(A, erster)
+                Uhr.wecker.append((Uhr.mono + 30, lambda: b.kurs_setzen(A, zweiter)))      # vor dem zweiten Teil faellt der Kurs weiter
+                for _ in range(14):
+                    tick(e)
+                wo = f"Historie {art!r}, laufende {laufend}, Teile nach {wann} s, Mensch {mensch:g}"
+                assert b.gehoert("bot") == 0 and b.bestand(A) == mensch, f"{wo}: Bot {b.gehoert('bot')}, Depot {b.bestand(A)}"
+                assert len([x for x in verkaufs_posts(b)]) == 1 and not journal(e) and not gesperrt(o), f"{wo}: {verkaufs_posts(b)} {journal(e)}"
+                z = zu(e)
+                soll = round((0.61 * erster + 0.92 * (erster if wann[1] < 30 else zweiter)) / 1.53, 4)
+                assert sum(q for q, *_ in z) == 1.53 and {s for *_, s in z} == {"broker"}, f"{wo}: {z}"
+                assert not art or abs(sum(q * k for q, k, _ in z) / 1.53 - soll) < 0.01, f"{wo}: {z}, Mittel {soll}"
+    print("OK G2: Verkauf in zwei Teilen, acht Formen der Historie -> eine Order, mittlerer Kurs, Stuecke des Menschen bleiben")
+
+
+def test_g3_kill_in_zwei_teilen():
+    for art, laufend in FORMEN:
+        for wann in ((0.3, 0.6), (0.5, 40.0)):
+            for mensch in (0.0, EIGEN):
+                b, e, o = gekauft(mensch)
+                b.historie_art, b.historie_laufend = art, laufend
+                in_teilen(b, *wann)
+                r = e.kill()
+                Uhr.vor(120)
+                wo = f"Historie {art!r}, laufende {laufend}, Teile nach {wann} s, Mensch {mensch:g}"
+                assert b.gehoert("bot") == 0 and b.bestand(A) == mensch and len(verkaufs_posts(b)) == 1, f"{wo}: {r}, Depot {b.bestand(A)}"
+                r = e.kill()                          # noch einmal: nichts mehr da, also auch nichts mehr zu verkaufen
+                assert b.bestand(A) == mensch and len(verkaufs_posts(b)) == 1 and not journal(e), f"{wo}: {r}"
+    print("OK G3: Kill-Switch in zwei Teilen, acht Formen der Historie -> genau die Stuecke des Bots")
+
+
+def test_g4_mensch_verkauft_in_mehreren_teilen():
+    """Ein Mensch verkauft in der App Stuecke des Bots, die Order geht in mehreren Teilen durch. Zaehlt der Bot sie je Zeile, traegt er zu viel aus,
+    und der Rest liegt ohne Eintrag und ohne Stop im Depot."""
+    for art, laufend in FORMEN:
+        for menge, teile in ((0.76, 2), (0.46, 3), (0.5, 1)):
+            b, e, o = gekauft()
+            b.historie_art, b.historie_laufend = art, laufend
+            b.von_hand_verkaufen(A, menge, teile=teile)
+            for _ in range(4):
+                tick(e)
+            wo, rest = f"Historie {art!r}, laufende {laufend}, {menge:g} in {teile} Teilen", round(1.53 - menge, 2)
+            assert im_journal(e) == b.bestand(A) == rest and [abs(x["quantity"]) for x in b.stops()] == [rest], f"{wo}: {journal(e)} {b.stops()}"
+            assert not verkaufs_posts(b) and not gesperrt(o), f"{wo}: {MELDUNGEN}"
+    print("OK G4: Mensch verkauft in mehreren Teilen, acht Formen der Historie -> genau diese Menge ausgetragen, Stop fuer den Rest")
 
 
 if __name__ == "__main__":

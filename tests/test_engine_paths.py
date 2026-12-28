@@ -196,7 +196,7 @@ c = FakeClient(); e = be.BotEngine(c, BotState(), lambda: FULL, lambda: [], dry_
 assert e._extract_fill_price({"fill": {"price": 59.06}}) == 59.06
 assert e._extract_fill_price({"order": {"id": 1, "filledValue": 118.0, "filledQuantity": 2}}) == 59.0
 assert e._extract_fill_price({"foo": 1}) is None
-c.get_order_history = lambda limit=10: {"items": [{"order": {"id": 77}, "fill": {"price": 68.30}}]}
+c.get_order_history = lambda limit=10: {"items": [{"order": {"id": 77, "status": "FILLED", "quantity": -1.0}, "fill": {"price": 68.30}}]}
 assert e._sell_fill_price("77", "T_EQ", 1.0, 100.0, 68.5) == (68.30, "broker")
 c.get_order_history = lambda limit=10: {"items": []}
 c.get_account_cash = lambda: AccountCash(**{f: 168.3 for f in AccountCash.__dataclass_fields__ if f != "raw"}, raw={}) if "raw" in AccountCash.__dataclass_fields__ else None

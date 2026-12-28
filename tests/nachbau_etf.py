@@ -1,5 +1,5 @@
 """Zufallstest des ETF-Modus gegen ein nachgebautes Trading 212 auf HTTP-Ebene (echter Trading212Client, echte BotEngine).
-Entstanden bei der Pruefung des ETF-Modus am 27.12.2026. Selbst kein Test: benutzt von test_etf_zufall.py und test_etf_befunde.py.
+Entstanden bei der Pruefung des ETF-Modus am 27.12.2026. Selbst kein Test: benutzt von test_zufall.py und test_etf_befunde.py.
 
 Kein Netz, kein Konto, kein Schluessel. Uhr, Yahoo und Trading 212 sind nachgebaut, die Uhr ist virtuell.
 Baut auf nachbau_t212.py auf (virtuelle Uhr, Fehlerformat, Absturz).
@@ -39,6 +39,7 @@ import threading
 import traceback
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
+from email.utils import formatdate
 from zoneinfo import ZoneInfo
 
 WURZEL = pathlib.Path(os.environ.get("BOT_WURZEL") or pathlib.Path(__file__).resolve().parents[1])      # anderer Stand des Bots zum Vergleich
@@ -253,10 +254,13 @@ class T212:
         self.get_antwort = lambda pfad: None                # gezielte Stoerung bei GET
         self.haken = lambda wann, m, pfad: None             # wird vor und nach jeder Anfrage gerufen (Absturz, Kill ...)
         self.journal, self.genommen = lambda: 0.0, 0.0      # Stuecke im Journal des Bots, siehe mensch_handelt
+        self.aufgefuellt = 0.0                              # so viele davon hat er wieder nachgekauft, siehe pruefe_bestand
+        self.bewegt = []                                    # (Zeit, Betrag): So hat der Mensch das Bargeld veraendert, siehe eben_bewegt
         self.bei_post = lambda o: None                      # Pruefung jeder Order, die beim Broker ankommt (Regeln R2, R3)
         self.sperre = threading.RLock()
         self.protokoll = []
         self.reservierung = True
+        self.historie_art, self.historie_laufend = "", False      # siehe historie_zeilen in nachbau_t212.py
 
     # ---- Bestand
     @property
@@ -295,12 +299,14 @@ class T212:
         self.protokoll.append(f"{berlin():%d.%m. %H:%M:%S}  {text}")
 
     # ---- Mensch
-    def mensch_handelt(self, dq):
+    def mensch_handelt(self, dq, teile=1):
+        """teile: in so vielen Teilen wird seine Order ausgefuehrt."""
         k = self.kurs
         self.nid += 1
         # Hat der Mensch vorher Stuecke des Bots verkauft und kauft jetzt nach, bevor der Bot es gebucht hat, fuellt er sie wieder auf
         # (Stuecke haben keinen Namen). genommen: so viele Stuecke des Bots hat der Mensch verkauft, ohne dass das Journal es weiss.
         self.genommen = min(self.genommen, max(self.journal() - self.bot, 0.0))
+        self.bewegt.append((Uhr.mono, -dq * k))
         if dq > 0:
             zurueck = min(dq, self.genommen)
             if dq - zurueck:
@@ -308,16 +314,23 @@ class T212:
             if zurueck:
                 self._buche(zurueck, k, "bot")
             self.genommen -= zurueck
+            self.aufgefuellt += zurueck
         else:
             vorher = self.bot
             self._buche(dq, k, "mensch")
             self.genommen += vorher - self.bot
         o = dict(id=self.nid, wer="mensch", ticker=TK, quantity=round(dq, 9), status="FILLED", filled=abs(round(dq, 9)), kurs=k, wahr=Rechner.wahr(),
-                 fertig=Uhr.mono)
+                 fertig=Uhr.mono, teile=[(round(abs(dq) / teile, 9), k)] * teile)
         self.orders.append(o)
         self.notiz(f"MENSCH {'kauft' if dq > 0 else 'verkauft'} {abs(dq):g} zu {k}  -> Bot {self.bot:g}, Mensch {self.mensch:g}, bar {self.bar:.2f}")
 
+    def eben_bewegt(self, richtung):
+        """Geld, das der Mensch in der letzten Minute ausgegeben (-1) oder bekommen (+1) hat. Der Bot hat den Kontostand am Anfang des
+        Durchlaufs gelesen, davon kann er noch nichts wissen."""
+        return sum(x for zeit, x in self.bewegt if x * richtung > 0 and Uhr.mono - zeit <= 60 + self.verzug["bar"])
+
     def einzahlen(self, betrag):
+        self.bewegt.append((Uhr.mono, betrag))
         self.bar += betrag
         self._stand()
         self.notiz(f"MENSCH zahlt {betrag:+.2f} ein -> bar {self.bar:.2f}")
@@ -345,6 +358,7 @@ class T212:
         if menge > 0:
             o["filled"] = round(o["filled"] + menge, 9)
             o["kurs"] = kurs
+            o.setdefault("teile", []).append((round(menge, 9), kurs))
             self._buche(richtung * menge, kurs, "bot")
             o["ausgefuehrt_am"] = berlin()
             o["anteil_danach"] = self.bot * self.kurs / (self.bar + self.bot * self.kurs)
@@ -411,6 +425,7 @@ class T212:
                 self.haken("nach", m, pfad)
                 raise
             self.haken("nach", m, pfad)
+            antwort.headers["Date"] = formatdate(Rechner.wahr() + self.uhr, usegmt=True)      # wie beim echten Broker (gemessen 2026-12-28)
             return antwort
 
     def _wuerfeln(self, namen):
@@ -461,9 +476,9 @@ class T212:
             return httpx.Response(200, json=[self._json(o) for o in self.offen()])
         if pfad == "/equity/history/orders":
             grenze = Uhr.mono - self.verzug["hist"]
-            fertig = sorted((o for o in self.orders if o.get("fertig", 1e18) <= grenze), key=lambda o: -o["wahr"])
-            zeilen = [{"order": self._json(o, True), **({"fill": {"price": o["kurs"], "quantity": math.copysign(o["filled"], o["quantity"])}} if o["filled"] else {})}
-                      for o in fertig]
+            zeigen = sorted((o for o in self.orders if o.get("fertig", 1e18) <= grenze or self.historie_laufend and o["filled"] and o in self.offen()),
+                            key=lambda o: -o["wahr"])
+            zeilen = [z for o in zeigen for z in nb.historie_zeilen(self._json(o, True), o.get("teile"), self.historie_art)]
             return httpx.Response(200, json={"items": zeilen[:int(req.url.params.get("limit", 20))], "nextPagePath": None})
         if pfad == "/equity/metadata/instruments":
             return httpx.Response(200, json=[{"ticker": TK, "isin": "IE00B53SZB19", "name": "iShares Nasdaq 100", "type": "ETF", "currencyCode": "EUR",
@@ -638,6 +653,7 @@ def naechster_handelstag(d: date) -> date:
 NETZ = dict(get_timeout=.01, get_502=.01, get_429=.01, get_connect=.01, post_timeout_da=.08, post_timeout_weg=.05, post_504_da=.04, post_504_weg=.03,
             post_408_da=.04, post_connect=.05, post_429=.05, post_abgelehnt=.05, post_ohne_id=.03, post_kaputt=.03, del_timeout=.1, del_502=.1, del_zu_spaet=.1)
 ORDER = dict(langsam=.12, lange=.08, sehr_langsam=.05, teil=.10, teil_dann_rest=.08, verworfen=.10)
+LEER = dict(get_unvollstaendig=.02)
 PROFILE = {
     "sauber": {},
     "netz": {"p": NETZ},
@@ -653,7 +669,17 @@ PROFILE = {
     "leer": {"p": {"get_leer": .01, "get_unvollstaendig": .01}},
     "alles": {"p": {**NETZ, **ORDER}, "absturz": .1, "mensch": .06, "kill": .03, "pause": .05, "verzug": True, "platte": .05, "journal": .03, "uhr": True, "modus": .03,
               "yahoo": dict(fehler=.05, alt=.05, tag_fehlt=.05, nan=.02, unsinn=.02)},
+    # Ein Abruf des Depots kommt leer an, waehrend Orders abgelehnt oder nur zum Teil ausgefuehrt werden (Fund der Pruefung vom 2026-12-28)
+    "leer_orders": {"p": {**ORDER, **LEER}},
+    "leer_orders_verzug": {"p": {**ORDER, **LEER}, "verzug": True},
+    "leer_orders_kill": {"p": {**ORDER, **LEER}, "kill": .12, "pause": .1},
+    "leer_alles": {"p": {**NETZ, **ORDER, **LEER, "get_leer": .01}, "absturz": .1, "kill": .03, "pause": .05, "verzug": True},
+    # Die Order-Historie zeigt eine Zeile je Teilausfuehrung oder auch Orders, die noch laufen (nicht gemessen, siehe historie_zeilen)
+    "historie": {"p": {**NETZ, **ORDER, "teil_dann_rest": .25}, "absturz": .1, "mensch": .06, "kill": .05, "verzug": True, "historie": True},
 }
+# Die Nummer des Profils steckt in der Saat. Neue Profile immer hinten anhaengen, sonst laufen alle alten Startwerte anders ab.
+NUMMER = {name: nr for nr, name in enumerate(["absturz", "alles", "journal", "kill", "leer", "mensch", "modus", "netz", "orders", "platte", "sauber", "uhr", "yahoo",
+                                              "leer_orders", "leer_orders_verzug", "leer_orders_kill", "leer_alles", "historie"])}
 TOLERANZ_EUR = 3.0          # Runden, Cent und die Bewegung zwischen Rechnen und Senden (dazu 1 % des Kapitals, siehe R2)
 
 
@@ -661,9 +687,10 @@ class Lauf:
     def __init__(self, saat: int, profil: str, tage: int):
         self.saat, self.profil, self.pr = saat, profil, PROFILE[profil]
         self.z = random.Random(f"{profil}-{saat}")
+        self.z2 = random.Random(f"spaeter dazu-{profil}-{saat}")      # fuer neue Lagen, damit die alten Saaten ihren Ablauf behalten
         z = self.z
         self.start = naechster_handelstag(date(2026, 12, 1) + timedelta(days=z.randrange(0, 600)))
-        self.w = Welt(saat=saat * 1000 + sorted(PROFILE).index(profil), start=self.start, tage=tage, bar=z.choice([500.0, 1000.0, 5000.0, 50000.0]), pendel=saat % 4 != 0,
+        self.w = Welt(saat=saat * 1000 + NUMMER[profil], start=self.start, tage=tage, bar=z.choice([500.0, 1000.0, 5000.0, 50000.0]), pendel=saat % 4 != 0,
                       etf_einsatz_pct=z.choice([50.0, 50.0, 100.0]), etf_taktik=z.choice(["h1_bremse", "h1_bremse", "h1_nasdaq"]))
         self.w.s.update(equity_kill_pct=z.choice([10.0, 25.0]))
         self.tage = tage
@@ -676,6 +703,8 @@ class Lauf:
             b.verzug = {k: gleich if z.random() < 0.5 else z.choice([0, 0, 3, 20, 100]) for k in ("pos", "bar", "hist")}
         if self.pr.get("uhr"):
             b.uhr = z.choice([0, -2, 2, -8, 8, -60, 60])
+        if self.pr.get("historie"):
+            b.historie_art, b.historie_laufend = z.choice(["", "je Teil", "Teil allein", "ohne Summe"]), z.random() < 0.6
         b.bei_post = self.pruefe_order
         b.haken = self.haken
         self.absturz_in = None                              # nach so vielen Anfragen, Datei- oder Journal-Schritten stirbt der Bot
@@ -702,7 +731,7 @@ class Lauf:
             tag = self.w.zustand.get("tag")
             soll = w.m.soll(date.fromisoformat(tag), w.einsatz, w.s["etf_taktik"] == "h1_bremse")
             offen = sum(x["quantity"] - x["filled"] for x in b.offen() if x["quantity"] > 0)
-            kapital = b.bar + b.bot * k
+            kapital = b.bar + b.bot * k - b.eben_bewegt(-1)
             wert = (b.bot + offen + q) * k
             if wert > soll * kapital + 0.01 * kapital + TOLERANZ_EUR:
                 self.bruch("R2", f"Kauf {q:g} zu {k}: danach {wert:.2f} € im ETF, erlaubt {soll:.1%} von {kapital:.2f} = {soll * kapital:.2f}")
@@ -713,7 +742,7 @@ class Lauf:
             kill = threading.current_thread() is not threading.main_thread() or w.e._stop_event.is_set()
             if not kill and w.zustand.get("tag"):
                 soll = w.m.soll(date.fromisoformat(w.zustand["tag"]), w.einsatz, w.s["etf_taktik"] == "h1_bremse")
-                kapital, wert = b.bar + b.bot * k, (b.bot - offen + q) * k
+                kapital, wert = b.bar + b.bot * k - b.eben_bewegt(1), (b.bot - offen + q) * k
                 if soll > 0 and wert < soll * kapital - 0.01 * kapital - TOLERANZ_EUR:
                     self.bruch("R2", f"Verkauf {-q:g} zu {k}: danach {wert:.2f} € im ETF, Ziel {soll:.1%} von {kapital:.2f} = {soll * kapital:.2f}")
             if -q > b.bot - offen + 1e-6:
@@ -813,7 +842,7 @@ class Lauf:
 
     # ---- Mensch
     def mensch(self):
-        z, b, w = self.z, self.w.b, self.w
+        z, b = self.z, self.w.b
         was = z.choice(["kauft", "kauft", "verkauft eigene", "verkauft vom Bot", "verkauft vom Bot", "zahlt ein", "hebt ab", "bestaetigt"])
         if was == "kauft" and b.bar > 200:
             b.mensch_handelt(round(z.uniform(0.05, 0.4) * b.bar / b.kurs, 5))
@@ -826,9 +855,12 @@ class Lauf:
         elif was == "hebt ab" and b.bar > 100:
             b.einzahlen(-round(z.uniform(0.05, 0.5) * b.bar, 2))
         elif was == "bestaetigt" and b.mensch > 0:
-            datei = w.ordner / "eigene_bestaende.json"
-            datei.write_text(json.dumps({TK: round(b.mensch, 6)}), encoding="utf-8")
-            os.utime(datei, (time.time(), time.time()))         # gespeichert nach der virtuellen Uhr, der Bot fragt danach
+            self.eigene_speichern({TK: round(b.mensch, 6)})
+
+    def eigene_speichern(self, zahl):
+        datei = self.w.ordner / "eigene_bestaende.json"
+        datei.write_text(json.dumps(zahl), encoding="utf-8")
+        os.utime(datei, (time.time(), time.time()))             # gespeichert nach der virtuellen Uhr, der Bot fragt danach
 
     def mensch_gibt_frei(self, sofort=False):
         """Der Mensch macht, was in den Meldungen steht: in der App nachsehen, die Zahl seiner eigenen Stuecke in eigene_bestaende.json
@@ -837,8 +869,10 @@ class Lauf:
         if w.sperre.exists() and (sofort or self.z.random() < 0.3):
             eigene, zahl = w.ordner / "eigene_bestaende.json", {TK: round(w.b.mensch, 6)} if w.b.mensch > 1e-6 else {}
             if state_file.lesen(eigene)[1] != zahl:
-                eigene.write_text(json.dumps(zahl), encoding="utf-8")
+                self.eigene_speichern(zahl)
                 w.b.notiz(f"MENSCH berichtigt eigene_bestaende.json: {zahl}")
+                if not sofort and self.z2.random() < 0.3:
+                    return                                  # und vergisst, die Sperrdatei zu loeschen
             w.sperre.unlink(missing_ok=True); w.b.notiz("MENSCH loescht order_unklar.json")
         wache = w.ordner / "equity_guard.json"
         if state_file.lesen(wache)[1].get("halted") and (sofort or self.z.random() < 0.15):
@@ -948,10 +982,17 @@ class Lauf:
             self.statistik["tage mit offener Order/anderem Modus"] += 1
             return
         diff = self.abweichung()
+        if 0 < diff <= b.aufgefuellt + 1e-6:
+            # Er hat Stuecke des Bots verkauft und danach gekauft. Der Bot traegt den Verkauf aus und haelt die neuen fuer die des Menschen.
+            # Auch das ist richtig, Stuecke haben keinen Namen.
+            b.bot, b.mensch, diff = round(b.bot - diff, 9), round(b.mensch + diff, 9), 0.0
+        if not w.journal:
+            b.aufgefuellt = 0.0                             # bis dahin kann der Bot den alten Verkauf noch bemerken
         if diff:
             if self.unbekannt_seit is None:
-                self.unbekannt_seit = Rechner.wahr() - 8 * 3600
-            gemeldet = any(x in t for s, t, _ in w.meldungen if s >= self.unbekannt_seit for x in ("unbekannte Stücke", "unklar", "ungeklärt", "unlesbar", "Hand"))
+                self.unbekannt_seit = Rechner.wahr() - 17 * 3600            # seit Mitternacht
+            gemeldet = any(x in f"{t} {text}" for s, t, text in w.meldungen if s >= self.unbekannt_seit
+                           for x in ("unbekannte Stücke", "unklar", "ungeklärt", "unlesbar", "Hand"))
             if not gemeldet:
                 self.bruch("R9", f"Bot besitzt {b.bot:g}, Journal {w.journal:g}, Mensch {b.mensch:g}, keine Meldung dazu")
             elif diff > 0:
@@ -973,7 +1014,8 @@ class Lauf:
         # Kaeufe ruhen, und das wurde gemeldet, als es begann (Not-Aus, Kaufsperre), oder die Uhr des PCs geht grob falsch: Dann liegen
         # die wenigen Durchlaeufe dieses Tests nicht im Handelsfenster des Bots.
         ruht = (soll * kapital > b.bot * b.kurs and (w.sperre.exists() or state_file.lesen(w.ordner / "equity_guard.json")[1].get("halted"))
-                or abs(Rechner.versatz) > 500)
+                or abs(Rechner.versatz) > 50)
+        ruht = ruht or any(o["wer"] == "bot" and o["tag"] == tag and o["filled"] for o in b.orders)      # heute gehandelt: kein Stillstand
         if ruht or w.s["strategy_mode"] != "etf" or w.e._stop_event.is_set() or w.e._pause_event.is_set() or abstand * kapital < 5 \
                 or abstand < 0.10 * w.einsatz + 0.012:
             self.daneben, self.daneben_seit = 0, Rechner.wahr()

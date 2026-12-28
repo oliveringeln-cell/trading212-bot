@@ -1251,7 +1251,8 @@ def test_56_not_aus_mit_kaputtem_journal():
         res = w.e.kill()
         assert abs(w.broker - uebrig) < 1e-6, (mode, w.broker, res)
         assert len(res["errors"]) == 1 and "Journal nicht lesbar" in res["errors"][0], res
-        assert (TK in res["errors"][0]) == (mode == "etf") and res["closed_positions"] == ([TK] if mode == "etf" else []), res
+        text = f"gehört: {TK}. " if mode == "etf" else f"gehört: nichts. Im Depot liegen noch {uebrig - 1.5:g} Stück {TK}."
+        assert text in res["errors"][0] and res["closed_positions"] == ([TK] if mode == "etf" else []), res
     print("OK 56: Not-Aus mit kaputtem Journal verkauft den ETF-Bestand ohne die bestaetigten eigenen Stuecke")
 
 
