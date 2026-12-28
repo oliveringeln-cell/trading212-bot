@@ -18,6 +18,7 @@ GEDRAENGE_BEKANNT = [1000661, 1000670, 1001182, 1001252, 1001554, 1001902, 10019
                      1011269, 1011626, 1012133, 1013179, 1013349, 1013417, 1021638, 1022159, 1022266, 1023465, 1030889,
                      1032182, 1033075, 1040279, 1040380, 1040620, 1041071, 1042641,
                      1043507, 1051070, 1051304, 1051324, 1051542]
+IN_TEILEN = 24          # dazu Ablaeufe, in denen Orders in Teilen durchgehen und die Order-Historie andere Formen hat
 ETF_JE_PROFIL = 4
 
 
@@ -38,6 +39,10 @@ def test_swing_gedraenge():
     lauf("nachbau_swing.py", "--saaten", ",".join(map(str, GEDRAENGE_BEKANNT)))
 
 
+def test_swing_in_teilen():
+    lauf("nachbau_swing.py", "--ab", "3000000", "--laeufe", str(IN_TEILEN))
+
+
 def test_etf():
     lauf("nachbau_etf.py", "--laeufe", str(ETF_JE_PROFIL))
 
@@ -45,5 +50,6 @@ def test_etf():
 if __name__ == "__main__":
     test_swing_bekannte_startwerte()
     test_swing_gedraenge()
+    test_swing_in_teilen()
     test_etf()
     print("ALLE ZUFALLSTESTS BESTANDEN")
