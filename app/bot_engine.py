@@ -1606,8 +1606,9 @@ class BotEngine:
         if abstand is None or abs(abstand) <= UHR_FALSCH_AB_S:
             return False
         self._notify_selten("uhr", "Trading212-Bot: Uhr des Rechners geht falsch",
-                            f"Sie geht {abs(abstand) / 60:.1f} Minuten {'nach' if abstand > 0 else 'vor'}. Bitte richtig stellen (Windows: Einstellungen, Zeit und "
-                            f"Sprache, „Jetzt synchronisieren“). Bis dahin kauft der Bot nichts, und der ETF-Modus handelt gar nicht.", settings, 6 * 3600)
+                            f"Sie geht {abs(abstand) / 60:.1f} Minuten {'nach' if abstand > 0 else 'vor'}. Bitte automatisch stellen lassen "
+                            f"(Windows: Einstellungen, Zeit und Sprache. Mac: Systemeinstellungen, Allgemein, Datum & Uhrzeit). Bis dahin "
+                            f"kauft der Bot nichts, und der ETF-Modus handelt gar nicht.", settings, 6 * 3600)
         return True
 
     def _notify_selten(self, key: str, titel: str, text: str, settings: dict, abstand_s: float = 3600.0) -> None:

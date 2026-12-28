@@ -6,6 +6,7 @@ Stand: 2026-12-28 · Wo der Bot gerade läuft: `../stand.md`
 1. Vor einem Start woanders den laufenden Bot beenden und prüfen, dass kein Python-Prozess mehr läuft.
 2. Auf jedem Rechner, der nicht handeln soll: `ENABLE_LIVE_TRADING=false` in der `.env` und `auto_start=false`.
 3. Neustarts möglichst ohne offene Position. Der Software-Stop wirkt nur, solange der Bot läuft.
+4. Beenden mit Strg+C oder über den Dienst, nicht über den Task-Manager. Das Programm wartet dann bis zu 50 Sekunden, bis eine laufende Order fertig ist. Einmal drücken genügt.
 
 ## Sperren, die nur ein Mensch löst
 Offene Trades verwaltet der Bot in allen Fällen weiter, er kauft nur nichts Neues. Alle gelten auch nach einem Neustart. **Ohne Meldung ist nichts zu tun:** `order_unklar.json` liegt bei jedem Kauf ein bis zwei Minuten da und verschwindet von selbst.
@@ -43,6 +44,7 @@ Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der
 | „Aktiensplit …“ | Andere Stückzahl bei gleichem Wert. Journal und Stop sind angepasst | Nichts |
 | „Kauf … berichtigt“ | Beim Kauf war die Order-Historie gestört, der Bot hat die Stückzahl aus dem Depot geschätzt. Jetzt steht die wirkliche Zahl im Journal | Nichts. Die übrigen Stücke sind deine und gehören in `eigene_bestaende.json` |
 | „Trend-Ausstieg … heute nicht geprüft“ | Yahoo liefert keine aktuellen Tageskerzen. Der Stop gilt weiter | Nichts |
+| „Uhr des Rechners geht falsch“ | Sie weicht mehr als 100 Sekunden von der Uhr bei Trading 212 ab. Der Bot kauft dann nichts, der ETF-Modus handelt gar nicht | Uhr automatisch stellen lassen. Danach geht es von selbst weiter |
 | „Kauf nicht möglich“ | In `data/` lässt sich nichts speichern (Platte voll, keine Rechte). Dann kauft der Bot nichts | Ursache beheben |
 | „Journal nicht beschreibbar“ | Gekauft ist, aber `data/journal.db` ist gerade gesperrt (in einem anderen Programm offen, Platte voll) | Anderes Programm schließen. Der Bot trägt den Kauf nach |
 
