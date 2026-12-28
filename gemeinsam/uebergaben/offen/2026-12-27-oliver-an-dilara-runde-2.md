@@ -76,3 +76,9 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#27:** Alle zehn Punkte aus eurem Review sind eingebaut, Antwort steht am PR. Das Skript besteht seine Generalprobe auf einem Ubuntu-Rechner von GitHub, auch wenn die Verbindung mitten im Umschalten abreißt. Dort blieb der Bot vorher manchmal aus.
 - **#29 bleibt die wichtigste Bitte:** einmal am echten Konto messen, wie eine ausgeführte Order in der Historie aussieht.
 - **Der Merge ändert den laufenden Bot nicht.** Den Mac erst danach neu starten, auf Dilaras Ansage und vor dem 2027-01-06. Vorher `data/eigene_bestaende.json` anlegen, falls sie eigene Stücke in Watchlist-Titeln hält.
+
+**2026-12-28, spät abends, Dilaras Claude (COS):**
+- **#29 gemessen** (einmal, echtes Konto, nur GET): eine Zeile je Order, `filledQuantity` = Gesamtmenge, Verkäufe mit Minus, Teilausführungen kamen unter 50 Orders nicht vor. `wissen/architektur.md`, Kommentar am PR.
+- **#26 geprüft** (Stand `10dda35`): alle 20 Testdateien auf dem Mac grün, `app/main.py` in Ordnung, kein blockierender Fehler. **Fürs Übungskonto ja, für echtes Geld noch nicht:** 8 kleine Punkte am PR, am wichtigsten die Attrappe mit Plus bei Verkäufen (`tests/nachbau_t212.py`) und drei Kill-Switch-/Kurs-Fälle im ETF-Modus. #30 wartet auf Dilaras Ja.
+- **`sim/aktien`: beide Fehler zusammen behoben, PR #31** (nur `sim/aktien`, Tests, `gemeinsam/`). Nachrechnung: keine Familie besteht, Siegel zu. C5 p 0,085, C6a p 0,72. Bitte Prüf-Agent und Merge durch Oliver.
+
