@@ -40,7 +40,6 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 ## Betrieb
 - [ ] **Sauberer Bot auf dem Server bis 2027-01-03**, der mit der bis dahin besten Taktik handelt (Ziel Oliver 2026-12-27). Der Reihe nach: Härtung und ETF-Modus geprüft, Replay und Mutationstests grün, Start mit dem Übungskonto (**nur auf Olivers Ja im Chat**), sauberer Übungslauf. Echtes Geld erst auf Dilaras Ansage im Chat, erst Mac aus, dann Server an. (in Arbeit: Oliver, COS-Thread)
 - [ ] **Übungsbot auf dem Server, Skripte (PR #27):** Einrichten, Umschalten, Zurücknehmen, Status. Ändert am Server nichts, solange niemand sie dort startet. Fertig, alle zehn Punkte aus dem Review von Dilaras Claude sind drin, Generalprobe auf einem Ubuntu-Rechner von GitHub bestanden. Steckt in PR #30. Start auf dem Server erst nach dem Übungslauf auf Olivers PC und **nur auf Olivers Ja**. (in Arbeit: Oliver, COS-Thread)
-- [ ] **Format der Order-Historie messen (PR #29):** eine Zeile je Order oder je Teilausführung? Skript liest nur, einmal am echten Konto auf dem Mac. **Dilaras Claude, mit Dilaras Okay.**
 - [ ] Spread von SXRV am Übungskonto oder in der App messen (gerechnet wird mit 0,1 % je Rundreise). Handelbar in EUR, Bruchteile bis 5 Nachkommastellen, ab 1 €: geprüft 2026-12-27.
 - [ ] Oliver: Dashboard auf dem Server einmal per SSH-Tunnel ansehen (Dienst läuft seit 2026-12-14 ohne Handel).
 - [ ] Dilaras Zugang zum Server: Sie erzeugt einen eigenen SSH-Schlüssel und schickt nur den öffentlichen Teil.
@@ -50,6 +49,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf in `wissen/betrieb.md`).
 
 ## Erledigt
+- 2026-12-28 Format der Order-Historie gemessen (PR #29, ein GET am echten Konto, Dilaras Claude): eine Zeile je Order, `filledQuantity` = Gesamtmenge, Verkäufe mit Minus. Teilausführungen kamen nicht vor. `wissen/architektur.md`.
 - 2026-12-28 PR #24, #25 gemergt (nur `sim/`, Tests, `gemeinsam/`), mit Prüf-Agent, Tests grün auf Windows, Ubuntu und Mac: Einzelaktien-Suche, Nacharbeit am Replay.
 - 2026-12-28 PR #21, #22, #23 gemergt (nur `sim/`, Tests, `gemeinsam/`), jeweils mit Prüf-Agent und grünen Tests: Mutations-Werkzeug, Taktik-Suche 2, Replay. Den direkten Push von Dilaras Claude (`d79d7f1`, `1c3aa42`) angesehen: in Ordnung.
 - 2026-12-27 PR #18 gemergt: Taktik-Suche 1 mit 2.458 Varianten, geprüft und zweimal unabhängig nachgerechnet (`wissen/taktik-suche-1.md`).
