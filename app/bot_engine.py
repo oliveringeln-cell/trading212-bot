@@ -1446,8 +1446,8 @@ class BotEngine:
                                             t212_exit_order_id=order_id, round_trip_fee_pct=fee_pct,
                                             exit_signal_price=signal_price, exit_price_source=price_source,
                                             fx_rate=fx)
-                self._verkauf_unklar.pop(t212_ticker, None)
                 self._nicht_gebucht.discard(t212_ticker)
+                self._vermerk_erledigt(t212_ticker, order_id)
                 return pnl
             except Exception as exc:
                 last_exc = exc
@@ -1458,6 +1458,22 @@ class BotEngine:
                             f"Verkauf ist erfolgt, Journal konnte nicht geschlossen werden ({last_exc}). "
                             f"Wird beim naechsten Durchlauf automatisch abgeglichen.", settings)
         return None
+
+    def _vermerk_erledigt(self, t212_ticker: str, order_id: Optional[str]) -> None:
+        """Ein Verkauf (Order `order_id`) steht im Journal, damit ist sein Vermerk in _verkauf_unklar erledigt. Gehoert der zu einer anderen
+        Order, laeuft sie noch: Ist ein Rest des Trades offen, bleibt der Vermerk. Ist alles verkauft, wird sie storniert, sonst traefe
+        sie spaeter Stuecke eines Menschen (der Stop im Markt hatte doch verkauft, das war nur noch nicht zu sehen). Wirft nie."""
+        try:
+            laeuft = (self._verkauf_unklar.get(t212_ticker) or {}).get("order_id")
+            andere = bool(laeuft and order_id) and laeuft not in str(order_id).split(",")
+            if andere and self.journal.get_open_trade_for_ticker(t212_ticker) is not None:
+                return
+            self._verkauf_unklar.pop(t212_ticker)
+            if andere:
+                logger.warning("%s ist schon verkauft (Order %s): Der zweite Verkauf %s wird storniert.", t212_ticker, order_id, laeuft)
+                self.client.cancel_order(laeuft)
+        except Exception:
+            logger.warning("%s: Der zweite Verkauf war nicht stornierbar (evtl. schon ausgefuehrt).", t212_ticker, exc_info=True)
 
     @staticmethod
     def _extract_fill_price(item: dict) -> Optional[float]:
@@ -2170,6 +2186,8 @@ class BotEngine:
         rec = self.broker_stops.record(tk) or {}
         if str(rec.get("id")) == ausgang.order_id:
             reason = f"Stop-Loss im Markt ausgelöst ({float(rec['price']):.4f}), echter Kurs von Trading 212"
+        elif ausgang.order_id == self.broker_stops.verschwunden.get(tk, ("",))[0]:
+            reason = "Stop-Loss im Markt ausgelöst, echter Kurs von Trading 212"
         elif tk in self._verkauf_unklar:        # der eigene Verkauf, dessen Ausgang noch offen war
             reason = self._verkauf_unklar[tk]["grund"]
         else:

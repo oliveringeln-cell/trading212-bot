@@ -989,6 +989,39 @@ def test_a34_kill_gleich_nach_dem_stop():
     print("OK A34: Kill-Switch gleich nach dem Stop -> kein zweiter Verkauf, der echte Kurs kommt spaeter ins Journal")
 
 
+def test_a35_zweiter_verkauf_wird_storniert():
+    """Der Kill-Switch verkauft, weil Depot und Historie den Verkauf durch den Stop noch nicht zeigen. Der Handel ist ausgesetzt, seine Order
+    wartet beim Broker. Zeigt die Historie dann den Stop, muss sie weg: Sonst trifft sie spaeter Stuecke eines Menschen (Zufallstest 1043507)."""
+    b, e, o = gekauft()
+    b.von_hand_kaufen(A, 40.0)
+    tick(e)
+    b.hist_verzug = b.verzug = 60.0
+    stop_faellt(b)
+    b.fuellplan = lambda x: [(1200.0, abs(x["quantity"]))]
+    r = e.kill()
+    assert "1.53 Stück zu viel" in r["errors"][0] and len(b.offen()) == 1, (r, b.offen())
+    eigene(o, {A: 40.0})
+    e = bot(b, o, wl=NUR_A)[0]
+    Uhr.vor(60)
+    tick(e); tick(e)
+    assert not b.offen() and not journal(e) and not e._verkauf_unklar, (b.offen(), journal(e))
+    Uhr.vor(1300)
+    assert b.bestand(A) == 40.0 and letzter_trade(e)["exit_reason"].startswith("Stop-Loss im Markt ausgelöst"), (b.bestand(A), letzter_trade(e))
+
+    b, e, o = gekauft()                                # Der Stop hat einen Teil verkauft, der Kill-Switch verkauft den Rest, und der wartet:
+    b.auto_stop = False                                # Vom Rest muss der Bot auch nach einem Neustart noch wissen
+    stopp = b.stops()[0]
+    b.fuelle(stopp, 0.6); verworfen(stopp, 0.0); Uhr.vor(1)
+    b.fuellplan = lambda x: [(1200.0, abs(x["quantity"]))]
+    r = e.kill()
+    e = bot(b, o, wl=NUR_A)[0]
+    assert im_journal(e) == 0.93 and e._verkauf_unklar[A]["order_id"] == str(b.offen()[0]["id"]), (r, journal(e), e._verkauf_unklar)
+    for _ in range(22):
+        tick(e)
+    assert b.bestand(A) == 0 and not journal(e) and not e._verkauf_unklar and len(verkaufs_posts(b)) == 1, (b.bestand(A), journal(e))
+    print("OK A35: ueberfluessiger zweiter Verkauf wird storniert, von einem noetigen weiss der Bot auch nach dem Neustart")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop
