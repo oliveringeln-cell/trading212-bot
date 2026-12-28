@@ -51,7 +51,8 @@ def oeffne_archiv(pfad: Optional[str] = None) -> sqlite3.Connection:
     p = archiv_pfad(pfad)
     if not p.exists():
         raise FileNotFoundError(f"Kerzen-Archiv nicht gefunden: {p} (Pfad mit KERZEN_DB oder --db setzen)")
-    return sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True)
+    # Die nächtliche Aktualisierung sperrt das Archiv einige Minuten lang. Dann warten, statt den Lauf abzubrechen.
+    return sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=1800)
 
 
 def _mitternacht_utc(tag: dt.date) -> int:
