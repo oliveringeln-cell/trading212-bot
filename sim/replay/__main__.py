@@ -20,7 +20,6 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from sim.metrics import fmt
 from sim.replay import bericht, stoerungen
 from sim.replay.umgebung import code_stand
 from sim.replay.lauf import PROZESSE, Plan, dauer_text, jahre, niedrige_prioritaet, parallel, plan_kopie

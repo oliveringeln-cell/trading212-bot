@@ -5,7 +5,7 @@ Stand: 2026-12-28 · Auftrag Oliver · Code `sim/replay/`, Test `tests/test_repl
 ## Kurz
 - **Was es ist:** Der unveränderte Bot-Code aus `app/` läuft über alte Kurse. Ersetzt sind nur Uhr, Trading 212, Kursabruf und Meldungen. Ein Prüfer kontrolliert nach jedem Durchlauf, ob der Bot seine Regeln einhält.
 - **Was gelaufen ist:** zehn Läufe über je zehn Jahre (2017 bis 2026-12-24) und je 380 kurze Läufe mit Störungen auf dem Bot von heute, mit PR #8 und mit der Bot-Härtung.
-- **Taktik:** Der echte Bot verdient damit nichts: im Mittel −1,7 % in zehn Jahren (je nach Tagesverlauf −4,9 bis +2,3 %, PF 0,97). Der Tages-Backtest zeigt für dieselbe Zeit +18 % (PF 1,38). Er kauft genau am Ausbruch. Der Bot wartet nach der Eröffnung 30 Minuten und zahlt dann rund 0,5 % mehr.
+- **Taktik:** Der echte Bot verdient damit nichts: im Mittel −1,7 % in zehn Jahren (je nach Tagesverlauf −4,9 bis +2,3 %, PF 0,97). Der Tages-Backtest zeigt für dieselbe Zeit +18 % (PF 1,38). Knapp die Hälfte des Abstands (10 von 24 R) kommt von schlechteren Kursen: Der Backtest kauft genau am Ausbruch, der Bot wartet nach der Eröffnung 30 Minuten und zahlt dann rund 0,5 % mehr. Der Rest sind andere Trades, das ist großteils Zufall.
 - **Code ohne Störungen:** In zehn Läufen über je zehn Jahre kein schwerer Regelbruch. Nur das Journal ist zu schön: Es zeigt im Mittel 7 € Gewinn, das Konto hat 17 € verloren.
 - **Code mit Störungen** (Netz weg, Neustart, Antwort verloren …): In 140 von 380 Läufen verletzt der Bot von heute eine wichtige Regel, mit PR #8 in 84, mit der Bot-Härtung (PR #19) in 45. Ohne Meldung an den Menschen bleiben davon 127, 73 und 11. Die 11 haben alle dieselbe Ursache: Nach einem Neustart hat der Bot vergessen, dass ihn jemand pausiert hat. Die Ursachen stehen in der Fehlerliste: 12 schwere, 8 mittlere, 3 niedrige.
 - **Empfehlung (nicht entschieden):** 1. PR #8 und PR #19 mergen, vorher in PR #19 noch die vergessene Pause beheben (Fehler 11). 2. Vor jedem Neustart mit neuem Bot-Code Störungsläufe rechnen. 3. Mit der Swing-Taktik kein echtes Geld. Das entscheidet Dilara.
@@ -50,7 +50,7 @@ Die vier unteren Läufe nehmen den ersten der sechs Tagesverläufe. Der brachte 
 - **Kill-Switch:** Er löst am 2023-11-28 aus. Danach steht der Bot, bis ihn ein Mensch freigibt, im Lauf also gut drei Jahre.
 - **Vorsichtiger Modus:** Er ändert nur einen von 172 Trades. Am Kauftag liegt das Tagestief fast immer weit über dem Stop, die Reihenfolge ist dann egal.
 - **Wie sicher ist das?** Der Schnitt liegt bei −0,01 R je Trade, die Unsicherheit bei ±0,10 R. 170 Trades sind zu wenige, um einen kleinen Vorteil zu beweisen oder auszuschließen. Ohne die fünf besten Trades wären es −27 R statt −1 R.
-- **Zum Einordnen:** S&P 500 halten brachte im selben Zeitraum +232 % (in Dollar, ohne Dividenden) bei −34 % Rücksetzer. Der Bot hat allerdings im Schnitt nur 12 % des Kontos in einer Position und ist rund die Hälfte der Zeit gar nicht investiert.
+- **Zum Einordnen:** S&P 500 halten brachte im selben Zeitraum +232 % (in Dollar, ohne Dividenden) bei −34 % Rücksetzer. Der Bot hat allerdings im Schnitt nur rund 11 % des Kontos in einer Position und ist rund die Hälfte der Zeit gar nicht investiert.
 - **Regeln:** In allen zehn Läufen kein schwerer Regelbruch. Nur das Journal ist ungenau (Fehler 18, 20, 21): Es zeigt in jedem der sechs Läufe 20 bis 30 € mehr als das Konto, in zwei davon einen kleinen Gewinn statt des Verlusts.
 
 ## Warum schlechter als der Tages-Backtest?
@@ -85,6 +85,7 @@ Ob ein früherer Kauf besser wäre, könnte der Replay messen. Das wäre eine ne
 - Quartalszahlen fehlen im Archiv. Der Filter „kein Kauf vor Zahlen“ ist deshalb wirkungslos, im Tages-Backtest ebenso.
 - Vor 2024-12 gibt es nur Tageskerzen. Der Verlauf innerhalb des Tages ist erzeugt.
 - Feine Kerzen zählen nur, wenn sie höchstens 1 % außerhalb der Tageskerze liegen. 43 Titel-Tage fallen durch (noch nicht eingerechneter Aktiensplit oder Fehlspitze bei Yahoo) und werden erzeugt.
+- Das Volumen der laufenden Kerze ist aus dem fertigen Tag abgeleitet, also ein kleiner Blick in die Zukunft. Der Swing-Modus nutzt kein Volumen. Wer den alten Intraday-Modus im Replay rechnen will, muss das vorher ändern.
 - EUR/USD kommt aus Tageskerzen, im einzelnen Moment 0,2 bis 0,3 % ungenau, aber nicht in eine Richtung.
 - Nicht geprüft: der Yahoo-Abruf selbst (`market_data.py`), das Dashboard, andere Märkte als US, der alte Intraday-Modus, der ETF-Modus (siehe unten).
 - Das nachgebaute Trading 212 folgt den am Übungskonto gemessenen Antworten und der API-Doku (`architektur.md`). Ausgeführte Orders sind dort noch nicht gemessen, und die Ablehnung `price-too-far` ist nicht nachgebaut. Der erste echte Trade bleibt der erste echte Test.

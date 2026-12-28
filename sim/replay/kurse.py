@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
-STANDARD_DB = "C:/Users/olive/trading212-daten/kerzen.db"
+STANDARD_DB = Path.home() / "trading212-daten" / "kerzen.db"
 INDEX = "^GSPC"
 FX = "EURUSD=X"
 NY = ZoneInfo("America/New_York")
@@ -604,6 +604,7 @@ class Kurse:
         w = T.werte[i0:ende].copy()
         if laufend:                                            # nur der bisherige Verlauf, nie die fertige Kerze
             w[-1, :4] = self.verlauf(sym, k).bisher(t)
+            # Volumen: Anteil am fertigen Tagesvolumen, also ein kleiner Blick in die Zukunft. Der Swing-Modus liest es nicht.
             w[-1, 4] = float(int(T.werte[k, 4] * (t - T.auf[k]) / (T.zu[k] - T.auf[k])))
         return pd.DataFrame(w, index=T.idx[i0:ende], columns=SPALTEN)
 
@@ -620,7 +621,7 @@ class Kurse:
             m = int((t - v.t0) // BALKEN_S)                    # Nummer der laufenden Kerze
             voll = np.empty((min(m + 1, v.n), 5))
             voll[:, :4] = v.balken()[:len(voll)]
-            voll[:, 4] = T.werte[j, 4] / v.n
+            voll[:, 4] = T.werte[j, 4] / v.n                   # wie oben: aus dem fertigen Tag, für Swing ohne Bedeutung
             if m < v.n:                                        # laufende Kerze: nur was bisher bekannt ist
                 voll[-1, :4] = v.bisher(t, v.t0 + BALKEN_S * m)
             teile.append(pd.DataFrame(voll, columns=SPALTEN, index=v.index(T.tz_name)[:len(voll)]))
