@@ -727,6 +727,59 @@ def test_a25_vor_dem_kauf_des_bots_gehandelt():
     print("OK A25: vor dem Kauf des Bots im selben Titel gehandelt -> ein Teilverkauf danach wird richtig ausgetragen")
 
 
+def test_a26_verkauft_aber_das_journal_ist_gesperrt():
+    """Der Stop hat ausgeloest, die Historie zeigt es, aber das Journal ist gerade nicht beschreibbar. Der Trade sieht deshalb noch offen aus.
+    Vorher setzte der Bot dafuer einen neuen Stop, und der lag auf den Stuecken des Menschen (Zufallstest 1022159)."""
+    b, e, o = gekauft(EIGEN)
+    Uhr.vor(700)
+    stop_faellt(b)
+    b.kurs_setzen(A, KURS[A])                         # und gleich wieder hoch: kein Verkaufsgrund mehr
+    heil = e.journal.log_exit
+    e.journal.log_exit = lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked"))
+    for _ in range(4):
+        tick(e)
+        assert not b.stops() and not verkaufs_posts(b) and b.bestand(A) == EIGEN, (b.stops(), verkaufs_posts(b))
+    assert len(journal(e)) == 1 and meldung("Journal-Fehler"), MELDUNGEN
+    e.journal.log_exit = heil
+    tick(e)
+    assert not journal(e) and letzter_trade(e)["exit_price_source"] == "broker" and b.bestand(A) == EIGEN, (journal(e), letzter_trade(e))
+    tick(e)
+    assert e._nicht_gebucht == set()
+    print("OK A26: verkauft, aber das Journal ist gesperrt -> kein neuer Stop auf den Stuecken des Menschen")
+
+
+def test_a27_mensch_kauft_mit_und_die_historie_schweigt():
+    """Der Bot bekommt nur einen Teil seiner Order (oder gar nichts), im selben Moment kauft ein Mensch denselben Titel, und die Order-Historie
+    ist gerade nicht abrufbar. Dann kann der Bot nur nach dem Depot gehen. Sobald die Historie wieder antwortet, muss er das Journal
+    berichtigen. Vorher blieben die Stuecke des Menschen darin, samt Stop darauf (Zufallstest 1022266)."""
+    for teil in (0.4, 0.0):
+        for bestaetigt in (True, False):
+            b = broker(T212MitBuch); e, o = bot(b, wl=NUR_A)
+            b.fuellplan = lambda x: ([(0.5, abs(x["quantity"]) * teil)] if teil else []) if x["quantity"] > 0 else [(0.5, abs(x["quantity"]))]
+
+            def kauft_mit():
+                b.von_hand_kaufen(A, 0.8)
+                if bestaetigt:
+                    eigene(o, {A: 0.8})
+            b.bei_post = lambda x: Uhr.wecker.append((Uhr.mono + 0.6, kauft_mit)) if x["type"] == "LIMIT" else None
+            b.bei_get = nur_historie(lambda: "502")
+            tick(e)
+            wo = f"Bot bekommt {teil:.0%}, {'bestaetigt' if bestaetigt else 'nicht bestaetigt'}"
+            soll = b.gehoert("bot")
+            assert abs(im_journal(e) - soll - (0.0 if bestaetigt else 0.8)) < 1e-6, (wo, journal(e))
+            assert gesperrt(o), wo                    # die Menge ist noch nicht belegt
+            b.bei_get = lambda pfad, n: None
+            for _ in range(3):
+                tick(e)
+            assert abs(im_journal(e) - soll) < 1e-6 and b.gehoert("bot") == soll and b.gehoert("mensch") == 0.8, (wo, journal(e), MELDUNGEN)
+            assert [round(abs(x["quantity"]), 6) for x in b.stops()] == ([round(soll, 6)] if soll else []), (wo, b.stops())
+            assert bool(meldung("berichtigt")) == (not bestaetigt), (wo, MELDUNGEN)
+            if not teil and not bestaetigt:
+                z = letzter_trade(e)
+                assert "nie ausgeführt" in z["exit_reason"] and z["pnl_abs"] == 0, z
+    print("OK A27: ein Mensch kauft mit, und die Historie schweigt -> spaeter berichtigt, seine Stuecke bleiben liegen")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop

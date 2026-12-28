@@ -141,6 +141,7 @@ class BotEngine:
         self._kill_fehler: Optional[str] = None           # was beim letzten Kill-Switch schiefging, steht bis zum Start im Dashboard
         # Ticker -> Verkauf ohne klares Ergebnis (Antwort fehlte, oder angenommen und noch nicht ausgefuehrt). Siehe _verkauf_lage.
         self._verkauf_unklar: dict[str, dict] = {}
+        self._nicht_gebucht: set[str] = set()             # Verkauf steht fest, das Journal war aber nicht beschreibbar: kein Stop mehr
         self._gestartet = time.time()                     # davor kann ein anderer Prozess verkauft haben (siehe _ausgang_unklar)
         self._equity_guard_ram: Optional[dict] = None     # Stand des Not-Aus, falls equity_guard.json nicht schreibbar ist
         self._selten_gemeldet: dict[str, float] = {}      # Meldungen, die sonst jede Minute kaemen (siehe _notify_selten)
@@ -1077,10 +1078,14 @@ class BotEngine:
         da = next((p for p in positions if p.ticker == tk and p.quantity > 0), None)
         im_depot, im_journal = (da.quantity if da else 0.0), (trade["quantity"] if trade else 0.0)
         if ausgang is None:
+            if kauf.get("laut_depot") and time.time() - ts < self.broker_stops.UNGEKLAERT_S:
+                return                     # die Menge im Journal ist nur aus dem Depot geschaetzt: auf die Historie warten
             if kauf.get("storniert") and im_depot <= im_journal + 1e-4 and time.time() - float(kauf["storniert"]) >= 30:
                 self._kaufsperre_loesen()  # Storno bestaetigt, keine offene Order, auch jetzt nichts Neues im Depot
             return
         fehlt = ausgang.menge - gebucht
+        if fehlt < -1e-4 and kauf.get("laut_depot") and trade is not None:
+            self._kauf_berichtigen(trade, ausgang, trade["quantity"] + fehlt, settings)
         if fehlt <= 1e-4:
             if oid:                        # ohne Order-ID koennte das auch eine fruehere, stornierte Order gewesen sein
                 self._kaufsperre_loesen()  # nichts (mehr) gekauft: storniert, abgelehnt oder schon eingetragen
@@ -1106,6 +1111,23 @@ class BotEngine:
                f"{stueck:g} Stk @ {kurs:.2f} | Stop {plan['stop_loss']:.2f}. Der Bot war beim Kauf unterbrochen worden. "
                f"Der Kauf steht jetzt im Journal und wird normal verwaltet.",
                enabled=settings.get("desktop_notifications_enabled", True))
+
+    def _kauf_berichtigen(self, trade: dict, ausgang: OrderAusgang, stueck: float, settings: dict) -> None:
+        """Beim Kauf schwieg die Order-Historie, deshalb steht im Journal, was im Depot lag. Jetzt zeigt sie weniger: Im selben Moment hatte
+        ein Mensch denselben Titel gekauft. Seine Stuecke muessen aus dem Journal, sonst verkauft der Bot sie irgendwann mit.
+        stueck: So viele gehoeren wirklich dem Bot. 0 = seine Order hat gar nichts gekauft."""
+        tk, vorher = trade["ticker"], trade["quantity"]
+        if stueck > 1e-4:
+            self.journal.update_quantity(trade["id"], stueck, self._extract_fill_price(ausgang.eintrag) or trade["entry_price"])
+        else:
+            stueck = 0.0
+            self.broker_stops.cancel(tk)
+            self.journal.log_exit(trade["id"], exit_price=trade["entry_price"], t212_exit_order_id=None,
+                                  exit_reason="Abgleich: Die Order des Bots wurde nie ausgeführt, die Stücke hat ein Mensch gekauft")
+        logger.warning("%s: laut Order-Historie hat der Bot %g Stueck gekauft, nicht %g. Journal berichtigt.", tk, stueck, vorher)
+        notify(f"Trading212-Bot: Kauf {tk} berichtigt",
+               f"Der Bot hat {stueck:g} Stück gekauft, nicht {vorher:g}. Die übrigen {vorher - stueck:g} hat im selben Moment jemand von Hand "
+               f"gekauft, der Bot lässt sie liegen.", enabled=settings.get("desktop_notifications_enabled", True))
 
     def _order_status_unknown(self, t212_ticker: str, exc: Exception, settings: dict) -> None:
         """Kauf mit unklarem Ausgang: Sperre setzen, dauerhaft speichern, Mensch benachrichtigen."""
@@ -1294,7 +1316,7 @@ class BotEngine:
         # Ab hier liegt eine Order beim Broker. Kein Fehler darf dazu fuehren, dass sie vergessen wird:
         # Entweder wissen wir am Ende sicher "gekauft" oder "nicht gekauft", oder es gilt als unklar.
         # Angenommen heisst noch nicht ausgefuehrt, auch nicht bei einer Marktorder (Handel ausgesetzt, Boerse zu).
-        beginn, waited = time.monotonic(), 0.0
+        beginn, gesendet, waited = time.monotonic(), time.time(), 0.0
         while True:
             try:
                 pos = self.client.get_position(t212_ticker)
@@ -1332,15 +1354,18 @@ class BotEngine:
             except Exception as exc:
                 logger.warning("Position %s nach dem Storno nicht abrufbar: %s", t212_ticker, exc)
                 continue
-            if pos is not None and pos.quantity > 0:
-                # Auch das kann ein Mensch gerade gekauft haben. Kennt die Historie die Order noch nicht, gilt das Depot.
-                menge, kurs = (self._kauf_laut_historie(order.order_id, price)
-                               or (min(pos.quantity, quantity), pos.average_price or price))
+            # Vor dem Kauf lag nichts im Depot. Hat ein Mensch die Datei seitdem gespeichert, hat er also gerade selbst gekauft.
+            eigene = self._eigene_bestaende(settings).get(t212_ticker, 0.0) if self._eigene_gespeichert() >= gesendet - 2.0 else 0.0
+            if pos is not None and pos.quantity - eigene > 1e-4:
+                # Auch das kann ein Mensch gerade gekauft haben. Kennt die Historie die Order noch nicht, gilt erst einmal das Depot,
+                # und _kauf_klaeren berichtigt es, sobald sie antwortet.
+                laut_historie = self._kauf_laut_historie(order.order_id, price)
+                menge, kurs = laut_historie or (min(round(pos.quantity - eigene, 6), quantity), pos.average_price or price)
                 if not menge:
                     storniert = True                     # die Order selbst hat sicher nichts gekauft
                     break
-                if menge < quantity * 0.999:             # der Rest kann noch ausgefuehrt werden: gesperrt bleiben, nachsehen
-                    self._kaufsperre_aendern(rest=True, storniert=time.time() if storniert else None)
+                if laut_historie is None or menge < quantity * 0.999:      # der Rest kann noch ausgefuehrt werden: gesperrt bleiben, nachsehen
+                    self._kaufsperre_aendern(rest=True, laut_depot=laut_historie is None, storniert=time.time() if storniert else None)
                 return order.order_id, menge, kurs, f"{art} teilweise/spaet ausgefuehrt"
             if storniert:
                 break   # storniert und keine Position: _kauf_nachsehen prueft im naechsten Durchlauf noch einmal
@@ -1420,11 +1445,13 @@ class BotEngine:
                                             exit_signal_price=signal_price, exit_price_source=price_source,
                                             fx_rate=fx)
                 self._verkauf_unklar.pop(t212_ticker, None)
+                self._nicht_gebucht.discard(t212_ticker)
                 return pnl
             except Exception as exc:
                 last_exc = exc
                 logger.exception("Journal-Eintrag fuer Verkauf %s fehlgeschlagen (Versuch %d/3)", t212_ticker, attempt + 1)
                 time.sleep(0.5)
+        self._nicht_gebucht.add(t212_ticker)
         self._notify_selten(f"schliessen:{t212_ticker}", f"Trading212-Bot: Journal-Fehler bei {t212_ticker}",
                             f"Verkauf ist erfolgt, Journal konnte nicht geschlossen werden ({last_exc}). "
                             f"Wird beim naechsten Durchlauf automatisch abgeglichen.", settings)
@@ -1494,6 +1521,8 @@ class BotEngine:
         Stuecke fehlen, und auch nicht, wenn data/eigene_bestaende.json juenger als 10 Minuten ist. Er hat dann gerade gehandelt. Waren
         Stuecke des Bots dabei, und die Historie zeigt es noch nicht, traefe ein hoeherer Stop seine eigenen."""
         if not self._broker_stop_on(settings) or not stop or self._stop_event.is_set():      # der Kill-Switch verkauft gleich
+            return
+        if ticker in self._nicht_gebucht:      # die Stuecke sind verkauft, nur das Journal weiss es noch nicht. Ein Stop traefe die eines Menschen
             return
         menge, eigene = float(trade["quantity"]), self._eigene_bestaende(settings).get(ticker, 0.0)
         unruhig = eigene > 0 and ((depot is not None and depot - eigene < menge * 0.999)
@@ -1677,6 +1706,7 @@ class BotEngine:
             return {**dict(trade), "id": self.journal.split_trade(trade["id"], menge), "quantity": menge}
         except Exception as exc:
             logger.exception("Journal-Eintrag %s laesst sich nicht teilen.", trade["ticker"])
+            self._nicht_gebucht.add(trade["ticker"])
             self._notify_selten(f"schliessen:{trade['ticker']}", f"Trading212-Bot: Journal-Fehler bei {trade['ticker']}",
                                 f"{menge:g} Stück sind verkauft, stehen aber noch als offen im Journal ({exc}). "
                                 f"Wird beim nächsten Durchlauf nachgeholt.", settings)
@@ -1882,6 +1912,7 @@ class BotEngine:
                 self._missing_counts.pop(tk, None)
         for tk in set(self._teil_fehlt) - open_tickers:
             self._teil_fehlt.pop(tk)
+        self._nicht_gebucht &= open_tickers
         for tk in set(self.broker_stops.verschwunden) - open_tickers:
             self.broker_stops.geklaert(tk)
         for tk, verkauf in list(self._verkauf_unklar.items()):
