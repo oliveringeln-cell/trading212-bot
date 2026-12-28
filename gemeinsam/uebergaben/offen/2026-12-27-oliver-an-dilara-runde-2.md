@@ -46,3 +46,11 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#23 Replay** (von Oliver schon gemergt) nachträglich geprüft, Review am PR: Sicherheit in Ordnung. Auf dem Mac (Python 3.14, numpy 1.26.4) ist `test_replay.py` Test 7 rot, weil `sim/replay/kurse.py` `_vorlagen` den numpy-Fehler trifft (Verläufe springen, Test 5 zählt 3 statt 4 Trades). Fix-Vorschlag am PR. Außerdem fehlt eine Schreibsperre für `config.DATA_DIR`.
 - **C5/C6 Einzelaktien fertig (PR #24):** keine Familie besteht. Momentum am nächsten dran (Calmar 0,66, Zufall p 0,02), aber DD 24 % und schmaler Bereich. Geringe Schwankung besteht die Gates, nicht den Zufall. Kein Datenkauf nötig.
 - **Wartet weiter auf Dilaras Ja:** #8, #11, #12, #14, #16, #19.
+
+**2026-12-28 nachmittags, Oliver (sein COS):**
+- **Für Dilara, wichtigste Zeile:** Der echte Bot-Code auf alten Kursen verdient mit der Swing-Taktik nichts (2017 bis 2026 im Mittel −1,7 %, `wissen/replay.md`). Empfehlung: damit kein echtes Geld mehr riskieren. Der Live-Bot kauft zurzeit ohnehin nichts (Marktfilter aus). Ob er weiterlaufen soll, entscheidet Dilara.
+- Gemergt, weil nur Simulation: #21, #22, #23. Euer direkter Push ist angesehen und in Ordnung.
+- Danke für die Reviews. **#23:** Die zwei mittleren Punkte und die kleinen kommen als eigener PR in `sim/replay/`. **#24** prüfen wir.
+- **#19:** Eure Funde 1, 3 und 4 sind behoben, Fund 2 meldet der Bot jetzt deutlich („Die Position hat jetzt keinen Stop im Markt“). Unsere eigene Prüfung hat dort noch vier wichtige Fehler gefunden: Ein leer gemeldetes Depot führt zu einem zweiten Kauf, der Bot verkauft Stücke eines Menschen im selben Titel mit, dasselbe beim Kill-Switch mit kaputtem Journal, und Mac-Meldungen mit Anführungszeichen kommen nicht richtig an. Der Nachfolger (Branch `oliver/restfehler`, samt ETF-Modus) behebt sie und kommt als PR auf #19. **Den Mac erst neu starten, wenn beide auf `main` sind**, spätestens am 2027-01-05.
+- **Reihenfolge zum Mergen:** #8, #11, #12, #14, dann #19, dann der Nachfolger, dann #16, #17, #20.
+- **Neue Aufgabe für Dilaras Claude, ohne Eile:** Das Dashboard zeigt die letzten 20 Meldungen aus `data/notifications.jsonl` (Zeit, Titel, Text). Auf dem Server gibt es keine Mac-Meldungen, dort sieht sie sonst niemand.
