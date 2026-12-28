@@ -104,6 +104,7 @@ muss grep -q "Umgebung: PRACTICE" "$W/start.txt"
 muss grep -q "nur an EINER Stelle" "$W/start.txt"
 sudo journalctl -u tradebot-uebung --no-pager -o cat > "$W/dienst.txt"
 if grep -q "probe-geheim" "$W/start.txt" "$W/dienst.txt" /tmp/t212.log; then echo "SCHLÜSSEL IM PROTOKOLL"; false; fi
+if grep -q "Uhr des Rechners" "$W/dienst.txt"; then echo "FALSCHER ALARM ZUR UHR"; false; fi
 muss test "$(ps -o user= -p "$(prozess)")" = tradebot
 ss -Hltn 'sport = :8010' | tee "$W/port.txt"
 muss grep -q "127.0.0.1:8010" "$W/port.txt"

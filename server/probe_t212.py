@@ -15,6 +15,7 @@ import nachbau_t212 as nachbau
 
 broker = nachbau.T212({"SXRVd_EQ": 1200.0})
 broker.cash = 5000.0
+nachbau.Uhr.basis -= nachbau.Uhr.mono      # seine Uhr zeigt die echte Zeit. Sonst meldet der Bot, dass die Uhr des Rechners falsch geht
 sperre = threading.Lock()
 
 

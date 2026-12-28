@@ -160,7 +160,7 @@ schluessel() {
   local inhalt name probe=$ZIEL/.env.probe
   inhalt=$(tr -d '\r')
   for name in T212_ENVIRONMENT T212_API_KEY T212_API_SECRET; do             # doppelt wäre gefährlich: Dann gilt die letzte Zeile
-    [ "$(grep -cE "^[[:space:]]*(export[[:space:]]+)?$name[[:space:]]*=" <<<"$inhalt")" = 1 ] ||
+    [ "$(grep -cE "^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*=" <<<"$inhalt")" = 1 ] ||
       stop "$name muss genau einmal in der Datei stehen. Nichts eingetragen."
   done
   grep -qiE "^T212_ENVIRONMENT=[\"']?practice[\"']?[[:space:]]*$" <<<"$inhalt" ||
