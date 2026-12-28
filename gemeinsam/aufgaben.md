@@ -1,6 +1,6 @@
 # Offene Aufgaben
 
-Stand: 2026-12-28 nachmittags · Gegliedert nach den Abteilungen aus `organisation.md`, Wichtigste je Abteilung oben. Erledigtes mit Datum nach unten unter „Erledigt“. Ideen ohne Auftrag gehören nach `vorschlaege.md`.
+Stand: 2026-12-28 abends · Gegliedert nach den Abteilungen aus `organisation.md`, Wichtigste je Abteilung oben. Erledigtes mit Datum nach unten unter „Erledigt“. Ideen ohne Auftrag gehören nach `vorschlaege.md`.
 Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelheiten stehen in den genannten Berichten und PRs.
 
 ## Leitung
@@ -22,12 +22,12 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] Walk-Forward/Hold-out für die Swing-Einstellung, die live läuft (US, 0,75 % Risiko).
 
 ## Entwicklung
-- [ ] **PR #8 „Doppelte Orders verhindern“:** fertig, von Dilaras Claude zweimal geprüft. **Wartet auf Dilaras Ja** und danach einen Neustart auf dem Mac, möglichst vor dem 2027-01-06.
-- [ ] **Bot-Härtung (PR #19)** und **Funde aus ihrer Prüfung (PR #26, noch Entwurf)**: zusammen mergen, **den Mac erst danach neu starten**. Der zweite Teil behebt, was die Prüfung und der Zufallstest noch gefunden haben: Stücke eines Menschen im selben Titel, Teilausführungen, Kill und Pause nach einem Neustart. Review durch Dilara. (in Arbeit: Oliver, COS-Thread)
-- [ ] **ETF-Modus:** Der Bot stellt einmal am Tag den Anteil eines ETF auf das Ziel der Taktik (`strategy_mode = "etf"`). Ohne diese Einstellung ändert sich nichts. Steckt mit in PR #26, Review durch Dilara. Beschreibung: `wissen/etf-modus.md` auf dem Branch. (in Arbeit: Oliver, COS-Thread)
+- [ ] **PR #30 „Alles zusammen“ mergen:** ein Merge statt zwölf, enthält #8, #11, #12, #14, #16, #17, #19, #20 und #26 bis #29. **Wartet auf Dilara**: #26 prüfen, dann #30 mergen. Danach einmal der Neustart auf dem Mac, auf ihre Ansage und vor dem 2027-01-06.
+- [ ] **Bot-Härtung (PR #19)** und **Funde aus ihrer Prüfung (PR #26, Stand `10dda35`)**: fertig, stecken in PR #30. **Den Mac erst nach dem Merge neu starten.** Behoben ist alles, was die Prüfungen und die Zufallstests gefunden haben: Stücke eines Menschen im selben Titel, Teilausführungen, leer gemeldetes Depot, Kill und Pause nach einem Neustart. (in Arbeit: Oliver, COS-Thread)
+- [ ] **ETF-Modus:** Der Bot stellt einmal am Tag den Anteil eines ETF auf das Ziel der Taktik (`strategy_mode = "etf"`). Ohne diese Einstellung ändert sich nichts. Steckt mit in PR #26 und #30. Beschreibung: `wissen/etf-modus.md` auf dem Branch. Nächster Schritt: Übungslauf mit Spielgeld, **wartet auf Olivers Ja**. (in Arbeit: Oliver, COS-Thread)
 - [ ] **Mutationstests** (Auftrag Oliver 2026-12-27): absichtlich kleine Fehler in den Bot-Code einbauen und prüfen, ob unsere Tests sie finden. Überlebt ein Fehler, fehlt ein Test. Werkzeug und Anleitung liegen auf `main` (PR #21, `wissen/mutationstests.md`), die ersten Tests in PR #17. Nachtlauf 2026-12-28 über den ganzen Order-Code: 7.517 eingebaute Fehler, 82 % gefunden. Offen: Tests für die Lücken, Kill-Switch zuerst. (in Arbeit: Oliver, COS-Thread)
-- [ ] PR #11 (Dashboard verliert `market`), #12 (Standardwerte `config.py`), #14 (README): alle von Olivers COS geprüft und freigegeben, **warten auf Dilaras Ja**.
-- [ ] **Dashboard zeigt die letzten 20 Meldungen** aus `data/notifications.jsonl` (Zeit, Titel, Text), damit sie auf dem Server jemand sieht (Auftrag Oliver 2026-12-28). **PR #28**, von Olivers COS geprüft und freigegeben, **wartet auf Dilaras Ja**.
+- [ ] PR #11 (Dashboard verliert `market`), #12 (Standardwerte `config.py`), #14 (README): alle von Olivers COS geprüft und freigegeben, stecken in PR #30.
+- [ ] **Dashboard zeigt die letzten 20 Meldungen** aus `data/notifications.jsonl` (Zeit, Titel, Text), damit sie auf dem Server jemand sieht (Auftrag Oliver 2026-12-28). **PR #28**, von Olivers COS geprüft und freigegeben, steckt in PR #30.
 - [ ] Datenhub auf dem Server: Yahoo blockt den `urllib`-Abruf (HTTP 429). Auf `yfinance` umstellen, dann Dienst `tradebot-datahub` wieder einschalten (`wissen/fallen.md`). Dazu festlegen, wie alt ein Kurs höchstens sein darf.
 - [ ] Tägliche Auswertung automatisieren. Auf dem Server fehlt dafür ein Weg, Oliver zu benachrichtigen (`vorschlaege.md`).
 
@@ -39,7 +39,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 
 ## Betrieb
 - [ ] **Sauberer Bot auf dem Server bis 2027-01-03**, der mit der bis dahin besten Taktik handelt (Ziel Oliver 2026-12-27). Der Reihe nach: Härtung und ETF-Modus geprüft, Replay und Mutationstests grün, Start mit dem Übungskonto (**nur auf Olivers Ja im Chat**), sauberer Übungslauf. Echtes Geld erst auf Dilaras Ansage im Chat, erst Mac aus, dann Server an. (in Arbeit: Oliver, COS-Thread)
-- [ ] **Übungsbot auf dem Server, Skripte (PR #27):** Einrichten, Umschalten, Zurücknehmen, Status. Ändert am Server nichts, solange niemand sie dort startet. Die zehn Punkte aus dem Review von Dilaras Claude werden eingearbeitet. (in Arbeit: Oliver, COS-Thread)
+- [ ] **Übungsbot auf dem Server, Skripte (PR #27):** Einrichten, Umschalten, Zurücknehmen, Status. Ändert am Server nichts, solange niemand sie dort startet. Fertig, alle zehn Punkte aus dem Review von Dilaras Claude sind drin, Generalprobe auf einem Ubuntu-Rechner von GitHub bestanden. Steckt in PR #30. Start auf dem Server erst nach dem Übungslauf auf Olivers PC und **nur auf Olivers Ja**. (in Arbeit: Oliver, COS-Thread)
 - [ ] **Format der Order-Historie messen (PR #29):** eine Zeile je Order oder je Teilausführung? Skript liest nur, einmal am echten Konto auf dem Mac. **Dilaras Claude, mit Dilaras Okay.**
 - [ ] Spread von SXRV am Übungskonto oder in der App messen (gerechnet wird mit 0,1 % je Rundreise). Handelbar in EUR, Bruchteile bis 5 Nachkommastellen, ab 1 €: geprüft 2026-12-27.
 - [ ] Oliver: Dashboard auf dem Server einmal per SSH-Tunnel ansehen (Dienst läuft seit 2026-12-14 ohne Handel).
