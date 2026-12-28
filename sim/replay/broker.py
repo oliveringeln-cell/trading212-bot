@@ -703,8 +703,8 @@ class Broker:
             netto = sum(f.eur for f in o.fills)
             it["fill"] = {"id": nr, "price": round(o.schnitt, 6), "quantity": round(math.copysign(o.gefuellt, o.menge), 6),
                           "filledAt": iso(o.fills[-1].ts + self.uhr_versatz), "type": "TRADE", "tradingMethod": "TOTV",
-                          "walletImpact": {"currency": "EUR", "netValue": round(netto, 2), "realisedProfitLoss": 0.0,
-                                           "fxRate": round(1 / o.fills[-1].fx, 6),
+                          "walletImpact": {"currency": "EUR", "netValue": round(netto, 2), "fxRate": round(1 / o.fills[-1].fx, 6),
+                                           **({} if o.kauf else {"realisedProfitLoss": 0.0}),      # der Wert ist nicht nachgebaut, der Bot liest ihn nicht
                                            "taxes": [] if self.waehrung.get(o.ticker) == "EUR" else [
                                                {"name": "CURRENCY_CONVERSION_FEE", "currency": "EUR",
                                                 "quantity": round(-sum(f.gebuehr for f in o.fills), 2),

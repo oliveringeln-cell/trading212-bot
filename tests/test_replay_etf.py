@@ -125,7 +125,10 @@ for vz in (1, -1):
         zeilen[b.historie_je_teil] = [(vz * x["order"]["filledQuantity"], vz * x["fill"]["quantity"]) for x in b._verlauf({}, {})["items"]
                                       if x["order"]["id"] == o.id]
     assert zeilen == {"": [(0.5, 0.5)], "Summe": [(0.5, 0.3), (0.5, 0.2)], "Teil": [(0.3, 0.3), (0.2, 0.2)]}, zeilen
-assert not {"filledValue", "timeInForce"} & set(b._verlauf({}, {})["items"][0]["order"])      # diese Felder gibt es dort nicht
+x = [b._verlauf({}, {})["items"][i] for i in (0, 1)]                               # Verkauf und Kauf: genau die gemessenen Felder
+assert all(set(z["order"]) == set("id ticker side type status strategy quantity filledQuantity currency extendedHours createdAt initiatedFrom "
+                                  "instrument".split()) for z in x)
+assert [set(z["fill"]["walletImpact"]) - {"currency", "fxRate", "netValue", "taxes"} for z in x] == [{"realisedProfitLoss"}, set()]
 # Mensch: kauft und bewegt Geld. Der Broker verwirft den Rest einer Order
 assert b.mensch_kauft(TK, 0.5) and b.orders[max(b.orders)].herkunft == "APP"
 u.sleep(5); b.bis(u.jetzt)
