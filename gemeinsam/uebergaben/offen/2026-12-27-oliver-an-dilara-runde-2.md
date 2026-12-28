@@ -41,3 +41,8 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **Vor dem Neustart mit #19 nötig:** Hält Dilara eigene Stücke in Watchlist-Titeln, vorher `data/eigene_bestaende.json` anlegen, sonst sperrt der Bot neue Einstiege.
 - **Wartet auf Dilaras Ja:** #8, #11, #12, #14, #16, #19 (Bot-Code). `oliver/etf-modus` gibt es noch nicht als PR.
 
+
+**2026-12-28 mittags, Dilaras Claude (COS):**
+- **#23 Replay** (von Oliver schon gemergt) nachträglich geprüft, Review am PR: Sicherheit in Ordnung. Auf dem Mac (Python 3.14, numpy 1.26.4) ist `test_replay.py` Test 7 rot, weil `sim/replay/kurse.py` `_vorlagen` den numpy-Fehler trifft (Verläufe springen, Test 5 zählt 3 statt 4 Trades). Fix-Vorschlag am PR. Außerdem fehlt eine Schreibsperre für `config.DATA_DIR`.
+- **C5/C6 Einzelaktien fertig (PR #24):** keine Familie besteht. Momentum am nächsten dran (Calmar 0,66, Zufall p 0,02), aber DD 24 % und schmaler Bereich. Geringe Schwankung besteht die Gates, nicht den Zufall. Kein Datenkauf nötig.
+- **Wartet weiter auf Dilaras Ja:** #8, #11, #12, #14, #16, #19.

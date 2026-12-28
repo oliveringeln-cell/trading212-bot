@@ -8,7 +8,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 
 ## Strategie
 - [ ] **Taktik-Suche „simulieren – mutieren“** (Auftrag Oliver 2026-12-27, läuft dauerhaft): Taktiken automatisch verändern, auf alten Kursen testen. Nur was Lern-, Prüf- und versiegelten Zeitraum übersteht, kommt in den Papierhandel. Regeln: `wissen/suchregeln.md`, Liste aller Versuche: `wissen/suchprotokoll.csv`. Suche 1 ist fertig (PR #18, `wissen/taktik-suche-1.md`): ein Kandidat, kein Durchbruch. (in Arbeit: Suche 2 „Geteiltes Konto“ und „Trend je Anlage“, Oliver, COS-Thread, Branch oliver/suche-2)
-- [ ] **Suche Einzelaktien** (C5 Momentum 12-1 mit Mitgliedern zum Stichtag, C6 geringe Schwankung / Nähe 52-Wochen-Hoch) nach `wissen/suchregeln.md`, Code `sim/aktien/` (in Arbeit: Dilaras Claude, Branch dilara/aktien-suche). Hinweis: Das Kerzen-Archiv hat die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976 (`wissen/betrieb.md`).
+- [ ] **Suche Einzelaktien** (C5 Momentum 12-1 mit Mitgliedern zum Stichtag, C6 geringe Schwankung / Nähe 52-Wochen-Hoch) nach `wissen/suchregeln.md`, Code `sim/aktien/` Erledigt 2026-12-28 (PR #24): keine der vier Familien besteht, Siegel nicht geöffnet.. Hinweis: Das Kerzen-Archiv hat die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976 (`wissen/betrieb.md`).
 - [ ] Aus dem Research-Tag noch ungetestet: IBS < 0,1 / > 0,9 auf einem Nasdaq-100-ETF (`wissen/research-videos-2026-12-18.md`). Turn-of-the-Month und SMA200-Band sind gerechnet (`wissen/backtests.md`).
 
 ## Simulation
