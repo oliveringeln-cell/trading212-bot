@@ -27,7 +27,7 @@ KORB=$BASIS/papierkorb
 DIENST=tradebot-uebung
 BENUTZER=tradebot
 WARTEN=${WARTEN:-180}                   # so viele Sekunden darf der erste Durchlauf nach einem Start brauchen
-TESTS=${TESTS:-test_engine_paths test_swing test_haertung test_etf_modus}
+TESTS=${TESTS:-test_engine_paths test_swing test_haertung test_kalender test_etf_modus test_etf_befunde test_not_aus}
 
 sag()  { echo "$(date +%H:%M:%S) $*"; }
 stop() { trap - ERR; echo "ABBRUCH: $*" >&2; exit 1; }
