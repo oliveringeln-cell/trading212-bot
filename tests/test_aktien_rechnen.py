@@ -107,4 +107,28 @@ for art in ("momentum", "schwankung", "hoch", "kombi"):
 assert np.array_equal(X, X0, equal_nan=True), "merkmale hat die Eingabe veraendert (pandas/numpy zu alt fuer dieses Python?)"
 print("OK 10: Eingabe unveraendert")
 
+# 11 Sitzwechsel ("domicile"): der Ersatz im Index ist kein Nachfolger (Nachpruefung PR #24)
+iv2 = pd.DataFrame([
+    ("ACE", "ACE Limited", "1996-01-02", "2008-07-18"),
+    ("MA", "Mastercard", "2008-07-18", None),
+], columns=["ticker", "company", "start_date", "end_date"])
+ch2 = pd.DataFrame([("2008-07-18", "remove", "ACE", "domicile", "MA")],
+                   columns=["date", "action", "ticker", "reason", "related"])
+x2 = d.intervalle(iv2, ch2).set_index(["ticker", "company"])
+assert x2.loc[("ACE", "ACE Limited"), "symbol"] == "ACE", x2
+assert x2.loc[("ACE", "ACE Limited"), "kette"] != x2.loc[("MA", "Mastercard"), "kette"]
+print("OK 11: Sitzwechsel ist keine Umbenennung")
+
+# 12 Zufallsvergleich mit passendem Umschlag
+g = np.random.default_rng(1)
+u0 = s.zufall_punkte((50, 30), 0.0, g)
+assert np.all(u0 == u0[0]), "q=0: Punkte bleiben"
+u1 = s.zufall_punkte((200, 30), 1.0, g)
+assert np.mean(u1[1:] != u1[:-1]) > 0.99, "q=1: jeden Monat neu"
+uq = s.zufall_punkte((2000, 30), 0.2, g)
+assert abs(np.mean(uq[1:] != uq[:-1]) - 0.2) < 0.02
+assert s.umschlag([np.array([1, 2]), np.array([2, 3]), np.zeros(0, int), np.array([4, 5])]) == 0.5
+assert s.umschlag([np.array([1, 2]), np.array([1, 2])]) == 0.0
+print("OK 12: Zufallspunkte mit Gedaechtnis, Umschlag")
+
 print("ALLE AKTIEN-TESTS BESTANDEN")
