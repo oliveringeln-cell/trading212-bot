@@ -321,7 +321,7 @@ class BotEngine:
         if self._schalter_lock.acquire(timeout=max(0.0, ende - time.monotonic())):         # Reihenfolge wie in kill
             if self._order_lock.acquire(timeout=max(0.0, ende - time.monotonic())):
                 logger.info("Bot-Engine beendet, keine Order unterwegs.")
-                return True                          # beide Sperren bleiben zu, bis das Programm weg ist
+                return True                          # beide Sperren bleiben zu, bis das Programm weg ist (hier ruft der Hauptthread)
             self._schalter_lock.release()
         logger.warning("Beim Beenden ist noch eine Order unterwegs. Der naechste Start sieht nach, was daraus wurde.")
         return False
