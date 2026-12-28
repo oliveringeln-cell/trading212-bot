@@ -1721,17 +1721,21 @@ def test_d4_programm_endet_mitten_im_kauf():
         m._engine = e
         e.start()
         assert im_kauf.wait(20)
-        ende = threading.Thread(target=m._sauber_beenden, daemon=True); ende.start()
-        ende.join(0.3)
-        assert ende.is_alive() and not im_journal(e), "das Beenden wartet auf den Kauf"
-        weiter.set(); ende.join(20)
+        # Im echten Programm beendet der Hauptthread, und der lebt bis zum Schluss. Auch hier endet dieser Thread deshalb nicht: Unter Linux
+        # bekaeme sonst der naechste seine Nummer und kaeme damit durch die Sperre.
+        beendet, schluss = threading.Event(), threading.Event()
+        threading.Thread(target=lambda: (m._sauber_beenden(), beendet.set(), schluss.wait(60)), daemon=True).start()
+        assert not beendet.wait(0.3) and not im_journal(e), "das Beenden wartet auf den Kauf"
+        weiter.set()
+        assert beendet.wait(20)
     finally:
         m._engine = merk
-    assert not ende.is_alive() and im_journal(e) == b.gehoert("bot") > 0 and len(b.stops()) == 1, (journal(e), b.stops())
+    assert im_journal(e) == b.gehoert("bot") > 0 and len(b.stops()) == 1, (journal(e), b.stops())
     # Danach geht keine Order mehr raus, auch kein Verkauf: Der Bot-Thread wuerde sonst mitten darin beendet.
     verkauf = threading.Thread(target=lambda: e._exit_position(journal(e)[0], A, 100.0, "Test", SET), daemon=True); verkauf.start()
     ECHTES_SLEEP(0.3)
     assert verkauf.is_alive() and not verkaufs_posts(b)
+    schluss.set()
     e._stop_event.set()
     e = neuer_prozess(b, o)                           # kein Druck auf einen Knopf: Der naechste Start laeuft wie immer
     assert e.is_running() and e.state.status == BotStatus.RUNNING, e.state.last_error
