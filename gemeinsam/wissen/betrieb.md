@@ -126,6 +126,28 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 - Der Server darf das Repo nur lesen.
 - `auto_start=false` steht seit 2026-12-14 in `settings.local.json`. `settings.json` entspricht dem Repo, `skip-worktree` ist aufgehoben.
 
+## Übungs-Bot (Spielgeld, Übungskonto von Trading 212)
+Handelt die beste bisher bekannte Taktik (`strategy_mode: etf`, `h1_bremse`, halber Einsatz) mit echten Orders im Übungskonto. Er hat einen eigenen Ordner, ein eigenes Journal und eigene Schlüssel und kann kein echtes Geld benutzen: Vor jedem Start prüft `server/pruefe_uebung.py` Adresse und Modus.
+- **Immer nur an einer Stelle.** Zwei Übungs-Bots auf einem Konto stören sich genauso wie zwei echte. Wo er gerade läuft: `../stand.md`.
+- Er handelt höchstens einmal am Tag, an Xetra-Tagen zwischen 09:15 und 17:00. An den meisten Tagen passiert nichts, weil sich das Ziel nicht genug bewegt hat.
+- Er hat absichtlich keinen Stop im Markt. Die Taktik steigt über den Tagesschluss aus.
+
+**Auf Olivers PC** (Ordner `C:\Users\olive\trading212-daten`, nicht im Repo): starten mit `uebungsbot-starten.cmd`, ansehen mit `uebungsbot-status.py` oder http://127.0.0.1:8010. Schlüssel nur in `uebungskonto.env`.
+
+**Auf dem Server** (Ordner `/opt/tradebot/uebungsbot`, Dienst `tradebot-uebung`, Dashboard Port 8010 nur über den SSH-Tunnel). Alles läuft über `server/uebungsbot.sh`, jeder Schritt nur auf Olivers Ansage:
+
+| Befehl | Was passiert |
+|---|---|
+| `pruefen`, `status` | nur ansehen |
+| `einrichten COMMIT` | Ordner, Python-Umgebung, Tests, Dienst. Startet nichts. `COMMIT` muss in `main` stehen, sonst `ungemergt` dahinter schreiben |
+| `schluessel < DATEI` | trägt die Zugangsdaten ein, nimmt nur Übungskonten an |
+| `einspielen < DATEI.tar` | übernimmt Journal und Zustand von einem anderen Rechner |
+| `starten`, `stoppen` | gilt auch nach einem Neustart des Servers. Beim Stoppen wartet der Bot bis zu 50 Sekunden auf eine laufende Order |
+| `aktualisieren COMMIT` | testet die neue Fassung neben dem laufenden Bot, schaltet dann um. Läuft sie nicht, geht es von selbst zurück zur alten, auch zu ihren Paketen |
+| `entfernen` | verschiebt alles nach `/opt/tradebot/papierkorb`, löscht nichts |
+
+Den Dienst `tradebot`, seinen Klon und die Papier-Simulation fasst das Skript nicht an, es hat einen eigenen Klon (`uebungsbot-klon`). `server/probe.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch die Fälle, die scheitern müssen (rote Tests, fehlendes Paket, kaputte Fassung, Absturz, abgerissene Verbindung, falsche oder doppelte Schlüssel).
+
 ## Umstieg auf `settings.local.json` (einmalig je Rechner, Stand 2026-12-12)
 Erst nach dem Merge des PR „settings.json trennen“. Nur auf ausdrückliche Ansage der Person am Rechner. Der Pull selbst ändert `settings.json` nicht, lokale Werte bleiben also erhalten, auch wenn man den Umstieg vergisst. Solange er fehlt, schreibt das Dashboard nach `settings.local.json`, und die alten Abweichungen bleiben in `settings.json` liegen.
 
