@@ -516,8 +516,8 @@ class EtfModus:
         if info and info.get("art") == "etf" and info.get("ticker") == tk:
             self.e._kaufsperre_loesen()
 
-    def _handverkauf(self, tk: str, journal: float, depot: float, settings: dict) -> Optional[tuple[float, str, float]]:
-        """Hat ein Mensch Stuecke des Bots verkauft (App, Webseite)? Dann (Kurs, Order-IDs, Stueck), sonst None."""
+    def _handverkauf(self, tk: str, journal: float, depot: float, settings: dict) -> Optional[tuple[float, str, float, bool]]:
+        """Hat ein Mensch Stuecke des Bots verkauft (App, Webseite)? Dann (Kurs, Order-IDs, Stueck, sicher), sonst None."""
         seit = max(datetime.fromisoformat(t["entry_time"]).timestamp() for t in self._lose(tk)) - UHR_SPIELRAUM_S
         try:
             return self.e._handverkauf(tk, journal, depot, seit, self._bekannte_ids(), self._letzter_kurs(tk), settings)

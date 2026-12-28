@@ -136,6 +136,7 @@ class BotEngine:
         self._fremd_zaehler: dict[str, int] = {}          # Ticker -> Durchlaeufe in Folge mit unbekannten Stuecken beim Broker
         self._ohne_fremd = 0                              # Durchlaeufe in Folge ganz ohne unbekannte Stuecke
         self._teil_fehlt: dict[str, int] = {}             # Ticker -> Durchlaeufe in Folge, in denen dem Bot ein Teil seiner Stuecke fehlt
+        self._beleg_unsicher: dict[str, int] = {}         # Ticker -> so oft war ein Verkauf von Hand nur halb belegt (siehe _handverkauf_buchen)
         self.ruhe_grund = ""                              # warum gerade nichts gekauft wird (fuer die Anzeige). Leer = nichts spricht dagegen
         self._sperr_text: Optional[str] = None            # der Teil davon, um den sich ein Mensch kuemmern muss
         self._kill_fehler: Optional[str] = None           # was beim letzten Kill-Switch schiefging, steht bis zum Start im Dashboard
@@ -1910,8 +1911,9 @@ class BotEngine:
         for tk in list(self._missing_counts):
             if tk not in open_tickers or tk in depot:
                 self._missing_counts.pop(tk, None)
-        for tk in set(self._teil_fehlt) - open_tickers:
-            self._teil_fehlt.pop(tk)
+        for zaehler in (self._teil_fehlt, self._beleg_unsicher):
+            for tk in set(zaehler) - open_tickers:
+                zaehler.pop(tk)
         self._nicht_gebucht &= open_tickers
         for tk in set(self.broker_stops.verschwunden) - open_tickers:
             self.broker_stops.geklaert(tk)
@@ -1930,7 +1932,9 @@ class BotEngine:
             verkauf_laeuft = tk in self._verkauf_unklar      # der eigene Verkauf ist noch nicht fertig, deshalb passt das Depot nicht
             if fehlt <= 1e-4:
                 self._teil_fehlt.pop(tk, None)
-                if fehlt < -1e-4 and not verkauf_laeuft:      # mehr da als bekannt: Hat er welche vom Bot verkauft und danach eigene gekauft?
+                if fehlt >= -1e-4:
+                    self._beleg_unsicher.pop(tk, None)
+                elif not verkauf_laeuft:      # mehr da als bekannt: Hat er welche vom Bot verkauft und danach eigene gekauft?
                     self._handverkauf_buchen(trade, tk, da, vom_bot, settings)
                 continue
             gebucht = self._abgleich_mit_historie(trade, tk, settings)
@@ -1999,8 +2003,10 @@ class BotEngine:
 
     def _handverkauf(self, tk: str, vom_bot: float, depot: Optional[float], seit: float, bekannt: Collection[str], ersatzkurs: float,
                      settings: dict, schon: float = 0.0, ausgetragen: Collection[str] = (),
-                     hatte: Callable[[float], float] = lambda wann: 0.0) -> Optional[tuple[float, str, float]]:
-        """Hat ein Mensch in der App oder auf der Webseite Stuecke des Bots verkauft? Dann (Kurs, Order-IDs, Stueck), sonst None.
+                     hatte: Callable[[float], float] = lambda wann: 0.0) -> Optional[tuple[float, str, float, bool]]:
+        """Hat ein Mensch in der App oder auf der Webseite Stuecke des Bots verkauft? Dann (Kurs, Order-IDs, Stueck, sicher), sonst None.
+        sicher = False: Die Historie erklaert nur einen Teil von dem, was im Depot fehlt, oder er hat die Datei erst in der letzten Minute
+        gespeichert. Dann steht wohl noch nicht alles in der Historie, was er getan hat.
         Er kann im selben Titel eigene halten und dazwischen gekauft haben. Deshalb werden seine Orders seit dem Kauf des Bots
         nachgespielt: Bis zum letzten Speichern von data/eigene_bestaende.json gilt, was dort steht. So viele hatte er da selbst, was er
         darueber hinaus verkauft hat, waren Stuecke des Bots. Nach dem Speichern verkauft er zuerst eigene, dann die des Bots. Nur wenn
@@ -2030,6 +2036,7 @@ class BotEngine:
             if not kauf and offen > 1e-6:
                 verkauft.append((ausgang, min(offen, ausgang.menge)))
                 offen -= ausgang.menge
+        frisch = bool(verkauft) and time.time() - gespeichert < 60.0
         for ausgang, kauf, wann in orders:
             if wann <= gespeichert:
                 continue
@@ -2048,10 +2055,11 @@ class BotEngine:
             return None
         neu = [(ausgang, stueck) for ausgang, stueck in verkauft if ausgang.order_id not in ausgetragen] or verkauft
         erloes = sum(stueck * (self._extract_fill_price(ausgang.eintrag) or ersatzkurs) for ausgang, stueck in neu)
-        return erloes / sum(stueck for _, stueck in neu), ",".join(ausgang.order_id for ausgang, _ in neu), menge
+        return (erloes / sum(stueck for _, stueck in neu), ",".join(ausgang.order_id for ausgang, _ in neu), menge,
+                fehlt - menge <= 1e-4 and not frisch)
 
     def _beleg_handverkauf(self, trade: dict, tk: str, da: Optional[float], vom_bot: float,
-                           settings: dict) -> Optional[tuple[float, str, float]]:
+                           settings: dict) -> Optional[tuple[float, str, float, bool]]:
         """_handverkauf fuer einen Trade aus dem Journal. da: Stueck im Depot (None = nicht abgefragt), vom_bot: so viele davon gehoeren
         laut Journal dem Bot. None = kein Beleg, oder die Historie ist nicht abrufbar."""
         def nummern(t: dict, feld: str) -> set[str]:
@@ -2075,10 +2083,18 @@ class BotEngine:
 
     def _handverkauf_buchen(self, trade: dict, tk: str, da: Optional[float], vom_bot: float, settings: dict) -> bool:
         """Hat ein Mensch Stuecke des Bots in der App verkauft, traegt der Bot sie aus und setzt den Stop fuer den Rest neu. False = dafuer
-        gibt es keinen Beleg. da, vom_bot: siehe _beleg_handverkauf."""
+        gibt es keinen Beleg. da, vom_bot: siehe _beleg_handverkauf.
+        Ist der Beleg unsicher (siehe _handverkauf), wartet er bis zu vier Durchlaeufe auf die Historie. Mit einer zu kleinen Zahl laege der
+        neue Stop zum Teil auf Stuecken des Menschen. Bis dahin bleibt der alte Stop, wie er ist."""
         beleg = self._beleg_handverkauf(trade, tk, da, vom_bot, settings)
         if not beleg:
             return False
+        if not beleg[3]:
+            self._beleg_unsicher[tk] = self._beleg_unsicher.get(tk, 0) + 1
+            if self._beleg_unsicher[tk] < 5:
+                logger.info("%s: Verkauf von Hand noch nicht vollstaendig in der Historie, warte.", tk)
+                return False
+        self._beleg_unsicher.pop(tk, None)
         weg = min(beleg[2], abs(trade["quantity"]))
         teil = self._teil_abspalten(trade, weg, settings)
         pnl = self._close_in_journal(teil, tk, beleg[0], self._VON_HAND, beleg[1], settings, price_source="broker") if teil is not None else None

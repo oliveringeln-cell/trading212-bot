@@ -214,7 +214,7 @@ def test_a8_mensch_verkauft_stuecke_des_bots():
 
     b, e, o = verkauft(1.0)
     b.buchungen = [("AAA_US_EQ", m, w) for m, w in ((0.53, "bot"), (0.5, "mensch"))]      # so ist es wirklich verteilt
-    tick(e); tick(e)
+    tick(e); tick(e); tick(e)                         # die Datei ist frisch gespeichert, dann wartet er einen Durchlauf auf die Historie
     assert im_journal(e) == 0.53 and [abs(x["quantity"]) for x in b.stops()] == [0.53], (journal(e), b.stops())
     assert meldung("zum Teil von Hand verkauft") and not gesperrt(o), MELDUNGEN
     b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.01, 2))
@@ -227,7 +227,7 @@ def test_a8_mensch_verkauft_stuecke_des_bots():
         tick(e)
     assert im_journal(e) == 1.03 and "neu speichern" in meldung("fehlen Stücke")[0], (journal(e), MELDUNGEN)
     eigene(o, {A: 0.5})
-    tick(e); tick(e)
+    tick(e); tick(e); tick(e)
     assert im_journal(e) == 0.53 and [abs(x["quantity"]) for x in b.stops()] == [0.53], (journal(e), b.stops())
 
     # Ohne Historie bleibt es unklar: melden. Beim Ausstieg gehen trotzdem nur Stuecke des Bots weg, und der Trade ist zu
@@ -706,7 +706,6 @@ def test_a25_vor_dem_kauf_des_bots_gehandelt():
                 b.von_hand_kaufen(A, kauf)
             if verkauf:
                 b.von_hand_verkaufen(A, verkauf)
-                b.buchungen.append((A, -verkauf, "mensch"))
             Uhr.vor(40)
         if b.bestand(A):                              # er haelt noch welche: Der Bot kauft den Titel gar nicht erst
             tick(e)
@@ -777,6 +776,45 @@ def test_a27_mensch_kauft_mit_und_die_historie_schweigt():
                 z = letzter_trade(e)
                 assert "nie ausgeführt" in z["exit_reason"] and z["pnl_abs"] == 0, z
     print("OK A27: ein Mensch kauft mit, und die Historie schweigt -> spaeter berichtigt, seine Stuecke bleiben liegen")
+
+
+def test_a28_die_historie_zeigt_noch_nicht_alles():
+    """Der Mensch hat frueher eigene gekauft und wieder verkauft. Jetzt kauft er neue und bestaetigt sie sofort, die Historie hinkt nach.
+    Es sieht dann so aus, als haette er mit dem alten Verkauf Stuecke des Bots verkauft. Vorher trug der Bot sie aus und legte den Stop
+    fuer die falsche Menge in den Markt (Zufallstest 1023465)."""
+    for fall, historie, depot, verkauft in (("verkauft auch Stuecke des Bots", 25.0, 0.0, 1.0), ("Historie 150 s spaet", 150.0, 0.0, 1.0),
+                                            ("kauft nur, das Depot ist auch spaet", 40.0, 40.0, 0.0)):
+        b, e, o = gekauft()
+        b.von_hand_kaufen(A, 2.0); Uhr.vor(75)
+        b.von_hand_verkaufen(A, 2.0, stops_weg=False); eigene(o, {})
+        Uhr.vor(100 + historie)
+        alt = b.stops()[0]["id"]
+        b.hist_verzug, b.verzug = historie, depot
+        b.von_hand_kaufen(A, 0.8); eigene(o, {A: 0.8}); Uhr.vor(3)
+        if verkauft:
+            vom_bot_verkauft(b, verkauft); eigene(o, {A: 0.8})
+        for _ in range(7):
+            tick(e)
+            soll = b.gehoert("bot")
+            stop = b.stops()
+            assert len(stop) == 1 and (stop[0]["id"] == alt or abs(stop[0]["quantity"]) == soll), (fall, stop, soll, MELDUNGEN)
+        assert im_journal(e) == b.gehoert("bot") == (0.53 if verkauft else 1.53) and b.gehoert("mensch") == 0.8, (fall, journal(e))
+        assert bool(meldung("von Hand verkauft")) == bool(verkauft), (fall, MELDUNGEN)
+        b.hist_verzug = b.verzug = 0.0
+        b.kurs_setzen(A, b.stops()[0]["stopPrice"] - 0.1)
+        tick(e); tick(e)
+        assert not journal(e) and b.bestand(A) == b.gehoert("mensch") == 0.8, (fall, b.bestand(A))
+
+    # Bleibt es dabei, dass die Historie nur einen Teil erklaert (hier: Zahl in der Datei zu hoch), bucht er nach fuenf Durchlaeufen den Teil
+    b, e, o = gekauft(EIGEN)
+    Uhr.vor(900)
+    eigene(o, {A: EIGEN + 0.3}); Uhr.vor(120)
+    b.von_hand_verkaufen(A, EIGEN + 1.0, stops_weg=False)
+    for i in range(6):
+        tick(e)
+        assert (im_journal(e) == 1.53) == (i < 4), (i, journal(e))
+    assert im_journal(e) == 0.83, journal(e)          # laut seiner Datei waren 5,3 seine, also 0,7 vom Bot
+    print("OK A28: Historie noch nicht vollstaendig -> erst warten, dann buchen. Der Stop liegt nie auf Stuecken des Menschen")
 
 
 # ================================================================ B) Das Depot stimmt gerade nicht
