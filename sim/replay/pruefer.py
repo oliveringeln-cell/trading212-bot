@@ -67,7 +67,7 @@ class Pruefer:
         self._geprueft: set[int] = set()                     # Journal-Trades mit abgeschlossenem Gewinn-Vergleich
         self._einstieg_geprueft: set[int] = set()
         # eigene Wahrheit für Kill-Switch und Tageslimit
-        self._hoch = self._tagesstart = replay.broker.eigenkapital()
+        self._hoch = self._eq_vorher = self._tagesstart = replay.broker.eigenkapital()
         self._kill = False
         self._kill_takte = self._limit_takte = 0
         self._limit_tag = ""
@@ -255,12 +255,14 @@ class Pruefer:
 
     def _kill_und_limit(self, eq: float) -> None:
         """Kleiner Abstand (0,2 bzw. 0,1 Prozentpunkte) und zwei Durchläufe Geduld, weil Bot und Prüfer den Kontostand
-        nicht in derselben Sekunde sehen."""
-        self._hoch = max(self._hoch, eq)
+        nicht in derselben Sekunde sehen. Neuere Bot-Stände glauben beim Kill-Switch einem Hoch und einem Verlust erst, wenn der nächste
+        Durchlauf ihn bestätigt. Dann hat auch der Prüfer einen Durchlauf mehr Geduld."""
+        doppelt = hasattr(self.r.engine, "_equity_vorher")
+        self._hoch, self._eq_vorher = max(self._hoch, min(eq, self._eq_vorher) if doppelt else eq), eq
         pct = float(self.s.get("equity_kill_pct", 0) or 0)
         if pct > 0 and not self._kill:
             self._kill_takte = self._kill_takte + 1 if eq < self._hoch * (1 - (pct + 0.2) / 100) else 0
-            if self._kill_takte >= 2:
+            if self._kill_takte >= (3 if doppelt else 2):
                 self._kill, self._kill_seit = True, self.uhr.jetzt
         limit = float(self.s.get("daily_drawdown_limit_pct", 0) or 0)
         if limit > 0:

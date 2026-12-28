@@ -115,14 +115,17 @@ for b.uhr_versatz in (0.0, 60.0):                                               
     kopf = b.http(httpx.Request("GET", BASIS_URL + "/equity/portfolio")).headers["date"]      # die Uhrzeit steht in jeder Antwort
     assert abs(parsedate_to_datetime(kopf).timestamp() - u.jetzt - b.uhr_versatz) < 2
 assert np.allclose(np.diff(zeiten, axis=0), 60) and abs(zeiten[0][1] - o.fills[0].ts) < 0.002
-# Zwei Teilausführungen: eine Zeile je Order (so ist es angenommen) oder je Teil (nicht gemessen, neueste zuerst)
-o = b.nimm_order("MARKET", TK, 0.5)
-o.teile = [(0.4, 2.0)]
-u.sleep(10); b.bis(u.jetzt)
-zeilen = {}
-for b.historie_je_teil in ("Summe", "Teil", ""):
-    zeilen[b.historie_je_teil] = [(x["order"]["filledQuantity"], x["fill"]["quantity"]) for x in b._verlauf({}, {})["items"] if x["order"]["id"] == o.id]
-assert zeilen == {"": [(0.5, 0.5)], "Summe": [(0.5, 0.3), (0.5, 0.2)], "Teil": [(0.3, 0.3), (0.2, 0.2)]}, zeilen
+# Zwei Teilausführungen: eine Zeile je Order oder je Teil (neueste zuerst). Verkäufe tragen ein Minus, wie am echten Konto gemessen
+for vz in (1, -1):
+    o = b.nimm_order("MARKET", TK, 0.5 * vz)
+    o.teile = [(0.4, 2.0)]
+    u.sleep(10); b.bis(u.jetzt)
+    zeilen = {}
+    for b.historie_je_teil in ("Summe", "Teil", ""):
+        zeilen[b.historie_je_teil] = [(vz * x["order"]["filledQuantity"], vz * x["fill"]["quantity"]) for x in b._verlauf({}, {})["items"]
+                                      if x["order"]["id"] == o.id]
+    assert zeilen == {"": [(0.5, 0.5)], "Summe": [(0.5, 0.3), (0.5, 0.2)], "Teil": [(0.3, 0.3), (0.2, 0.2)]}, zeilen
+assert not {"filledValue", "timeInForce"} & set(b._verlauf({}, {})["items"][0]["order"])      # diese Felder gibt es dort nicht
 # Mensch: kauft und bewegt Geld. Der Broker verwirft den Rest einer Order
 assert b.mensch_kauft(TK, 0.5) and b.orders[max(b.orders)].herkunft == "APP"
 u.sleep(5); b.bis(u.jetzt)
@@ -131,6 +134,8 @@ assert b.geld_bewegen(-10_000) == -round(frei, 2) and abs(b.bargeld) < 0.01 and 
 u.stelle(berlin("2025-03-03", 20))
 o = b.nimm_order("MARKET", TK, 0.1)                                               # Börse zu: Die Order wartet
 assert b.verwirf_rest(o.id, "Test") and o.status == "CANCELLED" and not b.offen and not b.verwirf_rest(o.id, "Test")
+x = b._verlauf({}, {})["items"][0]
+assert "fill" not in x and x["order"]["filledQuantity"] == 0 and x["order"]["status"] == "CANCELLED"
 # Bleibt die Börse einen Tag zu, wird erst am nächsten Handelstag ausgeführt
 u, k, b = klein([(500, 500, 500, 500), (400, 400, 400, 400), (510, 510, 510, 510)])
 u.stelle(berlin("2025-03-03", 20))

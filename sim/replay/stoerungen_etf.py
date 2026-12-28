@@ -54,7 +54,7 @@ ARTEN = {
     "platte_voll": "Festplatte voll oder journal.db von einem anderen Programm gesperrt, auch direkt nach einer Order",
     "uhr_falsch": "Die Uhr des Rechners geht bis zu 110 Sekunden falsch, dazu eine Order mit Problem",
     "depot_leer": "Trading 212 meldet das Depot ein- bis dreimal leer, obwohl Stücke darin liegen, dazu eine Order mit Problem",
-    "historie_je_teil": "Orders werden in zwei Teilen ausgeführt, und die Historie zeigt je Teil eine Zeile (Format nicht gemessen, PR #29)",
+    "historie_je_teil": "Orders werden in zwei Teilen ausgeführt, und die Historie zeigt je Teil eine Zeile (ob es das gibt, ist nicht gemessen)",
     "gemischt": "Vier Arten gleichzeitig",
 }
 _MISCHBAR = ("antwort_verloren", "netz_weg", "zu_viele_anfragen", "serverfehler", "yahoo_aus", "schluss_spaet", "neustart", "kurz_vor_schluss",

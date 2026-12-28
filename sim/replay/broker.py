@@ -656,14 +656,15 @@ class Broker:
     def order_json(self, o: Order, historie: bool = False) -> dict:
         waehrung, erstellt = self.waehrung.get(o.ticker, "USD"), o.erstellt + self.uhr_versatz
         d = {"id": o.id, "ticker": o.ticker, "type": o.art, "side": "BUY" if o.kauf else "SELL", "quantity": round(o.menge, 6),
-             "filledQuantity": round(o.gefuellt, 6), "status": o.status, "strategy": "QUANTITY", "currency": waehrung,
+             "filledQuantity": round(o.gefuellt if o.kauf else -o.gefuellt, 6) or 0.0,      # Verkäufe mit Minus (gemessen 2026-12-28)
+             "status": o.status, "strategy": "QUANTITY", "currency": waehrung,
              "createdAt": iso(math.floor(erstellt)) if historie else iso(erstellt, SOFIA),
              "extendedHours": False, "initiatedFrom": "API" if o.herkunft == "API" else "IOS",
              "instrument": {"ticker": o.ticker, "name": o.sym, "currency": waehrung, "isin": self.isin.get(o.ticker, KEINE_ISIN)}}
-        if not historie:
+        if not historie:                            # beides steht in der Historie nicht
             d["timeInForce"] = o.gueltig
-        if o.gefuellt:
-            d["filledValue"] = round(o.wert, 6)
+            if o.gefuellt:
+                d["filledValue"] = round(o.wert, 6)
         if o.limit:
             d["limitPrice"] = o.limit
         if o.stop:
@@ -688,9 +689,9 @@ class Broker:
         return {"items": items[:n], "nextPagePath": None}
 
     def _zeilen(self, o: Order) -> list[dict]:
-        """Die Zeilen einer erledigten Order in der Historie. Angenommen ist eine Zeile je Order, gemessen hat das noch niemand (PR #29).
-        Mit `historie_je_teil` steht jede Teilausführung in einer eigenen Zeile, neueste zuerst. Als filledQuantity der Order nennt dann
-        jede Zeile die ganze Menge („Summe“) oder nur die dieses Teils („Teil“)."""
+        """Die Zeilen einer erledigten Order in der Historie. Gemessen am 2026-12-28 mit 50 Orders: eine Zeile je Order. Eine Order in
+        mehreren Teilen war nicht dabei. Falls die mehrere Zeilen bekommt, gibt es `historie_je_teil`: Jede Teilausführung steht in einer
+        eigenen Zeile, neueste zuerst. Als filledQuantity nennt jede die ganze Menge („Summe“) oder nur die dieses Teils („Teil“)."""
         if not self.historie_je_teil or len(o.fills) < 2:
             return [self._zeile(o, o, o.id + 1)]
         teile = [replace(o, fills=[f], gefuellt=abs(f.menge), wert=abs(f.menge) * f.preis) for f in reversed(o.fills)]
