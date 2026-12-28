@@ -97,7 +97,7 @@ Ob ein früherer Kauf besser wäre, könnte der Replay messen. Das wäre eine ne
 3. **Ausgeführte Orders** am Übungskonto messen und mit dem nachgebauten Trading 212 vergleichen (Felder, Kurse, Zeitpunkt).
 
 ## Fehlerliste des Bots
-Nachstellen: `python -m sim.replay stoerung --bruchteile --laeufe 1 --zeige --art <Art> --startwert <Nr>`. Zeilennummern: `main`, Stand 2026-12-27. Die letzten beiden Spalten: Verhalten mit PR #8 (`4816c94`) und mit der Bot-Härtung (PR #19, Stand `d880c4f`). Beide sind noch nicht auf `main`. Am Bot-Code der Härtung hat sich seitdem nichts geändert (geprüft bis `c730722`).
+Nachstellen: `python -m sim.replay stoerung --bruchteile --laeufe 1 --zeige --art <Art> --startwert <Nr>`. Zeilennummern: `main`, Stand 2026-12-27. Die letzten beiden Spalten: Verhalten mit PR #8 (`4816c94`) und mit der Bot-Härtung (PR #19, Stand `d880c4f`). Beide sind noch nicht auf `main`. Am Bot-Code der Härtung hat sich seitdem nichts geändert (geprüft bis `c730722`). Die Nummern gelten nur hier: PR #17 hat eine eigene Liste, zufällig auch mit 23 Fehlern, aber mit anderen Nummern.
 
 **Schwer** (doppelte oder unbeaufsichtigte Position, Sicherung wirkungslos)
 
