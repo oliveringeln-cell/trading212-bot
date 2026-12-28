@@ -24,6 +24,7 @@ import time
 from datetime import datetime, timezone
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Collection, Iterator, Optional
 
@@ -121,6 +122,7 @@ class Trading212Client:
         self._instruments_cache_ts: float = 0.0
         self._account_currency: Optional[str] = None
         self._last_call: dict[str, float] = {}
+        self.uhr_abstand: Optional[float] = None      # so viele Sekunden geht dieser Rechner nach (+) oder vor (-), siehe _uhr_vergleichen
         self._pfad: dict[str, str] = {}      # welcher Pfad zuletzt geantwortet hat (siehe _abfrage)
         # Gelernte Nachkommastellen je Titel (siehe erlaubte_stellen). Die Datei setzt BotEngine: data/stueckelung.json.
         self.stueckelung_datei: Optional[Path] = None      # None = nur im Speicher
@@ -173,6 +175,7 @@ class Trading212Client:
                 last_exc = exc
                 time.sleep(1.5 * (attempt + 1))
                 continue
+            self._uhr_vergleichen(resp)
 
             if resp.status_code == 429:
                 reset = resp.headers.get("x-ratelimit-reset", "")
@@ -219,6 +222,13 @@ class Trading212Client:
         if is_order:   # hier kommt eine Order nur nach lauter 429-Antworten an: sicher nicht angelegt
             raise OrderNotSentError(f"Order nicht angenommen: {max_retries}x Rate-Limit (HTTP 429)", status_code=429)
         raise Trading212ApiError(f"Request fehlgeschlagen nach {max_retries} Versuchen: {last_exc}")
+
+    def _uhr_vergleichen(self, resp: httpx.Response) -> None:
+        """In jeder Antwort steht die Uhrzeit des Servers (Kopfzeile „Date“, gemessen 2026-12-28)."""
+        try:
+            self.uhr_abstand = parsedate_to_datetime(resp.headers["date"]).timestamp() - time.time()
+        except (KeyError, TypeError, ValueError):
+            pass                                  # steht nicht dabei: Dann gilt der letzte Vergleich
 
     # Trading 212 hat diese Abfragen umbenannt. Am 2026-12-27 antworteten beide Fassungen, die Doku nennt nur noch die neue.
     NEUER_PFAD = {"/equity/portfolio": "/equity/positions", "/equity/account/cash": "/equity/account/summary",

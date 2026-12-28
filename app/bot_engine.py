@@ -69,6 +69,7 @@ _TZ_CLOSE_MINUTES = {
     "Europe/Rome": 17 * 60 + 30, "Europe/Madrid": 17 * 60 + 30, "Europe/Brussels": 17 * 60 + 30,
 }
 _DEFAULT_MARKET = "US"
+UHR_FALSCH_AB_S = 100     # so viele Sekunden darf die Uhr dieses Rechners von der bei Trading 212 abweichen (siehe _uhr_falsch). Unter 120 bleiben
 
 
 def _einzeln(fn):
@@ -500,11 +501,13 @@ class BotEngine:
         not_aus = self._equity_kill_halt(equity, settings)
         unbekannt = self._bestand_pruefen(positions, settings)
         gesperrt = self._order_unklar_sperre(settings, positions)
+        uhr_falsch = self._uhr_falsch(settings)
         not_aus_text = "Not-Aus (Freigabe: data/equity_guard.json löschen)"
         sperre_text = f"Kaufsperre: {(self._order_unklar_lesen() or {}).get('grund') or 'siehe data/order_unklar.json'}"
         self.ruhe_grund = "; ".join(text for gilt, text in (
             (daily_limit_hit, "Tagesverlust-Grenze"), (self._pause_event.is_set(), "Pause"), (self._settings_fehler, "Einstellungen fehlerhaft"),
-            (not_aus, not_aus_text), (gesperrt, sperre_text), (unbekannt and not gesperrt, "im Depot liegen unbekannte Stücke")) if gilt)
+            (not_aus, not_aus_text), (gesperrt, sperre_text), (unbekannt and not gesperrt, "im Depot liegen unbekannte Stücke"),
+            (uhr_falsch, "die Uhr des Rechners geht falsch")) if gilt)
         # Ins Fehlerfeld des Dashboards kommt nur, was ohne einen Menschen nicht weitergeht. Eine Kaufsperre, die noch niemandem gemeldet
         # wurde, gehoert zu einem Kauf von eben und klaert sich meist selbst.
         sperren = [text for gilt, text in ((not_aus, not_aus_text), (gesperrt and self._order_unklar_erinnert, sperre_text)) if gilt]
@@ -968,7 +971,7 @@ class BotEngine:
             return {"ticker": "?", "grund": "Datei unlesbar"}
         if self._order_unklar_ram is not None and self._order_unklar_ram.get("gespeichert"):
             self._order_unklar_ram = None              # Datei wurde geloescht = freigegeben
-        return self._order_unklar_ram                  # nur noch gesetzt, wenn die Datei nie geschrieben werden konnte
+        return self._order_unklar_ram                  # nur noch gesetzt, wenn die Datei nie geschrieben werden konnte (siehe _order_unklar_sperre)
 
     def _order_unklar_schreiben(self, info: dict) -> bool:
         """Speichert die Sperre. False = nur im Speicher (Datei nicht schreibbar), dann gilt sie bis zum Neustart."""
@@ -1153,6 +1156,8 @@ class BotEngine:
         info = self._order_unklar_lesen()
         if info is None:
             return False
+        if self._order_unklar_ram is info:      # Die Platte war voll. Ohne Datei koennte niemand die Sperre freigeben: nachholen
+            self._order_unklar_schreiben(info)
         kauf = info.get("kauf")
         if isinstance(kauf, dict) and not self._order_unklar_erinnert and time.time() - float(kauf.get("ts") or 0) < 300:
             return True      # gerade erst passiert: Meist klaert der Bot es im naechsten Durchlauf selbst
@@ -1215,7 +1220,8 @@ class BotEngine:
         fremd = {}
         for p in positions:
             bot = vom_bot.get(p.ticker, 0.0)
-            spielraum = max(1e-4, 0.002 * bot) if p.ticker in etf else 1e-4      # der ETF-Modus bucht auf 0,2 % genau
+            # Der ETF-Modus bucht auf 0,2 % genau. Reste unter 1 Euro laesst er liegen, dafuer nimmt Trading 212 keine Order an.
+            spielraum = max(1e-4, 0.002 * bot, 1.0 / p.current_price if p.current_price else 0.0) if p.ticker in etf else 1e-4
             if p.ticker in titel | etf and p.quantity - bot - eigene.get(p.ticker, 0.0) > spielraum:
                 fremd[p.ticker] = (p.quantity, bot)
         return fremd
@@ -1574,6 +1580,17 @@ class BotEngine:
         for tk in verwaist:
             self.broker_stops.cancel(tk)
         return [tk for tk in verwaist if tk in self.broker_stops.orders]
+
+    def _uhr_falsch(self, settings: dict) -> bool:
+        """Geht die Uhr dieses Rechners falsch? Verglichen wird mit der Uhrzeit in den Antworten von Trading 212. Dann keine neuen Kaeufe:
+        Das Handelsfenster stimmt nicht, und eine Order ohne Antwort waere spaeter nicht zu finden, denn gesucht wird auch nach der Zeit."""
+        abstand = getattr(self.client, "uhr_abstand", None)
+        if abstand is None or abs(abstand) <= UHR_FALSCH_AB_S:
+            return False
+        self._notify_selten("uhr", "Trading212-Bot: Uhr des Rechners geht falsch",
+                            f"Sie geht {abs(abstand) / 60:.1f} Minuten {'nach' if abstand > 0 else 'vor'}. Bitte richtig stellen (Windows: Einstellungen, Zeit und "
+                            f"Sprache, „Jetzt synchronisieren“). Bis dahin kauft der Bot nichts, und der ETF-Modus handelt gar nicht.", settings, 6 * 3600)
+        return True
 
     def _notify_selten(self, key: str, titel: str, text: str, settings: dict, abstand_s: float = 3600.0) -> None:
         """Wie notify, aber je `key` hoechstens einmal pro `abstand_s`."""

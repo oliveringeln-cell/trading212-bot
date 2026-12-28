@@ -39,6 +39,7 @@ import threading
 import traceback
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
+from email.utils import formatdate
 from zoneinfo import ZoneInfo
 
 WURZEL = pathlib.Path(os.environ.get("BOT_WURZEL") or pathlib.Path(__file__).resolve().parents[1])      # anderer Stand des Bots zum Vergleich
@@ -421,6 +422,7 @@ class T212:
                 self.haken("nach", m, pfad)
                 raise
             self.haken("nach", m, pfad)
+            antwort.headers["Date"] = formatdate(Rechner.wahr() + self.uhr, usegmt=True)      # wie beim echten Broker (gemessen 2026-12-28)
             return antwort
 
     def _wuerfeln(self, namen):
@@ -824,7 +826,7 @@ class Lauf:
 
     # ---- Mensch
     def mensch(self):
-        z, b, w = self.z, self.w.b, self.w
+        z, b = self.z, self.w.b
         was = z.choice(["kauft", "kauft", "verkauft eigene", "verkauft vom Bot", "verkauft vom Bot", "zahlt ein", "hebt ab", "bestaetigt"])
         if was == "kauft" and b.bar > 200:
             b.mensch_handelt(round(z.uniform(0.05, 0.4) * b.bar / b.kurs, 5))
@@ -837,9 +839,12 @@ class Lauf:
         elif was == "hebt ab" and b.bar > 100:
             b.einzahlen(-round(z.uniform(0.05, 0.5) * b.bar, 2))
         elif was == "bestaetigt" and b.mensch > 0:
-            datei = w.ordner / "eigene_bestaende.json"
-            datei.write_text(json.dumps({TK: round(b.mensch, 6)}), encoding="utf-8")
-            os.utime(datei, (time.time(), time.time()))         # gespeichert nach der virtuellen Uhr, der Bot fragt danach
+            self.eigene_speichern({TK: round(b.mensch, 6)})
+
+    def eigene_speichern(self, zahl):
+        datei = self.w.ordner / "eigene_bestaende.json"
+        datei.write_text(json.dumps(zahl), encoding="utf-8")
+        os.utime(datei, (time.time(), time.time()))             # gespeichert nach der virtuellen Uhr, der Bot fragt danach
 
     def mensch_gibt_frei(self, sofort=False):
         """Der Mensch macht, was in den Meldungen steht: in der App nachsehen, die Zahl seiner eigenen Stuecke in eigene_bestaende.json
@@ -848,7 +853,7 @@ class Lauf:
         if w.sperre.exists() and (sofort or self.z.random() < 0.3):
             eigene, zahl = w.ordner / "eigene_bestaende.json", {TK: round(w.b.mensch, 6)} if w.b.mensch > 1e-6 else {}
             if state_file.lesen(eigene)[1] != zahl:
-                eigene.write_text(json.dumps(zahl), encoding="utf-8")
+                self.eigene_speichern(zahl)
                 w.b.notiz(f"MENSCH berichtigt eigene_bestaende.json: {zahl}")
                 if not sofort and self.z2.random() < 0.3:
                     return                                  # und vergisst, die Sperrdatei zu loeschen
@@ -965,12 +970,13 @@ class Lauf:
             # Er hat Stuecke des Bots verkauft und danach gekauft. Der Bot traegt den Verkauf aus und haelt die neuen fuer die des Menschen.
             # Auch das ist richtig, Stuecke haben keinen Namen.
             b.bot, b.mensch, diff = round(b.bot - diff, 9), round(b.mensch + diff, 9), 0.0
-        if not diff:
-            b.aufgefuellt = 0.0
+        if not w.journal:
+            b.aufgefuellt = 0.0                             # bis dahin kann der Bot den alten Verkauf noch bemerken
         if diff:
             if self.unbekannt_seit is None:
                 self.unbekannt_seit = Rechner.wahr() - 17 * 3600            # seit Mitternacht
-            gemeldet = any(x in t for s, t, _ in w.meldungen if s >= self.unbekannt_seit for x in ("unbekannte Stücke", "unklar", "ungeklärt", "unlesbar", "Hand"))
+            gemeldet = any(x in f"{t} {text}" for s, t, text in w.meldungen if s >= self.unbekannt_seit
+                           for x in ("unbekannte Stücke", "unklar", "ungeklärt", "unlesbar", "Hand"))
             if not gemeldet:
                 self.bruch("R9", f"Bot besitzt {b.bot:g}, Journal {w.journal:g}, Mensch {b.mensch:g}, keine Meldung dazu")
             elif diff > 0:
@@ -992,7 +998,8 @@ class Lauf:
         # Kaeufe ruhen, und das wurde gemeldet, als es begann (Not-Aus, Kaufsperre), oder die Uhr des PCs geht grob falsch: Dann liegen
         # die wenigen Durchlaeufe dieses Tests nicht im Handelsfenster des Bots.
         ruht = (soll * kapital > b.bot * b.kurs and (w.sperre.exists() or state_file.lesen(w.ordner / "equity_guard.json")[1].get("halted"))
-                or abs(Rechner.versatz) > 500)
+                or abs(Rechner.versatz) > 50)
+        ruht = ruht or any(o["wer"] == "bot" and o["tag"] == tag and o["filled"] for o in b.orders)      # heute gehandelt: kein Stillstand
         if ruht or w.s["strategy_mode"] != "etf" or w.e._stop_event.is_set() or w.e._pause_event.is_set() or abstand * kapital < 5 \
                 or abstand < 0.10 * w.einsatz + 0.012:
             self.daneben, self.daneben_seit = 0, Rechner.wahr()

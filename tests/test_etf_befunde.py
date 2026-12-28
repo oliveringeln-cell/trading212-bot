@@ -587,6 +587,139 @@ def hand_datei_berichtigt():
                   f"(Bot besitzt minus Journal, nach dem ersten und zweiten Verkauf): {erg}, doppelt gezaehlte Orders: {doppelt}")
 
 
+# ------------------------------------------------------------------------------------------------ Antwort auf eine Order verloren
+def eigene_eintragen(w, stueck):
+    datei = w.ordner / "eigene_bestaende.json"
+    datei.write_text(json.dumps({TK: stueck}), encoding="utf-8")
+    os.utime(datei, (time.time(), time.time()))             # gespeichert nach der virtuellen Uhr
+
+
+@fall
+def ohne_antwort_dann_hand():
+    """Der Bot verkauft einen Teil, die Antwort geht verloren. Er bucht ihn nach dem Bestand, ohne Order-ID. Am naechsten Tag verkauft
+    der Mensch Stuecke des Bots. Nur die duerfen als Verkauf von Hand zaehlen, nicht noch einmal der des Bots."""
+    erg = {}
+    for hist in (0, 40, 7200):                              # so spaet zeigt die Historie eine Order (Sekunden)
+        w = welt((3, 2, 2))
+        d = folge(3)
+        w.b.verzug["hist"] = hist
+        tag(w, d[0])
+        w.b.p = {"post_504_da": 1.0}
+        tag(w, d[1]); lage(w, f"[Historie {hist} s spaeter] Tag 2, eigener Verkauf ohne Antwort")
+        w.b.p = {}
+        w.uhr(d[2], 560); w.tick(2)
+        n = len(w.b.protokoll)
+        w.b.mensch_handelt(-round(w.b.bot / 4, 5))
+        w.tick(8 + hist // 60); lage(w, "Tag 3, ein Viertel von Hand verkauft"); ablauf(w, n)
+        erg[hist] = (round(w.b.bot - w.journal, 5), sum("von Hand" in t for _, t, _ in w.meldungen))
+        w.zu()
+    return urteil(any(x != (0.0, 1) for x in erg.values()), f"Verzug der Historie: (Bot besitzt minus Journal, Meldungen dazu): {erg}")
+
+
+@fall
+def kill_nach_kauf_ohne_antwort():
+    """Ein Kauf geht ohne Antwort durch, die Historie zeigt ihn 30 s spaeter. Er wird nach dem Bestand gebucht. Dann Kill-Switch, dessen
+    Verkauf nie ankommt.
+    Der Bot darf den Kauf dann nicht als Bewegung von jemand anderem verrechnen und Stuecke austragen, die noch da sind."""
+    w = welt((1, 3, 3))
+    d = folge(2)
+    tag(w, d[0])
+    w.b.p, w.b.verzug["hist"] = {"post_timeout_da": 1.0}, 30
+    w.uhr(d[1], 560); w.tick(1); w.tick(1, pause=0); lage(w, "Tag 2, Kauf ohne Antwort gebucht")
+    n = len(w.b.protokoll)
+    w.b.p = {"post_timeout_weg": 1.0}
+    r = w.e.kill()
+    sag("   Kill-Switch meldet:", r)
+    w.b.p = {}
+    vorher = w.b.bot
+    w.e._stop_event.clear(); w.e._pause_event.set()         # der Bot laeuft wieder an, kauft aber nichts
+    w.tick(20); lage(w, "20 Minuten spaeter"); ablauf(w, n)
+    return urteil(abs(w.b.bot - w.journal) > 1e-6 or w.b.bot != vorher, f"Bot besitzt {w.b.bot:g}, Journal {w.journal:g}")
+
+
+@fall
+def teilverkauf_ohne_beleg():
+    """Verkauf ohne Antwort, nur zum Teil ausgefuehrt, die Historie zeigt stundenlang nichts. Zugleich kauft der Mensch denselben ETF
+    und traegt es erst spaeter ein. Der Bestand allein sagt dann nicht, wie viel verkauft wurde: Der Bot muss warten."""
+    w = welt((3, 0, 0, 0))
+    d = folge(3)
+    w.b.mensch, w.b.einstand = 2.0, 1500.0; w.b._stand()
+    w.uhr(d[0], 550); eigene_eintragen(w, 2.0)
+    tag(w, d[0]); lage(w, "Tag 1")
+    n = len(w.b.protokoll)
+    w.b.verzug["hist"] = 6 * 3600
+    w.b.naechste, w.b.p = [[(0.5, 0.55, "CANCELLED")]], {"post_ohne_id": 1.0}
+    w.uhr(d[1], 560); w.tick(3)
+    w.b.p = {}
+    w.b.mensch_handelt(1.0)
+    w.tick(40); lage(w, "Tag 2, 40 Minuten spaeter")
+    zuviel = [q for _, q, _ in w.b.posts if q < 0][1:]
+    eigene_eintragen(w, 3.0)
+    w.b.verzug["hist"] = 0
+    tag(w, d[2], n=20); lage(w, "Tag 3"); ablauf(w, n)
+    return urteil(zuviel or w.b.bot > 1e-6 or abs(w.b.mensch - 3.0) > 1e-6 or w.journal > 1e-6,
+                  f"zweiter Verkauf vor dem Beleg: {zuviel}, am Ende Bot {w.b.bot:g}, Mensch {w.b.mensch:g} (soll 3), Journal {w.journal:g}")
+
+
+# ------------------------------------------------------------------------------------------------ Uhr, Reste, Platte
+@fall
+def uhr_geht_falsch():
+    """Die Uhr des Rechners geht 10 Minuten vor oder nach. Eine Order ohne Antwort waere dann nicht wiederzufinden, und das
+    Handelsfenster stimmt nicht: Der Bot muss es melden, darf nicht handeln und macht weiter, sobald die Uhr stimmt."""
+    schlimm = {}
+    for versatz in (-600, 600):
+        w = welt((3, 3))
+        d = folge(2)
+        Rechner.verstellen(versatz)
+        tag(w, d[0], minute=600); lage(w, f"[Uhr {versatz:+d} s] Tag 1")
+        meldung = [t for _, t, _ in w.meldungen if "Uhr" in t]
+        vorher = len(w.b.posts)
+        Rechner.verstellen(-versatz)
+        tag(w, d[1]); lage(w, "Tag 2, Uhr richtig")
+        schlimm[versatz] = (vorher, len(meldung), len(w.b.posts))
+        w.zu()
+    return urteil(any(x != (0, 1, 1) for x in schlimm.values()), f"(Orders mit falscher Uhr, Meldungen, Orders danach): {schlimm}")
+
+
+@fall
+def rest_unter_einem_euro():
+    """Im Depot fehlen 0,0005 Stueck (75 Cent), etwa vom Runden, und das sind mehr als 0,2 % vom Bestand. Dafuer darf der Bot
+    niemanden fragen und nicht aufhoeren zu kaufen: Er traegt den Rest aus."""
+    w = welt((3, 3, 3), bar=100.0)
+    d = folge(2)
+    tag(w, d[0])
+    w.b._buche(-0.0005, 1500.0, "bot"); w.b._stand()
+    tag(w, d[1], n=14); lage(w, "Tag 2")
+    return urteil(w.sperre.exists() or abs(w.b.bot - w.journal) > 1e-6, f"Kaufsperre {w.sperre.exists()}, Bot {w.b.bot:g}, Journal {w.journal:g}")
+
+
+@fall
+def sperre_ohne_datei():
+    """Die Platte ist voll, als der Bot Kaeufe sperrt (unbekannte Stuecke im Depot). Ohne Datei koennte niemand die Sperre
+    freigeben. Sobald wieder Platz ist, muss sie da sein."""
+    w = welt((1, 1, 1))
+    d = folge(2)
+    tag(w, d[0])
+    voll, echt = [True], p.state_file.schreiben
+
+    def schreiben(pfad, daten, mit_sicherung=True):
+        if voll[0] and pathlib.Path(pfad).name == "order_unklar.json":
+            raise OSError(28, "No space left on device")
+        return echt(pfad, daten, mit_sicherung)
+    p.state_file.schreiben = schreiben
+    try:
+        w.b.mensch_handelt(1.0)
+        w.tick(4); waehrend = (w.sperre.exists(), w.e._order_unklar_lesen() is not None)
+        voll[0] = False
+        w.tick(1); lage(w, "wieder Platz")
+        danach = w.sperre.exists()
+        w.sperre.unlink(missing_ok=True); eigene_eintragen(w, 1.0)
+        w.tick(1); frei = w.e._order_unklar_lesen() is None
+    finally:
+        p.state_file.schreiben = echt
+    return urteil(waehrend != (False, True) or not danach or not frei, f"(Datei, Sperre) bei voller Platte {waehrend}, danach Datei {danach}, frei {frei}")
+
+
 @fall
 def kill_wartet_lange():
     """Eine Kauf-Order wartet seit 12 Minuten (Handel ausgesetzt). Kill-Switch: Das Storno kommt zu spaet, die Order wird gerade
