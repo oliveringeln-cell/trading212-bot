@@ -124,6 +124,7 @@ class FakeBroker:
             order.update(status="CANCELLING", rest=self.storno_verspaetet)
         else:
             self.offen.remove(order)
+        self.historie.insert(0, {"order": {**order, "status": "CANCELLED", "filledQuantity": 0.0}})      # steht dort sofort (gemessen)
 
     def get_open_orders(self):
         self._pruefe_fehler("get_open_orders")

@@ -585,7 +585,7 @@ def test_n04c_verkauft_aber_das_depot_hinkt_hinterher():
     b.von_hand_kaufen(A, alt["quantity"])
     e.journal.log_entry(ticker=A, yf_symbol="AAA", quantity=alt["quantity"], entry_price=100.0, entry_reason="neu", stop_loss=99.0,
                         take_profit=200.0, t212_entry_order_id="1", entry_time=alt["entry_time"])
-    assert e._verkauf_lage(journal(e)[0], A) == ("frei", None)
+    assert e._verkauf_lage(journal(e)[0], A, e.TEST_SET) == ("frei", None)
     print("OK N4c: laut Historie schon verkauft -> kein zweiter Verkauf, Journal mit echtem Kurs geschlossen")
 
 
@@ -754,21 +754,22 @@ def test_n07a_storno_scheitert_beim_ausstieg():
     print("OK N7a: Storno des Stops scheitert beim Ausstieg -> Trade bleibt offen, spaeter verkauft")
 
 
-def test_n07b_kein_verwaister_stop():
-    """Verkauft wurde (es lagen noch eigene Stuecke eines Menschen im Titel), das Storno des Stops scheiterte. Vorher vergass der
-    Bot diesen Stop. Er blieb unbefristet im Markt und haette spaeter die Stuecke des Menschen verkauft."""
+def test_n07b_stop_nicht_stornierbar_neben_eigenen_stuecken():
+    """Im selben Titel liegen eigene Stuecke eines Menschen, das Storno des Stops scheitert. Verkauft der Bot trotzdem, liegt danach
+    knapp unter dem Kurs ein Stop auf den Stuecken des Menschen. Also warten: Der Stop schuetzt die Position ja weiter."""
     b, e, o = gekauft(1.53)
+    menge = journal(e)[0]["quantity"]
     b.bei_delete = lambda x, n: "502"
     unter_den_stop(b, e)
-    tick(e)
-    assert not journal(e) and b.bestand(A) == 1.53 and len(b.stops()) == 1, "Ausgangslage: verkauft, der Stop liegt noch"
+    tick(e); tick(e)
+    assert len(journal(e)) == 1 and b.bestand(A) == round(1.53 + menge, 6) and len(b.stops()) == 1 and not verkaufs_posts(b)
     e, _ = bot(b, o, wl=NUR_A)                        # auch nach einem Neustart
     tick(e)
+    assert len(journal(e)) == 1 and len(b.stops()) == 1 and not verkaufs_posts(b)
     b.bei_delete = lambda x, n: None
     tick(e)
-    assert not b.stops(), "ein Stop ohne offenen Trade muss weg"
-    assert b.bestand(A) == 1.53 and not e.broker_stops.orders
-    print("OK N7b: Stop ohne offenen Trade -> wird weiter storniert, bis er weg ist")
+    assert not journal(e) and b.bestand(A) == 1.53 and not b.stops() and not e.broker_stops.orders, "jetzt geht es normal weiter"
+    print("OK N7b: Stop laesst sich nicht stornieren, ein Mensch haelt denselben Titel -> erst verkaufen, wenn er weg ist")
 
 
 # ================================================================ N10) Beim Wiederfinden zaehlt auch der Preis
@@ -880,16 +881,17 @@ def test_p10d_in_der_app_verkauft():
     assert not journal(e) and z["exit_price"] == 161.0 and z["exit_price_source"] == "broker", (z["exit_price"], z["exit_price_source"])
     assert z["exit_reason"].startswith("Abgleich"), z["exit_reason"]
 
-    b, e, o = gekauft()                               # Historie nicht abrufbar: wie bisher im zweiten Durchlauf mit dem Stop-Preis
+    b, e, o = gekauft()                               # Historie nicht abrufbar: erst im zehnten Durchlauf mit dem Stop-Preis
     b.bei_get = lambda pfad, n: "502" if "history" in pfad else None
     stopp = b.stops()[0]["stopPrice"]
     b.stop_ausloesen(A, 130.0)
-    tick(e)
-    assert len(journal(e)) == 1, "ohne Beleg erst im zweiten Durchlauf"
+    for _ in range(9):
+        tick(e)
+    assert len(journal(e)) == 1, "ohne Beleg erst im zehnten Durchlauf"
     tick(e)
     z = letzter_trade(e)
     assert not journal(e) and z["exit_price"] == stopp and z["exit_price_source"] == "schaetzung" and "geschaetzt" in z["exit_reason"], z
-    print("OK P10d: in der App verkauft -> echter Kurs. Historie nicht abrufbar -> Schaetzung wie bisher")
+    print("OK P10d: in der App verkauft -> echter Kurs. Historie nicht abrufbar -> nach zehn Durchlaeufen geschaetzt")
 
 
 def test_p10e_mensch_verkauft_nur_eigene_stuecke():
@@ -1151,7 +1153,14 @@ def test_n08i_kill_laesst_keinen_stop_zurueck():
     r = e.kill()
     assert r["closed_positions"] == [A] and len(b.stops()) == 1
     assert len(r["errors"]) == 1 and A in r["errors"][0] and "Stop" in r["errors"][0], f"der Stop liegt noch im Markt, gesagt wird: {r}"
-    print("OK N8i: Kill storniert den Stop noch einmal oder sagt, dass er noch im Markt liegt")
+    assert "Stop" in e.state.last_error, "das muss auch im Dashboard stehen"
+    e, _ = bot(b, o, wl=NUR_A)                        # laeuft der Bot spaeter wieder, raeumt er ihn weg
+    tick(e)
+    assert len(b.stops()) == 1
+    b.bei_delete = lambda x, n: None
+    tick(e)
+    assert not b.stops() and b.bestand(A) == 3.0 and not e.broker_stops.orders, "ein Stop ohne offenen Trade muss weg"
+    print("OK N8i: Kill storniert den Stop noch einmal oder sagt, dass er noch im Markt liegt. Der naechste Start raeumt ihn weg")
 
 
 def test_n08j_haengender_kauf_wird_nach_dem_kill_noch_verkauft():

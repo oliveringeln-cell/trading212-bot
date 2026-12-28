@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 class BrokerStopGuard:
     VERIFY_EVERY_S = 300.0
+    UNGEKLAERT_S = 600.0      # so lange wird hoechstens auf Auskunft gewartet, was aus einem verschwundenen Stop wurde
 
     def __init__(self, client, state_file: Path):
         self.client = client
@@ -24,6 +25,9 @@ class BrokerStopGuard:
         self.orders: dict[str, dict] = self._load()
         self._last_verify = float("-inf")
         self._last_try: dict[str, float] = {}
+        # Ticker -> (Order-ID, Zeit): Der Stop war beim Storno schon weg, hat also vermutlich ausgeloest. Bis die Order-Historie das
+        # zeigt, sind die Stuecke im Depot vielleicht nur noch die eines Menschen (siehe BotEngine._verkauf_lage).
+        self.verschwunden: dict[str, tuple[str, float]] = {}
 
     # -- Zustand --
     def _load(self) -> dict:
@@ -59,6 +63,7 @@ class BrokerStopGuard:
         except Exception as exc:
             logger.warning("Broker-Stop %s fuer %s nicht stornierbar (evtl. schon ausgeloest/weg): %s", rec["id"], ticker, exc)
             if getattr(exc, "status_code", None) == 404:
+                self.verschwunden[ticker] = (str(rec["id"]), time.time())
                 self.forget(ticker)
             return False
         self.forget(ticker)
@@ -88,6 +93,7 @@ class BrokerStopGuard:
             return
         for tk, rec in list(self.orders.items()):
             if str(rec["id"]) in pending:
+                rec.pop("vermisst", None)
                 continue
             try:
                 ausgang = order_ausgang(self.client, order_id=rec["id"])
@@ -98,8 +104,26 @@ class BrokerStopGuard:
                 logger.warning("Broker-Stop %s fuer %s hat ausgeloest.", rec["id"], tk)
                 rec["ausgeloest"] = True
                 continue
+            if ausgang is None and not rec.get("vermisst"):
+                # Weder offen noch in der Historie. Ein Storno stuende dort sofort, also hat er wohl gerade ausgeloest. Haelt ein
+                # Mensch denselben Titel, laege ein neuer Stop auf dessen Stuecken: erst neu setzen, wenn es beim naechsten Mal noch so ist.
+                logger.warning("Broker-Stop %s fuer %s ist verschwunden, was daraus wurde, ist noch unklar.", rec["id"], tk)
+                rec["vermisst"] = True
+                continue
             logger.warning("Broker-Stop %s fuer %s nicht mehr aktiv - wird neu gesetzt.", rec["id"], tk)
             self.forget(tk)
+
+    def _ungeklaert(self, ticker: str) -> bool:
+        """Verschwand der letzte Stop, ohne dass die Historie schon zeigt, was daraus wurde? Dann noch keinen neuen setzen: Hat er
+        ausgeloest, laege der neue auf den Stuecken eines Menschen. Wirft, wenn die Historie nicht abrufbar ist."""
+        order_id, seit = self.verschwunden.get(ticker, ("", 0.0))
+        if not order_id or time.time() - seit > self.UNGEKLAERT_S:
+            return False
+        ausgang = order_ausgang(self.client, order_id=order_id)
+        if ausgang is not None and not ausgang.menge:
+            self.verschwunden.pop(ticker, None)      # storniert: Die Stuecke des Bots sind noch da
+            return False
+        return True
 
     def sync(self, ticker: str, quantity: float, software_stop: float, live_price: float,
              offset_pct: float = 0.3, min_raise_pct: float = 0.3) -> str:
@@ -120,6 +144,8 @@ class BrokerStopGuard:
             if now - self._last_try.get(ticker, float("-inf")) < 60.0:
                 return "skip"
             self._last_try[ticker] = now
+            if not rec and self._ungeklaert(ticker):
+                return "skip"
             # Kein Stop gemerkt? Dann erst beim Broker nachsehen, ob doch schon einer liegt: nach einem unklaren
             # Versuch (Antwort fehlte), nach einem Neustart oder wenn broker_stops.json verloren ging.
             if not rec and self._adopt_open_stop(ticker, qty):
@@ -142,6 +168,7 @@ class BrokerStopGuard:
                 logger.warning("Broker-Stop fuer %s ohne Order-ID zurueckgekommen: %s", ticker, res.raw)
                 return "error"
             self.orders[ticker] = {"id": res.order_id, "price": price, "qty": qty, "ts": time.time()}
+            self.verschwunden.pop(ticker, None)
             self._save()
             logger.info("Broker-Stop %s: %s x%.4f @ %.2f (Order %s)", "ersetzt" if replaced else "gesetzt", ticker, qty, price, res.order_id)
             return "replaced" if replaced else "placed"
@@ -167,6 +194,7 @@ class BrokerStopGuard:
             except (TypeError, ValueError):
                 continue
             self.orders[ticker] = {"id": str(o.get("id")), "price": stop_price, "qty": qty, "ts": time.time()}
+            self.verschwunden.pop(ticker, None)
             self._save()
             logger.warning("Broker-Stop %s fuer %s lag schon beim Broker und wurde uebernommen.", o.get("id"), ticker)
             return True

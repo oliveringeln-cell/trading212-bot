@@ -447,10 +447,9 @@ def unbekannt_still():
     w.b.bot = 3.0; w.b.einstand = 1500.0; w.b._stand()      # z. B. nach einem vergessenen Kauf oder mit neuem data-Ordner
     for i in range(4):
         tag(w, d[i]); lage(w, f"Tag {i + 1}")
-    zu_viel = [t for _, t, _ in w.meldungen if "fremd" in t or "unbekannt" in t]
     sag("   Meldungen:", [(t, x[:110]) for _, t, x in w.meldungen])
-    tage_ohne = [berlin(t).date().isoformat() for t, ti, _ in w.meldungen if "fremd" in ti]
-    return urteil(len(tage_ohne) < 4, f"gemeldet nur an {tage_ohne} von {[str(x) for x in d]}, also nur solange der Bot selbst Stuecke im Journal hat")
+    gemeldet = {berlin(t).date() for t, _, text in w.meldungen if f"liegen 3 Stück {TK}" in text}
+    return urteil(gemeldet != set(d), f"gemeldet nur an {sorted(map(str, gemeldet))}, nicht an jedem der vier Tage")
 
 
 # ------------------------------------------------------------------------------------------------ Kill-Switch

@@ -519,18 +519,10 @@ class EtfModus:
         """Erklaeren Verkaeufe, die nicht vom Bot sind (App, Webseite), die fehlende Menge? Dann (Kurs, Order-IDs), sonst None."""
         seit = max(datetime.fromisoformat(t["entry_time"]).timestamp() for t in self._lose(tk)) - UHR_SPIELRAUM_S
         try:
-            verkaeufe = [v for v, bestellt in orders_laut_historie(self.e.client, tk, seit, self._bekannte_ids()) if bestellt < 0]
+            return self.e._handverkauf(tk, fehlt, seit, self._bekannte_ids(), self._letzter_kurs(tk))
         except Exception as exc:
             logger.warning("ETF-Modus: Order-Historie nicht abrufbar (%s), fehlende Stuecke in %s noch ungeklaert", exc, tk)
             return None
-        menge, erloes, ids = 0.0, 0.0, []
-        for v in verkaeufe:
-            menge += v.menge
-            erloes += v.menge * (self.e._extract_fill_price(v.eintrag) or self._letzter_kurs(tk))
-            ids.append(v.order_id)
-            if menge >= fehlt or _voll(menge, fehlt):
-                return erloes / menge, ",".join(ids)
-        return None
 
     def _bekannte_ids(self) -> set[str]:
         """Order-IDs, deren Ausgang schon gebucht ist oder die nichts bewirkt haben. Eine gesuchte Order kann keine davon sein."""
@@ -607,7 +599,7 @@ class EtfModus:
         if self.st.get("schritte") and self.st["schritte"][0]["art"] == "KAUF" and nur_verkaufen:
             s = self.st["schritte"][0]
             self.e.state.set_signal(ticker[s["etf"]], "HOLD", f"{self.st['grund']} | Ziel {s['anteil']:.0%}, aber Käufe ruhen "
-                                    f"(Pause, Tageslimit, Not-Aus oder Kaufsperre)", self._letzter_kurs(ticker[s["etf"]]), {})
+                                    f"({self.e.ruhe_grund or 'die Zustandsdatei war unlesbar'})", self._letzter_kurs(ticker[s["etf"]]), {})
             return
         if not all(self._papier_pruefen(s, tk, settings) for s, tk in ticker.items()):
             return
