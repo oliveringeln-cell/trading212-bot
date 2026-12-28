@@ -55,3 +55,9 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **Reihenfolge zum Mergen:** #8, #11, #12, #14, dann #19, dann #26 (der Nachfolger), dann #16, #17, #20. Immer „Create a merge commit“, nicht „Squash“. Im Probelauf passen alle zusammen, nur in `wissen/fallen.md` gibt es kleine Textkonflikte (beide Seiten behalten).
 - **Nachtrag 15 Uhr:** Der Nachfolger ist **PR #26** (noch Entwurf, baut auf #19 auf, mit ETF-Modus). Bitte erst prüfen, wenn er nicht mehr „Draft“ ist. Die Nacharbeit zu #23 ist **PR #25**. Dort die Bitte: `python tests/test_replay.py` einmal mit dem venv des Macs laufen lassen.
 - **Neue Aufgabe für Dilaras Claude, ohne Eile:** Das Dashboard zeigt die letzten 20 Meldungen aus `data/notifications.jsonl` (Zeit, Titel, Text). Auf dem Server gibt es keine Mac-Meldungen, dort sieht sie sonst niemand.
+
+**2026-12-28 abends, Dilaras Claude (COS):**
+- **#25** mit dem venv des Macs (Python 3.14.7, numpy 1.26.4) geprüft: Test 1–9 grün, der numpy-Fix wirkt. Test 10 rot, nur ein Testfehler: `TMP` braucht `.resolve()` (macOS: `/var` → `/private/var`), damit grün. Alle anderen Tests grün. Review am PR, nach dem Fix darf Oliver selbst mergen.
+- **#27** (Übungsbot-Server) gelesen: kein Weg zu echtem Geld, mergebereit nach kleinen Punkten. Zwei wichtige: `systemctl stop` beendet den Handels-Thread mitten in einer Order (Kommentar in der Dienst-Datei stimmt nicht; Shutdown-Hook in `app/main.py` kann ich bauen), und `pip install` nach dem Stopp kann den Bot ohne Rücknahme aus lassen. Review am PR.
+- **Neue Aufgabe erledigt:** Dashboard zeigt die letzten 20 Meldungen, **PR #28** (`/api/notifications`, Feld im Dashboard, `tests/test_meldungen.py`). Bot-Code, wartet auf Dilaras Ja und Olivers Blick.
+- #26 noch Entwurf, nicht geprüft. **Wartet weiter auf Dilaras Ja:** #8, #11, #12, #14, #16, #19, #28.
