@@ -6,6 +6,7 @@ bricht der Lauf mit einer Meldung ab (Schreibsperre).
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
 import logging
 import os
@@ -32,6 +33,7 @@ EIGENER_ORDNER = Path(__file__).resolve().parents[2]
 _GEHEIM = ("T212_", "ENABLE_LIVE", "TWELVEDATA", "DASHBOARD_", "ALPACA", "LOG_LEVEL")
 _MODULE = ("config", "indicators", "journal", "market_data", "notifications", "risk_manager", "state",
            "trading212_client", "broker_stop", "strategy.base", "strategy.swing_pullback", "bot_engine")
+_NEUERE = ("state_file", "kalender", "strategy.etf_ziel", "etf_modus")      # gibt es erst in Ständen mit ETF-Modus
 
 
 class NetzGesperrt(RuntimeError):
@@ -152,6 +154,9 @@ def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
             os.chdir(leer)
             with schreibsperre(ordner):
                 importlib.import_module("app.bot_engine")
+                for n in _NEUERE:                       # der Bot lädt sie erst bei Bedarf, dann bekämen sie die echte Uhr
+                    if (ordner / "app" / f"{n.replace('.', '/')}.py").exists():
+                        importlib.import_module(f"app.{n}")
         finally:
             os.chdir(cwd)
             pathlib.Path.mkdir = echt_mkdir
@@ -160,7 +165,8 @@ def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
                 os.rmdir(leer)
             except OSError:
                 pass
-    m = SimpleNamespace(ordner=ordner, **{n.replace(".", "_"): importlib.import_module(f"app.{n}") for n in _MODULE})
+    m = SimpleNamespace(ordner=ordner, **{n.replace(".", "_"): importlib.import_module(f"app.{n}") for n in _MODULE},
+                        **{n.replace(".", "_"): sys.modules.get(f"app.{n}") for n in _NEUERE})
     if Path(m.bot_engine.__file__).resolve().parents[1] != ordner:
         raise RuntimeError(f"Falscher Bot-Code geladen: {m.bot_engine.__file__}")
     ohne_schluessel(m)
@@ -194,8 +200,24 @@ def code_stand(app_ordner: Optional[str] = None) -> str:
     def stand(wo: Path, *pfade) -> str:
         s = git(wo, "log", "-1", "--format=%h vom %cs", "--", *pfade)
         return s + (" mit lokalen Änderungen" if s and git(wo, "status", "--porcelain", "--", *pfade) else "")
+
+    def ausgepackt() -> str:
+        """Ein mit `git archive` ausgepackter Ordner weiß nichts mehr von Git. Dann werden seine Dateien mit den Branches
+        dieses Repos verglichen. Zurück: der Commit, wenn alles übereinstimmt."""
+        def blob(p: Path) -> str:
+            daten = p.read_bytes().replace(bytes([13, 10]), bytes([10]))      # auf Windows packt git andere Zeilenenden aus
+            return hashlib.sha1(f"blob {len(daten)}".encode() + bytes(1) + daten).hexdigest()
+        da = {p.relative_to(ordner).as_posix(): blob(p) for p in [*(ordner / "app").rglob("*.*"), *(ordner / n for n in bot[1:])]
+              if p.is_file() and "__pycache__" not in p.parts}
+        for zweig in git(EIGENER_ORDNER, "for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes").split():
+            zeilen = [z.split(None, 3) for z in git(EIGENER_ORDNER, "ls-tree", "-r", zweig, "--", *bot).splitlines()]
+            if zeilen and {z[3]: z[2] for z in zeilen} == da:
+                return git(EIGENER_ORDNER, "log", "-1", "--format=%h vom %cs", zweig, "--", *bot)
+        return ""
     try:
         app, replay, zweig = stand(ordner, *bot), stand(EIGENER_ORDNER, "sim/replay"), git(ordner, "rev-parse", "--abbrev-ref", "HEAD")
+        if not app and (app := ausgepackt()):
+            zweig = "keiner (ausgepackt)"
     except OSError:
         app = replay = zweig = ""
     return f"`{ordner.name}`, Branch {zweig}, Commit {app}, Replay-Commit {replay}" if app else f"`{ordner}`"

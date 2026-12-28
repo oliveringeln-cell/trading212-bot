@@ -9,6 +9,9 @@ Drei Quellen für den Verlauf INNERHALB eines Tages, in dieser Reihenfolge:
 Der Broker (broker.py) und der Kursabruf des Bots lesen denselben Verlauf. Die laufende Tageskerze enthält nur
 den bisherigen Verlauf, so liefert Yahoo sie auch.
 
+Titel mit der Endung „.DE“ handeln an Xetra: eigene Handelstage und Uhrzeiten, ein eigener Tagesgang, und der Bot sieht
+ihre Kurse rund 15 Minuten verspätet (wie bei Yahoo). Alles andere handelt in New York.
+
 Gelesen wird mit eigenem SQL statt mit sim/kerzen/archiv.lesen. Für unsere Titel kommt dasselbe heraus (geprüft
 2026-12-27), nur an 17 Titel-Tagen mit Stundenkerzen rechnet `lesen` einen Aktiensplit nach. Diese Tage fallen hier
 durch die 1-%-Regel (_verlauf_neu), dann gilt Quelle 3.
@@ -33,9 +36,11 @@ STANDARD_DB = Path.home() / "trading212-daten" / "kerzen.db"
 INDEX = "^GSPC"
 FX = "EURUSD=X"
 NY = ZoneInfo("America/New_York")
+BERLIN = ZoneInfo("Europe/Berlin")
 LONDON = ZoneInfo("Europe/London")
 UTC = dt.timezone.utc
 BALKEN_S = 300.0
+XETRA_VERZUG_S = 900.0                          # so alt sind Yahoos Xetra-Kurse
 SPALTEN = ["open", "high", "low", "close", "volume"]
 _STUFEN = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000)
 
@@ -117,6 +122,12 @@ def ist_halber_tag(tag: dt.date) -> bool:
 
 class Kalender:
     """Handelstage der US-Börse. Welche Tage das sind, sagt der Index im Archiv (Feiertage fehlen dort)."""
+    zone, zone_name, auf_um = NY, "America/New_York", (9, 30)
+
+    @staticmethod
+    def zu_um(tag: dt.date) -> tuple[int, int]:
+        """Uhrzeit des Handelsschlusses (Stunde, Minute)."""
+        return (13, 0) if ist_halber_tag(tag) else (16, 0)
 
     def __init__(self, tage: Iterable[int]):
         self.tage = sorted(set(int(t) for t in tage))
@@ -124,12 +135,11 @@ class Kalender:
         self.zu: dict[int, float] = {}
         for t in self.tage:
             d = dt.date.fromordinal(t)
-            h = 13 if ist_halber_tag(d) else 16
-            self.auf[t] = dt.datetime(d.year, d.month, d.day, 9, 30, tzinfo=NY).timestamp()
-            self.zu[t] = dt.datetime(d.year, d.month, d.day, h, 0, tzinfo=NY).timestamp()
+            self.auf[t] = dt.datetime(d.year, d.month, d.day, *self.auf_um, tzinfo=self.zone).timestamp()
+            self.zu[t] = dt.datetime(d.year, d.month, d.day, *self.zu_um(d), tzinfo=self.zone).timestamp()
         self._auf = [self.auf[t] for t in self.tage]
         self._zu = [self.zu[t] for t in self.tage]
-        self.index = pd.DatetimeIndex([dt.date.fromordinal(t) for t in self.tage]).tz_localize("America/New_York")
+        self.index = pd.DatetimeIndex([dt.date.fromordinal(t) for t in self.tage]).tz_localize(self.zone_name)
         self.stelle = {t: i for i, t in enumerate(self.tage)}
 
     def sitzung(self, ts: float) -> Optional[tuple[float, float]]:
@@ -143,19 +153,43 @@ class Kalender:
         i = bisect_right(self._zu, ts) - 1
         return self.tage[i] if i >= 0 else None
 
+    def streiche(self, tag: int) -> None:
+        """An diesem Tag bleibt die Börse zu (Störung). Nur für Tage, die noch nicht begonnen haben."""
+        i = self.stelle[tag]
+        for liste in (self.tage, self._auf, self._zu):
+            del liste[i]
+        del self.auf[tag], self.zu[tag]
+        self.index = self.index.delete(i)
+        self.stelle = {t: j for j, t in enumerate(self.tage)}
+
+
+class XetraKalender(Kalender):
+    """Handelstage an Xetra, 9:00 bis 17:30 Uhr. Welche Tage das sind, sagen die Tageskerzen des ETF im Archiv."""
+    zone, zone_name, auf_um = BERLIN, "Europe/Berlin", (9, 0)
+
+    @staticmethod
+    def zu_um(tag: dt.date) -> tuple[int, int]:
+        """Am letzten Handelstag des Jahres ist um 14 Uhr Schluss: am 30.12., sonst am Freitag davor."""
+        letzter = tag.month == 12 and (tag.day == 30 or (tag.weekday() == 4 and tag.day in (28, 29)))
+        return (14, 0) if letzter else (17, 30)
+
 
 # ---------------------------------------------------------------------------
 # Tagesverlauf
 # ---------------------------------------------------------------------------
-def _schwankung(n_tag: int) -> np.ndarray:
+def _schwankung(n_tag: int, xetra: bool = False) -> np.ndarray:
     """Typische Schwankung je 5-Minuten-Kerze im Lauf des Tages: zur Eröffnung rund sechsmal so stark wie mittags.
-    Gemessen an 1.782 echten Titel-Tagen (2026-10-21 bis 2026-12-24)."""
+    Gemessen an 1.782 echten Titel-Tagen (2026-10-21 bis 2026-12-24).
+    Xetra: Der Nasdaq-ETF ist morgens ruhig, ab 14:30 Uhr (US-Zahlen) lebhafter und zur US-Eröffnung um 15:30 Uhr am
+    stärksten. Gemessen an 45 echten Tagen von SXRV.DE (2026-10-22 bis 2026-12-23)."""
     i = np.arange(n_tag)
+    if xetra:
+        return np.where(i < 66, 0.6, np.where(i < 78, 1.0, 1.25 + 1.55 * np.exp((78.0 - i) / 3)))
     return 0.68 + 1.45 * np.exp(-i / 14) + 1.85 * np.exp(-i / 0.8) + 0.9 * np.exp(-(n_tag - 1.0 - i))
 
 
 @lru_cache(maxsize=128)
-def _vorlagen(ab: int, n: int, n_tag: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _vorlagen(ab: int, n: int, n_tag: int, xetra: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Vorrat zufälliger Verläufe für die Kerzen ab … ab+n eines Tages, auf Tief = 0 und Hoch = 1 gebracht.
     Zurück: Punkte (Anzahl, n, 4), Lage von Eröffnung und Schluss (Anzahl, 2), ob das Tief zuerst kommt.
 
@@ -164,7 +198,7 @@ def _vorlagen(ab: int, n: int, n_tag: int) -> tuple[np.ndarray, np.ndarray, np.n
     256 KB groß ist (numpy-Fehler 28681). Die Verläufe sprangen dadurch an jeder Kerzengrenze."""
     anzahl = 6000 if n > 40 else 3000
     rng = np.random.default_rng([2027, ab, n, n_tag])
-    sig = _schwankung(n_tag)[ab:ab + n]
+    sig = _schwankung(n_tag, xetra)[ab:ab + n]
     ende = np.cumsum(np.multiply(rng.standard_normal((anzahl, n)), sig), axis=1)
     anf = np.concatenate([np.zeros((anzahl, 1)), ende[:, :-1]], axis=1)
     # Hoch und Tief innerhalb jeder Kerze nach dem Gesetz der Brownschen Brücke
@@ -186,17 +220,18 @@ def _vorlagen(ab: int, n: int, n_tag: int) -> tuple[np.ndarray, np.ndarray, np.n
 
 
 def erzeuge_verlauf(o: float, h: float, l: float, c: float, n: int, rng, zuerst: Optional[str] = None, ab: int = 0,
-                    n_tag: Optional[int] = None) -> np.ndarray:
+                    n_tag: Optional[int] = None, xetra: bool = False) -> np.ndarray:
     """Plausibler Verlauf in n Balken zu je 4 Punkten (Anfang, Zwischenpunkt 1, Zwischenpunkt 2, Ende).
 
     Trifft Anfang, Hoch, Tief und Schluss exakt und verlässt [Tief, Hoch] nie. Dafür wird aus dem Vorrat ein Verlauf
     mit ähnlicher Lage von Eröffnung und Schluss gezogen und angepasst. Zeitpunkte der Extreme, Reihenfolge und
     Länge des Wegs passen damit zu echten 5-Minuten-Tagen (Messwerte: gemeinsam/wissen/replay.md).
-    ab, n_tag: Lage im Tag, falls nur ein Teil erzeugt wird. zuerst='tief' erzwingt erst das Tief, dann das Hoch."""
+    ab, n_tag: Lage im Tag, falls nur ein Teil erzeugt wird. zuerst='tief' erzwingt erst das Tief, dann das Hoch.
+    xetra: Tagesgang der deutschen Börse, siehe _schwankung."""
     r = h - l
     if r <= 1e-12 * max(abs(h), 1.0):
         return np.full((n, 4), float(c))
-    y, lage, tief_zuerst = _vorlagen(ab, n, n_tag or ab + n)
+    y, lage, tief_zuerst = _vorlagen(ab, n, n_tag or ab + n, xetra)
     op, cp = (o - l) / r, (c - l) / r
     d = (lage[:, 0] - op) ** 2 + (lage[:, 1] - cp) ** 2
     if zuerst is not None:
@@ -328,7 +363,7 @@ def _stufe(kurs: float) -> float:
 
 
 class _Titel:
-    __slots__ = ("symbol", "tage", "auf", "zu", "roh", "mult", "werte", "idx", "faktor", "strecken", "tz", "tz_name")
+    __slots__ = ("symbol", "tage", "auf", "zu", "roh", "mult", "werte", "idx", "faktor", "strecken", "tz", "tz_name", "xetra")
 
 
 class Kurse:
@@ -345,6 +380,8 @@ class Kurse:
         self.startwert, self.vorsichtig = int(startwert), bool(vorsichtig)
         self.dauer_s, self.verzug_s = float(yahoo_dauer_s), float(yahoo_verzug_s)
         self.kalender = Kalender(tage[index][:, 0])
+        deutsch = [a[:, 0] for s, a in tage.items() if s.endswith(".DE") and len(a)]
+        self.xetra = XetraKalender(np.concatenate(deutsch)) if deutsch else None
         self._fuenf, self._stunden = fuenf or {}, stunden or {}
         self._cache: dict[tuple[str, int], Tagesverlauf] = {}
         self._umbau: dict[tuple[str, int], Tagesverlauf] = {}
@@ -360,27 +397,40 @@ class Kurse:
         self.quartalszahlen: Optional[Callable[[str, dt.date], Optional[dt.date]]] = None
         self.Fehler: type = RuntimeError
         self.abrufe = 0
+        self.geliefert: dict[str, tuple[float, dt.date]] = {}      # Titel -> (wann, Datum der letzten Tageskerze), für den Prüfer
+        self.fehlt: dict[str, set[dt.date]] = {}                   # Störung: Tage, die der Kursabruf bei diesem Titel gerade auslässt
 
     # -- Aufbau -----------------------------------------------------------
     @classmethod
     def aus_archiv(cls, uhr, symbole: Iterable[str], von: dt.date, bis: dt.date, db: Optional[str] = None,
-                   vorlauf_tage: int = 400, fein: bool = True, **mehr) -> "Kurse":
-        """Lädt alles für einen Lauf von `von` bis `bis`. Vorlauf: ein Jahr Tageskerzen für die Indikatoren."""
+                   vorlauf_tage: int = 400, fein: bool = True, index: str = INDEX, **mehr) -> "Kurse":
+        """Lädt alles für einen Lauf von `von` bis `bis`. Vorlauf: ein Jahr Tageskerzen für die Indikatoren.
+        index: Er bestimmt die Handelstage der US-Börse. EUR/USD wird nur für Titel in Dollar geladen."""
         con = oeffne_archiv(db)
         try:
-            alle = list(dict.fromkeys(list(symbole) + [INDEX, FX]))
+            symbole = list(symbole)
+            nur_euro = bool(symbole) and all(s.endswith(".DE") for s in symbole)
+            alle = list(dict.fromkeys(symbole + [index] + ([] if nur_euro else [FX])))
             tage = lese_tage(con, alle, von - dt.timedelta(days=vorlauf_tage), bis)
             aktien = [s for s in alle if s != FX]
             fuenf = lese_fein(con, aktien, "5m", von, bis) if fein else {}
             stunden = lese_fein(con, aktien, "1h", von, bis) if fein else {}
         finally:
             con.close()
-        return cls(uhr, tage, fuenf=fuenf, stunden=stunden, lauf_ab=von, **mehr)
+        return cls(uhr, tage, fuenf=fuenf, stunden=stunden, lauf_ab=von, index=index, **mehr)
+
+    def kalender_von(self, sym: str) -> Kalender:
+        """Handelstage und Uhrzeiten der Börse, an der dieser Titel gehandelt wird."""
+        return self.xetra if self.xetra is not None and sym.endswith(".DE") else self.kalender
+
+    def verzug(self, sym: str) -> float:
+        """So viele Sekunden hinkt der Kursabruf bei diesem Titel hinterher."""
+        return XETRA_VERZUG_S if sym.endswith(".DE") else self.verzug_s
 
     def _baue(self, sym: str, a: np.ndarray, ab: int, strecken: bool) -> Optional[_Titel]:
         a = saeubere(a)
         T = _Titel()
-        T.symbol = sym
+        T.symbol, T.xetra = sym, sym.endswith(".DE")
         if sym == self.fx:
             T.tz, T.tz_name = LONDON, "Europe/London"
             T.tage = [int(x) for x in a[:, 0]]
@@ -389,9 +439,9 @@ class Kurse:
             T.zu = [(dt.datetime(d.year, d.month, d.day, tzinfo=LONDON) + dt.timedelta(days=1)).timestamp() for d in tage]
             T.idx = pd.DatetimeIndex(tage).tz_localize("Europe/London")
         else:
-            K = self.kalender
+            K = self.kalender_von(sym)
             a = a[[int(x) in K.stelle for x in a[:, 0]]]
-            T.tz, T.tz_name = NY, "America/New_York"
+            T.tz, T.tz_name = K.zone, K.zone_name
             T.tage = [int(x) for x in a[:, 0]]
             T.auf, T.zu = [K.auf[x] for x in T.tage], [K.zu[x] for x in T.tage]
             T.idx = K.index[[K.stelle[x] for x in T.tage]]
@@ -438,19 +488,22 @@ class Kurse:
             # Mehr als 1 % außerhalb der Tageskerze: Aktiensplit noch nicht eingerechnet oder eine Fehlspitze
             if punkte is not None and punkte.max() <= 1.01 * h and punkte.min() >= 0.99 * l:
                 return Tagesverlauf(auf, angleichen(punkte, o, h, l, c) * T.mult[k], echt)
-        return Tagesverlauf(auf, erzeuge_verlauf(o, h, l, c, n, self._rng(sym, tag)) * T.mult[k], "erzeugt")
+        return Tagesverlauf(auf, erzeuge_verlauf(o, h, l, c, n, self._rng(sym, tag), xetra=T.xetra) * T.mult[k], "erzeugt")
 
     def _aus_5m(self, sym, tag, auf, n) -> Optional[np.ndarray]:
         z = (self._fuenf.get(sym) or {}).get(tag)
-        if z is None or len(z) < 0.9 * n:
+        # Im ETF wird an Xetra nicht in jeder Kerze gehandelt, auch nicht immer in der ersten: Dort reichen drei Viertel.
+        genug, spaetestens = (0.75 * n, 2) if self.titel[sym].xetra else (0.9 * n, 0)
+        if z is None or len(z) < genug:
             return None
         platz = np.rint((z[:, 0] - auf) / BALKEN_S).astype(int)
         gut = (platz >= 0) & (platz < n)
         z, platz = z[gut], platz[gut]
-        if len(z) < 0.9 * n or platz[0] != 0:
+        if len(z) < genug or platz[0] > spaetestens:
             return None
         k = np.full((n, 4), np.nan)
         k[platz] = z[:, 1:5]
+        k[:platz[0]] = z[0, 1]                                 # vor dem ersten Handel: Kurs steht auf der Eröffnung
         for i in np.flatnonzero(np.isnan(k[:, 0])):           # fehlende Kerze: Kurs bleibt stehen (an halben Tagen die letzten zwei)
             k[i] = k[i - 1, 3]
         return verlauf_aus_kerzen(k)
@@ -464,7 +517,7 @@ class Kurse:
         for i in range(soll):
             o, h, l, c = z[i, 1:5]
             teile.append(erzeuge_verlauf(o, max(o, h, l, c), min(o, h, l, c), c, min(12, n - 12 * i),
-                                         self._rng(sym, tag, f"h{i}"), ab=12 * i, n_tag=n))
+                                         self._rng(sym, tag, f"h{i}"), ab=12 * i, n_tag=n, xetra=self.titel[sym].xetra))
         return np.concatenate(teile)
 
     # -- Kurs zu einem Zeitpunkt ------------------------------------------
@@ -547,6 +600,17 @@ class Kurse:
                 v.preise = [p / verhaeltnis for p in v.preise]
         self._vergiss(sym, 0)
 
+    def boerse_zu(self, sym: str, tag: int) -> None:
+        """Die Börse dieses Titels bleibt an diesem Tag überraschend geschlossen: kein Handel, keine Kerzen. Offene Orders warten."""
+        T = self.titel[sym]
+        k = T.tage.index(tag)
+        for liste in (T.tage, T.auf, T.zu):
+            del liste[k]
+        T.roh, T.mult, T.werte = (np.delete(a, k, axis=0) for a in (T.roh, T.mult, T.werte))
+        T.idx = T.idx.delete(k)
+        self.kalender_von(sym).streiche(tag)
+        self._vergiss(sym, 0)
+
     def neu_strecken(self, sym: str) -> bool:
         """Ist der gestreckte Kurs inzwischen sehr klein oder sehr groß? Dann neuer Faktor nach dem letzten Kurs.
         Wirkt wie ein Aktiensplit, deshalb nur aufrufen, wenn der Titel weder Position noch Order hat."""
@@ -590,7 +654,7 @@ class Kurse:
         p0 = v.preise[4 * b - 1]
         hoch = h if max(v.preise[:4 * b]) < h - 1e-9 else max(p0, c)
         neu = erzeuge_verlauf(p0, max(hoch, p0, c), l, c, rest, self._rng(sym, T.tage[k], "vorsichtig"), zuerst="tief",
-                              ab=b, n_tag=v.n)
+                              ab=b, n_tag=v.n, xetra=T.xetra)
         punkte = np.concatenate([np.array(v.preise[:4 * b]).reshape(b, 4), neu])
         self._umbau[(sym, T.tage[k])] = Tagesverlauf(v.t0, punkte, "vorsichtig")
         self._strecke.pop(sym, None)
@@ -598,7 +662,7 @@ class Kurse:
     # -- Kursabruf wie Yahoo ----------------------------------------------
     def tageskerzen(self, sym: str, zeitraum: str) -> pd.DataFrame:
         T = self._bekannter_titel(sym)
-        t = self.uhr.jetzt - self.verzug_s
+        t = self.uhr.jetzt - self.verzug(sym)
         k = bisect_right(T.zu, t)                              # so viele Tage sind abgeschlossen
         laufend = k < len(T.auf) and T.auf[k] <= t
         ende = k + (1 if laufend else 0)
@@ -621,7 +685,7 @@ class Kurse:
     def minutenkerzen(self, sym: str, zeitraum: str = "1d") -> pd.DataFrame:
         """5-Minuten-Kerzen der letzten Sitzung(en), die laufende Kerze mit dem bisherigen Verlauf."""
         T = self._bekannter_titel(sym)
-        t = self.uhr.jetzt - self.verzug_s
+        t = self.uhr.jetzt - self.verzug(sym)
         k = bisect_right(T.auf, t) - 1
         if k < 0:
             raise self.Fehler(f"Keine Kursdaten für {sym} erhalten (Symbol/Timeframe prüfen).")
@@ -658,6 +722,9 @@ class Kurse:
             df = self.tageskerzen(symbol, lookback_period or "2y")
             if art == "veraltet" and len(df) > 2:              # Yahoo hat den letzten Tag noch nicht eingetragen
                 df = df.iloc[:-1]
+            if self.fehlt.get(symbol):
+                df = df[[t.date() not in self.fehlt[symbol] for t in df.index]]
+            self.geliefert[symbol] = (self.uhr.jetzt, df.index[-1].date())
         elif timeframe == "5m":
             df = self.minutenkerzen(symbol, lookback_period or "1d")
         else:

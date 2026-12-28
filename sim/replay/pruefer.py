@@ -52,6 +52,8 @@ REGELN = {
 
 
 class Pruefer:
+    REGELN = REGELN                                          # im ETF-Modus gelten eigene, siehe pruefer_etf.py
+
     def __init__(self, replay):
         self.r = replay
         self.uhr, self.broker, self.kurse = replay.uhr, replay.broker, replay.kurse
@@ -99,7 +101,7 @@ class Pruefer:
         ts = self.uhr.jetzt
         if seit is not None:
             text += f", gesperrt seit {self.r.protokoll.uhr_text(seit)[:16]}"
-        v = dict(regel=regel, schwere=REGELN[regel][0], ts=ts, zeit=self.r.protokoll.uhr_text(ts), titel=ticker,
+        v = dict(regel=regel, schwere=self.REGELN[regel][0], ts=ts, zeit=self.r.protokoll.uhr_text(ts), titel=ticker,
                  text=text, dauer_min=None, gemeldet=False,
                  ablauf=self._ablauf(ticker, min(ts - 20 * 86_400, ts if seit is None else seit - 300)))
         self.verstoesse.append(v)
@@ -113,9 +115,7 @@ class Pruefer:
         for e in reversed(self.r.protokoll.letzte):
             if e["ts"] < ab:
                 break
-            eigen = ticker and e["ticker"] == ticker
-            allgemein = not e["ticker"] and (e["wer"] in ("Störung", "Mensch", "Markt", "Bot!") or not ticker)
-            if not (eigen or allgemein) or e["wer"] == "PRÜFER" or e["art"] == "rate_limit":
+            if not self._gehoert_dazu(e, ticker) or e["wer"] == "PRÜFER" or e["art"] == "rate_limit":
                 continue
             key = e["wer"] + re.sub(r"[\d.,#+-]+", "#", e["text"])[:90]
             if key in out:
@@ -124,6 +124,10 @@ class Pruefer:
                 out[key] = [e["ts"], f"{e['wer']}: {e['text'][:220]}", 1]
         return [f"{self.r.protokoll.uhr_text(t)} {text}" + (f"  (zuletzt, insgesamt {n}-mal)" if n > 1 else "")
                 for t, text, n in sorted(out.values(), key=lambda x: x[0])]
+
+    def _gehoert_dazu(self, e: dict, ticker: str) -> bool:
+        """Gehört dieses Ereignis in den Ablauf eines Verstoßes bei diesem Titel?"""
+        return bool(ticker) and e["ticker"] == ticker or not e["ticker"] and (e["wer"] in ("Störung", "Mensch", "Markt", "Bot!") or not ticker)
 
     def _zustand(self, regel: str, ticker: str, verletzt: bool, text: str = "", ab_takten: int = 1) -> None:
         """Für Verstöße, die eine Weile andauern: erst nach `ab_takten` Durchläufen melden, Dauer festhalten."""
@@ -295,6 +299,12 @@ class Pruefer:
     def bot_gestartet(self, engine) -> None:
         self.takt_beginn = self.uhr.jetzt
 
+    def bot_laeuft(self, knopf: bool) -> None:
+        """Der Bot handelt ab jetzt. knopf: ein Mensch hat ihn gestartet, sonst startete das Programm von selbst."""
+
+    def tagesschluss(self, tag: int) -> None:
+        """Einmal je Handelstag, kurz nach Börsenschluss."""
+
     def bot_gestoppt(self) -> None:
         self._con = None
         if self.not_aus_gedrueckt:
@@ -459,11 +469,12 @@ class Pruefer:
             self._abschliessen(e)
         self.bot_gestoppt()
         for v in self.verstoesse:                             # hat der Bot selbst um Hilfe gerufen?
-            ab = v.get("ts_beginn", v["ts"]) - 900
-            bis = v["ts"] + 60 * (v["dauer_min"] or 0) + 900
-            v["gemeldet"] = any(ab <= ts <= bis and v["titel"] and v["titel"] in titel + text
-                                and any(w in (titel + text).lower() for w in ("prüfen", "unklar", "fehlgeschlagen"))
-                                for ts, titel, text in self.r.melder.liste)
+            v["gemeldet"] = self._gemeldet(v, v.get("ts_beginn", v["ts"]) - 900, v["ts"] + 60 * (v["dauer_min"] or 0) + 900)
+
+    def _gemeldet(self, v: dict, ab: float, bis: float) -> bool:
+        return any(ab <= ts <= bis and v["titel"] and v["titel"] in titel + text
+                   and any(w in (titel + text).lower() for w in ("prüfen", "unklar", "fehlgeschlagen"))
+                   for ts, titel, text in self.r.melder.liste)
 
     def ergebnis(self) -> list[dict]:
         return [{k: v for k, v in x.items() if k not in ("ts_beginn",)} for x in self.verstoesse]
