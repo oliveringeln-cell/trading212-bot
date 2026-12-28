@@ -7,8 +7,10 @@ Start (siehe README.md für vollständige Anleitung):
 from __future__ import annotations
 
 import io
+import json
 import logging
 import secrets
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
@@ -18,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from app.bot_engine import BotEngine
 from app.config import (
     BASE_DIR,
+    DATA_DIR,
     env_settings,
     load_settings,
     load_watchlist,
@@ -224,6 +227,44 @@ def api_journal_export():
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=trading_journal.csv"},
     )
+
+
+# ---------------------------------------------------------------------------
+# Meldungen (dieselben Nachrichten wie die Mac-Popups, aus data/notifications.jsonl)
+# ---------------------------------------------------------------------------
+_MELDUNGEN_LESEN_BYTES = 256_000  # nur das Dateiende lesen; die Datei wächst unbegrenzt
+
+
+def letzte_meldungen(pfad: Path, limit: int = 20) -> list[dict]:
+    """Die letzten `limit` Meldungen, neueste zuerst. Kaputte Zeilen werden übersprungen,
+    eine fehlende Datei ergibt eine leere Liste."""
+    limit = max(1, min(int(limit), 100))
+    try:
+        with open(pfad, "rb") as f:
+            f.seek(0, 2)
+            groesse = f.tell()
+            f.seek(max(0, groesse - _MELDUNGEN_LESEN_BYTES))
+            roh = f.read()
+    except OSError:
+        return []
+    zeilen = roh.decode("utf-8", errors="replace").splitlines()
+    if groesse > _MELDUNGEN_LESEN_BYTES and zeilen:
+        zeilen = zeilen[1:]  # erste Zeile ist meist abgeschnitten
+    meldungen: list[dict] = []
+    for zeile in reversed(zeilen):
+        try:
+            d = json.loads(zeile)
+            meldungen.append({"ts": int(d["ts"]), "title": str(d.get("title", "")), "message": str(d.get("message", ""))})
+        except (ValueError, KeyError, TypeError):
+            continue
+        if len(meldungen) >= limit:
+            break
+    return meldungen
+
+
+@app.get("/api/notifications", dependencies=[Depends(require_auth)])
+def api_notifications(limit: int = 20):
+    return letzte_meldungen(DATA_DIR / "notifications.jsonl", limit)
 
 
 @app.get("/api/health")

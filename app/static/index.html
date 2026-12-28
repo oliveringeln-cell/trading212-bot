@@ -207,6 +207,19 @@
     </div>
   </div>
 
+  <!-- Meldungen -->
+  <div class="card p-6">
+    <h2 class="title mb-3">Letzte Meldungen</h2>
+    <div class="overflow-x-auto max-h-96 overflow-y-auto">
+      <table class="w-full text-sm">
+        <thead class="sticky top-0 bg-slate-800">
+          <tr><th>Zeit</th><th>Titel</th><th>Text</th></tr>
+        </thead>
+        <tbody id="notifications-body"></tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- Detail-Auswertung -->
   <details class="card p-6">
     <summary class="title">Detail-Auswertung &amp; Wochenbericht</summary>
@@ -542,8 +555,25 @@ async function loadJournal() {
     </tr>`).join('') || '<tr><td class="py-2 text-slate-500" colspan="11">Noch keine Trades protokolliert</td></tr>';
 }
 
+function escHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function loadNotifications() {
+  const res = await fetch('/api/notifications?limit=20');
+  if (!res.ok) return;
+  const rows = await res.json();
+  document.getElementById('notifications-body').innerHTML = rows.map(r => `
+    <tr class="border-t border-slate-700">
+      <td class="py-1 text-slate-500 whitespace-nowrap">${new Date(r.ts * 1000).toLocaleString('de-DE')}</td>
+      <td class="whitespace-nowrap">${escHtml(r.title)}</td>
+      <td class="text-slate-400">${escHtml(r.message)}</td>
+    </tr>`).join('') || '<tr><td class="py-2 text-slate-500" colspan="3">Noch keine Meldungen</td></tr>';
+}
+
 async function init() {
-  await Promise.all([refreshStatus(), loadSettings(), loadWatchlist(), loadJournal(), loadStats(), loadDetail()]);
+  await Promise.all([refreshStatus(), loadSettings(), loadWatchlist(), loadJournal(), loadStats(), loadDetail(), loadNotifications()]);
+  setInterval(loadNotifications, 20000);
   setInterval(refreshStatus, 5000);
   setInterval(loadJournal, 20000);
   setInterval(loadStats, 20000);
