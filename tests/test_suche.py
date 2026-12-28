@@ -312,7 +312,7 @@ print(f"OK 9: Ganzer Ablauf im Kleinen: eingebauter Trend p = {100 * p[True]:.0f
 
 # ------------------------------------------------------------------ 10 Siegel: genau ein Blick
 siegel.ORDNER = TMP / "siegel"
-gut = dict(gates_bestanden=True, p=0.02, p_grenze=0.05, varianten=8)
+gut = dict(gates_bestanden=True, p=0.02, p_grenze=0.05, zufall_bestanden=True, varianten=8)
 
 
 def abgelehnt(f, *a, **kw):
@@ -325,6 +325,8 @@ def abgelehnt(f, *a, **kw):
 
 assert abgelehnt(siegel.festschreiben, "mini", e["bester"], dict(gut, gates_bestanden=False))
 assert abgelehnt(siegel.festschreiben, "mini", e["bester"], dict(gut, p=0.06))
+assert abgelehnt(siegel.festschreiben, "mini", e["bester"], dict(gut, zufall_bestanden=False))
+assert abgelehnt(siegel.festschreiben, "mini", e["bester"], {k: v for k, v in gut.items() if k != "zufall_bestanden"})   # Angabe vergessen
 assert abgelehnt(siegel.oeffnen, "mini", lambda *a: {}, git_pruefen=False)                  # ohne Kandidat
 siegel.festschreiben("mini", e["bester"], gut)
 assert abgelehnt(siegel.festschreiben, "mini", x, gut)                                      # nachträglich tauschen geht nicht

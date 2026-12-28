@@ -4,6 +4,7 @@
 
 Reihenfolge beim Rechnen, egal in welcher Reihenfolge sie notiert sind:
   1 Kern        trend | momentum | rotation     wie viel Prozent des Kontos in welche Anlage (mehrere Kerne: Mittelwert)
+                geteilt | trend_je_anlage       Familien D und E, seit 2026-12-27 dazu, die anderen Bausteine sind unverändert
   2 Schwankung  schwankung                      Einsatz kürzen, wenn der Markt stark schwankt
   3 Ausweichen  ausweich                        freies Geld in Gold oder Anleihen, solange sie steigen
   4 Geldmarkt   geldmarkt                       der Rest in den Geldmarkt-ETF, solange er mehr bringt als er kostet
@@ -179,6 +180,47 @@ def trend_wert(w, k, n):
     return w.merke(("trend_wert", k, n), lambda: np.nan_to_num(_verschoben(ueber_durchschnitt(w.wert[:, k], n))))
 
 
+# Familie D: zwei Teil-Taktiken in einem Konto
+KANDIDAT_A = {"trend": {"laengen": (50, 150, 200)}, "schwankung": {"fenster": 20, "ziel": 20}}     # Regeltext: taktik-suche-1.md, unverändert
+
+
+def rotation_teil(p) -> dict:
+    """Der andere Teil des Kontos: die Rotation aus Familie B, frei sind nur Rückblick und Zahl der Plätze."""
+    return {"rotation": {"monate": p["monate"], "anzahl": p["anzahl"], "filter": "sma200", "gewichtung": "gleich"},
+            "geldmarkt": {}, "takt": {"takt": "monat"}}
+
+
+def fortschreiben(W):
+    """An Tagen ohne Entscheidung (NaN) gilt die letzte Entscheidung davor."""
+    return W[np.maximum.accumulate(np.where(np.isnan(W).any(1), 0, np.arange(len(W))))]
+
+
+def _kern_geteilt(p, korb):
+    """`anteil` % des Kontos laufen nach Kandidat A, der Rest nach der Rotation. Jeder Teil rechnet für sich, als wäre er
+    ein eigenes Konto. Erst dann werden die Zielgewichte zusammengezählt. Freies Geld von A bleibt bar, wie im Regeltext."""
+    a = p["anteil"] / 100
+    return a * gewichte(KANDIDAT_A, korb) + (1 - a) * fortschreiben(gewichte(rotation_teil(p), korb))
+
+
+# Familie E: Trend je Anlage
+def _kern_trend_je_anlage(p, korb):
+    """Jede Risiko-Anlage hat einen festen Platz: gleich groß oder nach 1 / Schwankung (63 Tage). Investiert ist davon der
+    Anteil ihrer eigenen Durchschnitte, über denen sie liegt. Was frei bleibt, geht nicht an die anderen Anlagen."""
+    w = korb.welt
+    da = np.concatenate([np.zeros((1, w.K), bool), w.da[:-1]]) & w.da & korb.risiko
+    if p["gewichtung"] == "gleich":
+        gewicht = da.astype(float)
+    else:
+        s = np.stack([w.merke(("schw_wert", k, 63), lambda k=k: _verschoben(schwankung_je_jahr(w.wert[:, k], 63))) for k in range(w.K)], 1)
+        with np.errstate(invalid="ignore"):
+            gewicht = np.where(da & (s > 0), 1 / np.where(s > 0, s, 1), 0.0)
+    summe = gewicht.sum(1, keepdims=True)
+    W = gewicht / np.where(summe > 0, summe, 1)
+    for k in range(w.K):
+        W[:, k] *= sum(trend(w, k, n) for n in p["laengen"]) / len(p["laengen"])
+    return W
+
+
 # 2 Schwankung
 def _schwankung(W, p, korb):
     """Einsatz = Anteil x min(1, Zielschwankung / gemessene Schwankung), je Anlage."""
@@ -242,6 +284,11 @@ registriere("ausweich", 3, _ausweich, lambda p: len(p["anlagen"]) + 1)
 registriere("geldmarkt", 4, _geldmarkt, lambda p: 1)
 registriere("takt", 5, _takt, lambda p: 1)
 registriere("schwelle", 9, lambda W, p, korb: W, lambda p: 1)
+# Beide nutzen alle Anlagen des Korbs. Gezählt werden alle Zahlen beider Teile (auch die festen von A) plus der Anteil.
+registriere("geteilt", 1, _kern_geteilt, lambda p: zahlen(KANDIDAT_A) + zahlen(rotation_teil(p)) + 1)
+registriere("trend_je_anlage", 1, _kern_trend_je_anlage, lambda p: len(p["laengen"]) + 1)
+for _b in ("geteilt", "trend_je_anlage"):
+    BAUSTEINE[_b]["alle"] = True
 
 
 # ---------------------------------------------------------------------------

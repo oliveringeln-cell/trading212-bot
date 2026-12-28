@@ -20,6 +20,8 @@ nur in 30 bis 40 %.
 
 p-Wert = Anteil der Zufalls-Suchen, deren bester Fund mindestens so gut ist wie der echte Kandidat:
   p = (1 + Zahl der mindestens so guten) / (1 + Zahl der Läufe). Bestanden bei p <= 5 %.
+Strenger ab der vierten Familie (suchregeln.md, Schritt 4): p <= 1 % mit 4-Wochen-Stücken UND p <= 5 % in der Zusatzprobe mit
+12-Wochen-Stücken, je mindestens 1.000 Suchen. Dort entscheiden also beide Vergleiche.
 """
 from __future__ import annotations
 
@@ -31,8 +33,21 @@ from sim.suche.daten import SIEGEL_AB, Reihe, tag
 
 ART = {"zufall": dict(block=28, schub=True), "zusatzprobe": dict(block=84, schub=False)}      # block = Kalendertage
 P_GRENZE = 0.05
+ALTE_REGEL = ("trend_schwankung", "rotation", "evolution")      # vor dem 2026-12-27, 22:00 Uhr angemeldet
 GEMISCHT = ("sp500", "nasdaq", "dax", "ftse", "nikkei", "hsi", "cac", "smi", "aex", "eur_je_usd", "gold", "anleihen")
 LUECKEN = {"gold": ("1998-12-31", "2000-08-30")}
+
+
+def regel(familie: str) -> dict:
+    """Welche Vergleiche entscheiden? Art -> höchstes erlaubtes p und Mindestzahl der Suchen. Alle müssen bestanden sein."""
+    if familie in ALTE_REGEL:
+        return {"zufall": dict(p=P_GRENZE, suchen=0)}
+    return {"zufall": dict(p=0.01, suchen=1000), "zusatzprobe": dict(p=P_GRENZE, suchen=1000)}
+
+
+def urteil(familie: str, ergebnisse: dict) -> dict:
+    """Art -> bestanden? ergebnisse: Art -> dict(p, n), fehlende Vergleiche gelten als nicht bestanden."""
+    return {art: bool(art in ergebnisse and ergebnisse[art]["n"] >= g["suchen"] and ergebnisse[art]["p"] <= g["p"]) for art, g in regel(familie).items()}
 
 
 class Quelle:
@@ -151,7 +166,7 @@ def laeufe(familie: str, n: int, art: str = "zufall", prozesse: int = 10, ab: in
     from concurrent.futures import ProcessPoolExecutor
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")              # wird nicht gebraucht und kostet sonst je Prozess rund 0,7 GB
     out = []
-    with ProcessPoolExecutor(min(int(prozesse), 10)) as ex:
+    with ProcessPoolExecutor(min(int(prozesse), 20)) as ex:
         for i, r in enumerate(ex.map(_ein_lauf, [(familie, k, art) for k in range(ab, ab + n)], chunksize=1)):
             out.append(r)
             if (i + 1) % max(n // 10, 1) == 0:

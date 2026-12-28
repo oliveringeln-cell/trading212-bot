@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sim.suche import bericht, daten, protokoll, pruefung, rechner, siegel, suche, zufall, zukunft
+from sim.suche import bericht, daten, protokoll, pruefung, rechner, siegel, suche, vergleich, zufall, zukunft
 from sim.suche.bausteine import aus_json, kurz
 
 H1_SOLL = [("^NDX", "2012-01-01", "2020-12-31", 0.96, -19.1), ("^NDX", "2021-01-01", "2026-12-24", 0.98, -14.7),
@@ -126,8 +126,17 @@ def _zufall(a):
                       laeufe=da)
     protokoll.speichere(f.name, "zufall", alle)
     print(f"{f.titel}, {name}: echt {pr['glatt_gesamt']:.2f}, Zufall Mitte {np.median(s):.2f}, 95-%-Marke {np.quantile(s, 0.95):.2f}, "
-          f"höchster {s.max():.2f}, p = {100 * p:.1f} % aus {len(s)} Suchen  {'BESTANDEN' if p <= zufall.P_GRENZE else 'NICHT BESTANDEN'}")
+          f"höchster {s.max():.2f}, p = {100 * p:.2f} % aus {len(s)} Suchen")
+    print(_urteil(f.name, alle))
     return 0
+
+
+def _urteil(familie: str, alle: dict) -> str:
+    """Stand des Zufallsvergleichs nach der Regel, die für diese Familie gilt."""
+    regel, gut = zufall.regel(familie), zufall.urteil(familie, alle)
+    teile = [f"{art}: " + (f"p = {100 * alle[art]['p']:.2f} % aus {alle[art]['n']}" if art in alle else "fehlt noch")
+             + f" (nötig p <= {100 * g['p']:.0f} %{', mindestens ' + str(g['suchen']) + ' Suchen' if g['suchen'] else ''}) {'ja' if gut[art] else 'NEIN'}" for art, g in regel.items()]
+    return "; ".join(teile) + f"  ->  {'BESTANDEN' if all(gut.values()) else 'NICHT BESTANDEN'}"
 
 
 def oeffne(f):
@@ -135,7 +144,13 @@ def oeffne(f):
     def rechne(taktik, schluessel):
         R = daten.reihen(schluessel)
         fehler = zukunft.pruefe([taktik], lambda X: [f.handel(X)], R, stichtage=("2023-06-30",))
-        return dict(pruefung.vollbild(f, taktik, R, *pruefung.VERSIEGELT), zukunftsblick="bestanden" if not fehler else fehler)
+        d = dict(pruefung.vollbild(f, taktik, R, *pruefung.VERSIEGELT), zukunftsblick="bestanden" if not fehler else fehler)
+        if "geteilt" in taktik:                     # alles, was der Bericht zu D braucht, in derselben einen Rechnung: ein zweites Mal gibt es nicht
+            k, (von, bis) = f.handel(R), pruefung.VERSIEGELT
+            d["vergleich"] = vergleich.fenster(R, taktik, von, bis)
+            d["startmonate"] = vergleich.startmonate(k, taktik, "2021-01", "2024-01", bis)
+            d["anderer_tag"] = {str(n + 1): pruefung.ohne_verlauf(x) for (_, n), x in vergleich.anderer_tag(R, taktik, zeiten={"neu": (k, von, bis)}).items()}
+        return d
     return rechne
 
 
@@ -151,10 +166,11 @@ def _siegel(a):
     f = suche.lade_familie(a.familie)
     if a.schritt == "festschreiben":
         pr, zu = protokoll.lade(f.name, "pruefen"), protokoll.lade(f.name, "zufall") or {}
-        p = zu.get("zufall", {}).get("p", 1.0)
+        p, regel = zu.get("zufall", {}).get("p", 1.0), zufall.regel(f.name)
         r = pr["gates"]["ergebnis"]
-        beleg = dict(varianten=protokoll.zaehle(f.name), gates_bestanden=pr["bestanden"], p=p, p_grenze=zufall.P_GRENZE, zufalls_suchen=zu.get("zufall", {}).get("n", 0),
-                     p_zusatzprobe=zu.get("zusatzprobe", {}).get("p"), glatt_lernen=pr["glatt_lernen"], glatt_gesamt=pr["glatt_gesamt"],
+        beleg = dict(varianten=protokoll.zaehle(f.name), gates_bestanden=pr["bestanden"], p=p, p_grenze=regel["zufall"]["p"], zufalls_suchen=zu.get("zufall", {}).get("n", 0),
+                     p_zusatzprobe=zu.get("zusatzprobe", {}).get("p"), zusatzprobe_suchen=zu.get("zusatzprobe", {}).get("n", 0),
+                     zufall_bestanden=all(zufall.urteil(f.name, zu).values()), zufall_regel=regel, glatt_lernen=pr["glatt_lernen"], glatt_gesamt=pr["glatt_gesamt"],
                      pruefen=dict(monat=r["monat"], dd=r["dd"], calmar=r["calmar"], massstab={n: x["calmar"] for n, x in pr["gates"]["massstab"].items()}))
         ort = siegel.festschreiben(f.name, aus_json(pr["gewaehlt"]), beleg)
         print(f"Festgeschrieben: {ort}\nJetzt committen, dann: python -m sim.suche siegel öffnen {f.name}")
@@ -192,7 +208,7 @@ def main(argv=None) -> int:
     x = u.add_parser("zufall")
     x.add_argument("familie", choices=familien())
     x.add_argument("--n", type=int, default=500)
-    x.add_argument("--zusatzprobe", action="store_true", help="12-Wochen-Stücke, lässt kurze Trends stehen (nur zur Information)")
+    x.add_argument("--zusatzprobe", action="store_true", help="12-Wochen-Stücke, lässt kurze Trends stehen (entscheidet mit ab Familie D)")
     x.add_argument("--prozesse", type=int, default=10)
     x = u.add_parser("siegel")
     x.add_argument("schritt", nargs="?", choices=["festschreiben", "öffnen", "oeffnen"])
