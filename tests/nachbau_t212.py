@@ -182,7 +182,10 @@ class T212:
         return httpx.Response(404, json={"pfad": pfad})
 
     def _get(self, req, pfad, n):
-        was = self.bei_get(pfad, n)
+        return self._antwort(req, pfad, self.bei_get(pfad, n))
+
+    def _antwort(self, req, pfad, was):
+        """was: die Stoerung aus bei_get, None = gesund."""
         if was == "timeout":
             Uhr.vor(15)
             raise httpx.ReadTimeout("Antwort kam nicht", request=req)
@@ -380,18 +383,13 @@ class T212MitBuch(T212):
 
     # -- HTTP
     def _get(self, req, pfad, n):
-        if pfad == "/equity/history/orders" and self.hist_verzug > 0:
-            if (was := self.bei_get(pfad, n)) is None:
-                fertig = [o for o in reversed(self.orders) if o not in self.offen()
-                          and Uhr.mono - o.get("_fertig", float("-inf")) >= self.hist_verzug]      # ein Storno steht sofort drin
-                anzahl = int(req.url.params.get("limit", 20))
-                return httpx.Response(200, json={"items": [self._historie(o) for o in fertig][:anzahl], "nextPagePath": None})
-            echt, self.bei_get = self.bei_get, lambda pfad, n: was      # die Stoerung nur einmal ziehen
-            try:
-                return super()._get(req, pfad, n)
-            finally:
-                self.bei_get = echt
-        return super()._get(req, pfad, n)
+        was = self.bei_get(pfad, n)
+        if was is None and pfad == "/equity/history/orders" and self.hist_verzug > 0:
+            fertig = [o for o in reversed(self.orders) if o not in self.offen()
+                      and Uhr.mono - o.get("_fertig", float("-inf")) >= self.hist_verzug]      # ein Storno steht sofort drin
+            anzahl = int(req.url.params.get("limit", 20))
+            return httpx.Response(200, json={"items": [self._historie(o) for o in fertig][:anzahl], "nextPagePath": None})
+        return self._antwort(req, pfad, was)
 
     # -- Auswertung
     def gehoert(self, wem, t="AAA_US_EQ"):

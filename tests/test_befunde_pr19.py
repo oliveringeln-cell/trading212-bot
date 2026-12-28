@@ -253,7 +253,7 @@ def test_a8_mensch_verkauft_stuecke_des_bots():
     b, e, o = verkauft(1.0, historie=False)
     r = e.kill()
     assert b.bestand(A) == 0.5 and [abs(x["quantity"]) for x in verkaufs_posts(b)] == [0.53], (r, b.bestand(A))
-    assert "nur 0.53 von 1.53 Stück verkauft" in r["errors"][0], r
+    assert "0.53 Stück zu viel" in r["errors"][0] and "nur 0.53 von 1.53 Stück verkauft" in r["errors"][1], r
     print("OK A8: Mensch verkauft Stuecke des Bots -> ausgetragen, Stop angepasst, seine eigenen bleiben liegen")
 
 
@@ -865,6 +865,128 @@ def test_a30_kill_ohne_historie_neben_unbestaetigten_stuecken():
     b.bei_get = nur_historie(lambda: "502")
     assert e.kill() == {"closed_positions": [A], "errors": []} and b.bestand(A) == 0
     print("OK A30: Kill-Switch ohne Order-Historie neben Stuecken eines Menschen -> verkauft, und sagt, dass es zu viel sein kann")
+
+
+def test_a31_stop_weg_und_das_depot_hinkt_nach():
+    """Der Stop hat eben ausgeloest, danach hat ein Mensch im selben Titel gekauft und es noch nicht eingetragen. Das Depot zeigt noch den
+    alten Stand, die Historie antwortet nicht oder hinkt nach. Fuer den Bot passte alles zusammen, er verkaufte die Stuecke des Menschen.
+    Jetzt wartet er eine Minute, dann zeigt es das Depot (Zufallstest 1040380)."""
+    for fall in ("Historie tot", "Historie hinkt nach"):
+        b, e, o = gekauft()
+        b.verzug = 60.0
+        if "tot" in fall:
+            b.bei_get = nur_historie(lambda: "502")
+        else:
+            b.hist_verzug = 250.0
+        stop_faellt(b); b.von_hand_kaufen(A, 40.0)
+        for _ in range(4):
+            tick(e)
+            assert b.bestand(A) == 40.0 and not verkaufs_posts(b) and not b.stops(), (fall, b.bestand(A), MELDUNGEN)
+        b.bei_get, b.hist_verzug = (lambda pfad, n: None), 0.0
+        for _ in range(3):
+            tick(e)
+        assert not journal(e) and letzter_trade(e)["exit_price_source"] == "broker" and b.bestand(A) == 40.0, (fall, letzter_trade(e))
+
+    b, e, o = gekauft()                                # Der Stop ist weg, weil ihn jemand geloescht hat, die Historie ist tot:
+    b.auto_stop = False                                # Laenger als eine Minute haelt das den Stop-Loss nicht auf.
+    b.stops()[0]["status"] = "CANCELLED"
+    b.bei_get = nur_historie(lambda: "502")
+    b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+    tick(e); tick(e)
+    assert b.bestand(A) == 0 and len(verkaufs_posts(b)) == 1, (b.bestand(A), MELDUNGEN)
+    print("OK A31: Stop eben verschwunden, Depot und Historie hinken nach -> hoechstens eine Minute warten, kein zweiter Verkauf")
+
+
+def test_a32_verkauf_von_hand_neben_nicht_eingetragenen_stuecken():
+    """Ein Mensch hat Stuecke des Bots verkauft und danach selbst welche gekauft, ohne sie einzutragen. Beim Abgleich am Anfang des
+    Durchlaufs antwortet die Historie nicht, beim Stop-Loss gleich danach wieder. Dort sah der Bot nur nach, wenn eigene Stuecke
+    eingetragen waren, und verkaufte sonst seine alte Stueckzahl (Zufallstest 1040279)."""
+    b, e, o = gekauft()
+    Uhr.vor(700)
+    vom_bot_verkauft(b, 1.0, stops_weg=True); eigene(o, {}); Uhr.vor(70)
+    b.von_hand_kaufen(A, 15.0)
+    b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.5, 2))
+    fehler = []
+    b.bei_get = lambda pfad, n: fehler.append(1) or "502" if pfad == "/equity/history/orders" and len(fehler) < 3 else None
+    tick(e)
+    assert len(fehler) == 3 and b.gehoert("mensch") == 15.0, (len(fehler), b.bestand(A), MELDUNGEN)
+    tick(e); tick(e)
+    assert b.bestand(A) == b.gehoert("mensch") == 15.0 and not journal(e), (b.bestand(A), journal(e))
+    assert [abs(x["quantity"]) for x in verkaufs_posts(b)] == [0.53], verkaufs_posts(b)
+    print("OK A32: Verkauf von Hand, danach eigene gekauft und nicht eingetragen -> der Stop-Loss verkauft nur den Rest des Bots")
+
+
+def test_a33_neustart_mit_offenem_verkauf():
+    """Der Verkauf ist raus, aber weder Depot noch Historie zeigen ihn schon, da startet der Bot neu. Im selben Titel liegen Stuecke eines
+    Menschen, die er nicht eingetragen hat. Vorher wusste der neue Prozess nichts vom Verkauf und sendete einen zweiten. Jetzt steht er in
+    data/verkauf_unklar.json, schon bevor er rausgeht (Zufallstest 1040620)."""
+    for fall in ("Kill, nur ein Teil ausgefuehrt", "stirbt nach dem Senden", "stirbt vor dem Senden"):
+        b, e, o = gekauft()
+        b.von_hand_kaufen(A, 2.0)
+        b.hist_verzug, b.verzug = 200.0, 60.0
+        if "Kill" in fall:
+            b.auto_stop = False
+            teilverkauf(b, 0.4, 0.6)
+            r = e.kill()
+            assert "noch nicht ausgeführt" in str(r["errors"]) and b.gehoert("bot") == 0.92, (r, b.bestand(A))
+        else:
+            b.auto_stop = False
+            senden = e.client.place_market_order
+            def stirbt(*a, **k):
+                if "nach" in fall:
+                    senden(*a, **k)
+                raise Absturz()
+            e.client.place_market_order = stirbt
+            b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+            try:
+                tick(e)
+                raise SystemExit("Prozess lebt noch")
+            except Absturz:
+                pass
+        b.von_hand_kaufen(A, 15.0)
+        b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.02, 2)
+        e = bot(b, o, wl=NUR_A)[0]
+        assert A in e._verkauf_unklar, fall
+        for _ in range(14):
+            tick(e)
+            assert b.gehoert("mensch") == 17.0, (fall, b.bestand(A), verkaufs_posts(b), MELDUNGEN)
+        assert not journal(e) and b.bestand(A) == 17.0 and not e._verkauf_unklar, (fall, journal(e), b.bestand(A), MELDUNGEN)
+        assert len(verkaufs_posts(b)) == (2 if "Teil" in fall else 1), (fall, verkaufs_posts(b))
+        assert json.loads((o / "verkauf_unklar.json").read_text(encoding="utf-8")) == {}
+    for kaputt in ("", "[1]", json.dumps({A: 5, B: {"zeit": 1.0}}), json.dumps({A: {"order_id": "7", "zeit": "x", "grund": "y"}})):
+        (o / "verkauf_unklar.json").write_text(kaputt, encoding="utf-8")
+        assert bot(b, o, wl=NUR_A)[0]._verkauf_unklar == {}, kaputt
+    print("OK A33: Neustart, waehrend ein Verkauf unterwegs ist -> der Bot weiss noch davon und sendet keinen zweiten")
+
+
+def test_a34_kill_gleich_nach_dem_stop():
+    """Der Kurs stuerzt, der Stop loest aus, und der Mensch drueckt den Kill-Switch. Depot oder Historie zeigen den Verkauf noch nicht.
+    Vorher verkaufte der Kill-Switch, was von dem Titel sonst noch da lag, oder trug den Trade zum Kaufkurs aus, also ohne den Verlust
+    (Zufallstest 1041071)."""
+    for mensch in (0.0, 0.7):                          # nicht eingetragene Stuecke
+        for tot in (False, True):
+            b, e, o = gekauft()
+            if mensch:
+                b.von_hand_kaufen(A, mensch)
+            b.hist_verzug = 200.0
+            stop_faellt(b)
+            if tot:
+                b.bei_get = nur_historie(lambda: "502")
+            kurs = b.kurs[A]
+            r = e.kill()
+            text = "nicht gesendet: Im Depot liegen 0.7 Stück" if tot and mensch else "Der Stop im Markt hat wohl gerade verkauft"
+            assert b.bestand(A) == mensch and not b.offen() and text in r["errors"][0] and not r["closed_positions"], (mensch, tot, r)
+            assert len(journal(e)) == 1 and text in e.state.last_error
+            e._stop_event.clear()                      # gleich wieder gestartet: Es bleibt dabei, bis die Historie den Verkauf zeigt
+            for _ in range(2):
+                tick(e)
+                assert b.bestand(A) == mensch and not b.offen(), (mensch, tot, b.bestand(A), MELDUNGEN)
+            b.bei_get = lambda pfad, n: None
+            Uhr.vor(200)
+            tick(e); tick(e)
+            z = letzter_trade(e)
+            assert not journal(e) and (z["exit_price"], z["exit_price_source"]) == (kurs, "broker") and b.bestand(A) == mensch, (mensch, tot, z)
+    print("OK A34: Kill-Switch gleich nach dem Stop -> kein zweiter Verkauf, der echte Kurs kommt spaeter ins Journal")
 
 
 # ================================================================ B) Das Depot stimmt gerade nicht

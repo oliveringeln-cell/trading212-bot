@@ -253,6 +253,7 @@ class T212:
         self.get_antwort = lambda pfad: None                # gezielte Stoerung bei GET
         self.haken = lambda wann, m, pfad: None             # wird vor und nach jeder Anfrage gerufen (Absturz, Kill ...)
         self.journal, self.genommen = lambda: 0.0, 0.0      # Stuecke im Journal des Bots, siehe mensch_handelt
+        self.aufgefuellt = 0.0                              # so viele davon hat er wieder nachgekauft, siehe pruefe_bestand
         self.bei_post = lambda o: None                      # Pruefung jeder Order, die beim Broker ankommt (Regeln R2, R3)
         self.sperre = threading.RLock()
         self.protokoll = []
@@ -308,6 +309,7 @@ class T212:
             if zurueck:
                 self._buche(zurueck, k, "bot")
             self.genommen -= zurueck
+            self.aufgefuellt += zurueck
         else:
             vorher = self.bot
             self._buche(dq, k, "mensch")
@@ -948,9 +950,15 @@ class Lauf:
             self.statistik["tage mit offener Order/anderem Modus"] += 1
             return
         diff = self.abweichung()
+        if 0 < diff <= b.aufgefuellt + 1e-6:
+            # Er hat Stuecke des Bots verkauft und danach gekauft. Der Bot traegt den Verkauf aus und haelt die neuen fuer die des Menschen.
+            # Auch das ist richtig, Stuecke haben keinen Namen.
+            b.bot, b.mensch, diff = round(b.bot - diff, 9), round(b.mensch + diff, 9), 0.0
+        if not diff:
+            b.aufgefuellt = 0.0
         if diff:
             if self.unbekannt_seit is None:
-                self.unbekannt_seit = Rechner.wahr() - 8 * 3600
+                self.unbekannt_seit = Rechner.wahr() - 17 * 3600            # seit Mitternacht
             gemeldet = any(x in t for s, t, _ in w.meldungen if s >= self.unbekannt_seit for x in ("unbekannte Stücke", "unklar", "ungeklärt", "unlesbar", "Hand"))
             if not gemeldet:
                 self.bruch("R9", f"Bot besitzt {b.bot:g}, Journal {w.journal:g}, Mensch {b.mensch:g}, keine Meldung dazu")

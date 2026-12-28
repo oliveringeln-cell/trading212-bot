@@ -382,9 +382,10 @@ class ZBroker(n.T212MitBuch):
                 zu_schnell = o["type"] == "STOP" and o["id"] <= letzte and Uhr.mono < max(wann, S.gestoert_bis) + 300
                 # Auch das nicht: Er verkauft Stuecke des Bots und kauft gleich selbst welche, waehrend der Bot gerade verkauft.
                 getauscht = Uhr.mono - wann < 120 and Uhr.mono - S.hand_gekauft[t] < 60
-                # Im Notfall schuetzt er nur die bestaetigten: Beim Kill-Switch ist der Stop weg, und die Historie antwortet nicht. Dann
-                # verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf).
-                notfall = S.kill_laeuft and Uhr.mono - S.historie_weg < 5 and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
+                # Im Notfall schuetzt er nur die bestaetigten: Beim Kill-Switch ist der Stop weg, und die Historie antwortet nicht oder hinkt
+                # nach. Dann verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf).
+                stumm = Uhr.mono - S.historie_weg < 5 or self.hist_verzug > 1.0
+                notfall = S.kill_laeuft and stumm and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
                 if notfall:
                     S.zu_viel.add(t)
                 if not S.alles_erlaubt and not zu_schnell and not getauscht and not notfall:

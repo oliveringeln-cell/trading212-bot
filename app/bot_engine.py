@@ -140,8 +140,9 @@ class BotEngine:
         self.ruhe_grund = ""                              # warum gerade nichts gekauft wird (fuer die Anzeige). Leer = nichts spricht dagegen
         self._sperr_text: Optional[str] = None            # der Teil davon, um den sich ein Mensch kuemmern muss
         self._kill_fehler: Optional[str] = None           # was beim letzten Kill-Switch schiefging, steht bis zum Start im Dashboard
-        # Ticker -> Verkauf ohne klares Ergebnis (Antwort fehlte, oder angenommen und noch nicht ausgefuehrt). Siehe _verkauf_lage.
-        self._verkauf_unklar: dict[str, dict] = {}
+        # Ticker -> Verkauf, der raus ist, aber noch nicht im Journal steht (evtl. fehlte die Antwort). Siehe _verkaufen, _verkauf_lage.
+        self._verkauf_unklar = state_file.Merkzettel(JOURNAL_DB_FILE.parent / "verkauf_unklar.json",
+                                                     {"order_id": (str, type(None)), "zeit": (int, float), "grund": (str,)})
         self._nicht_gebucht: set[str] = set()             # Verkauf steht fest, das Journal war aber nicht beschreibbar: kein Stop mehr
         self._gestartet = time.time()                     # davor kann ein anderer Prozess verkauft haben (siehe _ausgang_unklar)
         self._equity_guard_ram: Optional[dict] = None     # Stand des Not-Aus, falls equity_guard.json nicht schreibbar ist
@@ -1530,7 +1531,7 @@ class BotEngine:
                                   or time.time() - self._eigene_gespeichert() < self.broker_stops.UNGEKLAERT_S)
         had = self.broker_stops.record(ticker) is not None
         res = self.broker_stops.sync(ticker, menge, float(stop), float(live), nachziehen=not unruhig,
-                                     mensch=eigene > 0 or ticker in self._fremd_zaehler,
+                                     mensch=self._mensch_dabei(ticker, settings),
                                      offset_pct=float(settings.get("swing_broker_stop_offset_pct", 0.3)))
         if res == "error":
             now = time.time()
@@ -1599,7 +1600,7 @@ class BotEngine:
                 self.broker_stops.unklar_merken(t212_ticker, stop["id"])
                 self.broker_stops.forget(t212_ticker)
             return
-        if t212_ticker not in self._eigene_bestaende(settings) and t212_ticker not in self._fremd_zaehler:
+        if not self._mensch_dabei(t212_ticker, settings):
             return
         try:
             ausgang = order_ausgang(self.client, order_id=str(stop["id"]))        # ein Storno steht dort sofort (gemessen 2026-12-27)
@@ -1610,6 +1611,12 @@ class BotEngine:
             # des Menschen hinausgeht.
             logger.warning("Stop %s: nicht pruefbar, ob er noch etwas verkauft hat.", t212_ticker, exc_info=True)
             self.broker_stops.unklar_merken(t212_ticker, stop["id"], 0.0)
+
+    def _mensch_dabei(self, t212_ticker: str, settings: dict) -> bool:
+        """Haelt oder handelt ein Mensch denselben Titel? Dann lehnt der Broker einen Verkauf zu viel nicht ab, er nimmt dessen Stuecke.
+        Auch wenn er sie nicht eingetragen hat: Im Depot liegt mehr als bekannt, oder er hat eben erst welche vom Bot verkauft."""
+        return (t212_ticker in self._eigene_bestaende(settings) or t212_ticker in self._fremd_zaehler
+                or t212_ticker in self._beleg_unsicher)
 
     def _ausgang_unklar(self, t212_ticker: str, eigene: float) -> bool:
         """Ist noch offen, was aus dem Stop oder dem letzten Verkauf des Bots wurde? Dann koennte der naechste Verkauf der zweite sein.
@@ -1637,15 +1644,14 @@ class BotEngine:
         "wartet" = liegt noch dort (oder unklar und gerade nicht pruefbar): nichts senden, Trade offen lassen. Das gilt auch, wenn
         ein Mensch denselben Titel haelt und der Stop im Markt sich nicht stornieren laesst (er schuetzt ja weiter) oder verschwunden
         ist, ohne dass die Historie zeigt, warum. Ist er verschwunden, wird nach 10 Minuten trotzdem verkauft, aber hoechstens Depot
-        minus eigene Stuecke (siehe _verkaufen).
+        minus eigene Stuecke (siehe _verkaufen). Sind keine eigenen eingetragen, reicht eine Minute. So lange kann das Depot nachhinken,
+        danach zeigt es, ob der Stop verkauft hat.
         "verkauft" = ausgefuehrt, mit Ergebnis (evtl. nur ein Teil). "frei" = kein Verkauf unterwegs, es darf verkauft werden.
         notfall: Kill-Switch. Er verkauft auch, wenn der Stop noch im Markt liegt, und sagt dann, dass der weg muss."""
-        frueher, stop_id, warten = self._verkauf_unklar.get(t212_ticker), "", False
-        eigene = t212_ticker in self._eigene_bestaende(settings)
-        if eigene:
-            stop = self.broker_stops.record(t212_ticker)      # noch gemerkt: Das Storno ist gescheitert, er liegt vermutlich noch da
-            stop_id, seit = (str(stop["id"]), time.time()) if stop else self.broker_stops.verschwunden.get(t212_ticker, ("", 0.0))
-            warten = bool(stop_id) and time.time() - seit < self.broker_stops.UNGEKLAERT_S
+        frueher, eigene = self._verkauf_unklar.get(t212_ticker), t212_ticker in self._eigene_bestaende(settings)
+        stop = self.broker_stops.record(t212_ticker) if eigene else None      # noch gemerkt: Storno gescheitert, er liegt vermutlich noch da
+        stop_id, seit = (str(stop["id"]), time.time()) if stop else self.broker_stops.verschwunden.get(t212_ticker, ("", 0.0))
+        warten = bool(stop_id) and time.time() - seit < (self.broker_stops.UNGEKLAERT_S if eigene else 60.0)
         try:
             offen = [o for o in self.client.get_open_orders() or [] if isinstance(o, dict)]
             for o in offen:                                    # der Bot verkauft nur per Marktorder. Stops zaehlen hier nicht.
@@ -1680,6 +1686,17 @@ class BotEngine:
             time.sleep(5.0)
         self.broker_stops.unklar_merken(t212_ticker, self.broker_stops.verschwunden[t212_ticker][0], 0.0)      # Wartezeit vorbei
         return self._verkauf_lage(trade, t212_ticker, settings, notfall=True)
+
+    def _stop_hat_verkauft(self, t212_ticker: str, uebrig: float, menge: float) -> bool:
+        """Kill-Switch: Der Stop im Markt ist verschwunden, und von `menge` Stueck des Bots liegen hoechstens noch `uebrig` im Depot. Hat er
+        ausgeloest? Ja, wenn gar nichts mehr da ist, oder wenn die Historie antwortet und ihn nicht kennt: Ein Storno stuende dort sofort."""
+        if t212_ticker not in self.broker_stops.verschwunden or uebrig > menge * 0.999:
+            return False
+        try:
+            return uebrig <= 1e-4 or order_ausgang(self.client, order_id=self.broker_stops.verschwunden[t212_ticker][0]) is None
+        except Exception:
+            logger.warning("Kill-Switch: Order-Historie zu %s nicht abrufbar.", t212_ticker, exc_info=True)
+            return False
 
     def _noch_im_depot(self, t212_ticker: str, settings: dict) -> bool:
         """Liegen nach einem angenommenen Verkauf noch Stuecke im Depot, die niemand als eigene bestaetigt hat?"""
@@ -1727,7 +1744,7 @@ class BotEngine:
         return {**dict(trade), "quantity": ganz - menge}
 
     def _verkaufen(self, t212_ticker: str, quantity: float, eigene: float = 0.0, unklar: bool = False,
-                   alles: bool = False) -> tuple[Optional[str], float, float]:
+                   alles: bool = False, grund: str = "") -> tuple[Optional[str], float, float]:
         """Verkauft per Marktorder. Rueckgabe: (Order-ID, verkaufte Menge, Rest). Verkauft 0 = die Position ist beim Broker weg. Rest =
         so viele Stuecke des Bots liegen danach noch im Depot. Ist beides zusammen weniger als quantity, war weniger da als gedacht.
 
@@ -1745,9 +1762,11 @@ class BotEngine:
         ein Verkauf kurz vor einem Neustart schon alles verkauft, gehoert der Rest einem Menschen. Hat ein Mensch Stuecke des Bots
         verkauft, gehoert er dem Bot. Meist steht das nach einer Minute in der Historie, dann bucht es der Abgleich. Findet der
         _FEHLT_DURCHLAEUFE lang nichts, wird der Rest verkauft.
-        alles: Notverkauf samt der Stuecke des Menschen, dann ist egal, wem der Rest gehoert."""
+        alles: Notverkauf samt der Stuecke des Menschen, dann ist egal, wem der Rest gehoert.
+        grund: Damit steht der Verkauf in _verkauf_unklar, schon bevor er rausgeht und bis er im Journal steht. Stirbt der Bot
+        dazwischen, weiss er es nach dem Neustart noch."""
         ganz = menge = abs(quantity)
-        rest = 0.0
+        rest, frueher = 0.0, self._verkauf_unklar.get(t212_ticker)
 
         def nicht_senden(da: float) -> Trading212ApiError:
             return Trading212ApiError(f"Verkauf {t212_ticker} nicht gesendet: Im Depot liegen {da:g} Stück, erwartet waren {ganz + eigene:g}. "
@@ -1770,10 +1789,20 @@ class BotEngine:
             if menge <= 1e-6:
                 raise Trading212ApiError(f"Verkauf {t212_ticker} nicht gesendet: Im Depot liegen nur noch die Stücke, die laut "
                                          f"data/eigene_bestaende.json dir gehören. Stimmt der Eintrag noch?")
+            if grund:
+                self._verkauf_unklar[t212_ticker] = {"order_id": None, "zeit": time.time(), "grund": grund}
             try:
                 order = self.client.place_market_order(t212_ticker, -menge)
+                if grund:
+                    self._verkauf_unklar[t212_ticker] = {"order_id": order.order_id, "zeit": time.time(), "grund": grund}
                 return order.order_id, abs(order.menge) or menge, rest
+            except OrderStatusUnknownError:
+                raise                                           # Ist er angekommen? Der Vermerk bleibt.
             except Trading212ApiError as exc:
+                if grund:                                       # eindeutig nicht verkauft: Es gilt wieder, was vorher galt
+                    self._verkauf_unklar.pop(t212_ticker)
+                    if frueher:
+                        self._verkauf_unklar[t212_ticker] = frueher
                 if "selling-equity-not-owned" not in str(exc):
                     raise
                 pos = self.client.get_position(t212_ticker)     # nicht abrufbar -> Fehler, also Trade offen lassen
@@ -1817,7 +1846,7 @@ class BotEngine:
                 # Ohne Antwort, und die Historie zeigt nichts: wohl nie angekommen, oder sie hinkt nach. Noch 10 Minuten lang wird nur
                 # verkauft, wenn das Depot dazu passt.
                 self._verkauf_unklar[t212_ticker] = {**frueher, "nachgesehen": True}
-        if lage == "frei" and eigene and not nur_klaeren:
+        if lage == "frei" and not nur_klaeren and not self.dry_run and self._mensch_dabei(t212_ticker, settings):
             von_hand = self._handverkauf_buchen(open_trade, t212_ticker, None, quantity, settings)
             if von_hand is None:
                 return False                                   # er hat in der letzten Minute verkauft: Naechster Durchlauf, dann steht fest, wie viel
@@ -1852,11 +1881,10 @@ class BotEngine:
                     pass
                 if self._stop_event.is_set():
                     return False      # Kill-Switch gedrueckt: Der verkauft alles, was im Journal offen ist. Nie beide.
-                order_id, menge, rest = self._verkaufen(t212_ticker, quantity, eigene, unklar)
+                order_id, menge, rest = self._verkaufen(t212_ticker, quantity, eigene, unklar, grund=reason)
             except OrderStatusUnknownError:
                 # Unklar, ob verkauft wurde. Kein sofortiger zweiter Versuch hier. Der naechste Durchlauf sieht erst nach,
                 # ob der Verkauf beim Broker wartet oder schon ausgefuehrt ist (_verkauf_lage).
-                self._verkauf_unklar[t212_ticker] = {"order_id": None, "zeit": time.time(), "grund": reason}
                 notify(f"Trading212-Bot: Verkauf {t212_ticker} unklar - bitte prüfen",
                        "Die Antwort von Trading 212 fehlte. Der Bot sieht im nächsten Durchlauf nach, was daraus wurde.",
                        enabled=settings.get("desktop_notifications_enabled", True))
@@ -1874,8 +1902,8 @@ class BotEngine:
                     reason = f"{reason} | nur noch {menge + rest:g} von {abs(quantity):g} Stück waren da"
                 price, price_source = self._sell_fill_price(order_id, t212_ticker, menge, cash_before, price)
                 if price_source == "schaetzung" and self._noch_im_depot(t212_ticker, settings):
-                    # Angenommen ist nicht ausgefuehrt: Der Handel kann ausgesetzt sein, oder der Broker verwirft die Order noch.
-                    self._verkauf_unklar[t212_ticker] = {"order_id": order_id, "zeit": time.time(), "grund": reason}
+                    # Angenommen ist nicht ausgefuehrt: Der Handel kann ausgesetzt sein, oder der Broker verwirft die Order noch. Der
+                    # Vermerk aus _verkaufen bleibt deshalb stehen.
                     self._notify_selten(f"verkauf:{t212_ticker}", f"Trading212-Bot: Verkauf {t212_ticker} wartet",
                                         "Trading 212 hat den Verkauf angenommen, aber noch nicht ausgeführt (Handel ausgesetzt?). "
                                         "Der Trade bleibt offen, bis er ausgeführt ist. Wird er verworfen, verkauft der Bot neu.", settings)
@@ -1921,6 +1949,8 @@ class BotEngine:
         self._nicht_gebucht &= open_tickers
         for tk in set(self.broker_stops.verschwunden) - open_tickers:
             self.broker_stops.geklaert(tk)
+        for tk in set(self._verkauf_unklar) - open_tickers:
+            self._verkauf_unklar.pop(tk)
         for tk, verkauf in list(self._verkauf_unklar.items()):
             if verkauf.get("nachgesehen") and time.time() - verkauf["zeit"] >= self.broker_stops.UNGEKLAERT_S:
                 self._verkauf_unklar.pop(tk)      # kam nie an
@@ -2201,6 +2231,11 @@ class BotEngine:
                     orders = [(ausgang.order_id, schon_weg, None)] if schon_weg else []
                     eigene = self._eigene_bestaende(settings).get(ticker, 0.0)
                     da = (bestand[ticker].quantity if ticker in bestand else 0.0) if abgerufen else None
+                    if da is not None and self._stop_hat_verkauft(ticker, da - eigene, menge - schon_weg):
+                        # Der Trade bleibt offen, nach dem naechsten Start bucht ihn der Abgleich mit dem echten Kurs.
+                        errors.append(f"{ticker}: Der Stop im Markt hat wohl gerade verkauft, die Order-Historie zeigt es noch nicht. Der "
+                                      f"Kill-Switch hat hier nichts mehr gesendet. Bitte in der App prüfen.")
+                        continue
                     if eigene or (da is not None and abs(menge - schon_weg - da) > 1e-4):
                         # Hat ein Mensch eben noch Stuecke des Bots in der App verkauft? Haelt er selbst welche, ginge die volle Menge jetzt
                         # auf seine Kosten.
@@ -2211,10 +2246,10 @@ class BotEngine:
                     bot_menge[ticker] -= schon_weg          # liegt nicht mehr im Depot, zaehlt unten bei liquidate_all also nicht mit
                     if schon_weg < menge * 0.999:           # noch nichts verkauft, oder ein frueherer Verkauf ging nur zum Teil durch
                         order_id, gesendet, rest = self._verkaufen(ticker, menge - schon_weg, eigene, self._ausgang_unklar(ticker, eigene),
-                                                                   liquidate_all)
-                        if gesendet and ticker in self.broker_stops.verschwunden and (da is None or da > menge - schon_weg + 1e-4):
-                            errors.append(f"{ticker}: Die Order-Historie antwortet nicht. Vielleicht hatte der Stop im Markt schon vorher "
-                                          f"verkauft, dann sind {gesendet:g} Stück zu viel verkauft. Bitte in der App prüfen.")
+                                                                   liquidate_all, "Kill-Switch: Notfall-Liquidation")
+                        if gesendet and ticker in self.broker_stops.verschwunden:
+                            errors.append(f"{ticker}: Die Order-Historie zeigt nicht, was aus dem Stop im Markt wurde. Hatte er schon "
+                                          f"verkauft, sind {gesendet:g} Stück zu viel verkauft. Bitte in der App prüfen.")
                         bot_menge[ticker] = gesendet or bot_menge[ticker]
                         fehlt = menge - schon_weg - gesendet - rest       # war gar nicht mehr im Depot: ohne Order austragen
                         if fehlt <= menge * 0.001:
@@ -2224,10 +2259,11 @@ class BotEngine:
                 verkauft.append((trades, price, orders))
                 closed.append(ticker)
             except Exception as exc:
-                if isinstance(exc, OrderStatusUnknownError):      # falls der Knopf noch einmal gedrueckt wird
-                    self._verkauf_unklar[ticker] = {"order_id": None, "zeit": time.time(), "grund": "Kill-Switch: Notfall-Liquidation"}
                 logger.exception("Fehler beim Liquidieren von %s", ticker)
                 errors.append(f"{ticker}: {exc}{'' if ticker in self.broker_stops.orders else ' Die Position hat jetzt keinen Stop im Markt.'}")
+            finally:
+                if ticker in self.broker_stops.verschwunden:      # Der Notverkauf wartet nicht darauf, nach dem naechsten Start gilt es wieder
+                    self.broker_stops.unklar_merken(ticker, self.broker_stops.verschwunden[ticker][0])
 
         if liquidate_all:
             unterwegs = self._etf_modus().unterwegs() if etf is not None else {}      # zaehlt, wenn das Journal nicht lesbar ist
@@ -2252,8 +2288,7 @@ class BotEngine:
                 kurs, source, menge = von_hand or price, "broker" if von_hand else None, min(gesendet, offen)
                 if order_id and not von_hand:
                     kurs, source = self._sell_fill_price(order_id, ticker, menge, None, price)
-                    if source == "schaetzung" and self._noch_im_depot(ticker, settings):
-                        self._verkauf_unklar[ticker] = {"order_id": order_id, "zeit": time.time(), "grund": "Kill-Switch: Notfall-Liquidation"}
+                    if source == "schaetzung" and self._noch_im_depot(ticker, settings):      # der Vermerk aus _verkaufen bleibt stehen
                         closed.remove(ticker)
                         errors.append(f"{ticker}: Verkauf angenommen, aber noch nicht ausgeführt (Börse zu?). Bitte in der App prüfen. "
                                       f"Solange die Order dort offen ist, nicht zusätzlich von Hand verkaufen.")

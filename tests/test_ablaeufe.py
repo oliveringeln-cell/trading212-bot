@@ -538,7 +538,7 @@ def test_n04a_unklarer_verkauf_wartet_noch():
             assert not journal(e), f"{wo}: verkauft, aber im Journal noch offen"
             z = letzter_trade(e)
             assert z["exit_price"] == b.kurs[A] and z["exit_price_source"] == "broker", f"{wo}: {z['exit_price']}"
-            assert z["exit_reason"].startswith("Abgleich" if neustart else "Stop-Loss"), f"{wo}: {z['exit_reason']}"
+            assert z["exit_reason"].startswith("Stop-Loss"), f"{wo}: {z['exit_reason']}"      # der Grund uebersteht den Neustart
     print("OK N4a: unklarer Verkauf wartet noch beim Broker -> kein zweiter, eigene Stuecke bleiben unberuehrt")
 
 
