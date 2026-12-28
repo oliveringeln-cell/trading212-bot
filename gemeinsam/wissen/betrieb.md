@@ -8,12 +8,42 @@ Stand: 2026-12-27 · Wo der Bot gerade läuft: `../stand.md`
 3. Neustarts möglichst ohne offene Position. Der Software-Stop wirkt nur, solange der Bot läuft.
 
 ## Sperren, die nur ein Mensch löst
-Offene Trades verwaltet der Bot in beiden Fällen weiter, er kauft nur nichts Neues. Beide gelten auch nach einem Neustart.
+Offene Trades verwaltet der Bot in allen Fällen weiter, er kauft nur nichts Neues. Alle gelten auch nach einem Neustart. **Ohne Meldung ist nichts zu tun:** `order_unklar.json` liegt bei jedem Kauf ein bis zwei Minuten da und verschwindet von selbst.
 
-| Datei in `data/` | Bedeutung | Freigabe |
+| Datei in `data/` und Meldung | Bedeutung | Was du tust |
 |---|---|---|
-| `order_unklar.json` (ab PR #8) | Bei einem Kauf fehlte die Antwort von Trading 212. Vielleicht liegt dort eine Position ohne Stop und ohne Journal-Eintrag | In der App nachsehen. Unbekannte Position verkaufen oder bewusst behalten, offene Order stornieren. Danach Datei löschen |
-| `equity_guard.json` mit `"halted": true` | Kill-Switch: Konto 10 % unter dem Hoch | Nur Dilara. Datei löschen oder `halted` auf `false` |
+| `order_unklar.json`, Meldung „Kauf … unklar“ oder „Kauf … Einstiege gesperrt“ | Der Bot weiß nicht, ob ein Kauf geklappt hat. Vielleicht liegt beim Broker eine Position ohne Stop. Er sieht jede Minute selbst nach. Erkennt er den Kauf sicher, meldet er „nachgetragen“ und die Sperre ist weg | Kommt kein „nachgetragen“: in der App nachsehen. Offene Kauf-Order stornieren, unbekannte Position verkaufen (oder als deine eintragen, siehe unten). Danach die Datei löschen |
+| `order_unklar.json`, Meldung „unbekannte Stücke …“ | In einem Titel der Watchlist liegt beim Broker mehr, als der Bot im Journal hat. Entweder hat jemand von Hand gekauft, oder dem Bot ist ein Kauf entgangen | **Es sind deine:** die Zeile aus der Meldung in `eigene_bestaende.json` speichern, die Sperre löst sich dann von selbst. **Nicht deine:** in der App verkaufen, dann `order_unklar.json` löschen |
+| `equity_guard.json`, Meldung „NOT-AUS“ oder „Not-Aus-Datei unlesbar“ | Das Konto liegt 10 % unter seinem Hoch. Oder die Datei ist leer oder kaputt, dann sperrt der Bot zur Sicherheit | Nur Dilara. Datei löschen, dann zählt das Hoch ab dem heutigen Stand neu. Nur `halted` auf `false` setzen reicht nicht, solange das Konto unter der Grenze liegt. Die `.bak` daneben ist die vorige Fassung, sie sperrt nichts |
+
+Auszahlungen zählen beim Not-Aus und bei der Tagesgrenze wie ein Verlust, der Bot kann das nicht unterscheiden.
+
+### Eigene Stücke im selben Konto: `data/eigene_bestaende.json`
+Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Einmal eintragen genügt, Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt).
+- Danach zählt nur, was über diese Menge hinausgeht. Der Bot verkauft deine Stücke nicht.
+- In einem Titel, in dem schon Stücke liegen, kauft der Bot nichts dazu. Alle anderen Titel handelt er normal.
+- Hast du deine Stücke verkauft, den Eintrag wieder herausnehmen.
+- Eine unbekannte Position nur behalten und `order_unklar.json` löschen reicht nicht mehr: Nach zwei Durchläufen sperrt der Bot wieder. Früher hat er denselben Titel dann ein zweites Mal gekauft.
+
+## Meldungen, die sich meist von selbst erledigen
+| Meldung | Bedeutung | Was du tust |
+|---|---|---|
+| „Daily-Drawdown-Limit erreicht“, „heute keine neuen Einstiege“ | 3 % Tagesverlust. Der Startwert vom Morgen steht in `data/tagesstart.json` und übersteht einen Neustart | Nichts, am nächsten Tag (Berliner Zeit) geht es weiter. Früher nur auf Dilaras Ansage: Datei löschen und Bot neu starten |
+| „Einstellungen fehlerhaft“, „Watchlist fehlerhaft“ | `settings.json`, `settings.local.json` oder `watchlist.json` ist nicht lesbar, z. B. `0,75` statt `0.75` oder ein Konflikt nach `git pull`. Offene Trades laufen mit den letzten gültigen Werten weiter, neue Einstiege ruhen | Die Stelle aus der Meldung korrigieren. Kein Neustart nötig |
+| „Verkauf … wartet“, „Verkauf … unklar“ | Der Verkauf ist gesendet, aber noch nicht ausgeführt, oder die Antwort fehlte. Der Bot sieht jede Minute nach und sendet keinen zweiten | Meist nichts. Bleibt es länger als eine Stunde so: in der App nachsehen |
+| „Verkauf … klappt nicht“ | Trading 212 lehnt den Verkauf ab. Der Bot versucht es jede Minute wieder | In der App nachsehen, notfalls dort verkaufen. Der Bot merkt das und schließt den Trade im Journal |
+| „Kauf nicht möglich“ | In `data/` lässt sich nichts speichern (Platte voll, keine Rechte). Dann kauft der Bot nichts | Ursache beheben |
+| „Journal nicht beschreibbar“ | Gekauft ist, aber `data/journal.db` ist gerade gesperrt (in einem anderen Programm offen, Platte voll) | Anderes Programm schließen. Der Bot trägt den Kauf nach |
+
+## Kill-Switch-Knopf
+- Stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt.
+- Nennt die Antwort Fehler („läuft noch“, „ungeklärt“, „noch nicht ausgeführt“, „schon unterwegs“, „Stop ließ sich nicht stornieren“): in der App nachsehen und dort zu Ende bringen. Nach dem Kill läuft kein Bot mehr, der später noch aufräumt.
+- **Er gilt nur, bis das Programm neu startet.** Mit `auto_start: true` handelt der Bot nach einem Neustart des Rechners oder des Start-Skripts wieder. Soll er aus bleiben: Start-Skript beenden oder `{"auto_start": false}` in `settings.local.json`.
+- Steht nach einem schnellen Start im Dashboard „Nicht gestartet: Der alte Durchlauf läuft noch“: nach einer Minute noch einmal starten.
+
+## Stückzahlen
+- Der Bot kauft auch Bruchteile (ab der Bot-Härtung vom 2026-12-27), zuerst auf 0,01 Stück genau. Wie fein ein Titel wirklich geht, sagt Trading 212 nur, wenn es eine Order ablehnt. Der Bot merkt sich das in `data/stueckelung.json`. Die Datei darf gelöscht werden, er lernt es neu.
+- Orders unter 1 € lehnt Trading 212 ab, der Bot sendet sie nicht.
 
 ## Start
 - **Mac:** in der `.venv` `caffeinate -is python run.py`

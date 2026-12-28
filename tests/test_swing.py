@@ -308,6 +308,7 @@ c.place_limit_order = no_fill
 e = make_engine(c, WL)
 for _ in range(4):
     e._tick_swing(S, c.get_portfolio(), 100.0, 100.0, False)
+    e._kaufsperre_loesen()   # im echten Durchlauf macht das _kauf_nachsehen, sobald sicher nichts gekauft wurde
 assert not e.journal.get_all_open_trades() and e._no_fill_until.get("AAAd_EQ", 0) > time.time()
 print("OK 14: Limit nicht gefuellt -> storniert, kein Einstieg, Sperre")
 

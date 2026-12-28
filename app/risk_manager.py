@@ -7,9 +7,27 @@ da im Invest-Konto nicht auf Margin gekauft werden kann.
 """
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
-from datetime import date
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from app import state_file
+
+logger = logging.getLogger("risk_manager")
+
+try:
+    from zoneinfo import ZoneInfo
+    _BERLIN = ZoneInfo("Europe/Berlin")
+except Exception:  # pragma: no cover
+    _BERLIN = timezone.utc
+
+
+def _heute() -> str:
+    """Handelstag in Berliner Zeit wie im Rest des Bots, unabhaengig von der Zeitzone des Rechners."""
+    return datetime.now(_BERLIN).date().isoformat()
 
 
 def round_quantity_to_step(quantity: float, step: float) -> float:
@@ -38,11 +56,15 @@ class PositionSizeResult:
 
 
 class RiskManager:
-    def __init__(self, settings: dict):
+    def __init__(self, settings: dict, tagesstart_datei: Optional[Path] = None):
+        """tagesstart_datei: dort stehen Startwert des Tages und "Grenze erreicht", damit beides einen Neustart
+        uebersteht (Bot: data/tagesstart.json). None = nur im Speicher."""
         self.settings = settings
-        self._day: date = date.today()
+        self._datei = tagesstart_datei
+        self._day = ""
         self._equity_at_day_start: float | None = None
         self._daily_limit_hit = False
+        self.tagesstart_unlesbar = False      # True: heute gesperrt, weil der Startwert von heute frueh nicht lesbar ist
 
     # ------------------------------------------------------------------
     # Daily-Drawdown-Tracking
@@ -50,19 +72,41 @@ class RiskManager:
     def register_equity_snapshot(self, current_equity: float) -> None:
         """Vom Bot-Loop bei jedem Durchlauf aufrufen, um den Tagesstart-Wert zu setzen
         und ggf. beim Tageswechsel zurückzusetzen."""
-        today = date.today()
-        if today != self._day or self._equity_at_day_start is None:
-            self._day = today
-            self._equity_at_day_start = current_equity
-            self._daily_limit_hit = False
+        today = _heute()
+        if current_equity <= 0 or (today == self._day and self._equity_at_day_start is not None):
+            return      # Kontowert 0 = leere oder unvollstaendige Antwort, kein brauchbarer Startwert
+        self._day, self._equity_at_day_start = today, current_equity
+        self._daily_limit_hit = self.tagesstart_unlesbar = False
+        zustand, st = state_file.lesen(self._datei) if self._datei else (state_file.FEHLT, {})
+        try:
+            if zustand == state_file.KAPUTT:
+                raise ValueError("Datei unlesbar")
+            if st and st["tag"] == today:     # Neustart im Lauf des Tages: weiter mit dem Startwert von heute frueh
+                self._equity_at_day_start = float(st["start"])
+                self._daily_limit_hit = bool(st["grenze_erreicht"])
+                return
+        except (KeyError, TypeError, ValueError):
+            logger.error("tagesstart.json unlesbar - heute zur Sicherheit keine neuen Einstiege.")
+            self._daily_limit_hit = self.tagesstart_unlesbar = True
+        self._tagesstart_speichern()
+
+    def _tagesstart_speichern(self) -> None:
+        if self._datei is None:
+            return
+        try:
+            state_file.schreiben(self._datei, {"tag": self._day, "start": self._equity_at_day_start,
+                                               "grenze_erreicht": self._daily_limit_hit}, mit_sicherung=False)
+        except Exception:
+            logger.exception("tagesstart.json nicht schreibbar - die Tagesgrenze gilt nur bis zum Neustart.")
 
     def check_daily_drawdown(self, current_equity: float) -> bool:
         """Gibt True zurück, wenn das Tages-Verlustlimit erreicht/überschritten ist."""
-        if self._equity_at_day_start is None or self._equity_at_day_start <= 0:
-            return False
+        if self._equity_at_day_start is None or self._equity_at_day_start <= 0 or current_equity <= 0:
+            return self._daily_limit_hit
         drawdown_pct = (self._equity_at_day_start - current_equity) / self._equity_at_day_start * 100
-        if drawdown_pct >= self.settings["daily_drawdown_limit_pct"]:
+        if drawdown_pct >= self.settings["daily_drawdown_limit_pct"] and not self._daily_limit_hit:
             self._daily_limit_hit = True
+            self._tagesstart_speichern()
         return self._daily_limit_hit
 
     @property

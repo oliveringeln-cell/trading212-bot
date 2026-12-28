@@ -4,13 +4,13 @@ ueber dem Broker-Stop; der Broker-Stop greift nur, wenn der Bot nicht reagiert (
 Alle Fehler werden abgefangen: schlaegt etwas fehl, laeuft der Bot mit dem Software-Stop weiter."""
 from __future__ import annotations
 
-import json
 import logging
 import time
 from pathlib import Path
 from typing import Optional
 
-from app.trading212_client import Trading212ApiError
+from app import state_file
+from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, order_ausgang
 
 logger = logging.getLogger(__name__)
 
@@ -22,20 +22,20 @@ class BrokerStopGuard:
         self.client = client
         self.file = Path(state_file)
         self.orders: dict[str, dict] = self._load()
-        self._last_verify = 0.0
+        self._last_verify = float("-inf")
         self._last_try: dict[str, float] = {}
 
     # -- Zustand --
     def _load(self) -> dict:
-        try:
-            return json.loads(self.file.read_text()) if self.file.exists() else {}
-        except Exception:
-            logger.warning("broker_stops.json nicht lesbar - starte leer.", exc_info=True)
-            return {}
+        """Unlesbare Datei oder Eintraege: leer starten. Liegt doch ein Stop beim Broker, findet ihn _adopt_open_stop."""
+        zustand, data = state_file.lesen(self.file)
+        if zustand == state_file.KAPUTT:
+            logger.warning("broker_stops.json nicht lesbar - starte leer, vorhandene Stops werden beim Broker gesucht.")
+        return {tk: rec for tk, rec in data.items() if isinstance(rec, dict) and {"id", "price", "qty"} <= rec.keys()}
 
     def _save(self) -> None:
         try:
-            self.file.write_text(json.dumps(self.orders, indent=1))
+            state_file.schreiben(self.file, self.orders, mit_sicherung=False)
         except Exception:
             logger.warning("broker_stops.json nicht schreibbar.", exc_info=True)
 
@@ -48,22 +48,35 @@ class BrokerStopGuard:
 
     # -- Aktionen --
     def cancel(self, ticker: str) -> bool:
-        """Storniert den Broker-Stop. True, wenn einer existierte (dann kurz warten, bis der Broker ihn freigibt)."""
+        """Storniert den Broker-Stop. True = storniert (dann kurz warten, bis der Broker die Stuecke freigibt). False = es gab
+        keinen, er hat schon ausgeloest (404), oder das Storno ist gescheitert. Nur im letzten Fall bleibt er gemerkt:
+        Er liegt vermutlich noch im Markt und darf nicht vergessen werden."""
         rec = self.orders.get(ticker)
         if not rec:
             return False
         try:
             self.client.cancel_order(str(rec["id"]))
-        except Trading212ApiError as exc:
+        except Exception as exc:
             logger.warning("Broker-Stop %s fuer %s nicht stornierbar (evtl. schon ausgeloest/weg): %s", rec["id"], ticker, exc)
-        except Exception:
-            logger.warning("Broker-Stop fuer %s: Storno fehlgeschlagen.", ticker, exc_info=True)
+            if getattr(exc, "status_code", None) == 404:
+                self.forget(ticker)
+            return False
         self.forget(ticker)
         time.sleep(3.0)
         return True
 
+    def release(self, ticker: str, quantity: float) -> None:
+        """Nach einem abgelehnten Verkauf, obwohl die Position noch da ist: Liegt unser Stop doch noch beim Broker
+        (Storno gescheitert), erneut stornieren. Sonst nur kurz warten, bis das Storno dort durch ist."""
+        if ticker in self.orders or self._adopt_open_stop(ticker, abs(quantity)):
+            self.cancel(ticker)
+        else:
+            time.sleep(3.0)
+
     def _verify(self) -> None:
-        """Prueft alle ~5 Min., ob die gemerkten Stop-Orders noch aktiv sind; fehlende werden vergessen (dann neu gesetzt)."""
+        """Prueft alle ~5 Min., ob die gemerkten Stop-Orders noch aktiv sind; fehlende werden vergessen (dann neu gesetzt).
+        Hat ein Stop ausgeloest, bleibt er gemerkt und es kommt kein neuer: Die Stuecke sind verkauft, nur das Depot zeigt es
+        noch nicht. Den Rest macht der Abgleich (_reconcile_journal)."""
         now = time.monotonic()
         if now - self._last_verify < self.VERIFY_EVERY_S or not self.orders:
             return
@@ -74,9 +87,19 @@ class BrokerStopGuard:
             logger.warning("Broker-Stops: offene Orders nicht abrufbar.", exc_info=True)
             return
         for tk, rec in list(self.orders.items()):
-            if str(rec["id"]) not in pending:
-                logger.warning("Broker-Stop %s fuer %s nicht mehr aktiv - wird neu gesetzt.", rec["id"], tk)
-                self.forget(tk)
+            if str(rec["id"]) in pending:
+                continue
+            try:
+                ausgang = order_ausgang(self.client, order_id=rec["id"])
+            except Exception:
+                logger.warning("Broker-Stop %s fuer %s: Order-Historie nicht abrufbar.", rec["id"], tk, exc_info=True)
+                continue
+            if ausgang is not None and ausgang.menge:
+                logger.warning("Broker-Stop %s fuer %s hat ausgeloest.", rec["id"], tk)
+                rec["ausgeloest"] = True
+                continue
+            logger.warning("Broker-Stop %s fuer %s nicht mehr aktiv - wird neu gesetzt.", rec["id"], tk)
+            self.forget(tk)
 
     def sync(self, ticker: str, quantity: float, software_stop: float, live_price: float,
              offset_pct: float = 0.3, min_raise_pct: float = 0.3) -> str:
@@ -89,18 +112,32 @@ class BrokerStopGuard:
             if price <= 0 or qty <= 0 or (live_price and price >= live_price):
                 return "skip"
             rec = self.orders.get(ticker)
+            if rec and rec.get("ausgeloest"):
+                return "skip"
             if rec and abs(rec["qty"] - qty) < 1e-6 and price <= rec["price"] * (1 + min_raise_pct / 100.0):
                 return "ok"
             now = time.monotonic()
-            if now - self._last_try.get(ticker, 0.0) < 60.0:
+            if now - self._last_try.get(ticker, float("-inf")) < 60.0:
                 return "skip"
             self._last_try[ticker] = now
             # Kein Stop gemerkt? Dann erst beim Broker nachsehen, ob doch schon einer liegt: nach einem unklaren
             # Versuch (Antwort fehlte), nach einem Neustart oder wenn broker_stops.json verloren ging.
             if not rec and self._adopt_open_stop(ticker, qty):
                 return "placed"
-            replaced = self.cancel(ticker) if rec else False
-            res = self.client.place_stop_order(ticker, -qty, price)   # unklarer Ausgang -> "error", Suche beim naechsten Versuch
+            replaced = self.cancel(ticker)
+            if rec and not replaced:
+                # Der alte liegt noch im Markt ("error") oder hat gerade ausgeloest ("skip"): keinen zweiten daneben setzen.
+                return "error" if ticker in self.orders else "skip"
+            try:
+                res = self.client.place_stop_order(ticker, -qty, price)
+            except (OrderStatusUnknownError, OrderNotSentError):      # unklar: nie sofort neu senden, erst beim naechsten Mal suchen
+                raise
+            except Trading212ApiError as exc:
+                # Eindeutig abgelehnt, z. B. weil das Storno beim Broker noch nicht durch ist. Es liegt also nichts im Markt.
+                # Genau ein sofortiger zweiter Versuch, sonst waere die Position eine Minute lang ungeschuetzt.
+                logger.warning("Broker-Stop fuer %s abgelehnt (%s) - ein zweiter Versuch.", ticker, exc)
+                time.sleep(3.0)
+                res = self.client.place_stop_order(ticker, -qty, price)
             if not res.order_id:
                 logger.warning("Broker-Stop fuer %s ohne Order-ID zurueckgekommen: %s", ticker, res.raw)
                 return "error"

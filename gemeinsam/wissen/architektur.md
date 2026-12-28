@@ -12,12 +12,16 @@ app/            FastAPI-App
   journal.py            SQLite-Journal (data/journal.db), Kennzahlen
   market_data.py        Yahoo (yfinance), Twelve Data, Earnings-Termine
   notifications.py      Meldungen (macOS), zusätzlich data/notifications.jsonl
-  trading212_client.py  Trading-212-API (Orders, Positionen, Metadaten, Stop-Order)
+  trading212_client.py  Trading-212-API (Orders, Positionen, Metadaten, Stop-Order), kennt alte und neue Pfade
+  state_file.py         Merk-Dateien in data/ unteilbar schreiben, „fehlt“ und „kaputt“ unterscheiden
   config.py, schemas.py Standardwerte und Einstellungs-Schema
   strategy/             swing_pullback.py (aktiv), ema_rsi_macd.py (verworfen)
   static/index.html     Dashboard
 datahub/        Eigener Daten-Prozess: data/datahub.db, 10 Jahre Tageskerzen, Marktkalender (Yahoo, Rückfall Stooq)
 tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings_split.py, test_sim.py, test_lab.py
+  test_ablaeufe.py      ganze Abläufe: Absturz, Neustart, Netzausfall, Kill-Switch. Dazu test_haertung.py, test_doppelte_orders.py
+  test_trading212_api.py    was Trading 212 wirklich antwortet (gemessen 2026-12-27), test_marktdaten_prozess.py: Kursabruf
+  nachbau_t212.py       nachgebautes Trading 212 mit virtueller Uhr, für neue Tests von Abläufen. fake_broker.py: einfacher Ersatz
 backtest.py, rotation.py     älteres Backtest-Labor (nur Swing)
 sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver/sim-lab, kein Zugriff auf Broker oder .env-Schlüssel des Bots)
   paper.py              Dauerlauf auf dem Server (Dienst tradebot-sim): 5 Taktiken mit je 1.000 € virtuell, Bericht
@@ -52,7 +56,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - Order-Anfragen sind nicht idempotent (siehe `fallen.md`). Kein Einstieg mit angehängtem Stop oder Ziel.
 
 ## Trading-212-API: Felder und Pfade (geprüft 2026-12-27, Live-Konto, nur GET)
-- `GET /equity/metadata/instruments`: 200, 17 332 Instrumente. Felder: `ticker`, `isin`, `name`, `shortName`, `type`, `currencyCode`, `maxOpenQuantity`, `workingScheduleId`, `addedOn`, `extendedHours`. **`minTradeQuantity` fehlt bei allen.** Folge heute: `get_min_trade_quantity()` fällt auf 1,0 zurück, der Bot kauft nur ganze Stück. Bruchteile sind aber erlaubt, siehe nächster Abschnitt. Der Fix kommt mit der Bot-Härtung (Branch `oliver/bot-haertung`).
+- `GET /equity/metadata/instruments`: 200, 17 332 Instrumente. Felder: `ticker`, `isin`, `name`, `shortName`, `type`, `currencyCode`, `maxOpenQuantity`, `workingScheduleId`, `addedOn`, `extendedHours`. **`minTradeQuantity` fehlt bei allen.** Bruchteile sind trotzdem erlaubt, siehe nächster Abschnitt. Seit der Bot-Härtung beginnt der Bot je Titel mit 2 Nachkommastellen und lernt die richtige Zahl aus der Ablehnung (`data/stueckelung.json`). Davor kaufte er nur ganze Stück.
 - Alte Pfade antworten noch: `/equity/portfolio` 200, `/equity/account/cash` 200 (`blocked`, `free`, `invested`, `pieCash`, `ppl`, `result`, `total`), `/equity/account/info` 200 (`currencyCode`, `id`).
 - Neue Pfade antworten: `/equity/positions` 200, `/equity/account/summary` 200 (`cash.availableToTrade`, `cash.inPies`, `cash.reservedForOrders`, `currency`, `id`, `investments.currentValue`, `.realizedProfitLoss`, `.totalCost`, `.unrealizedProfitLoss`, `totalValue`). Feldnamen der Positionen nicht ablesbar (keine Daten zum Zeitpunkt).
 - EUR-ETFs auf Nasdaq-100 und S&P 500: `etf-liste.csv`. Endung `d_EQ` mit Zeitplan 166 ist Xetra (geprüft 2026-12-27 über `/equity/metadata/exchanges`), Zeitplan 75 die Borsa Italiana.

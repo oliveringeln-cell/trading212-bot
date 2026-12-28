@@ -88,18 +88,21 @@ print("OK 5: Journal-Fehler wird abgefangen")
 # 6) Limit-Kauf: gefuellt
 c, e = make(); r = e._buy("TEST_EQ", 2.0, 100.0, {**SETTINGS, "entry_order_type": "limit", "entry_limit_buffer_pct": 0.15, "entry_fill_timeout_seconds": 4})
 assert r is not None and r[1] == 2.0 and "Limit" in r[3], r
+e._kaufsperre_loesen()   # hier ohne Journal-Eintrag, sonst bliebe die Sperre absichtlich stehen (test_doppelte_orders.py)
 print("OK 6: Limit-Kauf gefuellt")
 
 # 7) Limit-Kauf: nicht gefuellt -> storniert, kein Einstieg
 c, e = make(); c.limit_fills = False
 r = e._buy("TEST_EQ", 2.0, 100.0, {**SETTINGS, "entry_order_type": "limit", "entry_fill_timeout_seconds": 4})
 assert r is None and c.cancelled == ["L1"], (r, c.cancelled)
+e._kaufsperre_loesen()
 print("OK 7: nicht gefuellt -> storniert, kein Einstieg")
 
 # 8) Limit abgelehnt -> Marktorder-Fallback
 c, e = make(); c.limit_rejects = True
 r = e._buy("TEST_EQ", 2.0, 100.0, {**SETTINGS, "entry_order_type": "limit"})
 assert r is not None and "Markt" in r[3] and c.owned["TEST_EQ"] == 2.0
+e._kaufsperre_loesen()
 print("OK 8: Limit abgelehnt -> Marktorder-Fallback")
 
 # 9) Marktorder-Modus
