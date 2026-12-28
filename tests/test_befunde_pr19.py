@@ -693,6 +693,40 @@ def test_a24_stop_nachziehen_neben_einem_menschen():
     print("OK A24: Stop nachziehen neben Stuecken eines Menschen -> erst wenn klar ist, was noch dem Bot gehoert")
 
 
+def test_a25_vor_dem_kauf_des_bots_gehandelt():
+    """Der Mensch kauft und verkauft einen Titel, Minuten spaeter kauft ihn der Bot, und der Mensch verkauft einen Teil davon in der App.
+    Vorher zaehlte von den Orders vor dem Kauf nur sein Kauf, nicht sein Verkauf. Der Bot hielt den Teil deshalb fuer dessen eigene Stuecke
+    und meldete nur, dass welche fehlen (Zufallstest 1021638)."""
+    for vorher, datei in ((((15.0, 0.0),), False), (((15.0, 0.0), (0.0, 15.0)), False), (((15.0, 0.0), (0.0, 15.0)), True),
+                          (((15.0, 0.0), (0.0, 9.0), (0.0, 6.0)), True), (((0.0, 0.0),), True)):
+        b = broker(T212MitBuch)
+        e, o = bot(b, wl=NUR_A)
+        for kauf, verkauf in vorher:
+            if kauf:
+                b.von_hand_kaufen(A, kauf)
+            if verkauf:
+                b.von_hand_verkaufen(A, verkauf)
+                b.buchungen.append((A, -verkauf, "mensch"))
+            Uhr.vor(40)
+        if b.bestand(A):                              # er haelt noch welche: Der Bot kauft den Titel gar nicht erst
+            tick(e)
+            assert not journal(e) and b.bestand(A) == 15.0
+            continue
+        if datei:
+            eigene(o, {})
+        tick(e)
+        assert im_journal(e) == b.gehoert("bot") == 1.53, (vorher, journal(e))
+        Uhr.vor(15)
+        vom_bot_verkauft(b, 0.5)
+        if datei:
+            eigene(o, {})
+        for _ in range(3):
+            tick(e)
+        assert im_journal(e) == b.bestand(A) == b.gehoert("bot") == 1.03 and len(b.stops()) == 1, (vorher, datei, journal(e), MELDUNGEN)
+        assert abs(b.stops()[0]["quantity"]) == 1.03 and meldung("von Hand verkauft"), (b.stops(), MELDUNGEN)
+    print("OK A25: vor dem Kauf des Bots im selben Titel gehandelt -> ein Teilverkauf danach wird richtig ausgetragen")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop

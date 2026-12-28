@@ -1981,12 +1981,20 @@ class BotEngine:
         hatte(Zeit): so viele Stueck hielt der Bot da.
         ersatzkurs: falls die Historie keinen Kurs nennt. Wirft, wenn sie nicht abrufbar ist."""
         seine, gespeichert = self._eigene_bestaende(settings).get(tk, 0.0), self._eigene_gespeichert()
-        # Kaeufe zaehlen schon kurz vor dem Eintrag im Journal: Er kann gekauft haben, waehrend die Order des Bots lief.
+        # Seine Orders zaehlen schon kurz vor dem Eintrag im Journal: Er kann gekauft haben, waehrend die Order des Bots lief.
         gefunden, vollstaendig = orders_laut_historie(self.client, tk, seit - 300.0, bekannt)
-        orders = [(ausgang, bestellt > 0, wann) for ausgang, bestellt, wann in reversed(gefunden) if bestellt > 0 or wann >= seit]      # aelteste zuerst
+        alle = [(ausgang, bestellt > 0, wann) for ausgang, bestellt, wann in reversed(gefunden)]      # aelteste zuerst
+        # anfangs: so viele eigene hatte er, als der Kauf des Bots ins Journal kam. Bis dahin konnte er nur eigene verkaufen.
+        anfangs = seine if gespeichert < seit else 0.0
+        for ausgang, kauf, wann in alle:
+            if wann < seit and (wann > gespeichert or gespeichert >= seit):
+                anfangs = max(anfangs + (ausgang.menge if kauf else -ausgang.menge), 0.0)
+        orders = [o for o in alle if o[2] >= seit]
+        if gespeichert < seit:
+            seine = anfangs
         verkauft: list[tuple[OrderAusgang, float]] = []               # (Order, davon Stuecke des Bots)
         vorher = [(ausgang, kauf) for ausgang, kauf, wann in orders if wann <= gespeichert]
-        offen = seine + sum(-ausgang.menge if kauf else ausgang.menge for ausgang, kauf in vorher)
+        offen = seine - anfangs + sum(-ausgang.menge if kauf else ausgang.menge for ausgang, kauf in vorher)
         for ausgang, kauf in reversed(vorher):
             if not kauf and offen > 1e-6:
                 verkauft.append((ausgang, min(offen, ausgang.menge)))
