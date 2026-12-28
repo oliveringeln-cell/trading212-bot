@@ -1342,6 +1342,85 @@ def test_a46_anderes_konto_im_selben_ordner():
     print("OK A46: anderes Konto im selben Ordner -> der Bot handelt nicht, der Kill-Switch verkauft nichts nach dem alten Journal")
 
 
+def test_a47_sperre_freigegeben_bevor_der_kauf_geklaert_ist():
+    """Wie A27, aber der Mensch traegt seine Stuecke ein und loescht order_unklar.json, bevor die Historie wieder antwortet. Damit war der
+    Vermerk weg, dass die Menge noch nicht belegt ist. Der Stop im Markt lag weiter auf Stuecken des Menschen und hat sie verkauft
+    (Zufallstest 3000737)."""
+    for teil in (0.4, 0.0):
+        b = broker(T212MitBuch); e, o = bot(b, wl=NUR_A)
+        b.fuellplan = lambda x: ([(0.5, abs(x["quantity"]) * teil)] if teil else []) if x["quantity"] > 0 else [(0.5, abs(x["quantity"]))]
+        b.bei_post = lambda x: Uhr.wecker.append((Uhr.mono + 0.6, lambda: b.von_hand_kaufen(A, 0.8))) if x["type"] == "LIMIT" else None
+        b.bei_get = nur_historie(lambda: "502")
+        tick(e)
+        soll = b.gehoert("bot")
+        assert abs(im_journal(e) - soll - 0.8) < 1e-6 and gesperrt(o), (teil, journal(e))
+        eigene(o, {A: 0.8})
+        (o / "order_unklar.json").unlink()
+        tick(e); tick(e)
+        assert abs(im_journal(e) - soll - 0.8) < 1e-6, "ohne Historie ist noch nichts belegt"
+        b.bei_get = lambda pfad, n: None
+        for _ in range(3):
+            tick(e)
+        assert abs(im_journal(e) - soll) < 1e-6 and meldung("berichtigt"), (teil, journal(e), MELDUNGEN)
+        assert [round(abs(x["quantity"]), 6) for x in b.stops()] == ([round(soll, 6)] if soll else []), (teil, b.stops())
+        b.kurs_setzen(A, 140.0)
+        tick(e)
+        assert b.gehoert("mensch") == 0.8 and b.gehoert("bot") == 0 and not journal(e), (teil, b.besitz, journal(e))
+    print("OK A47: Sperre zu frueh freigegeben -> der Bot rechnet seinen Kauf nach, sobald die Historie antwortet")
+
+
+def test_a48_verkauf_wartet_und_das_depot_kommt_leer_an():
+    """Der Broker nimmt den Verkauf an, fuehrt ihn aber nicht aus (Handel ausgesetzt), und das Depot kommt leer an. Zwei leere Blicke galten
+    als „verkauft“: Der Kill-Switch meldete die Position als geschlossen, im Alltag trug der Bot den Trade aus."""
+    for kill in (True, False):
+        b, e, o = gekauft()
+        b.fuellplan = lambda x: []
+        b.bei_get = lambda pfad, n: httpx.Response(200, json=[]) if pfad == "/equity/portfolio" and verkaufs_posts(b) else None
+        if kill:
+            r = e.kill()
+            assert not r["closed_positions"] and "noch nicht ausgeführt" in str(r["errors"]), r
+        else:
+            b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] * 0.999, 2))
+            tick(e)
+            assert meldung("wartet"), MELDUNGEN
+        assert im_journal(e) == b.gehoert("bot") == 1.53 and len(verkaufs_posts(b)) == 1, (kill, journal(e))
+        b.fuelle(next(x for x in b.offen() if x["type"] == "MARKET"), 1.53)      # der Handel geht weiter
+        b.bei_get = lambda pfad, n: None
+        if kill:
+            starten(e)
+        tick(e); tick(e)
+        z = letzter_trade(e)
+        assert not journal(e) and z["exit_price_source"] == "broker" and len(verkaufs_posts(b)) == 1 and b.bestand(A) == 0, (kill, z)
+    print("OK A48: Verkauf wartet beim Broker, Depot leer -> gilt nicht als verkauft, gebucht wird erst die Ausfuehrung")
+
+
+def test_a49_mensch_verkauft_bevor_der_kauf_im_journal_steht():
+    """Bis ein Kauf im Journal steht, vergeht bis zu eine Minute. Verkauft ein Mensch die Stuecke dazwischen, lag sein Verkauf vor der Kaufzeit
+    im Journal, und der Bot fand ihn nie: Der Trade blieb offen, der Stop lag auf Stuecken des Menschen (Zufallstest 2000408)."""
+    b = broker(T212MitBuch); e, o = bot(b, wl=NUR_A)
+    b.fuellplan = lambda x: [(0.5, round(abs(x["quantity"]) * 0.4, 2))] if x["quantity"] > 0 and not x.get("_mensch") else [(0.5, abs(x["quantity"]))]
+
+    def mensch():
+        b.von_hand_kaufen(A, 5.0)
+        b.von_hand_verkaufen(A, b.gehoert("bot"))
+        eigene(o, {A: 5.0})
+    b.bei_post = lambda x: Uhr.wecker.append((Uhr.mono + 2, mensch)) if x["type"] == "LIMIT" else None
+
+    def storno(x, n):                                 # das Storno kommt an, nur die Antwort fehlt. Beim zweiten Mal: 404
+        if x["type"] == "LIMIT" and x in b.offen():
+            x["status"], x["_fertig"] = "CANCELLED", Uhr.mono
+            return "timeout"
+    b.bei_delete = storno
+    tick(e)
+    b.bei_post = lambda x: None
+    assert len(journal(e)) == 1 and b.gehoert("mensch") + b.gehoert("bot") == 5.0, (journal(e), MELDUNGEN)
+    for _ in range(3):
+        tick(e)
+    assert not journal(e) and not b.stops() and b.bestand(A) == 5.0 and meldung("von Hand verkauft"), (journal(e), b.stops(), MELDUNGEN)
+    assert letzter_trade(e)["exit_price_source"] == "broker"
+    print("OK A49: von Hand verkauft, bevor der Kauf im Journal steht -> ausgetragen, kein Stop auf Stuecken des Menschen")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop
@@ -1421,6 +1500,36 @@ def test_b5_teil_von_hand_verkauft():
     tick(e)
     assert not journal(e) and b.bestand(A) == 0 and letzter_trade(e)["quantity"] in (1.03, 0.5)
     print("OK B5: Teil von Hand verkauft -> mit echtem Kurs ausgetragen, Stop gilt fuer den Rest")
+
+
+def test_b6_depot_und_orders_leer():
+    """Depot UND offene Orders kommen lange leer an. Nur der Kontostand sagt noch, dass Geld in Aktien steckt. Vorher trug der Bot den
+    Trade nach zehn Durchlaeufen aus und kaufte die naechste Aktie. Die alte lag danach ohne Stop da."""
+    b, e, o = gekauft(wl=None)
+    stopp = b.stops()[0]["id"]
+    b.bei_get = lambda pfad, n: httpx.Response(200, json=[]) if pfad in ("/equity/portfolio", "/equity/orders") else None
+    for _ in range(25):
+        tick(e)
+    assert [x["ticker"] for x in journal(e)] == [A] and b.hat() == [A], (journal(e), b.hat())
+    assert "steckt aber noch Geld" in meldung("fehlt im Depot")[0], MELDUNGEN
+    b.bei_get = lambda pfad, n: None
+    for _ in range(3):
+        tick(e)
+    assert im_journal(e) == b.bestand(A) and [x["id"] for x in b.stops()] == [stopp] and not gesperrt(o)
+
+    # Gegenprobe: Die Aktie ist wirklich weg, ohne Order (Uebernahme gegen Bargeld). Dann ist auch kein Geld mehr angelegt.
+    b, e, o = gekauft(wl=NUR_A)
+    b.auto_stop = False
+    menge, ek = b.pos.pop(A)
+    b.sichtbar.pop(A, None)
+    b.cash += menge * ek * b.usd
+    b.stops()[0]["status"] = "CANCELLED"
+    for _ in range(9):
+        tick(e)
+    assert [x["ticker"] for x in journal(e)] == [A], "neun Durchlaeufe lang noch abwarten"
+    tick(e); tick(e)
+    assert letzter_trade(e)["status"] == "closed" and meldung("Journal abgeglichen"), (journal(e), MELDUNGEN)
+    print("OK B6: Depot und Orders leer, aber laut Kontostand investiert -> Trade und Stop bleiben. Wirklich weg -> ausgetragen")
 
 
 # ================================================================ C) Orders, die nur zum Teil ausgefuehrt werden
