@@ -26,6 +26,7 @@ SICHERHEIT
     (Boerse zu), bucht der Bot sie nach dem naechsten Start.
   - Kurse veraltet oder unplausibel, falsche ISIN, falsche Waehrung: kein Handel. Ein Tag Verzug kostet fast nichts.
   - Kein Hebel: Der Einsatz ist auf etf_einsatz_pct des Bot-Kapitals begrenzt, hoechstens 100 %.
+  - Mit echtem Geld handelt der Modus nur, wenn zusaetzlich etf_echtgeld auf true steht.
   - Es gibt keinen Stop beim Broker. Das gehoert zur Taktik. Die Begrenzung ist der Einsatz.
 
 Bot-Kapital = freies Bargeld + Wert der ETF-Stuecke im Journal.
@@ -45,23 +46,25 @@ from app.kalender import handelstage, letzter_handelstag_vor, xetra_offen, xetra
 from app.market_data import MarketDataError
 from app.strategy.etf_ziel import ISIN, KENNUNG, ZuWenigDaten, ist_etf_trade, taktik
 from app.trading212_client import (OrderAusgang, OrderNotSentError, OrderStatusUnknownError, Trading212ApiError,
-                                   Trading212Client, order_ausgang, verkaeufe_laut_historie, zahl)
+                                   Trading212Client, order_ausgang, orders_laut_historie, zahl)
 
 logger = logging.getLogger("etf_modus")
 
 BERLIN = ZoneInfo("Europe/Berlin")
 NACHSEHEN = 6                   # so oft wird direkt nach einer Order nach der neuen Position gesehen (rund alle 5 Sekunden)
 ABSICHT_FRIST_S = 120           # danach wird in offenen Orders und Order-Historie nachgesehen
-HISTORIE_FRIST_S = 600          # so lange nach dem letzten Lebenszeichen darf eine Order in Bestand, offenen Orders und Historie fehlen
+HISTORIE_FRIST_S = 600          # so lange muss eine Order in Bestand, offenen Orders und Historie fehlen, bevor der Bestand entscheidet
+MIN_BLICKE = 5                  # ... und so oft muss der Bot seit seinem Start vergeblich nach ihr gesucht haben
 UHR_SPIELRAUM_S = 120           # so weit duerfen die Uhren von Rechner und Broker auseinanderliegen
 FRAGE_NACH = 10                 # fehlen Stuecke ohne Erklaerung, fragt der Bot nach so vielen Durchlaeufen den Menschen
 KILL_RUNDEN = 3                 # so oft versucht der Kill-Switch, den Rest zu verkaufen
 VOR_SCHLUSS_MIN = 30            # so lange vor Handelsschluss geht keine Order mehr raus
 NEUER_DATENVERSUCH_S = 600      # Kurse noch nicht da: alle 10 Minuten neu versuchen
-DATEN_BIS_UHR = 12 * 60         # ... aber nur bis 12 Uhr, dann heute kein Handel
+XETRA_AUF = 9 * 60              # vorher geht keine Order raus, egal was in etf_handel_von steht
 MAX_KURSSPRUNG = 0.15           # Kurs weicht mehr vom letzten Schluss ab: Datenfehler vermuten, nicht handeln
 MAX_SIGNALSPRUNG = 0.20         # dasselbe fuer die Schlusskurse des Index (groesster echter Tagessprung seit 1990: 18,8 %)
 MAX_LUECKE = 5                  # so viele Handelstage duerfen unter den Schlusskursen fehlen (ausserordentliche Schliessungen)
+LUECKE_BIS_UHR = 12              # fehlt einer der letzten 21 Schlusskurse, wird bis mittags neu versucht (siehe _schlusskurse)
 MINDESTWERT = 1.0               # kleinste Order bei Trading 212 in Euro (gemessen 2026-12-27)
 MAX_KURSALTER_MIN = 45          # Yahoo liefert Xetra rund 15 Minuten verzoegert
 MAX_VERSUCHE = 3                # so oft darf derselbe Schritt am Tag scheitern
@@ -99,8 +102,9 @@ class EtfModus:
         self._order_lock = engine._order_lock    # dieselbe Sperre wie in der Engine: nie zugleich mit dem Kill-Switch (@be._einzeln)
         self._naechster_datenversuch = 0.0
         self._gemeldet: dict[str, str] = {}      # Meldungstyp -> Tag, damit jede Meldung nur einmal am Tag kommt
-        self._fehlt_seit: dict[str, int] = {}    # Ticker -> Durchlaeufe in Folge mit zu wenig Bestand beim Broker
+        self._fehlt_seit: dict[str, tuple[int, float]] = {}      # Ticker -> (Durchlaeufe in Folge mit derselben Fehlmenge, Fehlmenge)
         self._geprueft: dict[str, str] = {}      # Ticker -> Tag der letzten erfolgreichen Pruefung (ISIN, Waehrung)
+        self._vergeblich: dict[float, tuple[int, float]] = {}      # Order (Sendezeit) -> (vergebliche Blicke, letzter Blick), siehe _blicke
         self._im_fenster = ""                    # Tag, an dem der Bot zuletzt im Handelsfenster lief (siehe _feierabend)
         self._hindernis = ""                     # was heute zuletzt im Weg stand
 
@@ -138,12 +142,18 @@ class EtfModus:
         logger.warning("%s: %s", titel, text)
         be.notify(f"Trading212-Bot: {titel}", text, enabled=settings.get("desktop_notifications_enabled", True))
 
-    def _sperren(self, tk: str, grund: str, ersetzen: bool = False) -> bool:
-        """Kaeufe sperren, bis ein Mensch data/order_unklar.json loescht. Eine Sperre aus anderem Grund bleibt, wie sie ist (False)."""
-        if self.e._order_unklar_lesen() is not None and not ersetzen:
+    def _sperren(self, tk: str, grund: str) -> bool:
+        """Kaeufe sperren, bis ein Mensch data/order_unklar.json loescht. False = nicht gespeichert, oder es gilt schon eine Sperre aus
+        anderem Grund. Die bleibt, wie sie ist. Eine eigene zu diesem Titel bekommt den neuen Text."""
+        info = self.e._order_unklar_lesen()
+        if info is not None and (info.get("art"), info.get("ticker")) != ("etf", tk):
             return False
-        self.e._kaufsperre_setzen(tk, grund, art="etf")
-        return True
+        return self.e._kaufsperre_setzen(tk, grund, art="etf")
+
+    def _frage_offen(self, tk: str) -> bool:
+        """Wartet der Bot zu diesem Titel auf den Menschen? Der antwortet, indem er die Sperrdatei loescht. Eine unlesbare zaehlt nicht."""
+        info = self.e._order_unklar_lesen()
+        return info is not None and ("art" not in info or (info["art"], info.get("ticker")) == ("etf", tk))
 
     @staticmethod
     def _jetzt() -> datetime:
@@ -290,12 +300,17 @@ class EtfModus:
         if not self._bestand_pruefen(pos, settings):
             return
 
+        if be.env_settings.is_live and settings.get("etf_echtgeld") is not True:
+            self._melden("echtgeld", "ETF-Modus: kein Handel mit echtem Geld", "Der Modus ist bisher nur für das Übungskonto freigegeben. "
+                         "Echtes Geld nur auf Dilaras Wort: dann etf_echtgeld in settings.local.json auf true stellen.", settings)
+            return
+
         # 3) Plan fuer heute
         try:
             tak = taktik(str(settings.get("etf_taktik", "h1_bremse")))
             minute = jetzt.hour * 60 + jetzt.minute
             bis = min(_zeit(settings.get("etf_handel_bis", "17:00")), xetra_schluss(heute) - VOR_SCHLUSS_MIN)
-            offen = xetra_offen(heute) and _zeit(settings.get("etf_handel_von", "09:15")) <= minute < bis
+            offen = xetra_offen(heute) and max(_zeit(settings.get("etf_handel_von", "09:15")), XETRA_AUF) <= minute < bis
             ticker = {s: str((settings.get("etf_ticker") or {})[s]) for s in tak.etfs}
         except (KeyError, ValueError, AttributeError, TypeError) as exc:
             self._melden("einstellung", "ETF-Modus: Einstellung falsch", f"{type(exc).__name__}: {exc}. Es wird nicht gehandelt.", settings)
@@ -308,7 +323,7 @@ class EtfModus:
         for tk in sorted({t["ticker"] for t in self._lose()} - set(ticker.values())):
             self._melden(f"alt-{tk}", f"ETF-Modus: {tk} ohne Verwaltung", f"Der Bot hält noch {self._stueck(tk):g} Stück {tk}, die Taktik "
                          f"handelt aber {', '.join(ticker.values())}. Bitte von Hand verkaufen oder etf_ticker zurückstellen.", settings)
-        if self.st.get("tag") != heute.isoformat() and not self._planen(tak, heute, minute, settings):
+        if self.st.get("tag") != heute.isoformat() and not self._planen(tak, heute, settings):
             return
         if self.st.get("erledigt"):
             return
@@ -338,8 +353,8 @@ class EtfModus:
                      f"Position bleibt, wie sie ist, morgen neuer Versuch. Kommt das mehrere Tage nacheinander, bitte nachsehen.", settings)
 
     # ------------------------------------------------------------------ Plan
-    def _planen(self, tak, heute: date, minute: int, settings: dict) -> bool:
-        """Bildet das Ziel fuer heute. False = noch keine aktuellen Kurse, spaeter erneut."""
+    def _planen(self, tak, heute: date, settings: dict) -> bool:
+        """Bildet das Ziel fuer heute. False = noch keine aktuellen Kurse, spaeter erneut (bis zum Ende des Handelsfensters)."""
         if be.time.time() < self._naechster_datenversuch:
             return False
         try:
@@ -349,11 +364,6 @@ class EtfModus:
             self._naechster_datenversuch = be.time.time() + NEUER_DATENVERSUCH_S
             self._hindernis = str(exc)
             logger.warning("ETF-Modus: noch kein Ziel fuer heute (%s)", exc)
-            if minute >= DATEN_BIS_UHR:
-                self._melden("daten", "ETF-Modus: heute kein Handel",
-                             f"Keine aktuellen Kurse ({exc}). Die Position bleibt, wie sie ist.", settings)
-                self.st.update(tag=heute.isoformat(), ziel=None, grund=str(exc), schritte=[], erledigt=True)
-                self._speichern()
             return False
         einsatz = min(max(float(settings.get("etf_einsatz_pct", 50.0)), 0.0), 100.0) / 100.0
         ziel = {s: a * einsatz for s, a in anteile.items()}
@@ -393,6 +403,11 @@ class EtfModus:
         doppelt, fehlen = len(c) - len(tage), handelstage(min(tage), letzter, symbol) - len(tage)
         if doppelt or fehlen > MAX_LUECKE:
             raise MarketDataError(f"{symbol}: {fehlen} Handelstage fehlen, {doppelt} doppelt, vermutlich ein Datenfehler")
+        kurz = c.index[-21:]
+        if handelstage(kurz[0].date(), letzter, symbol) > len(kurz) and self._jetzt().hour < LUECKE_BIS_UHR:
+            # Ein fehlender Tag verfaelscht die Schwankung der letzten 20 Tage. Oft traegt Yahoo ihn nach. Wenn nicht, wird mittags mit
+            # der Luecke gerechnet: Vier Wochen lang gar nicht zu handeln, auch nicht zu verkaufen, waere schlimmer.
+            raise MarketDataError(f"{symbol}: einer der letzten 21 Schlusskurse fehlt, neuer Versuch bis {LUECKE_BIS_UHR} Uhr")
         if len(c) > 1 and c.iloc[-1] == c.iloc[-2]:
             raise MarketDataError(f"{symbol}: der letzte Schluss ist genau der vom Vortag, vermutlich ein Datenfehler")
         if not c.pct_change().abs().max() <= MAX_SIGNALSPRUNG:                  # so herum gilt auch „nicht rechenbar“ als Fehler
@@ -446,13 +461,16 @@ class EtfModus:
     def _fehlbestand(self, tk: str, journal: float, depot: float, eigene: float, settings: dict, aktiv: bool) -> None:
         """Beim Broker liegt WENIGER als im Journal. Erst nach 3 Durchlaeufen ernst nehmen (Aussetzer oder spaete Anzeige), dann:
         Steht ein Verkauf in der Order-Historie, der nicht vom Bot ist, wird er gebucht. Findet sich keiner, wird nichts geraten:
-        Der Bot fragt nach FRAGE_NACH Durchlaeufen den Menschen. Loescht der die Sperrdatei, gilt der Bestand im Depot."""
-        n = self._fehlt_seit[tk] = self._fehlt_seit.get(tk, 0) + 1
+        Der Bot fragt nach FRAGE_NACH Durchlaeufen den Menschen, bei neuen Zahlen noch einmal. Loescht der die Sperrdatei, gilt
+        der Bestand im Depot."""
+        fehlt = journal - max(depot - eigene, 0.0)
+        n, zuletzt = self._fehlt_seit.get(tk, (0, fehlt))
+        n = n + 1 if _voll(fehlt, zuletzt) else 1          # der Bestand aendert sich noch: von vorn zaehlen
+        self._fehlt_seit[tk] = (n, fehlt)
         if n < 3:
             return
-        fehlt = journal - max(depot - eigene, 0.0)
         gefragt = self.st.get("frage") == tk
-        if gefragt and self.e._order_unklar_lesen() is None:
+        if gefragt and not self._frage_offen(tk):
             if self._verkauf_buchen(tk, fehlt, self._letzter_kurs(tk), "Abgleich: Bestand aus dem Depot übernommen", None, "schaetzung", settings):
                 self.st["frage"] = None
                 self._speichern()
@@ -468,10 +486,10 @@ class EtfModus:
             self._fehlt_seit.pop(tk, None)
             text = f"In {tk} wurden {fehlt:g} Stück außerhalb des Bots verkauft."
             if aktiv:
-                self._sperren(tk, f"{text} Der Bot kauft erst nach Freigabe wieder. Freigabe: data/order_unklar.json löschen.", ersetzen=gefragt)
+                self._sperren(tk, f"{text} Der Bot kauft erst nach Freigabe wieder. Freigabe: data/order_unklar.json löschen.")
                 text += " Der Bot kauft erst nach Freigabe wieder. Freigabe: data/order_unklar.json löschen."
             self._melden(f"hand-{tk}", f"ETF-Modus: {tk} von Hand verkauft", f"{text} Das Journal ist angepasst.", settings)
-        elif n >= FRAGE_NACH and not gefragt:
+        elif n >= FRAGE_NACH:
             if eigene:
                 text = (f"Im Depot liegen {depot:g} Stück {tk}. Davon sind laut eigene_bestaende.json {eigene:g} deine, dazu müssten {journal:g} vom "
                         f"Bot kommen. Hast du eigene verkauft, berichtige die Zahl in eigene_bestaende.json. Sind die des Bots verkauft, lösche "
@@ -479,10 +497,13 @@ class EtfModus:
             else:
                 text = (f"Im Journal stehen {journal:g} Stück {tk}, im Depot liegen {depot:g}. Ein Verkauf dazu ist nicht zu finden. Bitte in der "
                         f"App nachsehen. Stimmt der Bestand dort, lösche data/order_unklar.json, dann übernimmt ihn der Bot.")
-            if self._sperren(tk, f"Bestand unklar. {text}"):
+            text = f"Bestand unklar. {text}"
+            if gefragt and (self.e._order_unklar_lesen() or {}).get("grund") == text[:500]:
+                return                                     # gefragt ist schon, mit genau diesen Zahlen
+            if self._sperren(tk, text):
                 self.st["frage"] = tk
                 self._speichern()
-                self._melden(f"weg-{tk}", f"ETF-Modus: Bestand in {tk} unklar", f"{text} Bis dahin kauft der Bot nichts.", settings)
+                self._melden(f"weg-{tk}-{depot:g}", f"ETF-Modus: Bestand in {tk} unklar", f"{text} Bis dahin kauft der Bot nichts.", settings)
 
     def _frage_zurueckziehen(self, tk: str) -> None:
         """Der Bestand stimmt wieder (Aussetzer vorbei, Datei berichtigt): Die Frage an den Menschen hat sich erledigt."""
@@ -498,7 +519,7 @@ class EtfModus:
         """Erklaeren Verkaeufe, die nicht vom Bot sind (App, Webseite), die fehlende Menge? Dann (Kurs, Order-IDs), sonst None."""
         seit = max(datetime.fromisoformat(t["entry_time"]).timestamp() for t in self._lose(tk)) - UHR_SPIELRAUM_S
         try:
-            verkaeufe = verkaeufe_laut_historie(self.e.client, tk, seit, self._bekannte_ids())
+            verkaeufe = [v for v, bestellt in orders_laut_historie(self.e.client, tk, seit, self._bekannte_ids()) if bestellt < 0]
         except Exception as exc:
             logger.warning("ETF-Modus: Order-Historie nicht abrufbar (%s), fehlende Stuecke in %s noch ungeklaert", exc, tk)
             return None
@@ -576,7 +597,7 @@ class EtfModus:
             if alter > MAX_KURSALTER_MIN:
                 raise MarketDataError(f"{symbol}: letzter Kurs ist {alter:.0f} Minuten alt")
             kurs = float(df["close"].iloc[-1])
-        if not kurs > 0 or abs(kurs / letzter_schluss - 1) > MAX_KURSSPRUNG:
+        if not (kurs > 0 and letzter_schluss > 0) or abs(kurs / letzter_schluss - 1) > MAX_KURSSPRUNG:
             raise MarketDataError(f"{symbol}: Kurs {kurs:.2f} unplausibel (letzter Schluss {letzter_schluss:.2f})")
         return kurs
 
@@ -775,6 +796,8 @@ class EtfModus:
         if a.get("ausgefuehrt"):               # Ausgang steht fest, nur der Eintrag ins Journal ging noch nicht
             self._buchen(a, *a["ausgefuehrt"], settings)
             return
+        if not a["order_id"]:                  # Der Client sendet abgerundet neu, wenn der Broker weniger Nachkommastellen erlaubt
+            a["stueck"] = self.e.client.menge_abrunden(a["ticker"], a["stueck"]) or a["stueck"]
         was, p, jetzt = f"{a['art']} {a['ticker']}", pos.get(a["ticker"]), be.time.time()
         if self._im_bestand(a, p):
             logger.warning("ETF-Modus: %s wurde beim Broker ausgefuehrt und wird jetzt gebucht", was)
@@ -808,10 +831,15 @@ class EtfModus:
         if ausgang is not None:                # steht in der Historie: Deren Menge gilt, auch wenn es nur ein Teil ist
             a["order_id"] = ausgang.order_id
             menge, warum = ausgang.menge, "Trading 212 hat die Order storniert oder abgelehnt."
-        elif still < HISTORIE_FRIST_S or self._noch_abwarten(a, was, jetzt, settings):
+        elif (self._blicke(a, jetzt) < MIN_BLICKE and not not_aus) or still < HISTORIE_FRIST_S or self._noch_abwarten(a, was, jetzt, settings):
             return
         else:                                  # nirgends zu finden: Der Bestand entscheidet, auch eine Teilausfuehrung zaehlt
-            menge, warum = min(max(self._bewegt(a, p), 0.0), a["stueck"]), "Die Order ist bei Trading 212 nicht zu finden, der Bestand ist unverändert."
+            try:
+                menge = min(max(self._bewegt(a, p) - self._fremd_bewegt(a), 0.0), a["stueck"])
+            except Exception as exc:
+                logger.warning("ETF-Modus: Order-Historie nicht abrufbar (%s), Klaerung im naechsten Durchlauf", exc)
+                return
+            warum = "Die Order ist bei Trading 212 nicht zu finden, der Bestand ist unverändert."
         if menge > 1e-6:
             if not _voll(menge, a["stueck"]):
                 logger.warning("ETF-Modus: %s nur teilweise ausgefuehrt (%g von %g)", was, menge, a["stueck"])
@@ -826,6 +854,22 @@ class EtfModus:
         if a["unklar"]:
             self._melden(f"klar-{a['art']}", f"ETF-Modus: {was} geklärt", f"{warum} Der Bot versucht es noch einmal.", settings)
         self._versuch_gescheitert(was, warum, settings)
+
+    def _blicke(self, a: dict, jetzt: float) -> int:
+        """Wie oft hat der Bot diese Order schon vergeblich gesucht (Blicke mit mindestens 30 Sekunden Abstand)? Nach einem Neustart
+        zaehlt er von vorn. Sonst wuerde der erste Blick entscheiden, und gerade dann kann die Anzeige beim Broker hinterherhinken."""
+        n, zuletzt = self._vergeblich.get(a["zeit"], (0, 0.0))
+        if jetzt - zuletzt >= 30.0:
+            n, zuletzt = n + 1, jetzt
+        self._vergeblich[a["zeit"]] = (n, zuletzt)
+        return n
+
+    def _fremd_bewegt(self, a: dict) -> float:
+        """So viel vom bewegten Bestand (Zaehlweise wie _bewegt) stammt von Orders eines Menschen in diesem Titel. Sicher fremd ist nur
+        eine Order ueber eine andere Menge. Bei derselben Menge kann es unsere sein, wenn die Uhren weit auseinandergehen."""
+        fremd = [(v.menge, bestellt) for v, bestellt in orders_laut_historie(self.e.client, a["ticker"], float(a["zeit"]) - UHR_SPIELRAUM_S, self._bekannte_ids())
+                 if not _voll(abs(bestellt), a["stueck"])]
+        return sum(menge if (bestellt > 0) == (a["art"] == "KAUF") else -menge for menge, bestellt in fremd)
 
     def _noch_abwarten(self, a: dict, was: str, jetzt: float, settings: dict) -> bool:
         """Die Order ist seit HISTORIE_FRIST_S nirgends zu finden. Darf jetzt schon der Bestand entscheiden? Ja, wenn der Broker sie nie
@@ -904,7 +948,12 @@ class EtfModus:
             if x is not a and x["ticker"] == tk:
                 x["journal_vorher"] += stueck if kauf else -stueck
                 x["vorher"] += stueck if kauf else -stueck
-        self._schritt_fertig() if a is self.st.get("absicht") else self._notverkauf_erledigt(a)
+        if a is not self.st.get("absicht"):
+            self._notverkauf_erledigt(a)
+        elif kauf or _voll(stueck, a["stueck"]):
+            self._schritt_fertig()
+        else:                                  # nur ein Teil verkauft, den Rest hat der Broker verworfen: gleich noch einmal, aber nicht endlos
+            self._versuch_gescheitert(f"VERKAUF {tk}", f"Trading 212 hat nur {stueck:g} von {a['stueck']:g} Stück verkauft.", settings)
         self._sperre_loesen(a)
         be.notify(f"Trading212-Bot: {'Kauf' if kauf else 'Verkauf'} {tk}", f"{stueck:g} Stück zu {preis:.2f} | {grund}",
                   enabled=settings.get("desktop_notifications_enabled", True))

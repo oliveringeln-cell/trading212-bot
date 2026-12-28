@@ -623,14 +623,16 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
     return None
 
 
-def verkaeufe_laut_historie(client, ticker: str, seit: float, ohne: Collection[str] = ()) -> list[OrderAusgang]:
-    """Alle ausgefuehrten Verkaeufe eines Titels, neueste zuerst, egal wer sie gesendet hat (Bot, App, Webseite).
-    ohne: Order-IDs, die nicht zaehlen (schon gebucht). Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
+def orders_laut_historie(client, ticker: str, seit: float, ohne: Collection[str] = ()) -> list[tuple[OrderAusgang, float]]:
+    """Alle ausgefuehrten Orders eines Titels, neueste zuerst, egal wer sie gesendet hat (Bot, App, Webseite):
+    [(Ausgang, bestellte Menge, Verkaeufe mit Minuszeichen)]. ohne: Order-IDs, die nicht zaehlen (schon gebucht).
+    Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
     gefunden = []
     for item, order, stueck in _historie(client):
-        verkauf = str(order.get("side") or "").upper() == "SELL" or (zahl(order.get("quantity", order.get("orderedQuantity"))) or stueck) < 0
-        if order.get("ticker") == ticker and verkauf and stueck and str(order.get("id")) not in ohne and (_angelegt(order) or 0.0) >= seit:
-            gefunden.append(OrderAusgang(str(order.get("id")), abs(stueck), item))
+        bestellt = zahl(order.get("quantity", order.get("orderedQuantity"))) or stueck
+        verkauf = str(order.get("side") or "").upper() == "SELL" or bestellt < 0
+        if order.get("ticker") == ticker and stueck and str(order.get("id")) not in ohne and (_angelegt(order) or 0.0) >= seit:
+            gefunden.append((OrderAusgang(str(order.get("id")), abs(stueck), item), -abs(bestellt) if verkauf else abs(bestellt)))
     return gefunden
 
 

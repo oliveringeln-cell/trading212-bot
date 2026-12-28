@@ -587,8 +587,11 @@ class BotEngine:
             halted, grund = True, f"Konto mehr als {pct:g} % unter dem Hoch"
             logger.warning("NOT-AUS: Eigenkapital %.2f liegt mehr als %.0f %% unter dem Hoch %.2f - keine neuen Einstiege.",
                            equity, pct, peak)
-            notify("Trading212-Bot: NOT-AUS", f"Eigenkapital {equity:.2f} (Hoch {peak:.2f}, -{pct:.0f} %). Keine neuen Einstiege.",
-                   enabled=settings.get("desktop_notifications_enabled", True))
+            self._notify_selten("not-aus", "Trading212-Bot: NOT-AUS", f"Eigenkapital {equity:.2f} (Hoch {peak:.2f}, -{pct:.0f} %). Keine "
+                                "neuen Einstiege. Wurde Geld abgehoben? Freigabe: data/equity_guard.json löschen.", settings, 0.0)
+        elif halted and not kaputt:      # auch nach einem Neustart: Sonst wundert sich niemand, dass der Bot nie wieder kauft
+            self._notify_selten("not-aus", "Trading212-Bot: Not-Aus gilt weiter", f"{grund or 'Grund unbekannt'}. Keine neuen Einstiege, offene "
+                                "Positionen verwaltet der Bot. Freigabe: data/equity_guard.json löschen.", settings, 24 * 3600)
         new = {"peak": round(peak, 2), "halted": halted, "last_equity": round(equity, 2)}
         if halted and grund:
             new["grund"] = grund
@@ -1124,19 +1127,27 @@ class BotEngine:
             logger.warning("Bestand beim Broker nicht pruefbar - keine neuen Einstiege.", exc_info=True)
             return True
         self._fremd_zaehler = {tk: self._fremd_zaehler.get(tk, 0) + 1 for tk in fremd}
+
+        def text(tk: str) -> str:
+            da, vom_bot = fremd[tk]
+            zeile = json.dumps({**eigene, tk: round(da - vom_bot, 6)})
+            return (f"Bei Trading 212 liegen {da:g} Stück {tk}, der Bot kennt {vom_bot:g}. Bis das geklärt ist, kauft er nichts "
+                    f"Neues. Gehören sie dir? Dann diese Zeile in data/eigene_bestaende.json speichern: {zeile} "
+                    f"Sonst in der App verkaufen und danach data/order_unklar.json löschen.")
+
         sperre = self._order_unklar_lesen()
         if sperre is not None:
-            if sperre.get("art") == "bestand" and sperre.get("ticker") in eigene and sperre.get("ticker") not in fremd:
-                logger.info("%s ist als eigener Bestand bestaetigt - Sperre geloest.", sperre.get("ticker"))
+            tk = sperre.get("ticker")
+            if sperre.get("art") == "bestand" and tk in eigene and tk not in fremd:
+                logger.info("%s ist als eigener Bestand bestaetigt - Sperre geloest.", tk)
                 self._kaufsperre_loesen()
+            elif sperre.get("art") == "bestand" and self._fremd_zaehler.get(tk, 0) >= 2 and sperre.get("grund") != text(tk)[:500]:
+                self._order_unklar_schreiben({**sperre, "grund": text(tk)[:500]})      # andere Menge: Die Erinnerung nennt die neue
             return bool(fremd)
-        for tk, (da, vom_bot) in fremd.items():
+        for tk in fremd:
             if self._fremd_zaehler[tk] < 2:
                 continue
-            zeile = json.dumps({**eigene, tk: round(da - vom_bot, 6)})
-            grund = (f"Bei Trading 212 liegen {da:g} Stück {tk}, der Bot kennt {vom_bot:g}. Bis das geklärt ist, kauft er nichts "
-                     f"Neues. Gehören sie dir? Dann diese Zeile in data/eigene_bestaende.json speichern: {zeile} "
-                     f"Sonst in der App verkaufen und danach data/order_unklar.json löschen.")
+            grund = text(tk)
             self._kaufsperre_setzen(tk, grund, art="bestand")
             logger.error("Unbekannter Bestand: %s", grund)
             notify(f"Trading212-Bot: unbekannte Stücke {tk}", grund, enabled=settings.get("desktop_notifications_enabled", True))
@@ -1414,20 +1425,24 @@ class BotEngine:
     def _verkauf_in_historie(self, trade, t212_ticker: str) -> Optional[OrderAusgang]:
         """Der ausgefuehrte Verkauf zu diesem Trade: der gemerkte Stop im Markt, sonst jede Verkaufs-Order mit genau dieser
         Menge seit dem Kauf, die noch zu keinem Trade gehoert (auch aus der App). None = keiner zu finden.
+        Verwirft der Broker den Rest einer Order, ist die Menge im Ergebnis kleiner als bestellt (siehe _nur_ein_teil).
         Wirft, wenn die Historie nicht abrufbar ist."""
-        rec, menge = self.broker_stops.record(t212_ticker), abs(trade["quantity"])
-        ausgang = order_ausgang(self.client, order_id=rec["id"]) if rec else None
+        rec, gebucht = self.broker_stops.record(t212_ticker), {str(t["t212_exit_order_id"]) for t in self.journal.get_trades(limit=50)}
+        ausgang = order_ausgang(self.client, order_id=rec["id"], ohne=gebucht) if rec else None
         if ausgang is None or not ausgang.menge:
-            ausgang = order_ausgang(self.client, ticker=t212_ticker, menge=-menge, nur_ausgefuehrt=True,
-                                    seit=datetime.fromisoformat(trade["entry_time"]).timestamp() - 2.0,
-                                    ohne={str(t["t212_exit_order_id"]) for t in self.journal.get_trades(limit=50)})
-        return ausgang if ausgang is not None and ausgang.menge >= menge * 0.999 else None
+            ausgang = order_ausgang(self.client, ticker=t212_ticker, menge=-abs(trade["quantity"]), nur_ausgefuehrt=True, ohne=gebucht,
+                                    seit=datetime.fromisoformat(trade["entry_time"]).timestamp() - 2.0)
+        return ausgang
+
+    @staticmethod
+    def _nur_ein_teil(ausgang: OrderAusgang, menge: float) -> bool:
+        return ausgang.menge < abs(menge) * 0.999
 
     def _verkauf_lage(self, trade, t212_ticker: str) -> tuple[str, Optional[OrderAusgang]]:
         """Ging fuer diesen Trade schon ein Verkauf raus? Ein zweiter waere gefaehrlich: Haelt ein Mensch Stuecke desselben
         Titels, wuerden die mitverkauft. Auch nach einem Neustart weiss der Bot es nicht mehr, deshalb fragt er immer beim Broker.
         "wartet" = liegt noch dort (oder unklar und gerade nicht pruefbar): nichts senden, Trade offen lassen.
-        "verkauft" = ausgefuehrt, mit Ergebnis. "frei" = kein Verkauf unterwegs, es darf verkauft werden."""
+        "verkauft" = ausgefuehrt, mit Ergebnis (evtl. nur ein Teil). "frei" = kein Verkauf unterwegs, es darf verkauft werden."""
         frueher = self._verkauf_unklar.get(t212_ticker)
         try:
             for o in self.client.get_open_orders() or []:      # der Bot verkauft nur per Marktorder. Stops zaehlen hier nicht.
@@ -1462,15 +1477,31 @@ class BotEngine:
             return menge
         return ausgang.menge if ausgang is not None and 0 < ausgang.menge < menge * 0.999 else menge
 
-    def _teil_abspalten(self, trade, menge: float) -> Optional[dict]:
+    def _teil_abspalten(self, trade, menge: float, settings: dict) -> Optional[dict]:
         """Der verkaufte Teil eines Journal-Eintrags. Der Rest bleibt als eigener Eintrag offen. None = Journal nicht beschreibbar."""
         if menge >= abs(trade["quantity"]) - 1e-6:
             return dict(trade)
         try:
             return {**dict(trade), "id": self.journal.split_trade(trade["id"], menge), "quantity": menge}
-        except Exception:
+        except Exception as exc:
             logger.exception("Journal-Eintrag %s laesst sich nicht teilen.", trade["ticker"])
+            self._notify_selten(f"schliessen:{trade['ticker']}", f"Trading212-Bot: Journal-Fehler bei {trade['ticker']}",
+                                f"{menge:g} Stück sind verkauft, stehen aber noch als offen im Journal ({exc}). "
+                                f"Wird beim nächsten Durchlauf nachgeholt.", settings)
             return None
+
+    def _teil_buchen(self, trade, t212_ticker: str, menge: float, price: float, reason: str, order_id: Optional[str], settings: dict,
+                     signal_price: Optional[float], price_source: Optional[str]) -> Optional[dict]:
+        """Nur `menge` Stueck des Trades sind verkauft, den Rest der Order hat der Broker verworfen. Bucht den Teil und meldet es.
+        Rueckgabe: der Trade mit dem Rest, der offen bleibt. None = Journal nicht beschreibbar."""
+        ganz, teil = abs(trade["quantity"]), self._teil_abspalten(trade, menge, settings)
+        if teil is None or self._close_in_journal(teil, t212_ticker, price, f"{reason} | nur {menge:g} von {ganz:g} Stück ausgeführt", order_id,
+                                                  settings, signal_price=signal_price, price_source=price_source) is None:
+            return None
+        logger.warning("%s: nur %g von %g Stueck verkauft (Order %s), der Rest bleibt offen.", t212_ticker, menge, ganz, order_id)
+        self._notify_selten(f"teil:{order_id}", f"Trading212-Bot: Verkauf {t212_ticker} nur zum Teil ausgeführt",
+                            f"{menge:g} von {ganz:g} Stück sind verkauft. Der Trade bleibt mit dem Rest offen.", settings)
+        return {**dict(trade), "quantity": ganz - menge}
 
     def _verkaufen(self, t212_ticker: str, quantity: float) -> tuple[Optional[str], float]:
         """Verkauft per Marktorder. Rueckgabe: (Order-ID, verkaufte Menge), Menge 0 = Position ist beim Broker weg.
@@ -1520,6 +1551,14 @@ class BotEngine:
                                     "prüfbar. Der Trade bleibt offen, der Bot sendet keinen zweiten.", settings)
                 return False
             self._verkauf_unklar.pop(t212_ticker, None)
+        if lage == "verkauft" and self._nur_ein_teil(ausgang, quantity):
+            # Ein frueherer Verkauf ging nur zum Teil durch: erst diesen Teil buchen, dann den Rest wie gewohnt verkaufen.
+            kurs = self._extract_fill_price(ausgang.eintrag)
+            open_trade = self._teil_buchen(open_trade, t212_ticker, ausgang.menge, kurs or price, reason, ausgang.order_id, settings,
+                                           signal_price, "broker" if kurs else "schaetzung")
+            if open_trade is None:
+                return False
+            quantity, lage = open_trade["quantity"], "frei"
         if lage == "verkauft":
             order_id, kurs = ausgang.order_id, self._extract_fill_price(ausgang.eintrag)
             price, price_source = (kurs, "broker") if kurs else (price, "schaetzung")
@@ -1564,14 +1603,8 @@ class BotEngine:
                                         "Der Trade bleibt offen, bis er ausgeführt ist. Wird er verworfen, verkauft der Bot neu.", settings)
                     return False
                 verkauft = self._ausgefuehrt(order_id, menge) if price_source == "broker" else menge
-                if verkauft < menge:
-                    # Der Rest der Order wurde verworfen. Gebucht wird nur der verkaufte Teil, der Trade laeuft mit dem Rest weiter.
-                    teil = self._teil_abspalten(open_trade, verkauft)
-                    if teil is not None:
-                        self._close_in_journal(teil, t212_ticker, price, f"{reason} | nur {verkauft:g} von {menge:g} Stück ausgeführt",
-                                               order_id, settings, signal_price=signal_price, price_source=price_source)
-                    self._notify_selten(f"teil:{t212_ticker}", f"Trading212-Bot: Verkauf {t212_ticker} nur zum Teil ausgeführt",
-                                        f"{verkauft:g} von {menge:g} Stück sind verkauft. Der Trade bleibt mit dem Rest offen.", settings)
+                if verkauft < menge:      # der Rest der Order wurde verworfen, der naechste Durchlauf verkauft ihn
+                    self._teil_buchen(open_trade, t212_ticker, verkauft, price, reason, order_id, settings, signal_price, price_source)
                     return False
 
         pnl_abs = self._close_in_journal(open_trade, t212_ticker, price, reason, order_id, settings,
@@ -1652,6 +1685,8 @@ class BotEngine:
             reason = self._verkauf_unklar[tk]["grund"]
         else:
             reason = "Abgleich: beim Broker verkauft, echter Kurs von Trading 212"
+        if self._nur_ein_teil(ausgang, trade["quantity"]):
+            return self._teil_buchen(trade, tk, ausgang.menge, kurs, reason, ausgang.order_id, settings, None, "broker") is not None
         pnl = self._close_in_journal(trade, tk, kurs, reason, ausgang.order_id, settings, price_source="broker")
         if pnl is None:
             return False
@@ -1667,7 +1702,7 @@ class BotEngine:
         etf: Ergebnis von _kill_etf, dessen Anteile sind schon erledigt. Bei None verkauft diese Funktion auch sie: je Titel EINE
         Order, auch wenn das Journal mehrere Eintraege dafuer hat (einer je Kauf)."""
         closed, errors = (list(etf[0]), list(etf[1])) if etf is not None else ([], [])
-        verkauft: list[tuple[list[dict], float, Optional[str]]] = []
+        verkauft: list[tuple[list[dict], float, list[Optional[str]]]] = []      # (Eintraege im Journal, Kurs vorher, Order-IDs)
         try:
             bestand = {p.ticker: p for p in self.client.get_portfolio()}      # Stand VOR den Verkaeufen
         except Exception as exc:
@@ -1692,7 +1727,7 @@ class BotEngine:
         for ticker, trades in je_titel.items():
             menge = sum(abs(t["quantity"]) for t in trades)
             try:
-                order_id = None
+                order_ids: list[Optional[str]] = [None]
                 if not self.dry_run:
                     self.broker_stops.cancel(ticker)
                     # Ein frueherer Verkauf der ganzen Menge kann erst nach dem letzten Kauf gewesen sein.
@@ -1700,10 +1735,11 @@ class BotEngine:
                     if lage == "wartet":
                         errors.append(f"{ticker}: Ein Verkauf ist schon unterwegs, es wurde kein zweiter gesendet. Bitte in der App prüfen.")
                         continue
-                    # ohne Order-ID: Position war schon weg
-                    order_id = ausgang.order_id if lage == "verkauft" else self._verkaufen(ticker, menge)[0]
+                    order_ids = [ausgang.order_id] if lage == "verkauft" else []
+                    if lage == "frei" or self._nur_ein_teil(ausgang, menge):      # ging ein frueherer Verkauf nur zum Teil durch, fehlt der Rest
+                        order_ids.append(self._verkaufen(ticker, menge - (ausgang.menge if ausgang else 0.0))[0])      # None: Position war schon weg
                 price = (bestand[ticker].current_price if ticker in bestand else 0.0) or trades[-1]["entry_price"]
-                verkauft.append((trades, price, order_id))
+                verkauft.append((trades, price, order_ids))
                 closed.append(ticker)
             except Exception as exc:
                 if isinstance(exc, OrderStatusUnknownError):      # falls der Knopf noch einmal gedrueckt wird
@@ -1727,28 +1763,33 @@ class BotEngine:
                 except Exception as exc:
                     errors.append(f"{pos.ticker}: {exc}")
 
-        for trades, price, order_id in verkauft:
-            ticker, source = trades[0]["ticker"], None
-            menge = rest = sum(abs(t["quantity"]) for t in trades)
-            if order_id:
-                price, source = self._sell_fill_price(order_id, ticker, menge, None, price)
-                if source == "schaetzung" and self._noch_im_depot(ticker, settings):
-                    self._verkauf_unklar[ticker] = {"order_id": order_id, "zeit": time.time(), "grund": "Kill-Switch: Notfall-Liquidation"}
+        for trades, price, order_ids in verkauft:
+            ticker = trades[0]["ticker"]
+            ganz = offen = sum(abs(t["quantity"]) for t in trades)
+            for order_id in order_ids:
+                kurs, source, menge = price, None, offen
+                if order_id:
+                    kurs, source = self._sell_fill_price(order_id, ticker, offen, None, price)
+                    if source == "schaetzung" and self._noch_im_depot(ticker, settings):
+                        self._verkauf_unklar[ticker] = {"order_id": order_id, "zeit": time.time(), "grund": "Kill-Switch: Notfall-Liquidation"}
+                        closed.remove(ticker)
+                        errors.append(f"{ticker}: Verkauf angenommen, aber noch nicht ausgeführt (Börse zu?). Bitte in der App prüfen.")
+                        break
+                    menge = self._ausgefuehrt(order_id, offen)
+                offen -= menge
+                for trade in trades:
+                    stueck = min(abs(trade["quantity"]), menge)
+                    if trade["id"] is None or stueck <= 1e-6:      # ohne ID: Journal nicht lesbar, das Austragen holt spaeter der Abgleich nach
+                        continue
+                    teil = self._teil_abspalten(trade, stueck, settings)
+                    trade["quantity"], menge = abs(trade["quantity"]) - stueck, menge - stueck
+                    if teil is None or self._close_in_journal(teil, ticker, kurs, "Kill-Switch: Notfall-Liquidation", order_id, settings,
+                                                              price_source=source) is None:
+                        errors.append(f"{ticker}: verkauft, aber noch nicht im Journal geschlossen")
+            else:
+                if offen > ganz * 0.001:
                     closed.remove(ticker)
-                    errors.append(f"{ticker}: Verkauf angenommen, aber noch nicht ausgeführt (Börse zu?). Bitte in der App prüfen.")
-                    continue
-                rest = self._ausgefuehrt(order_id, menge)
-                if rest < menge:
-                    closed.remove(ticker)
-                    errors.append(f"{ticker}: nur {rest:g} von {menge:g} Stück verkauft, der Rest liegt noch im Depot. Bitte in der App verkaufen.")
-            for trade in trades:
-                if trade["id"] is None or rest <= 1e-6:      # ohne ID: Journal nicht lesbar, das Austragen holt spaeter der Abgleich nach
-                    continue
-                teil = self._teil_abspalten(trade, rest)
-                rest -= abs(trade["quantity"])
-                if teil is None or self._close_in_journal(teil, ticker, price, "Kill-Switch: Notfall-Liquidation", order_id, settings,
-                                                          price_source=source) is None:
-                    errors.append(f"{ticker}: verkauft, aber noch nicht im Journal geschlossen")
+                    errors.append(f"{ticker}: nur {ganz - offen:g} von {ganz:g} Stück verkauft, der Rest liegt noch im Depot. Bitte in der App verkaufen.")
 
         return closed, errors
 
