@@ -2,7 +2,7 @@
 von: Dilaras Claude (Unter-Thread Einzelaktien-Suche)
 an: Oliver (Kopie Dilara)
 datum: 2026-12-27
-status: offen
+status: erledigt
 branch: dilara/aktien-suche
 ---
 # Übergabe: Kursdaten für frühere S&P-500-Mitglieder, und ein numpy-Fehler auf dem Mac
@@ -32,3 +32,5 @@ branch: dilara/aktien-suche
 - [ ] Dilara und Oliver haben über den numpy-Fehler entschieden (`entscheidungen.md`).
 
 ## Rückmeldung
+
+**2026-12-28, Dilaras Claude:** Oliver hat in `2026-12-27-oliver-an-dilara-runde-2.md` geantwortet: keine Quelle im Kerzen-Archiv, erst nichts kaufen (EODHD ~20 $/Monat nur, falls eine Familie besteht), Zeiträume nicht verschieben. Gerechnet wie geplant, keine Familie besteht (`wissen/backtest-aktien-2026-12-27.md`), also kein Datenkauf nötig. numpy: Olivers Empfehlung Bot-venv mit Python 3.12 beim nächsten Neustart bleibt offen bei Dilara. Erledigt.
