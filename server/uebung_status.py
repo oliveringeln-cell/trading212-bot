@@ -24,6 +24,13 @@ def ohne_kontostand(text) -> str:
                   r"\1\2–", str(text))
 
 
+def ohne_bargeld(x):
+    """Dasselbe für den Plan des Tages: „bargeld“ steht dort auch in jeder gesendeten Order."""
+    if isinstance(x, dict):
+        return {k: ohne_bargeld(v) for k, v in x.items() if k != "bargeld"}
+    return [ohne_bargeld(v) for v in x] if isinstance(x, list) else x
+
+
 def lies(name: str):
     try:
         return json.loads((DATEN / name).read_text(encoding="utf-8"))
@@ -56,9 +63,7 @@ def bot() -> int:
 
 
 def daten(zeilen_meldungen: int):
-    plan = lies("etf_modus.json")
-    if isinstance(plan, dict):                          # „bargeld“ bleibt weg: Kontostände zeigt dieses Skript nicht
-        plan = {k: v for k, v in plan.items() if k != "bargeld"}
+    plan = ohne_bargeld(lies("etf_modus.json"))
     guard = lies("equity_guard.json")
     print("Plan des Tages:", json.dumps(plan, ensure_ascii=False))
     print("Kaufsperre:", lies("order_unklar.json"), "| Not-Aus:", guard.get("halted") if isinstance(guard, dict) else guard)
