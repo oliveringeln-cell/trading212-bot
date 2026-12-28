@@ -9,9 +9,10 @@ trap 'echo "PROBE GESCHEITERT in Zeile $LINENO"; sudo journalctl -u tradebot-ueb
 HIER=$(readlink -f "$(dirname "${BASH_SOURCE[0]}")/..")
 BASIS=/opt/tradebot
 ZIEL=$BASIS/uebungsbot
-export WARTEN=60                                    # der Nachbau antwortet sofort, da reicht eine Minute
+PAKETE=$BASIS/uebungsbot-pakete
+export PROBE_WARTEN=60                              # der Nachbau antwortet sofort, da reicht eine Minute
 
-schritt() { echo; echo "=== $*"; }
+schritt() { echo; echo "=== $(date +%H:%M:%S) $*"; }
 bot() { bash "$HIER/server/uebungsbot.sh" "$@"; }
 muss() { "$@" || { echo "FEHLT: $*"; return 1; }; }
 darf_nicht() {                                      # darf_nicht "erwarteter Text" befehl ...
@@ -23,6 +24,9 @@ darf_nicht() {                                      # darf_nicht "erwarteter Tex
 als() { sudo -H -u tradebot "$@"; }
 prozess() { systemctl show -p MainPID --value tradebot-uebung; }
 fassung() { als git -C "$ZIEL" rev-parse HEAD; }
+aktuell() { als readlink "$PAKETE/aktuell"; }       # die benutzte Python-Umgebung
+im_korb() { sudo ls $BASIS/papierkorb 2>/dev/null | wc -l; }
+fassung_bauen() { git commit --quiet -am "$1"; git rev-parse HEAD; }           # was in $W/repo geändert ist, wird zur neuen Fassung
 
 schritt "Server nachstellen"
 sudo useradd --system --home-dir $BASIS --create-home --shell /usr/sbin/nologin tradebot
@@ -32,10 +36,15 @@ W=$(mktemp -d)                                      # Klon, in dem gute und schl
 git clone --quiet "$HIER" "$W/repo"
 cd "$W/repo"
 START=$(git rev-parse HEAD)
-git checkout --quiet -b gut;    echo "probe" >> README.md;                                   git commit --quiet -am "gute Fassung";     GUT=$(git rev-parse HEAD)
-git checkout --quiet -b kaputt "$START"; echo "raise SystemExit('kaputt')" > run.py;         git commit --quiet -am "startet nicht";    KAPUTT=$(git rev-parse HEAD)
-git checkout --quiet -b rot "$START";    echo "raise SystemExit(1)" > tests/test_swing.py;   git commit --quiet -am "Test ist rot";     ROT=$(git rev-parse HEAD)
-git checkout --quiet -b anfang "$START"
+URALT=$(git rev-list --max-parents=0 "$START" | tail -1)      # der allererste Commit, da gab es den Übungs-Bot noch nicht
+# In main stehen START, GUT und GUT2. Die drei schlechten Fassungen liegen auf eigenen Zweigen.
+git checkout --quiet -B main "$START";   echo "probe" >> README.md;                          GUT=$(fassung_bauen "gute Fassung")
+echo "probe 2" >> README.md;                                                                 GUT2=$(fassung_bauen "noch eine gute Fassung")
+git checkout --quiet -b kaputt "$GUT";   echo "raise SystemExit('kaputt')" > run.py
+echo "# andere Pakete" >> requirements.txt;                                                  KAPUTT=$(fassung_bauen "startet nicht")
+git checkout --quiet -b rot "$GUT";      echo "raise SystemExit(1)" > tests/test_swing.py;   ROT=$(fassung_bauen "Test ist rot")
+git checkout --quiet -b paket "$GUT";    echo "./gibt-es-nicht.whl" >> requirements.txt;     PAKET=$(fassung_bauen "Paket fehlt")
+git checkout --quiet main
 sudo git clone --quiet --bare "$W/repo" $BASIS/github.git
 sudo chown -R tradebot:tradebot $BASIS/github.git
 als git clone --quiet $BASIS/github.git $BASIS/trading212-bot
@@ -58,27 +67,41 @@ darf_nicht "nicht eingerichtet" bot starten
 
 schritt "einrichten"
 darf_nicht "gibt es nicht" bot einrichten 0123456789012345678901234567890123456789
+darf_nicht "älter als dieses Skript" bot einrichten "$URALT"
+darf_nicht "steht noch nicht in main" bot einrichten "$ROT"
 bot einrichten "$START"
 darf_nicht "gibt es schon" bot einrichten "$START"
+muss test "$(fassung)" = "$START"
 muss test "$(systemctl is-active tradebot-uebung || true)" = inactive
 darf_nicht "Zugangsdaten fehlen" bot starten
 
 schritt "Broker-Nachbau starten"
-sudo "$ZIEL/.venv/bin/python" "$HIER/server/probe_t212.py" "$W/t.crt" "$W/t.key" >/tmp/t212.log 2>&1 &
+sudo "$PAKETE/aktuell/bin/python" "$HIER/server/probe_t212.py" "$W/t.crt" "$W/t.key" >/tmp/t212.log 2>&1 &
 for _ in $(seq 30); do curl -s -o /dev/null https://demo.trading212.com/api/v0/equity/account/info && break; sleep 1; done
 muss test "$(curl -s -o /dev/null -w '%{http_code}' https://demo.trading212.com/api/v0/equity/account/info)" = 401
 
 schritt "schluessel"
 printf 'T212_ENVIRONMENT=live\nENABLE_LIVE_TRADING=true\nT212_API_KEY=probe\nT212_API_SECRET=probe\n' > "$W/echt.env"
 printf 'T212_ENVIRONMENT=practice\r\nT212_API_KEY=probe\r\nT212_API_SECRET=probe-geheim\r\n' > "$W/uebung.env"   # mit Windows-Zeilenenden
+{ cat "$W/uebung.env"; echo "T212_ENVIRONMENT=live"; } > "$W/doppelt.env"      # die letzte Zeile würde gelten
+{ cat "$W/uebung.env"; echo "DASHBOARD_HOST=0.0.0.0"; } > "$W/offen.env"
+grep -v SECRET "$W/uebung.env" > "$W/halb.env"
 darf_nicht "nicht T212_ENVIRONMENT=practice" bot schluessel < "$W/echt.env"
+darf_nicht "T212_ENVIRONMENT muss genau einmal" bot schluessel < "$W/doppelt.env"
+darf_nicht "T212_API_SECRET muss genau einmal" bot schluessel < "$W/halb.env"
+darf_nicht "von außen erreichbar" bot schluessel < "$W/offen.env"
 muss sudo test ! -e "$ZIEL/.env"
+muss sudo test ! -e "$ZIEL/.env.probe"
 bot schluessel < "$W/uebung.env"
+bot schluessel < "$W/uebung.env"                    # neue Schlüssel: Die alten wandern in den Papierkorb
 muss test "$(sudo stat -c '%a %U %G' "$ZIEL/.env")" = "600 tradebot tradebot"
+muss test "$(im_korb)" = 1
+muss test "$(sudo find $BASIS/papierkorb -type f -perm /077 | wc -l)" = 0      # auch dort liest sie nur der Benutzer des Bots
 
 schritt "starten"
-bot starten | tee "$W/start.txt"
+bot starten 2>&1 | tee "$W/start.txt"
 muss grep -q "Umgebung: PRACTICE" "$W/start.txt"
+muss grep -q "nur an EINER Stelle" "$W/start.txt"
 sudo journalctl -u tradebot-uebung --no-pager -o cat > "$W/dienst.txt"
 if grep -q "probe-geheim" "$W/start.txt" "$W/dienst.txt" /tmp/t212.log; then echo "SCHLÜSSEL IM PROTOKOLL"; false; fi
 muss test "$(ps -o user= -p "$(prozess)")" = tradebot
@@ -88,6 +111,14 @@ muss test "$(wc -l < "$W/port.txt")" = 1
 muss test "$(systemctl is-enabled tradebot-uebung)" = enabled
 muss grep -q "GET /api/v0/equity" /tmp/t212.log
 
+schritt "Status: Ein unlesbares Journal heißt nicht, dass der Bot steht"
+mkdir -p "$W/blick/server" "$W/blick/data"
+cp "$HIER/server/uebung_status.py" "$W/blick/server/"; echo "kein Journal" > "$W/blick/data/journal.db"
+python3 "$W/blick/server/uebung_status.py" | tee "$W/blick.txt"                # Rückgabewert 0, sonst bricht die Probe hier ab
+muss grep -q "gerade nicht lesbar" "$W/blick.txt"
+bot pruefen | tee "$W/pruefen.txt"
+muss grep -q "Python-Umgebungen" "$W/pruefen.txt"
+
 schritt "Der Bot stirbt: Er muss von selbst wiederkommen"
 ALT=$(prozess); sudo kill -9 "$ALT"; sleep 30
 muss test "$(prozess)" != "$ALT"
@@ -95,33 +126,53 @@ muss test "$(prozess)" != 0
 sleep 20; bot status | tee "$W/status.txt"
 muss grep -q "Neustarts: 1" "$W/status.txt"
 
-export TESTS="test_engine_paths test_swing"         # ab hier reichen die kurzen Tests
+export PROBE_TESTS="test_engine_paths test_swing"   # ab hier reichen die kurzen Tests
 schritt "aktualisieren: gute Fassung"
+ANFANG=$(aktuell)
 bot aktualisieren "$GUT"
 muss test "$(fassung)" = "$GUT"
+muss test "$(aktuell)" = "$ANFANG"                  # gleiche requirements.txt, gleiche Umgebung
 
-schritt "aktualisieren: Test rot. Der laufende Bot darf davon nichts merken"
+schritt "aktualisieren: nicht gemergt, Paket fehlt, Test rot. Der laufende Bot darf davon nichts merken"
 ALT=$(prozess)
-darf_nicht "ist rot" bot aktualisieren "$ROT"
+darf_nicht "steht noch nicht in main" bot aktualisieren "$ROT"
+darf_nicht "ließen sich nicht holen" bot aktualisieren "$PAKET" ungemergt
+darf_nicht "ist rot" bot aktualisieren "$ROT" ungemergt
 muss test "$(prozess)" = "$ALT"
 muss test "$(fassung)" = "$GUT"
+muss test "$(aktuell)" = "$ANFANG"
 
-schritt "aktualisieren: Fassung startet nicht. Es muss zurück zur alten gehen"
-darf_nicht "Zurückgenommen" bot aktualisieren "$KAPUTT"
+schritt "aktualisieren: Fassung startet nicht. Es muss zurück zur alten gehen, auch zu ihren Paketen"
+darf_nicht "Zurückgenommen" bot aktualisieren "$KAPUTT" ungemergt
 muss test "$(fassung)" = "$GUT"
+muss test "$(aktuell)" = "$ANFANG"
 muss systemctl is-active --quiet tradebot-uebung
 muss sudo test ! -e $BASIS/uebungsbot-pruefung
+
+schritt "aktualisieren: Die Verbindung reißt mitten im Umschalten ab. Der Bot muss trotzdem wieder laufen"
+bot aktualisieren "$GUT2" 2>&1 | {
+  sed '/test_swing grün/q'                          # danach liest niemand mehr mit, wie nach einem Abbruch von SSH
+  while systemctl is-active --quiet tradebot-uebung; do sleep 0.2; done
+  pkill -HUP -f 'uebungsbot.sh aktualisieren'
+}
+muss test "$(fassung)" = "$GUT2"
+muss systemctl is-active --quiet tradebot-uebung
+bot status
 
 schritt "Handschrift im Ordner: nicht überschreiben"
 echo "von Hand" | als tee -a "$ZIEL/watchlist.json" >/dev/null
 darf_nicht "von Hand geändert" bot aktualisieren "$START"
 als git -C "$ZIEL" checkout --quiet -- watchlist.json
 
-schritt "einspielen: data/ vom PC übernehmen"
-marke() { sudo python3 -c "import sqlite3; print(sqlite3.connect('$ZIEL/data/journal.db').execute(\"select count(*) from sqlite_master where name = 'marke'\").fetchone()[0])"; }
+schritt "stoppen: Der Bot beendet sich selbst und wird nicht abgewürgt"
 bot stoppen
 muss test "$(systemctl is-active tradebot-uebung || true)" = inactive
 muss test "$(systemctl is-enabled tradebot-uebung || true)" = disabled
+sudo journalctl -u tradebot-uebung -n 30 --no-pager -o cat | tee "$W/ende.txt"
+muss grep -q "keine Order unterwegs" "$W/ende.txt"
+
+schritt "einspielen: data/ vom PC übernehmen"
+marke() { sudo python3 -c "import sqlite3; print(sqlite3.connect('$ZIEL/data/journal.db').execute(\"select count(*) from sqlite_master where name = 'marke'\").fetchone()[0])"; }
 mkdir "$W/data"; sudo cp -r "$ZIEL/data/." "$W/data"; sudo chown -R "$USER" "$W/data"
 python3 -c "import sqlite3; d = sqlite3.connect('$W/data/journal.db'); d.execute('create table marke (x)'); d.commit()"
 tar -C "$W/data" -cf "$W/data.tar" .
@@ -133,7 +184,7 @@ bot stoppen
 darf_nicht "nicht heil angekommen" bot einspielen < "$W/schlecht.tar"
 bot einspielen < "$W/data.tar"
 muss test "$(marke)" = 1
-muss test "$(sudo ls $BASIS/papierkorb | wc -l)" = 2
+muss test "$(im_korb)" = 3
 bot starten >/dev/null
 muss test "$(marke)" = 1
 bot stoppen
@@ -143,14 +194,21 @@ als cp "$ZIEL/.env" "$ZIEL/.env.gut"
 sudo install -m 600 -o tradebot -g tradebot "$W/echt.env" "$ZIEL/.env"
 darf_nicht "nicht practice" bot starten
 muss test "$(systemctl is-active tradebot-uebung || true)" != active
+muss test "$(systemctl is-enabled tradebot-uebung || true)" = disabled
 als mv "$ZIEL/.env.gut" "$ZIEL/.env"
 
 schritt "entfernen: nichts geht verloren, der vorhandene Klon bleibt unberührt"
 bot entfernen
 muss sudo test ! -e "$ZIEL"
-muss test "$(sudo ls $BASIS/papierkorb | wc -l)" = 3
+muss test "$(im_korb)" = 4
 muss test "$(als git -C $BASIS/trading212-bot rev-parse HEAD)" = "$KLON_VORHER"
 muss test -z "$(als git -C $BASIS/trading212-bot status --porcelain)"
 darf_nicht "nicht eingerichtet" bot status
+
+schritt "noch einmal einrichten: Klon und Pakete sind schon da"
+bot einrichten "$GUT2"
+muss test "$(fassung)" = "$GUT2"
+muss sudo test ! -e "$ZIEL/data/journal.db"         # fängt bei null an, das alte Journal liegt im Papierkorb
+bot entfernen
 
 echo; echo "PROBE BESTANDEN"

@@ -127,14 +127,14 @@ Handelt die beste bisher bekannte Taktik (`strategy_mode: etf`, `h1_bremse`, hal
 | Befehl | Was passiert |
 |---|---|
 | `pruefen`, `status` | nur ansehen |
-| `einrichten COMMIT` | Ordner, Python-Umgebung, Tests, Dienst. Startet nichts |
+| `einrichten COMMIT` | Ordner, Python-Umgebung, Tests, Dienst. Startet nichts. `COMMIT` muss in `main` stehen, sonst `ungemergt` dahinter schreiben |
 | `schluessel < DATEI` | trägt die Zugangsdaten ein, nimmt nur Übungskonten an |
 | `einspielen < DATEI.tar` | übernimmt Journal und Zustand von einem anderen Rechner |
-| `starten`, `stoppen` | gilt auch nach einem Neustart des Servers |
-| `aktualisieren COMMIT` | testet die neue Fassung neben dem laufenden Bot, schaltet dann um. Läuft sie nicht, geht es von selbst zurück zur alten |
+| `starten`, `stoppen` | gilt auch nach einem Neustart des Servers. Beim Stoppen wartet der Bot bis zu 50 Sekunden auf eine laufende Order |
+| `aktualisieren COMMIT` | testet die neue Fassung neben dem laufenden Bot, schaltet dann um. Läuft sie nicht, geht es von selbst zurück zur alten, auch zu ihren Paketen |
 | `entfernen` | verschiebt alles nach `/opt/tradebot/papierkorb`, löscht nichts |
 
-Den Dienst `tradebot` und die Papier-Simulation fasst das Skript nicht an. `server/probe.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch die Fälle, die scheitern müssen (rote Tests, kaputte Fassung, Absturz, falsche Schlüssel).
+Den Dienst `tradebot`, seinen Klon und die Papier-Simulation fasst das Skript nicht an, es hat einen eigenen Klon (`uebungsbot-klon`). `server/probe.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch die Fälle, die scheitern müssen (rote Tests, fehlendes Paket, kaputte Fassung, Absturz, abgerissene Verbindung, falsche oder doppelte Schlüssel).
 
 ## Umstieg auf `settings.local.json` (einmalig je Rechner, Stand 2026-12-12)
 Erst nach dem Merge des PR „settings.json trennen“. Nur auf ausdrückliche Ansage der Person am Rechner. Der Pull selbst ändert `settings.json` nicht, lokale Werte bleiben also erhalten, auch wenn man den Umstieg vergisst. Solange er fehlt, schreibt das Dashboard nach `settings.local.json`, und die alten Abweichungen bleiben in `settings.json` liegen.
