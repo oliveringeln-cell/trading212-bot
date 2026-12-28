@@ -1,0 +1,14 @@
+isin,ticker_t212,name,waehrung,boerse_vermutet,minTradeQuantity,maxOpenQuantity,yahoo,stand,quelle
+IE00B53SZB19,SXRVd_EQ,iShares NASDAQ 100 (Acc),EUR,Xetra,fehlt in API,3397,SXRV.DE,2026-12-27,GET /equity/metadata/instruments (live)
+IE00B53SZB19,CNDXl_EQ,iShares NASDAQ 100 (Acc),USD,London,fehlt in API,3391,CNDX.L,2026-12-27,dito
+IE0032077012,EQQQm_EQ,Invesco EQQQ Nasdaq-100 (Dist),EUR,Mailand (ungeprüft),fehlt in API,7975,EQQQ.MI,2026-12-27,dito
+IE0032077012,EQQQs_EQ,Invesco EQQQ Nasdaq-100 (Dist),USD,Schweiz (ungeprüft),fehlt in API,7962,,2026-12-27,dito
+IE00BMFKG444,XNASd_EQ,Xtrackers NASDAQ 100 (Acc),EUR,Xetra,fehlt in API,84140,XNAS.DE,2026-12-27,dito
+IE00B5BMR087,SXR8d_EQ,iShares Core S&P 500 (Acc),EUR,Xetra,fehlt in API,50000000,SXR8.DE,2026-12-27,dito
+IE00B5BMR087,CSPX_EQ,iShares Core S&P 500 (Acc),USD,London,fehlt in API,50000000,CSPX.L,2026-12-27,dito
+IE00BFMXXD54,VUAAm_EQ,Vanguard S&P 500 (Acc),EUR,Xetra (ungeprüft),fehlt in API,50000000,VUAA.DE,2026-12-27,dito
+IE00BFMXXD54,VUAAl_EQ,Vanguard S&P 500 (Acc),USD,London,fehlt in API,50000000,VUAA.L,2026-12-27,dito
+IE00B3YCGJ38,SPXSm_EQ,Invesco S&P 500 (Acc),EUR,Mailand (ungeprüft),fehlt in API,360088,,2026-12-27,dito
+IE000A2YGZU5,ANSDd_EQ,Amundi Core Nasdaq-100 (Acc),EUR,Xetra,fehlt in API,981547,,2026-12-27,dito
+IE000UBAW7M3,CSP5d_EQ,Amundi Core S&P 500 (Acc),EUR,Xetra,fehlt in API,751683,,2026-12-27,dito
+DE000A0F5UF5,NDXEXd_EQ,iShares NASDAQ-100 DE (Dist),EUR,Xetra,fehlt in API,20043,EXXT.DE,2026-12-27,dito

@@ -69,6 +69,7 @@ class Journal:
         "mfe_pct": "REAL",             # max. Buchgewinn in % (wie weit lief der Kurs fuer uns)
         "mae_pct": "REAL",             # max. Buchverlust in % (wie weit gegen uns)
         "exit_price_source": "TEXT",   # broker / kontostand / schaetzung
+        "fx_rate": "REAL",             # Wechselkurs Aktie -> Konto beim Kauf (Rueckfall fuer die P&L beim Verkauf)
     }
 
     def _migrate_add_measure_columns(self) -> None:
@@ -92,8 +93,9 @@ class Journal:
                   entry_reason: str, stop_loss: float, take_profit: float,
                   t212_entry_order_id: Optional[str], initial_stop_loss: Optional[float] = None,
                   signal_price: Optional[float] = None, atr_at_entry: Optional[float] = None,
-                  data_age_min: Optional[float] = None) -> int:
-        now = datetime.now(timezone.utc).isoformat()
+                  data_age_min: Optional[float] = None, fx_rate: Optional[float] = None,
+                  entry_time: Optional[str] = None) -> int:
+        now = entry_time or datetime.now(timezone.utc).isoformat()      # entry_time: nur bei einem nachgetragenen Kauf
         # initial_stop_loss ist der Stop-Loss-Preis zum Einstiegszeitpunkt, unveraendert ueber
         # die Laufzeit des Trades - wird fuer die Breakeven-Stop-Logik gebraucht (RiskManager),
         # da `stop_loss` selbst spaeter vom Trailing-Stop ueberschrieben wird. Faellt auf
@@ -105,11 +107,11 @@ class Journal:
                 """INSERT INTO trades
                    (ticker, yf_symbol, quantity, entry_time, entry_price, entry_reason,
                     status, stop_loss, initial_stop_loss, take_profit, t212_entry_order_id,
-                    signal_price, atr_at_entry, data_age_min, max_price, min_price)
-                   VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    signal_price, atr_at_entry, data_age_min, max_price, min_price, fx_rate)
+                   VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (ticker, yf_symbol, quantity, now, entry_price, entry_reason,
                  stop_loss, initial_stop_loss, take_profit, t212_entry_order_id,
-                 signal_price, atr_at_entry, data_age_min, entry_price, entry_price),
+                 signal_price, atr_at_entry, data_age_min, entry_price, entry_price, fx_rate),
             )
             conn.commit()
             return cur.lastrowid
@@ -128,6 +130,8 @@ class Journal:
             row = conn.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone()
             if row is None:
                 return 0.0
+            if row["status"] != "open":
+                return row["pnl_abs"] or 0.0      # schon geschlossen: den ersten Eintrag nicht ueberschreiben
             entry_price = row["entry_price"]
             quantity = row["quantity"]
             # fx_rate: Instrument -> Kontowaehrung (1.0 = gleiche Waehrung). Preise sind in Instrumentenwaehrung,
@@ -153,6 +157,33 @@ class Journal:
             conn.commit()
             return pnl_abs
 
+    def split_trade(self, trade_id: int, quantity: float) -> int:
+        """Teilt einen offenen Trade: `quantity` Stueck wandern in einen neuen Eintrag mit demselben Einstieg.
+        Gebraucht, wenn nur ein Teil einer Position verkauft wird (ETF-Modus). Beides geschieht in einem Schritt:
+        entweder ganz oder gar nicht. Gibt die ID des neuen Eintrags zurueck."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM trades WHERE id = ? AND status = 'open'", (trade_id,)).fetchone()
+            if row is None or not 0 < quantity < row["quantity"]:
+                raise ValueError(f"Trade {trade_id} kann nicht um {quantity} Stueck geteilt werden")
+            spalten = [c for c in row.keys() if c != "id"]
+            werte = [quantity if c == "quantity" else row[c] for c in spalten]
+            cur = conn.execute(f"INSERT INTO trades ({', '.join(spalten)}) VALUES ({', '.join('?' * len(spalten))})", werte)
+            conn.execute("UPDATE trades SET quantity = quantity - ? WHERE id = ?", (quantity, trade_id))
+            conn.commit()
+            return cur.lastrowid
+
+    def scale_trade(self, trade_id: int, faktor: float) -> None:
+        """Aktiensplit: Aus 1 Stueck zu 1.500 werden z. B. 10 Stueck zu 150 (faktor = 10). Der Einsatz bleibt gleich."""
+        if faktor <= 0:
+            raise ValueError(f"Split-Faktor {faktor} ungueltig")
+        with self._connect() as conn:
+            conn.execute("""UPDATE trades SET quantity = quantity * :f, entry_price = entry_price / :f,
+                            stop_loss = stop_loss / :f, initial_stop_loss = initial_stop_loss / :f, take_profit = take_profit / :f,
+                            signal_price = signal_price / :f, max_price = max_price / :f, min_price = min_price / :f,
+                            atr_at_entry = atr_at_entry / :f
+                            WHERE id = :id AND status = 'open'""", {"f": faktor, "id": trade_id})
+            conn.commit()
+
     def update_stop_loss(self, trade_id: int, new_stop_loss: float) -> None:
         """Für den Trailing-Stop: zieht den gespeicherten Stop-Loss eines offenen
         Trades nach, ohne sonst etwas am Trade zu verändern."""
@@ -161,6 +192,13 @@ class Journal:
                 "UPDATE trades SET stop_loss = ? WHERE id = ? AND status = 'open'",
                 (new_stop_loss, trade_id),
             )
+            conn.commit()
+
+    def update_quantity(self, trade_id: int, quantity: float, entry_price: float) -> None:
+        """Vom selben Kauf wurde nachtraeglich noch mehr ausgefuehrt: Menge und Durchschnittskurs anpassen."""
+        with self._connect() as conn:
+            conn.execute("UPDATE trades SET quantity = ?, entry_price = ? WHERE id = ? AND status = 'open'",
+                         (quantity, entry_price, trade_id))
             conn.commit()
 
     def update_extremes(self, trade_id: int, price: float) -> None:

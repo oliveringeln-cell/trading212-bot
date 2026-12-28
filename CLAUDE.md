@@ -25,10 +25,11 @@ Ist unklar, ob du mit Dilara oder Oliver sprichst: fragen.
 |---|---|
 | `gemeinsam/README.md` | Regeln: Zurückschreiben, Git, wer entscheidet, Widersprüche |
 | `gemeinsam/stand.md` | Was gilt gerade, wo läuft was |
+| `gemeinsam/organisation.md` | Ziel, Leitung, Abteilungen und ihre Leads |
 | `gemeinsam/ideen-inbox.md` | Gemeinsamer Ideen-Eingang, formlos |
-| `gemeinsam/aufgaben.md` | Offene Aufgaben je Bereich |
+| `gemeinsam/aufgaben.md` | Offene Aufgaben je Abteilung |
 | `gemeinsam/entscheidungen.md` | Bestätigte Entscheidungen mit Name und Datum |
-| `gemeinsam/vorschlaege.md` | Ideen und Vorschläge, nicht entschieden |
+| `gemeinsam/vorschlaege.md` | Ideen und Vorschläge je Abteilung, nicht entschieden |
 | `gemeinsam/wissen/strategie.md` | Regeln, Filter, Risiko, Gates |
 | `gemeinsam/wissen/architektur.md` | Module, Datenquellen, Trading-212-API |
 | `gemeinsam/wissen/betrieb.md` | Rechner, Server, Start, Deploy, Git |
@@ -39,29 +40,13 @@ Ist unklar, ob du mit Dilara oder Oliver sprichst: fragen.
 | `claude/` | Archiv der Arbeit bis 12.12.2026, nur nachschlagen |
 
 ## Ideen verteilen
-Auf Zuruf „Ideen verteilen“ (oder wenn beim Start jemand ja sagt) die Einträge unter „Neu“ in `gemeinsam/ideen-inbox.md` nacheinander sichten:
-
-| Bereich | Worum es geht | Ziel |
-|---|---|---|
-| **Strategie** | Einstieg, Ausstieg, Filter, Risiko, Märkte, Backtest-Ideen | `gemeinsam/vorschlaege.md`, Abschnitt Strategie |
-| **Code** | Bot, Dashboard, Datenhub, Fehler | klarer Auftrag: `gemeinsam/aufgaben.md`, Abschnitt Code. Sonst `vorschlaege.md` |
-| **Betrieb** | Server, Start, Überwachung, Benachrichtigung, Zugänge | klarer Auftrag: `aufgaben.md`, Abschnitt Betrieb. Sonst `vorschlaege.md` |
-| **Wissen** | Fakt, Link, Beobachtung | passende Datei in `gemeinsam/wissen/`. Ungeprüftes als „ungeprüft“ markieren |
-
-Regeln dabei:
-- Originaltext und Name der Person mitnehmen, nichts schönen oder weglassen.
-- Erst nachsehen, ob es die Idee schon gibt. Dann dort ergänzen statt doppelt anlegen.
-- Passt eine Idee in zwei Bereiche: aufteilen. Ist sie unklar: in der Inbox lassen und **eine** Rückfrage dahinter schreiben.
-- Verteilen heißt nicht entscheiden und nicht umsetzen. Alles zu Risiko oder Live-Handel bleibt Vorschlag, bis ein Mensch zustimmt.
-- Verteilte Einträge aus „Neu“ entfernen und als Zeile in `gemeinsam/ideen-archiv.md` eintragen (Datum, Person, Originaltext, wohin).
-- Am Ende kurz sagen, was wohin ging, dann committen und pushen.
-
-Kommt ein neuer Bereich dazu, hier eine Zeile und in `aufgaben.md` einen Abschnitt ergänzen.
+Auf Zuruf „Ideen verteilen“ (oder wenn beim Start jemand ja sagt) den Projekt-Skill `.claude/skills/ideen-verteilen/SKILL.md` nutzen.
+Er sortiert die Inbox in die Abteilungen aus `gemeinsam/organisation.md`. Kommt eine neue Abteilung dazu: in `organisation.md` eintragen und in `aufgaben.md` und `vorschlaege.md` einen Abschnitt ergänzen.
 
 ## Arbeiten in T3: Head und Unter-Threads
 Jede Person hat im T3-Projekt `trading212-bot` einen angepinnten **Head-Thread** („Head Oliver“, „Head Dilara“). Der Head klärt und steuert, er setzt selbst nichts um.
 
-1. **Aufgabe klären** im Head. Ziel, Bereich (Strategie, Code, Betrieb, Wissen) und „fertig wenn“ müssen feststehen.
+1. **Aufgabe klären** im Head. Ziel, Abteilung (siehe `gemeinsam/organisation.md`) und „fertig wenn“ müssen feststehen.
 2. **Aufgabe belegen:** in `gemeinsam/aufgaben.md` hinter die Aufgabe `(in Arbeit: <Name>, Branch <branch>)` schreiben, direkt auf `main` committen und pushen. Steht dort schon ein anderer Name: nicht anfangen, erst klären.
 3. **Unter-Thread starten:** ein Thread je Aufgabe, als eigener Worktree ab `origin/main`, Branch `<name>/<thema>` (z. B. `oliver/watchlist-market`). Der Auftrag enthält Stand, Dateien, Regeln und „fertig wenn“. Reine Textänderungen in `gemeinsam/` brauchen keinen Worktree und gehen direkt auf `main`.
 4. **Unter-Thread arbeitet:** nur diese eine Aufgabe. Bei Code vorher und nachher `python tests/test_engine_paths.py` und `python tests/test_swing.py`. Zurückschreiben nach `gemeinsam/README.md`, committen, pushen, Pull Request nach `main`. Letzte Zeile: PR-Link oder Commit, Testergebnis, was offen ist.

@@ -39,8 +39,9 @@ def notify(title: str, message: str, enabled: bool = True, sound: bool = True) -
     if not enabled or platform.system() != "Darwin":
         return
 
-    safe_title = title.replace('"', "'")
-    safe_message = message.replace('"', "'")
+    # AppleScript kennt den Backslash vor ". Einfach ' statt " zu schreiben, machte Zeilen wie {"AAPL_US_EQ": 3.5} unbrauchbar: So aus
+    # der Meldung abgeschrieben, waere data/eigene_bestaende.json unlesbar.
+    safe_title, safe_message = (text.replace("\\", "\\\\").replace('"', '\\"') for text in (title, message))
     script = f'display notification "{safe_message}" with title "{safe_title}"'
     if sound:
         script += ' sound name "Glass"'

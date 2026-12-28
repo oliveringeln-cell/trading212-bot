@@ -134,6 +134,7 @@ DEFAULT_SETTINGS = {
     # --- Strategie-Modus ---------------------------------------------------------------
     # "swing"    = Tages-Swing: Pullback im Aufwaertstrend auf TAGESKERZEN (neu, siehe app/strategy/swing_pullback.py)
     # "intraday" = bisherige 5-Minuten-Strategie (EMA/RSI/MACD)
+    # "etf"      = ETF-Anteil einmal am Tag auf das Ziel einer Taktik stellen (siehe app/etf_modus.py)
     "strategy_mode": "swing",
     "swing_allowed_markets": ["EU", "US"],     # eigener Schalter (unabhaengig von allowed_markets der Intraday-Strategie)
     "swing_index_symbols": {"EU": "^GDAXI", "US": "^GSPC"},  # Marktfilter-Index je Markt (Yahoo-Symbol)
@@ -182,6 +183,14 @@ DEFAULT_SETTINGS = {
     "swing_scan_batch": 8,                     # Tagesdaten: so viele Symbole pro Zyklus laden (haelt den Loop schnell)
     "swing_max_trigger_checks": 6,             # Intraday-Kurse: so viele Kandidaten pro Zyklus pruefen
     "swing_daily_period": "1y",
+
+    # --- ETF-Modus (nur bei strategy_mode = "etf", siehe app/etf_modus.py) -----------------
+    "etf_taktik": "h1_bremse",                 # welche Taktik aus app/strategy/etf_ziel.py
+    "etf_einsatz_pct": 50.0,                   # hoechstens X % des Bot-Kapitals im ETF (100 = voll, kein Hebel moeglich)
+    "etf_ticker": {"SXRV.DE": "SXRVd_EQ"},     # Yahoo-Symbol -> Trading-212-Ticker (vor dem Start pruefen: check_tickers.py)
+    "etf_handel_von": "09:15",                 # Handelsfenster an Xetra, deutsche Zeit
+    "etf_handel_bis": "17:00",                 # an kurzen Boersentagen hoert der Bot 30 Minuten vor Schluss auf
+    "etf_echtgeld": False,                     # true = der ETF-Modus darf auch mit echtem Geld handeln. Nur auf Dilaras Wort.
 
     # Kosten (Trading212-Gebühren)
     "fx_fee_pct": 0.15,              # Trading212-FX-Gebühr in % pro Trade-Bein bei Fremdwährungs-

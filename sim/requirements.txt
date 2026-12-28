@@ -1,0 +1,3 @@
+# Zusaetzlich zu ../requirements.txt, nur fuer Simulation und Kerzen-Archiv (nicht fuer den Bot):
+#   pip install -r requirements.txt -r sim/requirements.txt
+lxml            # Wikipedia-Tabellen im Kerzen-Archiv (pandas.read_html)

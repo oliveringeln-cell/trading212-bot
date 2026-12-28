@@ -1,19 +1,78 @@
 # Betrieb
 
-Stand: 2026-12-12 · Wo der Bot gerade läuft: `../stand.md`
+Stand: 2026-12-28 · Wo der Bot gerade läuft: `../stand.md`
 
 ## Nie zwei Live-Instanzen
 1. Vor einem Start woanders den laufenden Bot beenden und prüfen, dass kein Python-Prozess mehr läuft.
 2. Auf jedem Rechner, der nicht handeln soll: `ENABLE_LIVE_TRADING=false` in der `.env` und `auto_start=false`.
 3. Neustarts möglichst ohne offene Position. Der Software-Stop wirkt nur, solange der Bot läuft.
+4. Beenden mit Strg+C oder über den Dienst, nicht über den Task-Manager. Das Programm wartet dann bis zu 50 Sekunden, bis eine laufende Order fertig ist. Einmal drücken genügt.
+
+## Neues Konto: `data/` umbenennen
+Journal, Stops und Zustand in `data/` gehören zu genau einem Konto. Vor dem Wechsel (z. B. Übungskonto → echtes Konto): Bot beenden, den Ordner `data/` umbenennen, z. B. in `data-uebung-2027-01`, nichts löschen. Dann die neuen Schlüssel eintragen und starten. Der Bot legt `data/` neu an.
+- Vergisst es jemand, meldet der Bot einmal am Tag „anderes Konto als bisher“ und handelt nicht. Auch der Kill-Switch verkauft dann nichts nach dem alten Journal. Woran er es merkt: `data/konto.json` enthält einen Fingerabdruck des Kontos, nie die Nummer.
+- Neue Schlüssel für **dasselbe** Konto ändern nichts. Meldet er es trotzdem: `data/konto.json` löschen.
+- Beim Umzug auf einen anderen Rechner mit demselben Konto den ganzen Ordner `data/` mitnehmen, samt `konto.json`.
 
 ## Sperren, die nur ein Mensch löst
-Offene Trades verwaltet der Bot in beiden Fällen weiter, er kauft nur nichts Neues. Beide gelten auch nach einem Neustart.
+Offene Trades verwaltet der Bot in allen Fällen weiter, er kauft nur nichts Neues. Alle gelten auch nach einem Neustart. **Ohne Meldung ist nichts zu tun:** `order_unklar.json` liegt bei jedem Kauf ein bis zwei Minuten da und verschwindet von selbst.
 
-| Datei in `data/` | Bedeutung | Freigabe |
+| Datei in `data/` und Meldung | Bedeutung | Was du tust |
 |---|---|---|
-| `order_unklar.json` (ab PR #8) | Bei einem Kauf fehlte die Antwort von Trading 212. Vielleicht liegt dort eine Position ohne Stop und ohne Journal-Eintrag | In der App nachsehen. Unbekannte Position verkaufen oder bewusst behalten, offene Order stornieren. Danach Datei löschen |
-| `equity_guard.json` mit `"halted": true` | Kill-Switch: Konto 10 % unter dem Hoch | Nur Dilara. Datei löschen oder `halted` auf `false` |
+| `order_unklar.json`, Meldung „Kauf … unklar“ oder „Kauf … Einstiege gesperrt“ | Der Bot weiß nicht, ob ein Kauf geklappt hat. Vielleicht liegt beim Broker eine Position ohne Stop. Er sieht jede Minute selbst nach. Erkennt er den Kauf sicher, meldet er „nachgetragen“ und die Sperre ist weg | Kommt kein „nachgetragen“: in der App nachsehen. Offene Kauf-Order stornieren, unbekannte Position verkaufen (oder als deine eintragen, siehe unten). Danach die Datei löschen |
+| `order_unklar.json`, Meldung „unbekannte Stücke …“ | In einem Titel der Watchlist liegt beim Broker mehr, als der Bot im Journal hat. Entweder hat jemand von Hand gekauft, oder dem Bot ist ein Kauf entgangen | **Es sind deine:** die Zeile aus der Meldung in `eigene_bestaende.json` speichern. **Nicht deine:** in der App verkaufen. In beiden Fällen löst sich die Sperre nach ein paar Minuten von selbst |
+| `equity_guard.json`, Meldung „NOT-AUS“ oder „Not-Aus-Datei unlesbar“ | Das Konto liegt zwei Durchläufe hintereinander 10 % unter seinem Hoch. Oder die Datei ist leer oder kaputt, dann sperrt der Bot zur Sicherheit | Nur Dilara. Datei löschen, dann zählt das Hoch ab dem heutigen Stand neu. Nur `halted` auf `false` setzen reicht nicht, solange das Konto unter der Grenze liegt. Die `.bak` daneben ist die vorige Fassung, sie sperrt nichts |
+
+Auszahlungen zählen beim Not-Aus und bei der Tagesgrenze wie ein Verlust, der Bot kann das nicht unterscheiden.
+
+### Eigene Stücke im selben Konto: `data/eigene_bestaende.json`
+Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Trage deine Stückzahl ein, Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt). Danach verkauft der Bot deine Stücke nicht, und in diesem Titel kauft er nichts dazu. Alle anderen Titel handelt er normal.
+
+Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der Bot läuft. Sonst gilt:
+- **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
+- **Du verkaufst Stücke des Bots:** zuerst in der App seinen Stop stornieren, dann verkaufen, dann die Datei speichern, auch wenn sich darin nichts ändert. Der Bot trägt sie aus. Verkaufst du genau so viele, wie er hat, versteht er es auch ohne die Datei. Hast du gar keine eigenen, brauchst du die Datei nie.
+- **Der Bot verkauft gerade** (Meldung „Verkauf … wartet“): nicht zusätzlich in der App verkaufen.
+- In den 10 Minuten nach dem Speichern ist der Bot vorsichtig. Er verkauft nur, was über deine Zahl hinausgeht, und zieht seinen Stop im Markt nicht nach. Liegt im Depot weniger, als nach deiner Zahl da sein müsste, bleibt der Stop im Markt auch danach stehen, bis die Zahl stimmt.
+- Eine unbekannte Position behalten und nur `order_unklar.json` löschen reicht nicht: Nach zwei Durchläufen sperrt der Bot wieder.
+
+## Wo die Meldungen ankommen
+Auf den Bildschirm kommen sie nur auf dem Mac. Unter Windows und auf dem Server stehen sie allein in `data/notifications.jsonl` und im Log. Dort muss also jemand nachsehen, am besten einmal am Tag, solange es noch keine Meldung aufs Handy gibt (PR #16). Startet der Bot dort mit dem Rechner (`auto_start`), sieht auch einen gescheiterten Start sonst niemand.
+
+## Meldungen, die sich meist von selbst erledigen
+| Meldung | Bedeutung | Was du tust |
+|---|---|---|
+| „Daily-Drawdown-Limit erreicht“, „heute keine neuen Einstiege“ | 3 % Tagesverlust. Der Startwert vom Morgen steht in `data/tagesstart.json` und übersteht einen Neustart | Nichts, am nächsten Tag (Berliner Zeit) geht es weiter. Früher nur auf Dilaras Ansage: Datei löschen und Bot neu starten |
+| „Einstellungen fehlerhaft“, „Watchlist fehlerhaft“ | `settings.json`, `settings.local.json` oder `watchlist.json` ist nicht lesbar, z. B. `0,75` statt `0.75` oder ein Konflikt nach `git pull`. Offene Trades laufen mit den letzten gültigen Werten weiter, neue Einstiege ruhen | Die Stelle aus der Meldung korrigieren. Kein Neustart nötig |
+| „Verkauf … wartet“, „Verkauf … unklar“ | Der Verkauf ist gesendet, aber noch nicht ausgeführt, oder die Antwort fehlte. Der Bot sieht jede Minute nach und sendet keinen zweiten | Meist nichts. Bleibt es länger als eine Stunde so: in der App nachsehen |
+| „Verkauf … klappt nicht“ | Trading 212 lehnt den Verkauf ab. Der Bot versucht es jede Minute wieder | In der App nachsehen, notfalls dort verkaufen. Der Bot merkt das und schließt den Trade im Journal |
+| „Verkauf … klappt nicht“ mit „Im Depot liegen … Stück, erwartet waren …“ | Es ist weniger da, als der Bot verkaufen will. Er weiß noch nicht, ob sein Stop schon verkauft hat (dann gehört der Rest dir) oder ob du Stücke von ihm verkauft hast (dann gehört der Rest ihm) | Meist nichts, nach ein bis zwei Minuten steht es in der Order-Historie. Findet er zehn Durchläufe lang nichts, verkauft er den Rest |
+| „Verkauf … nur zum Teil ausgeführt“ | Den Rest der Order hat Trading 212 verworfen | Nichts, der Bot verkauft den Rest im nächsten Durchlauf |
+| „… von Hand verkauft“ | Jemand hat in der App Stücke des Bots verkauft. Er hat sie ausgetragen, sein Stop gilt für den Rest | Nichts |
+| „in … fehlen Stücke“ | Seit zehn Durchläufen liegt weniger im Depot, als der Bot erwartet, und die Historie erklärt es nicht | Wie es in der Meldung steht: Zahl in `eigene_bestaende.json` berichtigen oder den Rest in der App verkaufen |
+| „… fehlt im Depot“ | Trading 212 zeigt die Position nicht, der Stop dazu liegt aber noch im Markt | In der App nachsehen. Meist ist es eine Störung, der Trade bleibt offen |
+| „Aktiensplit …“ | Andere Stückzahl bei gleichem Wert. Journal und Stop sind angepasst | Nichts |
+| „Kauf … berichtigt“ | Beim Kauf war die Order-Historie gestört, der Bot hat die Stückzahl aus dem Depot geschätzt. Jetzt steht die wirkliche Zahl im Journal | Nichts. Die übrigen Stücke sind deine und gehören in `eigene_bestaende.json` |
+| „Trend-Ausstieg … heute nicht geprüft“ | Yahoo liefert keine aktuellen Tageskerzen. Der Stop gilt weiter | Nichts |
+| „anderes Konto als bisher“ | Die Schlüssel in der `.env` gehören zu einem anderen Konto als `data/` | Siehe „Neues Konto“ oben |
+| „Uhr des Rechners geht falsch“ | Sie weicht mehr als 100 Sekunden von der Uhr bei Trading 212 ab. Der Bot kauft dann nichts, der ETF-Modus handelt gar nicht | Uhr automatisch stellen lassen. Danach geht es von selbst weiter |
+| „Kauf nicht möglich“ | In `data/` lässt sich nichts speichern (Platte voll, keine Rechte). Dann kauft der Bot nichts | Ursache beheben |
+| „Journal nicht beschreibbar“ | Gekauft ist, aber `data/journal.db` ist gerade gesperrt (in einem anderen Programm offen, Platte voll) | Anderes Programm schließen. Der Bot trägt den Kauf nach |
+
+Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo liefert für den Titel (oder den Index) keine Kerze vom letzten Handelstag. Der Bot kauft dann nicht und fragt alle 15 Minuten neu. Steht das bei allen Titeln länger als einen Tag: Yahoo ist gestört, oder die Börse hatte einen außerordentlichen freien Tag.
+
+## Kill-Switch und Pause
+- Der Kill-Switch stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt.
+- Nennt die Antwort Fehler („läuft noch“, „ungeklärt“, „noch nicht ausgeführt“, „schon unterwegs“, „nicht gesendet“, „keinen Stop im Markt“, „Stop ließ sich nicht stornieren“): in der App nachsehen und dort zu Ende bringen. Nach dem Kill läuft kein Bot mehr, der später noch aufräumt. Der Fehler steht bis zum nächsten Start im Dashboard.
+- Verkauft wird nur, was sicher dem Bot gehört. Liegt weniger da, als er erwartet, sendet er nichts und sagt es: Es könnten deine Stücke sein.
+- Ist `data/journal.db` beschädigt oder gesperrt, gilt dasselbe: Titel mit Stop im Markt, im ETF-Modus den ETF ohne deine bestätigten Stücke. Die Meldung „Journal nicht lesbar“ nennt sie. Den Rest in der App verkaufen.
+- **Kill und Pause gelten auch nach einem Neustart** (`data/schalter.json`, ab dem Update vom 2026-12-28). Nach einem Kill bleibt der Bot aus, auch mit `auto_start: true`, bis jemand im Dashboard auf Start drückt. Nach einer Pause startet er pausiert.
+- Nach dem Druck auf Pause kann ein Kauf, der gerade läuft, noch bis zu einer Minute später durchgehen. Er steht dann mit Stop im Journal.
+- Steht nach einem schnellen Start im Dashboard „Nicht gestartet: Der alte Durchlauf läuft noch“: nach einer Minute noch einmal starten.
+- Warum der Bot gerade nichts kauft (Pause, Tagesgrenze, Not-Aus, Sperre), steht im Dashboard.
+
+## Stückzahlen
+- Der Bot kauft auch Bruchteile (ab der Bot-Härtung vom 2026-12-27), zuerst auf 0,01 Stück genau. Wie fein ein Titel wirklich geht, sagt Trading 212 nur, wenn es eine Order ablehnt. Der Bot merkt sich das in `data/stueckelung.json`. Die Datei darf gelöscht werden, er lernt es neu.
+- Orders unter 1 € lehnt Trading 212 ab, der Bot sendet sie nicht.
 
 ## Start
 - **Mac:** in der `.venv` `caffeinate -is python run.py`
@@ -38,16 +97,31 @@ Offene Trades verwaltet der Bot in beiden Fällen weiter, er kauft nur nichts Ne
 - Ohne Schlüssel nimmt das Labor Yahoo: 1 Minute nur etwa 30 Tage zurück, 5 Minuten etwa 60 Tage.
 
 ## Kerzen-Archiv (Olivers PC, seit 2026-12-19)
-- Sammelt ab jetzt Kurse dauerhaft: `python -m sim.kerzen holen` (Code `sim/kerzen/archiv.py`, Branch `oliver/kerzen-archiv`). Quelle Yahoo und Wikipedia, kein Schlüssel, kein Broker.
-- Inhalt: Watchlist plus Indizes, Index-ETFs (USD und EUR/UCITS), Hebel-ETFs, VIX, EUR/USD in 1m (rund 30 Tage zurück), 5m (60 Tage), 1h (2 Jahre), 1d (ab 1990). Dazu Tageskerzen aller heutigen S&P-500-Titel und die S&P-500-Mitglieder- und Änderungsliste.
-- Datenbank `C:\Users\olive\trading212-daten\kerzen.db` (außerhalb der Arbeitsordner, nicht im Repo), Protokoll `kerzen.log` daneben. Pfad im Code über `KERZEN_DB`.
-- Windows-Aufgabe `trading212-kerzen-archiv`: täglich 23:30, holt verpasste Läufe nach dem Einschalten nach. Lücken entstehen erst, wenn der PC mehr als rund 25 Tage keinen Lauf schafft (Yahoo hält 1m nur 30 Tage).
+- Sammelt Kurse dauerhaft: `python -m sim.kerzen holen` (Code `sim/kerzen/archiv.py`, seit 2026-12-27 auf `main`, PR #9). Quelle Yahoo und Wikipedia, kein Schlüssel, kein Broker.
+- Inhalt: Watchlist plus Indizes, Index-ETFs (USD und EUR/UCITS), Hebel-ETFs, VIX, EUR/USD in 1m (rund 30 Tage zurück), 5m (60 Tage), 1h (2 Jahre), 1d (ab 1990). Dazu Tageskerzen aller heutigen und früheren S&P-500-Titel, die Yahoo noch liefert, Splits, Dividenden und die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976.
+- Datenbank `C:\Users\olive\trading212-daten\kerzen.db` (außerhalb der Arbeitsordner, nicht im Repo), Protokoll `kerzen.log` daneben, Sicherungen in `sicherung\`. Der Pfad kommt aus der Umgebungsvariable `KERZEN_DB`, ohne sie nimmt der Code `data/kerzen/kerzen.db`.
+- Windows-Aufgabe `trading212-kerzen-archiv`: täglich 23:30, holt verpasste Läufe nach dem Einschalten nach. Sie läuft aus dem Arbeitsordner `oliver-kerzen-archiv`, der deshalb bleiben muss. Lücken entstehen erst, wenn der PC mehr als rund 25 Tage keinen Lauf schafft. Der erste Lauf jedes Monats holt alle Tageskerzen ab 1990 neu und schließt so alte Löcher.
+- **Immer über `lesen` lesen, nie direkt mit SQL** (gemessen 2026-12-27): Yahoo rechnet Splits in Tageskerzen ein, in Intraday-Kurse nur teilweise, in Intraday-Volumen nie. Die Umrechnung passiert erst in `lesen`.
+- Intraday-Volumen: Yahoo meldet bei älteren Kerzen stellenweise das aufgelaufene Tagesvolumen. Ein mehr als dreimal so großes Volumen ersetzt deshalb kein vorhandenes.
+- Was man nicht verwenden sollte, steht in `kerzen-nicht-verwenden.csv` (Fehlspitzen, fehlende Tage, falsche Eröffnungen). Kurz, ab wann Tageskerzen taugen:
+
+  | Titel | brauchbar ab |
+  |---|---|
+  | SPY, QQQ | Beginn |
+  | `^GSPC` | Schluss ab Beginn. Eröffnung erst ab 2008, ohne 2011 bis 2013 (sonst oft der Vortagesschluss) |
+  | `^NDX` | Schluss ab Beginn. Eröffnung erst ab 2001 |
+  | `^VIX` | 1992 |
+  | SXRV.DE, SXR8.DE | 2015. Vor dem 2010-11-01 in USD, bis 2014 viele Tage ohne Handel |
+  | EUNL.DE | 2012 |
+  | CSPX.L, CNDX.L | Schluss ab 2015, Hoch und Tief unzuverlässig |
+  | EURUSD=X | ohne 2008. „Close“ ist der Kurs vom Tagesbeginn |
+- Offen: Löcher mitten in einer Yahoo-Antwort werden nicht gemeldet, und es fehlt ein Prüfbefehl „Intraday-Schluss gegen Tagesschluss“ (`aufgaben.md`).
 - Stoppen: Aufgabenplanung › `trading212-kerzen-archiv` deaktivieren. Später gehört der Sammler auf den Server (dort geht `yfinance` trotz der 429-Sperre für den Datenhub, `wissen/fallen.md`).
 
 ## Server `tradebot-1`
 - Hetzner, Nürnberg, Ubuntu 24.04. Adresse und Zugang hat Oliver, sie stehen bewusst nicht hier.
 - Anmeldung nur per SSH-Schlüssel, Root und Passwort gesperrt, Firewall nur SSH offen, automatische Updates mit Neustart um 02:30 UTC.
-- Bot in `/opt/tradebot/trading212-bot`, Benutzer `tradebot`, Dienst `tradebot.service` (ausgeschaltet).
+- Bot in `/opt/tradebot/trading212-bot`, Benutzer `tradebot`, Dienst `tradebot.service` (läuft seit 2026-12-14 ohne Handel, siehe `../stand.md`).
 - Das Dashboard ist nur über einen SSH-Tunnel erreichbar, nie offen ins Internet stellen.
 - Der Server darf das Repo nur lesen.
 - `auto_start=false` steht seit 2026-12-14 in `settings.local.json`. `settings.json` entspricht dem Repo, `skip-worktree` ist aufgehoben.
