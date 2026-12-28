@@ -179,7 +179,8 @@ class Journal:
         with self._connect() as conn:
             conn.execute("""UPDATE trades SET quantity = quantity * :f, entry_price = entry_price / :f,
                             stop_loss = stop_loss / :f, initial_stop_loss = initial_stop_loss / :f, take_profit = take_profit / :f,
-                            signal_price = signal_price / :f, max_price = max_price / :f, min_price = min_price / :f
+                            signal_price = signal_price / :f, max_price = max_price / :f, min_price = min_price / :f,
+                            atr_at_entry = atr_at_entry / :f
                             WHERE id = :id AND status = 'open'""", {"f": faktor, "id": trade_id})
             conn.commit()
 

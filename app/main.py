@@ -24,6 +24,7 @@ from app.config import (
     save_settings,
     save_watchlist,
 )
+from app.notifications import notify
 from app.schemas import KillSwitchRequest, SettingsUpdate, WatchlistItem
 from app.state import BotState
 from app.trading212_client import Trading212ApiError, Trading212Client
@@ -84,12 +85,14 @@ def _auto_start_if_configured() -> None:
     Bot-Neustart fuer einen Fix ungewollt tagelang keine Trades mehr kamen."""
     try:
         if load_settings().get("auto_start"):
-            get_engine().start()
-            logger.info("Auto-Start aktiv (auto_start=true): Bot-Engine automatisch gestartet.")
+            get_engine().start(auto=True)      # nach Kill-Switch oder Pause gilt der letzte Knopf weiter (siehe BotEngine.start)
+            logger.info("Auto-Start aktiv (auto_start=true): Bot-Engine %s.", "gestartet" if get_engine().is_running() else "bleibt aus")
         else:
             logger.info("Auto-Start deaktiviert (auto_start=false): Bot-Engine bleibt gestoppt, bis manuell gestartet wird.")
     except Exception as exc:
         logger.error("Auto-Start fehlgeschlagen: %s", exc)
+        state.set_error(f"Auto-Start fehlgeschlagen, der Bot läuft NICHT: {exc}")
+        notify("Trading212-Bot: Auto-Start fehlgeschlagen", f"Der Bot läuft NICHT, offene Trades verwaltet gerade niemand: {exc}")
 
 
 # ---------------------------------------------------------------------------

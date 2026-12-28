@@ -190,6 +190,7 @@ DEFAULT_SETTINGS = {
     "etf_ticker": {"SXRV.DE": "SXRVd_EQ"},     # Yahoo-Symbol -> Trading-212-Ticker (vor dem Start pruefen: check_tickers.py)
     "etf_handel_von": "09:15",                 # Handelsfenster an Xetra, deutsche Zeit
     "etf_handel_bis": "17:00",                 # an kurzen Boersentagen hoert der Bot 30 Minuten vor Schluss auf
+    "etf_echtgeld": False,                     # true = der ETF-Modus darf auch mit echtem Geld handeln. Nur auf Dilaras Wort.
 
     # Kosten (Trading212-Gebühren)
     "fx_fee_pct": 0.15,              # Trading212-FX-Gebühr in % pro Trade-Bein bei Fremdwährungs-

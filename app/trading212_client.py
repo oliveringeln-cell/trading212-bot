@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
-from typing import Any, Collection, Optional
+from typing import Any, Collection, Iterator, Optional
 
 import httpx
 
@@ -246,12 +246,18 @@ class Trading212Client:
     # Account
     # ------------------------------------------------------------------
     def get_account_cash(self) -> AccountCash:
+        """Kontostand. Fehlt das freie Geld oder der Gesamtwert (leere oder halbe Antwort), gibt es einen Fehler statt einer Null:
+        Mit 0 Euro Bargeld hielte der ETF-Modus seinen Anteil fuer doppelt so gross und wuerde verkaufen."""
         data = self._abfrage("/equity/account/cash") or {}
+        if not isinstance(data, dict):
+            raise Trading212ApiError(f"Kontostand in unbekanntem Format: {str(data)[:200]}")
         werte = data
         if isinstance(data.get("cash"), dict):      # neue Fassung
             depot = data.get("investments") or {}
             werte = {"free": data["cash"].get("availableToTrade"), "total": data.get("totalValue"), "invested": depot.get("totalCost"),
                      "ppl": depot.get("unrealizedProfitLoss"), "result": depot.get("realizedProfitLoss")}
+        if zahl(werte.get("free")) is None or zahl(werte.get("total")) is None:
+            raise Trading212ApiError("Kontostand unvollstaendig: freies Geld oder Gesamtwert fehlt")
         return AccountCash(raw=data, **{feld: zahl(werte.get(feld)) or 0.0 for feld in ("free", "total", "invested", "ppl", "result")})
 
     def get_account_info(self) -> dict:
@@ -539,8 +545,8 @@ class Trading212Client:
         """Ist `order` (aus einer Broker-Liste) die Order, die wir gesendet haben?
         "yes" = gleicher Ticker, gleiche Art, gleiche Menge, gleicher Preis und nach dem Senden angelegt.
         "maybe" = sieht passend aus, aber die Anlage-Zeit ist nicht lesbar.
-        "no" = passt nicht."""
-        if not isinstance(order, dict) or order.get("ticker") != body.get("ticker"):
+        "no" = passt nicht, oder ein Mensch hat sie in der App oder auf der Webseite gesendet."""
+        if not isinstance(order, dict) or order.get("ticker") != body.get("ticker") or von_mensch(order):
             return "no"
         if str(order.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED"):
             return "no"   # z. B. der gerade ersetzte alte Stop: gleiche Menge, aber nicht mehr aktiv
@@ -590,6 +596,9 @@ class Trading212Client:
         return self._request("GET", "/equity/history/orders", params=params) or {}
 
 
+HISTORIE_ANZAHL = 50      # mehr gibt Trading 212 je Abfrage nicht her
+
+
 def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[str] = None, menge: float = 0.0,
                   seit: float = 0.0, bis: float = float("inf"), nur_ausgefuehrt: bool = False,
                   ohne: Collection[str] = (), limit: Optional[float] = None) -> Optional[OrderAusgang]:
@@ -599,14 +608,7 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
     nur_ausgefuehrt: stornierte und abgelehnte Orders ueberspringen (z. B. ersetzte Stops derselben Menge).
     ohne: Order-IDs, die nicht gemeint sein koennen (gehoeren schon zu einem anderen Trade).
     Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
-    history = client.get_order_history(limit=50)
-    items = history.get("items", history.get("data")) if isinstance(history, dict) else history
-    if not isinstance(items, list):
-        raise Trading212ApiError(f"Order-Historie in unbekanntem Format: {str(history)[:200]}")
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        order = item["order"] if isinstance(item.get("order"), dict) else item      # je nach API-Version verpackt oder direkt
+    for item, order, stueck in _historie(client):
         if order_id is not None:
             if str(order_id) not in {str(item.get("id")), str(order.get("id")), str(order.get("parentOrder"))}:
                 continue
@@ -616,17 +618,53 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
             if (Trading212Client._order_matches({**order, "status": None}, typ, gesucht, seit) != "yes"
                     or _angelegt(order) > bis):
                 continue
-        fill = item["fill"] if isinstance(item.get("fill"), dict) else {}
-        status = str(order.get("status") or "").upper()
-        stueck = zahl(order.get("filledQuantity")) or zahl(fill.get("quantity")) or 0.0
-        if not stueck and status == "FILLED":
-            stueck = zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
         if (nur_ausgefuehrt and not stueck) or str(order.get("id")) in ohne:
             continue
-        if stueck or status in ("CANCELLED", "REJECTED"):
+        if stueck or str(order.get("status") or "").upper() in ("CANCELLED", "REJECTED"):
             return OrderAusgang(str(order.get("id")), abs(stueck), item)
         return None
     return None
+
+
+def orders_laut_historie(client, ticker: str, seit: float,
+                         ohne: Collection[str] = ()) -> tuple[list[tuple[OrderAusgang, float, float]], bool]:
+    """Alle ausgefuehrten Orders eines Titels, neueste zuerst, egal wer sie gesendet hat (Bot, App, Webseite):
+    [(Ausgang, bestellte Menge, angelegt um)], Verkaeufe mit Minuszeichen. ohne: Order-IDs, die nicht zaehlen (schon gebucht).
+    Dazu: Reicht die Historie bis `seit` zurueck? Sonst fehlen evtl. die aeltesten davon.
+    Wirft, wenn sie nicht abrufbar oder nicht lesbar ist."""
+    gefunden, anzahl, zuletzt = [], 0, None
+    for item, order, stueck in _historie(client):
+        anzahl, zuletzt = anzahl + 1, _angelegt(order)
+        bestellt = zahl(order.get("quantity", order.get("orderedQuantity"))) or stueck
+        verkauf = str(order.get("side") or "").upper() == "SELL" or bestellt < 0
+        if order.get("ticker") == ticker and stueck and str(order.get("id")) not in ohne and (_angelegt(order) or 0.0) >= seit:
+            gefunden.append((OrderAusgang(str(order.get("id")), abs(stueck), item), -abs(bestellt) if verkauf else abs(bestellt), _angelegt(order) or 0.0))
+    return gefunden, anzahl < HISTORIE_ANZAHL or (zuletzt is not None and zuletzt < seit)
+
+
+def _historie(client) -> Iterator[tuple[dict, dict, float]]:
+    """Die letzten erledigten Orders, neueste zuerst: (Rohdaten, Order, ausgefuehrte Stueck mit dem Vorzeichen des Brokers)."""
+    history = client.get_order_history(limit=HISTORIE_ANZAHL)
+    items = history.get("items", history.get("data")) if isinstance(history, dict) else history
+    if not isinstance(items, list):
+        raise Trading212ApiError(f"Order-Historie in unbekanntem Format: {str(history)[:200]}")
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        order = item["order"] if isinstance(item.get("order"), dict) else item      # je nach API-Version verpackt oder direkt
+        fill = item["fill"] if isinstance(item.get("fill"), dict) else {}
+        stueck = zahl(order.get("filledQuantity")) or zahl(fill.get("quantity")) or 0.0
+        if not stueck and str(order.get("status") or "").upper() == "FILLED":
+            stueck = zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
+        yield item, order, stueck
+
+
+def von_mensch(eintrag: dict) -> Optional[bool]:
+    """Kam diese Order aus der App oder von der Webseite (True) oder ueber die API, also vom Bot (False)? None = steht nicht dabei.
+    Das Feld initiatedFrom steht in jeder Order (gemessen 2026-12-28), laut Doku: API, IOS, ANDROID, WEB, SYSTEM oder AUTOINVEST."""
+    order = eintrag["order"] if isinstance(eintrag.get("order"), dict) else eintrag
+    herkunft = str(order.get("initiatedFrom") or "").upper()
+    return herkunft != "API" if herkunft else None
 
 
 def _abrunden(menge: float, stellen: int) -> float:

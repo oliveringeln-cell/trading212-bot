@@ -7,9 +7,10 @@ from datetime import datetime, timezone
 
 import httpx
 
-from nachbau_t212 import (A, ALTE_PFADE, KURS, MELDUNGEN, NEUE_PFADE, SET, WL, Uhr, bot, broker, fehler, gesperrt, im_journal, iso, journal,
+from nachbau_t212 import (A, ALTE_PFADE, KURS, MELDUNGEN, NEUE_PFADE, SET, WL, Uhr, bot, broker, fehler, gesperrt, im_journal, journal,
                           letzter_trade, tick, time)
-from app.trading212_client import OrderStatusUnknownError, Trading212ApiError
+from app.trading212_client import (OrderStatusUnknownError, Trading212ApiError, Trading212Client, order_ausgang, orders_laut_historie,
+                                   von_mensch)
 
 NUR_A = WL[:1]
 
@@ -270,6 +271,81 @@ def test_p5_unlesbares_depot_heisst_nicht_verkauft():
         b.bei_get = lambda pfad, n: None
         assert tick(e) == "ok" and im_journal(e) == 1.53
     print("OK P5: eine unlesbare Antwort zaehlt nicht als leeres Depot")
+
+
+def test_p6_halber_kontostand_ist_ein_fehler():
+    """Fehlt das freie Geld oder der Gesamtwert, darf daraus keine Null werden: Mit 0 Euro Bargeld hielte der ETF-Modus seinen Anteil fuer
+    doppelt so gross und verkaufte. Eine echte Null ist in Ordnung."""
+    neu = {"cash": {"availableToTrade": 5.0}, "totalValue": 9.0}
+    for pfad, inhalt in ((ALTE_PFADE, {}), (ALTE_PFADE, []), (ALTE_PFADE, {"free": 10.0}), (ALTE_PFADE, {"total": 10.0}),
+                         (ALTE_PFADE, {"free": None, "total": 10.0}), (ALTE_PFADE, {"free": "viel", "total": 10.0}),
+                         (NEUE_PFADE, {"cash": {}, "totalValue": 9.0}), (NEUE_PFADE, {"cash": {"availableToTrade": 5.0}})):
+        b = broker(); c = client(b)
+        b.abgeschaltet = {} if pfad is ALTE_PFADE else {p: 404 for p in ALTE_PFADE}
+        b.bei_get = lambda p, n: httpx.Response(200, json=inhalt) if p in ("/equity/account/cash", "/equity/account/summary") else None
+        try:
+            raise SystemExit(f"{inhalt}: wurde als Kontostand genommen: {c.get_account_cash()}")
+        except Trading212ApiError:
+            pass
+    for inhalt, frei, gesamt in (({"free": 0.0, "total": 0.0}, 0.0, 0.0), ({"free": 0, "total": 7.5}, 0.0, 7.5), (neu, 5.0, 9.0)):
+        b = broker(); c = client(b)
+        b.bei_get = lambda p, n: httpx.Response(200, json=inhalt) if p == "/equity/account/cash" else None
+        g = c.get_account_cash()
+        assert (g.free, g.total, g.invested, g.ppl) == (frei, gesamt, 0.0, 0.0), g
+    print("OK P6: ein halber Kontostand ist ein Fehler, keine Null")
+
+
+# ================================================================ Order-Historie: Wer hat wie viel verkauft?
+def test_h1_orders_laut_historie():
+    class Historie:
+        def __init__(self, inhalt): self.inhalt = inhalt
+        def get_order_history(self, limit=50): return self.inhalt
+
+    def order(nr, menge, ausgefuehrt, wann, verpackt, **felder):
+        o = {"id": nr, "ticker": A, "quantity": menge, "side": "SELL" if menge < 0 else "BUY", "status": "FILLED", "filledQuantity": ausgefuehrt,
+             "createdAt": f"2026-12-28T10:{wann:02d}:00Z", **felder}
+        return {"order": o, "fill": {"quantity": ausgefuehrt, "price": 100.0 + nr}} if verpackt else {**o, "fillPrice": 100.0 + nr}
+
+    um = lambda minute: datetime(2026, 12, 28, 10, minute, tzinfo=timezone.utc).timestamp()
+    for verpackt in (True, False):
+        liste = [order(7, -2.0, -2.0, 30, verpackt), order(6, 3.0, 3.0, 25, verpackt), order(5, -4.0, -1.5, 20, verpackt, status="CANCELLED"),
+                 order(4, -1.0, 0.0, 15, verpackt, status="CANCELLED"), order(3, -9.0, -9.0, 14, verpackt, ticker="ZZZ_US_EQ"),
+                 order(2, -1.0, -1.0, 5, verpackt)]
+        for inhalt in ({"items": liste}, {"data": liste}, liste):
+            c = Historie(inhalt)
+            sicht = [(a.order_id, a.menge, bestellt, wann) for a, bestellt, wann in orders_laut_historie(c, A, um(10))[0]]
+            assert sicht == [("7", 2.0, -2.0, um(30)), ("6", 3.0, 3.0, um(25)), ("5", 1.5, -4.0, um(20))], sicht
+            assert [a.order_id for a, *_ in orders_laut_historie(c, A, um(0), {"7", "5"})[0]] == ["6", "2"]
+            assert orders_laut_historie(c, A, um(40)) == ([], True)
+    # Mehr als 50 gibt es nicht auf einmal: Reicht das bis zum gefragten Zeitpunkt zurueck?
+    voll = Historie({"items": [order(100 - i, -1.0, -1.0, 59 - i, True) for i in range(50)]})      # aelteste um 10:10 Uhr
+    assert orders_laut_historie(voll, A, um(11))[1] is True and orders_laut_historie(voll, A, um(5))[1] is False
+    for kaputt in ({}, {"items": None}, "", None):
+        try:
+            orders_laut_historie(Historie(kaputt), A, 0.0)
+            raise SystemExit(f"{kaputt!r} zaehlte als leere Historie")
+        except Trading212ApiError:
+            pass
+    print("OK H1: Historie je Titel: ausgefuehrte Menge, bestellte Menge mit Vorzeichen, Zeitpunkt, neueste zuerst")
+
+
+def test_h2_order_aus_der_app_ist_nie_unsere():
+    """Jede Order nennt ihre Herkunft (initiatedFrom, gemessen 2026-12-28). Gleiche Menge, gleicher Preis, gleiche Zeit: Kam sie aus der App,
+    ist es trotzdem nicht die, die der Bot sucht. Fehlt das Feld, zaehlt wie bisher der Rest."""
+    b = broker(); c = client(b)
+    b.von_hand_kaufen(A, 5.0); b.von_hand_verkaufen(A, 2.0)
+    assert order_ausgang(c, ticker=A, menge=-2.0, nur_ausgefuehrt=True) is None
+    assert [von_mensch(a.eintrag) for a, *_ in orders_laut_historie(c, A, 0.0)[0]] == [True], "steht aber mit seiner Herkunft in der Historie"
+    c.place_market_order(A, -2.0); Uhr.vor(1)
+    assert order_ausgang(c, ticker=A, menge=-2.0, nur_ausgefuehrt=True).menge == 2.0
+    grund = {"ticker": A, "type": "MARKET", "quantity": 2.0, "createdAt": "2026-12-28T10:00:00Z"}
+    for herkunft, mensch, passt in (("API", False, "yes"), ("IOS", True, "no"), ("ANDROID", True, "no"), ("WEB", True, "no"), ("SYSTEM", True, "no"),
+                                    ("", None, "yes"), (None, None, "yes")):
+        o = {**grund, "initiatedFrom": herkunft}
+        assert von_mensch(o) is mensch and von_mensch({"order": o}) is mensch, herkunft
+        assert Trading212Client._order_matches(o, "MARKET", {"ticker": A, "quantity": 2.0}, 0.0) == passt, herkunft
+    assert von_mensch(grund) is None
+    print("OK H2: eine Order aus der App oder von der Webseite gilt nie als die des Bots")
 
 
 if __name__ == "__main__":

@@ -77,6 +77,14 @@ def us_offen(d: date) -> bool:
     return d.weekday() < 5 and d not in us_feiertage(d.year)
 
 
+def us_schluss(d: date) -> int:
+    """Handelsschluss von NYSE und Nasdaq in Minuten seit Mitternacht (New Yorker Zeit). An halben Tagen um 13 statt um 16 Uhr: am Tag
+    nach Thanksgiving, an Heiligabend und am 3. Juli, wenn der 4. Juli auf Dienstag bis Freitag faellt."""
+    halb = (d == _n_ter(d.year, 11, 3, 4) + timedelta(days=1) or (d.month, d.day) == (12, 24)
+            or ((d.month, d.day) == (7, 3) and d.weekday() < 4))
+    return 13 * 60 if halb else 16 * 60
+
+
 def vorheriger_handelstag(d: date, offen) -> date:
     """Letzter Handelstag VOR dem Tag d. `offen` ist der Kalender: xetra_offen oder us_offen."""
     t = d - timedelta(days=1)
@@ -85,7 +93,18 @@ def vorheriger_handelstag(d: date, offen) -> date:
     return t
 
 
+def _boerse(symbol: str):
+    """Kalender zum Yahoo-Symbol: ".DE" = Xetra, sonst USA."""
+    return xetra_offen if symbol.endswith(".DE") else us_offen
+
+
 def letzter_handelstag_vor(d: date, symbol: str) -> date:
-    """Letzter Handelstag VOR dem Tag d an der Boerse des Yahoo-Symbols (".DE" = Xetra, sonst USA).
-    Dessen Schlusskurs steht fest, wenn Xetra am Morgen von d oeffnet."""
-    return vorheriger_handelstag(d, xetra_offen if symbol.endswith(".DE") else us_offen)
+    """Letzter Handelstag VOR dem Tag d an der Boerse des Yahoo-Symbols. Dessen Schlusskurs steht fest, wenn Xetra am Morgen
+    von d oeffnet."""
+    return vorheriger_handelstag(d, _boerse(symbol))
+
+
+def handelstage(von: date, bis: date, symbol: str) -> int:
+    """Zahl der Handelstage von `von` bis `bis` (beide mitgezaehlt) an der Boerse des Yahoo-Symbols."""
+    offen = _boerse(symbol)
+    return sum(offen(von + timedelta(days=i)) for i in range((bis - von).days + 1))

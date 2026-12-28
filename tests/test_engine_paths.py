@@ -65,13 +65,13 @@ e._exit_position(t, "TEST_EQ", 99.5, "Stop-Loss", SETTINGS)
 assert e.journal.get_open_trade_for_ticker("TEST_EQ") is None
 print("OK 2: 'selling-equity-not-owned' -> Journal abgeglichen")
 
-# 3) Abgleich: erst im 2. Tick, nicht beim ersten (Schutz vor Aussetzern)
+# 3) Abgleich: ohne Beleg erst im 10. Tick (Schutz vor Aussetzern und einem Depot, das hinterherhinkt)
 c, e = make(); open_trade(e)
-e._reconcile_journal(c.get_portfolio(), SETTINGS)
+for _ in range(9): e._reconcile_journal(c.get_portfolio(), SETTINGS)
 assert e.journal.get_open_trade_for_ticker("TEST_EQ") is not None
 e._reconcile_journal(c.get_portfolio(), SETTINGS)
 assert e.journal.get_open_trade_for_ticker("TEST_EQ") is None
-print("OK 3: Abgleich schliesst verwaiste Trades nach 2 Ticks")
+print("OK 3: Abgleich schliesst verwaiste Trades nach 10 Ticks")
 
 # 4) Abgleich laesst echte Positionen in Ruhe
 c, e = make(); c.owned["TEST_EQ"] = 1.0; open_trade(e)

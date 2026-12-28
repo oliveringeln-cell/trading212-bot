@@ -313,8 +313,9 @@ def test_13_freigabe_per_wert_und_kaputte_datei():
     e._buy("AAPL_US_EQ", 1.0, 100.0, S)
     datei = ordner / "order_unklar.json"
     info = json.loads(datei.read_text(encoding="utf-8"))
-    datei.write_text(json.dumps({**info, "gesperrt": False}), encoding="utf-8")
-    assert e._order_unklar_sperre(S, []) is False
+    for schreibweise in ("utf-8", "utf-8-sig"):       # mit "-sig" speichern manche Windows-Editoren
+        datei.write_text(json.dumps({**info, "gesperrt": False}), encoding=schreibweise)
+        assert e._order_unklar_sperre(S, []) is False, schreibweise
     datei.write_text("{kaputt", encoding="utf-8")
     assert e._order_unklar_sperre(S, []) is True, "unlesbare Datei muss sperren, nicht freigeben"
     print("OK 13: Freigabe auch ueber \"gesperrt\": false, kaputte Datei sperrt")
