@@ -70,3 +70,5 @@ Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar m
 Arbeite A1 → D9 der Reihe nach ab, Stand je Punkt folgt hier. Nachsehen alle 3 Stunden (git pull, PRs, Übergaben).
 
 **Stand 2026-12-27 abends:** A1 PR #8 mergebereit (Review am PR, wartet auf Dilaras Ja). A2 `minTradeQuantity` fehlt in allen Instrumenten, alle Pfade 200 (`wissen/architektur.md`, `wissen/etf-liste.csv`). A3 `wissen/journal-abgleich-2026-12-27.md`. B4 PR #13: Zahlen bestätigt, Calmar-Gate in „Prüfen“ verfehlt. D7–D9 PR #11, #12, #14. Details und Auftrag an Oliver: `2026-12-27-dilara-an-oliver-api-fakten.md`. Als Nächstes: C5/C6 Einzelaktien in `sim/aktien/`.
+
+**Stand 2026-12-28 spät:** Keine neuen PRs oder Übergaben von Oliver seit der letzten Runde. Gegenrechnung Kandidat D fertig (`wissen/gegenrechnung-d.md`, PR #32): alle Prüfpunkte genau, 1,036 % / −15,07 % (2013–2020), 1,185 % / −12,52 % (ab 2021). Die vier fehlenden ETFs per API bestätigt (`etf-liste.csv`), IUSM in Euro als `BTMAa_EQ` an der Euronext Amsterdam, also ohne Währungsgebühr.
