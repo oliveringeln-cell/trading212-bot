@@ -6,6 +6,8 @@ Gegliedert nach den Abteilungen aus `organisation.md`. Ziel, OKRs, Organisation,
 ## Leitung
 - 2026-12-19 Oliver: 3 % pro Monat ansteuern. Hebel nur, wenn wir uns sehr sicher sind, und nur mit klarem Signal. Entscheidet Dilara (Risiko), Übergabe `uebergaben/offen/2026-12-19-oliver-an-dilara-server-und-hebel.md`.
 
+- 2026-12-28 COS (Oliver): **Zinsen auf freies Guthaben bei Trading 212 einschalten.** Gibt es auch für Invest-Konten, muss in der App eingeschaltet werden. Fremde Seiten nennen für Dezember 2026 rund 2,8 % im Jahr auf EUR (die offizielle Seite ließ sich nicht abrufen, der gültige Satz steht in der App). Kandidat A hat mit halbem Einsatz im Schnitt zwei Drittel des Kontos in bar (gerechnet 1991–2026), das wären rund 0,15 % pro Monat zusätzlich, ganz ohne Handel. Der Live-Bot hält zurzeit alles in bar. Haken: Das Geld liegt dann zum Teil in Geldmarktfonds, dafür gilt keine Einlagensicherung. Entscheidet Dilara.
+
 ## Strategie
 - 2026-10-05 Dilara: Zweiter, abschaltbarer Modus für Seitwärtsmärkte. Damals bewusst zurückgestellt, Bedenken in `claude/naechste-schritte-2026-10-05.md`.
 - 2026-11-24 Claude: Pullback-Variante mit kürzerer Haltedauer, oder 2 Positionen bei mehr Kapital (`claude/backtest-us-universum-2026-11-24.md`). Erst nach einem frischen Hold-out.
@@ -20,7 +22,7 @@ Gegliedert nach den Abteilungen aus `organisation.md`. Ziel, OKRs, Organisation,
 - noch nichts
 
 ## Nachrichten
-- noch nichts
+- 2026-12-28 COS (Oliver): Meldungen des Bots aufs Handy über ntfy.sh (PR #16, aus, solange `PUSH_URL` fehlt). Auf dem Server gibt es sonst keinen Weg, von einem Kauf oder einer Sperre zu erfahren. Verschickt wird nur die Überschrift, nie Beträge. Entscheidet jeder für sein Handy.
 
 ## Betrieb
 - 2026-12-12 Claude: Dauerhaft nur eine Live-Maschine, und zwar der Server. Mac und Windows-PC nur für Entwicklung mit `ENABLE_LIVE_TRADING=false`. Dilaras Übergabe schlug dafür noch den Windows-PC vor, da gab es den Server nicht.

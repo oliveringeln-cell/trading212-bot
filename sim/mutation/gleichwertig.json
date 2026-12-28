@@ -1,0 +1,351 @@
+[
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "Trading212Client._request",
+  "vorher": "if now - last < gap:",
+  "nachher": "if now - last <= gap:",
+  "grund": "Genau auf der Grenze wartet der Bot 0 Sekunden, also gar nicht."
+ },
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "Trading212Client._request",
+  "vorher": "except (TypeError, ValueError):",
+  "nachher": "except (ValueError,):",
+  "grund": "Der Wert ist immer ein Text. float() kann daran nur mit ValueError scheitern."
+ },
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "Trading212Client._request",
+  "vorher": "if resp.status_code == 204 or not resp.content:",
+  "nachher": [
+   "if not resp.content:",
+   "if resp.status_code == 205 or not resp.content:",
+   "if resp.status_code == 203 or not resp.content:",
+   "if resp.status_code == 408 or not resp.content:",
+   "if resp.status_code == 0 or not resp.content:"
+  ],
+  "grund": "204 heißt immer 'ohne Inhalt', dann trifft schon der zweite Teil zu. 203, 205, 408 und 0 kommen hier mit Inhalt nicht an."
+ },
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "Trading212Client._place_order",
+  "vorher": "for attempt in (1, 2):",
+  "nachher": [
+   "for attempt in (1, 3):",
+   "for attempt in (1, 4):",
+   "for attempt in (1, 0):"
+  ],
+  "grund": "Gefragt wird nur, ob es der erste Versuch ist. Die zweite Zahl liest niemand."
+ },
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "Trading212Client._find_sent_order",
+  "vorher": "if items is None and isinstance(history, dict):",
+  "nachher": "if items is None:",
+  "grund": "get_order_history() liefert nie None. Fehlt 'items', ist die Antwort also immer ein Objekt."
+ },
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "Trading212Client._order_matches",
+  "vorher": "return \"no\"",
+  "nachher": "return None",
+  "grund": "Die Aufrufer fragen nur nach 'yes' und 'maybe'. Alles andere heißt nein."
+ },
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "Trading212Client._order_matches",
+  "vorher": "if (side == \"SELL\") != (soll < 0):",
+  "nachher": "if (side == \"SELL\") != (soll <= 0):",
+  "grund": "Orders über 0 Stück gibt es nicht, und die Mengen sind hier schon als gleich geprüft."
+ },
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "Trading212Client._order_matches",
+  "vorher": "elif qty < 0 < soll:",
+  "nachher": [
+   "elif qty <= 0 < soll:",
+   "elif qty < 0 <= soll:"
+  ],
+  "grund": "Orders über 0 Stück gibt es nicht, und die Mengen sind hier schon als gleich geprüft."
+ },
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "Trading212Client._order_matches",
+  "vorher": "elif soll < 0 < qty:",
+  "nachher": [
+   "elif soll <= 0 < qty:",
+   "elif soll < 0 <= qty:"
+  ],
+  "grund": "Orders über 0 Stück gibt es nicht, und die Mengen sind hier schon als gleich geprüft."
+ },
+ {
+  "datei": "app/trading212_client.py",
+  "funktion": "_parse_time",
+  "vorher": "if not value or not isinstance(value, str):",
+  "nachher": "if not isinstance(value, str):",
+  "grund": "Ein leerer Text ist kein lesbares Datum. Das Ergebnis ist auch so None."
+ },
+ {
+  "datei": "app/risk_manager.py",
+  "funktion": "round_quantity_to_step",
+  "vorher": "if quantity <= 0 or step <= 0:",
+  "nachher": [
+   "if step <= 0:",
+   "if quantity < 0 or step <= 0:",
+   "if quantity <= -1 or step <= 0:"
+  ],
+  "grund": "Doppelt abgesichert: Das max(..., 0.0) am Ende macht aus Mengen bis 0 ebenfalls 0."
+ },
+ {
+  "datei": "app/risk_manager.py",
+  "funktion": "round_quantity_to_step",
+  "vorher": "decimals = max(0, -int(round(math.log10(step)))) if step < 1 else 0",
+  "nachher": [
+   "decimals = max(0, -int(round(math.log10(step)))) if step <= 1 else 0",
+   "decimals = max(0, -int(round(math.log10(step)))) if step < 2 else 0",
+   "decimals = (-int(round(math.log10(step)))) if step < 1 else 0",
+   "decimals = max(-1, -int(round(math.log10(step)))) if step < 1 else 0"
+  ],
+  "grund": "Unter 1 ist der Logarithmus nie positiv, von 1 bis 2 rundet er auf 0. Das Ergebnis ist gleich."
+ },
+ {
+  "datei": "app/risk_manager.py",
+  "funktion": "round_quantity_to_step",
+  "vorher": "return round(max(result, 0.0), decimals)",
+  "nachher": [
+   "return round((result), decimals)",
+   "return round(max(result, -1.0), decimals)"
+  ],
+  "grund": "Doppelt abgesichert: Mengen bis 0 sind schon am Anfang der Funktion abgefangen."
+ },
+ {
+  "datei": "app/risk_manager.py",
+  "funktion": "RiskManager.calculate_swing_position_size",
+  "vorher": "max_by_cash = usable_free_cash / price_acct if price_acct > 0 else 0.0",
+  "nachher": [
+   "max_by_cash = usable_free_cash / price_acct if price_acct > 0 else 1.0",
+   "max_by_cash = usable_free_cash / price_acct if price_acct > 0 else -1.0"
+  ],
+  "grund": "Einen Preis von 0 gibt es nicht, und die jeweils andere Grenze setzt die Menge dann auf 0."
+ },
+ {
+  "datei": "app/risk_manager.py",
+  "funktion": "RiskManager.calculate_swing_position_size",
+  "vorher": "max_by_equity = (equity * cap_pct / 100) / price_acct if price_acct > 0 else 0.0",
+  "nachher": [
+   "max_by_equity = (equity * cap_pct / 100) / price_acct if price_acct > 0 else 1.0",
+   "max_by_equity = (equity * cap_pct / 100) / price_acct if price_acct > 0 else -1.0"
+  ],
+  "grund": "Einen Preis von 0 gibt es nicht, und die jeweils andere Grenze setzt die Menge dann auf 0."
+ },
+ {
+  "datei": "app/risk_manager.py",
+  "funktion": "RiskManager.calculate_swing_position_size",
+  "vorher": "quantity = max(min(raw_quantity, max_by_cash, max_by_equity), 0.0)",
+  "nachher": [
+   "quantity = (min(raw_quantity, max_by_cash, max_by_equity))",
+   "quantity = max(min(raw_quantity, max_by_cash, max_by_equity), -1.0)"
+  ],
+  "grund": "Doppelt abgesichert: round_quantity_to_step() macht aus negativen Mengen ebenfalls 0."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._equity_kill_halt",
+  "vorher": "pct = float(settings.get(\"equity_kill_pct\", 0.0) or 0.0)",
+  "nachher": "pct = float(settings.get(\"equity_kill_pct\", 0.0) or -1.0)",
+  "grund": "0 und -1 heißen beide: Kill-Switch abgeschaltet."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._equity_kill_halt",
+  "vorher": "peak = max(float(st.get(\"peak\", 0.0) or 0.0), equity)",
+  "nachher": [
+   "peak = max(float(st.get(\"peak\", -1.0) or 0.0), equity)",
+   "peak = max(float(st.get(\"peak\", 0.0) or -1.0), equity)"
+  ],
+  "grund": "Das Eigenkapital ist hier immer größer als 0, also auch größer als der Ersatzwert."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._equity_kill_halt",
+  "vorher": "new_ts = now_ts if (now_ts - int(st.get(\"ts\", 0) or 0) > 600) else int(st.get(\"ts\", 0) or 0)",
+  "nachher": [
+   "new_ts = now_ts if (now_ts - int(st.get(\"ts\", 1) or 0) > 600) else int(st.get(\"ts\", 0) or 0)",
+   "new_ts = now_ts if (now_ts - int(st.get(\"ts\", -1) or 0) > 600) else int(st.get(\"ts\", 0) or 0)",
+   "new_ts = now_ts if (now_ts - int(st.get(\"ts\", 0) or 1) > 600) else int(st.get(\"ts\", 0) or 0)",
+   "new_ts = now_ts if (now_ts - int(st.get(\"ts\", 0) or -1) > 600) else int(st.get(\"ts\", 0) or 0)",
+   "new_ts = now_ts if (now_ts - int(st.get(\"ts\", 0) or 0) > 600) else int(st.get(\"ts\", 1) or 0)",
+   "new_ts = now_ts if (now_ts - int(st.get(\"ts\", 0) or 0) > 600) else int(st.get(\"ts\", -1) or 0)",
+   "new_ts = now_ts if (now_ts - int(st.get(\"ts\", 0) or 0) > 600) else int(st.get(\"ts\", 0) or 1)",
+   "new_ts = now_ts if (now_ts - int(st.get(\"ts\", 0) or 0) > 600) else int(st.get(\"ts\", 0) or -1)"
+  ],
+  "grund": "Ohne Zeitstempel sind seit 1970 immer mehr als 10 Minuten vergangen, egal ob ab Sekunde 0, 1 oder -1."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._order_unklar_lesen",
+  "vorher": "if isinstance(info, dict) and info.get(\"gesperrt\") is False:",
+  "nachher": "if info.get(\"gesperrt\") is False:",
+  "grund": "Steht kein Objekt in der Datei, führt der Fehler in den except-Zweig. Die Sperre gilt genauso."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._buy_inner",
+  "vorher": "timeout = max(float(settings.get(\"entry_fill_timeout_seconds\", 20)), 2.0)",
+  "nachher": "timeout = max(float(settings.get(\"entry_fill_timeout_seconds\", 20)), 1.0)",
+  "grund": "Gewartet wird in Schritten von 2 Sekunden. 1 und 2 Sekunden sind derselbe Schritt."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._sell_fill_price",
+  "vorher": "if items is None and isinstance(hist, dict):",
+  "nachher": "if items is None:",
+  "grund": "get_order_history() liefert nie None. Fehlt 'items', ist die Antwort also immer ein Objekt."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._sell_fill_price",
+  "vorher": "if cash_before is not None and quantity:",
+  "nachher": [
+   "if cash_before is not None or quantity:",
+   "if quantity:",
+   "if cash_before is not None:"
+  ],
+  "grund": "Fehlt eine der beiden Angaben, scheitert die Rechnung danach. Es bleibt bei der Schätzung."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._sell_fill_price",
+  "vorher": "if p > 0 and fallback > 0 and abs(p / fallback - 1) < 0.03:",
+  "nachher": [
+   "if fallback > 0 and abs(p / fallback - 1) < 0.03:",
+   "if p > 0 and abs(p / fallback - 1) < 0.03:",
+   "if p >= 0 and fallback > 0 and abs(p / fallback - 1) < 0.03:",
+   "if p > -1 and fallback > 0 and abs(p / fallback - 1) < 0.03:",
+   "if p > 0 and fallback >= 0 and abs(p / fallback - 1) < 0.03:",
+   "if p > 0 and fallback > -1 and abs(p / fallback - 1) < 0.03:"
+  ],
+  "grund": "Ein Kurs bis 0 liegt nie innerhalb von 3 % um den erwarteten. Es bleibt bei der Schätzung."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._broker_stop_sync",
+  "vorher": "if not self._broker_stop_on(settings) or not stop:",
+  "nachher": "if not self._broker_stop_on(settings):",
+  "grund": "Bei Stop 0 ist auch der Preis der Stop-Order 0, und sync() setzt dann nichts."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._broker_stop_sync",
+  "vorher": "if now - getattr(self, \"_bs_err_notified\", 0.0) > 3600:",
+  "nachher": [
+   "if now - getattr(self, \"_bs_err_notified\", 1.0) > 3600:",
+   "if now - getattr(self, \"_bs_err_notified\", -1.0) > 3600:"
+  ],
+  "grund": "Seit 1970 ist immer mehr als eine Stunde vergangen, egal ob ab Sekunde 0, 1 oder -1."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._enter_swing",
+  "vorher": "if fee_pct > 0 and stop_pct < fee_pct * min_ratio:",
+  "nachher": [
+   "if stop_pct < fee_pct * min_ratio:",
+   "if fee_pct >= 0 and stop_pct < fee_pct * min_ratio:",
+   "if fee_pct > -1 and stop_pct < fee_pct * min_ratio:"
+  ],
+  "grund": "Der Stop liegt hier immer unter dem Kurs. Ohne Gebühr ist der Abstand also nie zu klein."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._enter_swing",
+  "vorher": "tp = price + float(settings.get(\"swing_tp_r_cap\", 8.0)) * (price - stop)",
+  "nachher": [
+   "tp = price - float(settings.get(\"swing_tp_r_cap\", 8.0)) * (price - stop)",
+   "tp = price + float(settings.get(\"swing_tp_r_cap\", 8.0)) / (price - stop)",
+   "tp = price + float(settings.get(\"swing_tp_r_cap\", 8.0)) * (price + stop)"
+  ],
+  "grund": "Vorläufiges Ziel, das niemand liest. Nach dem Kauf wird es aus dem echten Kaufkurs neu berechnet."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._manage_swing_trade",
+  "vorher": "live = float(getattr(pos, \"current_price\", 0.0) or 0.0) if pos is not None else 0.0",
+  "nachher": [
+   "live = float(getattr(pos, \"current_price\", 1.0) or 0.0) if pos is not None else 0.0",
+   "live = float(getattr(pos, \"current_price\", -1.0) or 0.0) if pos is not None else 0.0",
+   "live = float(getattr(pos, \"current_price\", 0.0) or -1.0) if pos is not None else 0.0",
+   "live = float(getattr(pos, \"current_price\", 0.0) or 0.0) if pos is not None else -1.0"
+  ],
+  "grund": "Jede Position hat einen Kurs, und 0 und -1 führen in der nächsten Zeile zum selben Abbruch."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._manage_swing_trade",
+  "vorher": "new_stop = max(new_stop, entry_price * (1 + float(settings.get(\"swing_breakeven_buffer_pct\", 0.2)) / 100.0))",
+  "nachher": "new_stop = (entry_price * (1 + float(settings.get(\"swing_breakeven_buffer_pct\", 0.2)) / 100.0))",
+  "grund": "Der Stop sinkt dadurch nie: Übernommen wird er weiter unten nur, wenn er höher ist als der bisherige."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._manage_swing_trade",
+  "vorher": "if atr_v and float(atr_v) > 0 and trail_atr > 0:",
+  "nachher": [
+   "if atr_v and trail_atr > 0:",
+   "if atr_v and float(atr_v) >= 0 and trail_atr > 0:",
+   "if atr_v and float(atr_v) > -1 and trail_atr > 0:"
+  ],
+  "grund": "Die ATR ist nie negativ, und 0 schließt schon der erste Teil aus."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._manage_swing_trade",
+  "vorher": "hi = max(float(trade.get(\"max_price\") or 0.0), live)",
+  "nachher": "hi = max(float(trade.get(\"max_price\") or -1.0), live)",
+  "grund": "Der aktuelle Kurs ist hier immer größer als 0, also auch größer als der Ersatzwert."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._manage_swing_trade",
+  "vorher": "if new_stop > stop + 1e-9:",
+  "nachher": [
+   "if new_stop >= stop + 1e-9:",
+   "if new_stop > stop + 0.0:"
+  ],
+  "grund": "Unterschied nur, wenn der neue Stop um genau 0,000000001 oder weniger höher liegt."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._manage_swing_trade",
+  "vorher": "trade[\"stop_loss\"] = new_stop",
+  "nachher": "pass",
+  "grund": "Danach liest niemand mehr diesen Wert. Der neue Stop steht schon im Journal und in stop."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._manage_swing_trade",
+  "vorher": "if stop and live <= stop:",
+  "nachher": "if live <= stop:",
+  "grund": "Ohne Stop ist stop 0, und der Kurs ist hier immer größer."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._manage_swing_trade",
+  "vorher": "if not att or att[0] != today or not att[2] or df is None:",
+  "nachher": [
+   "if att[0] != today or not att[2] or df is None:",
+   "if not att or not att[2] or df is None:",
+   "if not att or att[0] != today or not att[2]:"
+  ],
+  "grund": "Der Abruf direkt davor setzt Datum, Erfolg und Daten immer gemeinsam."
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._manage_swing_trade",
+  "vorher": "tz = (_MARKET_SCHEDULES.get(market) or {}).get(\"timezone\") or timezone.utc",
+  "nachher": [
+   "tz = (_MARKET_SCHEDULES.get(market) or {}).get(\"timezone\") and timezone.utc",
+   "tz = (_MARKET_SCHEDULES.get(market) and {}).get(\"timezone\") or timezone.utc"
+  ],
+  "grund": "Gekauft wird nur während der Handelszeit. Dann ist das Datum in New York, Berlin und UTC dasselbe."
+ }
+]
