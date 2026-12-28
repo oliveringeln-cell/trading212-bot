@@ -57,6 +57,7 @@ Gilt erst nach Merge, Update und Neustart. Namen in Klammern: `tests/test_befund
 - **Aktiensplit:** Der Kurs lag plötzlich weit unter dem Stop, der Bot verkaufte einen Teil. Jetzt passt er Journal und Stop an (B4).
 - **Order nur zum Teil ausgeführt:** Der Rest war vergessen oder doppelt verkauft (C1 bis C4, A11).
 - **Kill und Pause waren nach einem Neustart vergessen**, mit `auto_start` kaufte der Bot wieder (D1). Fehler des Kill-Switch verschwanden aus dem Dashboard (D2, D3).
+- **Feiertage und halbe Handelstage** kannte der Swing-Modus nicht (Fehler 20 in `replay.md`): Er kaufte am 24.12. noch kurz vor dem frühen Handelsschluss und verkaufte an Feiertagen in die geschlossene Börse. Jetzt gilt `app/kalender.py` (F1). Außerordentliche Schließungen kennt der Kalender nicht, dann schützt das Alter der Kurse.
 - Meldungen mit Anführungszeichen kamen auf dem Mac nicht an (E1). Warum der Bot nichts kauft, stand nirgends (E2).
 
 ### Bekannt, nicht behoben (gefunden 2026-12-28)

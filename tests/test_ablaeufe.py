@@ -697,6 +697,7 @@ def test_n11_kein_zweiter_stop_neben_dem_alten():
     """Der Stop wird nachgezogen, aber der alte laesst sich nicht stornieren. Vorher setzte der Bot den neuen daneben. Haelt ein
     Mensch Stuecke desselben Titels, nimmt der Broker beide an, und im Ernstfall werden auch dessen Stuecke verkauft."""
     b, e, o = gekauft(1.53)
+    Uhr.vor(700)                                      # 10 Minuten nach dem Speichern der eigenen Stuecke zieht er den Stop wieder nach
     alt = b.stops()[0]
     b.bei_delete = lambda x, n: "502" if x["type"] == "STOP" else None
     kurs_steigt(b, e)
@@ -726,6 +727,7 @@ def test_p11_nach_dem_storno_sofort_neuer_versuch():
     assert len(stop_posts(b)) == 3 and not b.stops()
 
     b, e, o = gekauft(1.53)                           # Antwort fehlt: Der Stop kann liegen, also auf keinen Fall sofort noch einer
+    Uhr.vor(700)                                      # 10 Minuten nach dem Speichern der eigenen Stuecke zieht er den Stop wieder nach
     weg = {"bis": 0.0}
 
     def post(x):
@@ -900,10 +902,11 @@ def test_p10e_mensch_verkauft_nur_eigene_stuecke():
     """eigene_bestaende.json ist nicht mehr aktuell. Der Trade des Bots muss trotzdem weiter verwaltet werden."""
     b, e, o = gekauft(1.53)
     b._bestand(A, -1.0, b.kurs[A])                    # 1,0 von 1,53 eigenen Stuecken sind weg
+    vorher, alt = journal(e)[0]["stop_loss"], b.stops()[0]["stopPrice"]
     kurs_steigt(b, e)
-    alt = b.stops()[0]["stopPrice"]
     tick(e); tick(e); tick(e)
-    assert len(journal(e)) == 1 and b.stops()[0]["stopPrice"] > alt, "Stop muss weiter nachgezogen werden"
+    assert len(journal(e)) == 1 and journal(e)[0]["stop_loss"] > vorher, "der Bot selbst zieht seinen Stop weiter nach"
+    assert [x["stopPrice"] for x in b.stops()] == [alt], "der im Markt bleibt, wo er ist, bis die Zahl in der Datei stimmt"
     unter_den_stop(b, e)
     # Die Datei ist erst ein paar Minuten alt, ihre Zahl gilt also noch: Ein Teil bleibt liegen, hoechstens 10 Minuten nach dem Speichern
     tick(e)

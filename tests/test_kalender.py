@@ -8,7 +8,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from dateutil.easter import easter
 
-from app.kalender import (handelstage, letzter_handelstag_vor, ostersonntag, us_feiertage, us_offen, vorheriger_handelstag, xetra_offen,
+from app.kalender import (handelstage, letzter_handelstag_vor, ostersonntag, us_feiertage, us_offen, us_schluss, vorheriger_handelstag, xetra_offen,
                           xetra_schluss)
 
 # Wochentage ohne Kurse von S&P 500 und Nasdaq-100: Jahr -> MMTT
@@ -78,7 +78,13 @@ def test_04_handelsschluss():
             if xetra_offen(d):
                 assert xetra_schluss(d) == (14 * 60 if (d.month, d.day) == (12, tag) else 17 * 60 + 30), d
         assert xetra_offen(date(jahr, 12, tag)), jahr
-    print("OK 4: am letzten Handelstag des Jahres ist um 14:00 Uhr Schluss, sonst um 17:30")
+    # New York: alle halben Tage laut NYSE. 2020, 2021, 2026 und 2027 ist Freitag oder Montag um den 4. Juli ganz frei, kein halber Tag
+    halbe = {"2019-07-03", "2019-11-29", "2019-12-24", "2020-11-27", "2020-12-24", "2021-11-26", "2022-11-25", "2023-07-03", "2023-11-24",
+             "2024-07-03", "2024-11-29", "2024-12-24", "2025-07-03", "2025-11-28", "2025-12-24", "2026-11-27", "2026-12-24", "2027-11-26"}
+    for d in tage(date(2019, 1, 1), date(2027, 12, 31)):
+        if us_offen(d):
+            assert us_schluss(d) == (13 * 60 if d.isoformat() in halbe else 16 * 60), d
+    print("OK 4: Xetra schließt am letzten Handelstag des Jahres um 14:00 Uhr, New York an halben Tagen um 13:00 Uhr")
 
 
 def test_05_letzter_handelstag():

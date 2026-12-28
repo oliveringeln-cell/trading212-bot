@@ -32,7 +32,7 @@ from app.config import DEFAULT_SETTINGS, JOURNAL_DB_FILE, env_settings
 from app.indicators import add_all_indicators, add_swing_indicators, last_swing_low
 from app.broker_stop import BrokerStopGuard
 from app.journal import Journal
-from app.kalender import us_offen, vorheriger_handelstag, xetra_offen
+from app.kalender import us_offen, us_schluss, vorheriger_handelstag, xetra_offen, xetra_schluss
 from app.market_data import (DEFAULT_FETCH_TIMEOUT_SECONDS, MarketDataError, fetch_candles, fetch_next_earnings,
                              fetch_twelvedata_quote)
 from app.notifications import notify
@@ -2303,17 +2303,17 @@ class BotEngine:
         return "US" if "_US_EQ" in t212_ticker else "EU"
 
     def _session_minutes(self, market: str) -> tuple[bool, float, float]:
-        """(Boerse jetzt offen, Minuten seit Handelsbeginn, Minuten bis Handelsschluss). Feiertage erkennt
-        diese Pruefung nicht - dafuer sorgt die Aktualitaet der Intraday-Kurse."""
+        """(Boerse jetzt offen, Minuten seit Handelsbeginn, Minuten bis Handelsschluss). Feiertage und halbe Handelstage kommen aus
+        app/kalender.py (EU = Xetra). Ausserordentliche Schliessungen kennt er nicht, dafuer sorgt die Aktualitaet der Intraday-Kurse."""
         sched = _MARKET_SCHEDULES.get(market)
         if not sched or sched.get("timezone") is None:
             return False, 0.0, 0.0
+        offen, schluss = (us_offen, us_schluss) if market == "US" else (xetra_offen, xetra_schluss)
         now = datetime.now(sched["timezone"])
-        if now.weekday() >= 5:
+        if not offen(now.date()):
             return False, 0.0, 0.0
         now_m = now.hour * 60 + now.minute + now.second / 60.0
-        open_m = sched["open_hour"] * 60 + sched["open_minute"]
-        close_m = sched["close_hour"] * 60 + sched["close_minute"]
+        open_m, close_m = sched["open_hour"] * 60 + sched["open_minute"], schluss(now.date())
         return (open_m <= now_m < close_m), now_m - open_m, close_m - now_m
 
     @staticmethod

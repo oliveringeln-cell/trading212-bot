@@ -13,6 +13,8 @@ from test_ablaeufe import NUR_A, eigene, nicht_schreibbar, schleife, verkaufs_po
 from app.config import DEFAULT_SETTINGS
 from app.state import BotStatus
 
+ECHTES_SESSION_MINUTES = be.BotEngine._session_minutes
+
 EIGEN = 5.0                                           # so viele Stuecke desselben Titels haelt der Mensch
 
 
@@ -1129,6 +1131,34 @@ def test_e2_das_dashboard_nennt_den_grund():
     schleife(e)
     assert len(meldung("Not-Aus gilt weiter")) == 2, "einmal am Tag erinnern"
     print("OK E2: Grund fuer ruhende Kaeufe steht im Dashboard, Not-Aus erinnert taeglich")
+
+
+# ================================================================ F) Handelszeiten
+def test_f1_feiertag_und_halber_handelstag():
+    """An einem US-Feiertag und nach 13 Uhr New Yorker Zeit an einem halben Tag ist die Boerse zu. Vorher hielt der Bot sie fuer offen: Er
+    kaufte noch kurz vor Schluss und verkaufte am Feiertag (der Verkauf ging erst am naechsten Handelstag durch)."""
+    e, _ = bot(broker(T212MitBuch), wl=NUR_A)
+    echt = be.datetime
+    ergebnis = {}
+    try:
+        for wann, market, erwartet in (("2026-12-23T12:45", "US", (True, 195.0, 195.0)), ("2026-12-24T12:45", "US", (True, 195.0, 15.0)),
+                                       ("2026-12-24T13:00", "US", (False, 210.0, 0.0)), ("2026-11-27T12:59", "US", (True, 209.0, 1.0)),
+                                       ("2026-07-03T11:00", "US", (False, 0.0, 0.0)), ("2026-07-02T15:59", "US", (True, 389.0, 1.0)),
+                                       ("2026-12-26T11:00", "US", (False, 0.0, 0.0)), ("2026-12-24T11:00", "EU", (False, 0.0, 0.0)),
+                                       ("2026-12-30T13:45", "EU", (True, 285.0, 15.0)), ("2026-12-29T13:45", "EU", (True, 285.0, 225.0)),
+                                       ("2026-05-01T11:00", "EU", (False, 0.0, 0.0)), ("2026-07-03T11:00", "EU", (True, 120.0, 390.0)),
+                                       ("2026-12-24T11:00", "XX", (False, 0.0, 0.0))):
+            class Fest(echt):
+                @classmethod
+                def now(cls, tz=None, _wann=wann):
+                    return cls.fromisoformat(_wann).replace(tzinfo=tz)
+            be.datetime = Fest
+            ergebnis[wann, market] = ECHTES_SESSION_MINUTES(e, market), erwartet
+    finally:
+        be.datetime = echt
+    for fall, (ist, soll) in ergebnis.items():
+        assert ist == soll, (fall, ist, soll)
+    print("OK F1: Feiertage und halbe Handelstage -> die Boerse gilt als zu, der Handelsschluss stimmt")
 
 
 if __name__ == "__main__":
