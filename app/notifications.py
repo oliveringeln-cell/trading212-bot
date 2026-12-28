@@ -4,6 +4,7 @@ Benachrichtigungen für wichtige Bot-Ereignisse: Kauf, Verkauf, Kill-Switch-Ausl
   - Immer:  eine Zeile in data/notifications.jsonl.
   - macOS:  Popup auf dem Desktop.
   - Handy:  nur wenn PUSH_URL in der .env steht (z. B. https://ntfy.sh/<geheimes Thema>, für den Server ohne Bildschirm).
+            Unabhängig vom Schalter `desktop_notifications_enabled`, der gilt nur für das Popup.
             Verschickt wird NUR die Überschrift, nie Stückzahlen, Beträge oder Kontostände: Der Dienst gehört einem Fremden.
 
 Falls die Benachrichtigungen bei dir nicht ankommen, obwohl macOS läuft:
@@ -27,7 +28,6 @@ import time
 import urllib.request
 from pathlib import Path
 
-import certifi
 from dotenv import dotenv_values
 
 logger = logging.getLogger("notifications")
@@ -35,14 +35,19 @@ ENV_DATEI = Path(__file__).resolve().parent.parent / ".env"
 
 
 def _push_url() -> str:
-    """Adresse für Handy-Nachrichten aus der Umgebung oder der .env. Leer = keine."""
-    return (os.environ.get("PUSH_URL") or dotenv_values(ENV_DATEI).get("PUSH_URL") or "").strip()
+    """Adresse für Handy-Nachrichten aus der Umgebung oder der .env. Leer = keine. Ohne https ginge alles lesbar durchs Netz."""
+    url = (os.environ.get("PUSH_URL") or dotenv_values(ENV_DATEI).get("PUSH_URL") or "").strip()
+    if url and not url.lower().startswith("https://"):
+        logger.warning("PUSH_URL wird nicht benutzt: Die Adresse muss mit https:// anfangen.")
+        return ""
+    return url
 
 
 def _push(url: str, titel: str) -> None:
     """Läuft in einem eigenen Thread: Ein langsames Netz darf den Handel nie aufhalten.
     Mit urllib statt httpx, weil httpx jede Adresse ins Log schreibt."""
     try:
+        import certifi      # kommt mit httpx. Erst hier geladen: Fehlt es, soll nur die Handy-Nachricht ausfallen, nicht der Bot
         anfrage = urllib.request.Request(url, data=titel.encode("utf-8"), method="POST")
         urllib.request.urlopen(anfrage, timeout=10.0, context=ssl.create_default_context(cafile=certifi.where())).close()
     except Exception as exc:
@@ -50,7 +55,7 @@ def _push(url: str, titel: str) -> None:
 
 
 def notify(title: str, message: str, enabled: bool = True, sound: bool = True) -> None:
-    """Loggt die Nachricht immer. Mit `enabled=True` zusätzlich aufs Handy (falls PUSH_URL gesetzt) und als macOS-Popup."""
+    """Loggt die Nachricht immer und schickt sie aufs Handy, falls PUSH_URL gesetzt ist. `enabled` gilt nur für das macOS-Popup."""
     logger.info("%s: %s", title, message)
     try:  # Ereignisprotokoll fuer den Wächter-Agenten (eine JSON-Zeile je Nachricht)
         path = Path(__file__).resolve().parent.parent / "data" / "notifications.jsonl"
@@ -59,15 +64,13 @@ def notify(title: str, message: str, enabled: bool = True, sound: bool = True) -
     except Exception:
         logger.debug("notifications.jsonl nicht schreibbar", exc_info=True)
 
-    if not enabled:
-        return
     try:
         url = _push_url()
         if url:
             threading.Thread(target=_push, args=(url, title), daemon=True).start()
     except Exception:
         logger.warning("Handy-Nachricht nicht möglich", exc_info=True)
-    if platform.system() != "Darwin":
+    if not enabled or platform.system() != "Darwin":
         return
 
     safe_title = title.replace('"', "'")

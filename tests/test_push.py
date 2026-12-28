@@ -45,12 +45,17 @@ n.notify("Trading212-Bot: Kauf SXRVd_EQ – prüfen", "3 Stück zu 1.490 €, Ei
 assert gesendet == [("https://beispiel.invalid/thema", "Trading212-Bot: Kauf SXRVd_EQ – prüfen")], gesendet
 assert "4.900" in protokoll()[-1]["message"], "im Protokoll auf dem Rechner steht alles"
 
-# 3. Abgeschaltet heißt abgeschaltet. Die Umgebungsvariable gewinnt gegen die Datei.
+# 3. Der Schalter für das Mac-Popup stellt das Handy nicht ab: Auf dem Server ist er wahrscheinlich aus. Die Umgebungsvariable gewinnt
+#    gegen die Datei. Ohne https geht nichts raus.
 n.notify("Titel", "Text", enabled=False); fertig()
-assert len(gesendet) == 1
+assert len(gesendet) == 2
 os.environ["PUSH_URL"] = "https://andere.invalid/x"
 n.notify("Titel", "Text"); fertig()
-assert gesendet[-1][0] == "https://andere.invalid/x" and len(gesendet) == 2
+assert gesendet[-1][0] == "https://andere.invalid/x" and len(gesendet) == 3
+os.environ["PUSH_URL"] = "http://andere.invalid/x"
+n.notify("Titel", "Text"); fertig()
+assert len(gesendet) == 3
+os.environ["PUSH_URL"] = "https://andere.invalid/x"
 
 
 # 4. Dienst hängt oder ist kaputt: Der Bot merkt davon nichts, und die Adresse steht nicht im Log.
