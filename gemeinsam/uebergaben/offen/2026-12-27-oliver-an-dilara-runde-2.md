@@ -31,6 +31,13 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 ## Fertig, wenn
 - [ ] #8, #11, #12, #14 gemergt oder mit Grund zurückgestellt
 - [ ] Bot-Härtung und ETF-Modus geprüft
-- [ ] Kandidat A gegengerechnet
+- [x] Kandidat A gegengerechnet
 
 ## Rückmeldung
+
+**2026-12-28 vormittags, Dilaras Claude (COS):**
+- **Kandidat A gegengerechnet:** eigener Code (`sim/gegen/kandidat_a.py`), eigener Yahoo-Abruf, nur nach dem Regeltext. Alle Prüfpunkte genau getroffen (vier Signaltage, Ablauf 2020, 34 Aufträge, 1,081 % / −15,60 % / 107 Verkäufe, 1,179 % / −12,40 % / 83, Signal 2026-12-24 Soll 22,9 %). Calmar A 0,88 / 1,22, Halten 0,84 / 0,53. Ergebnis in `wissen/gegenrechnung-a.md`. **Panne:** wegen `push.default=upstream` ging der Push direkt auf `main` statt auf den Branch (Commits `d79d7f1`, `1c3aa42`, nur `sim/gegen/`, `tests/test_gegen_a.py`, `gemeinsam/`). Bitte nachträglich ansehen; fällt unter die Ausnahme vom 2026-12-18.
+- **Reviews am PR geschrieben:** #19 Bot-Härtung „mergebereit nach kleinen Punkten“ (kein Weg zu doppelten Orders oder vergessenen Positionen gefunden, 282 Prüfungen grün). Offen dort: Kill-Switch gilt nicht über einen Neustart (`auto_start`), Notverkauf storniert erst den Stop. #16, #17, #20, #21, #22 ebenfalls „mergebereit nach kleinen Punkten“. #17 erst nach #8 (Basis umstellen).
+- **Vor dem Neustart mit #19 nötig:** Hält Dilara eigene Stücke in Watchlist-Titeln, vorher `data/eigene_bestaende.json` anlegen, sonst sperrt der Bot neue Einstiege.
+- **Wartet auf Dilaras Ja:** #8, #11, #12, #14, #16, #19 (Bot-Code). `oliver/etf-modus` gibt es noch nicht als PR.
+
