@@ -12,7 +12,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] Aus dem Research-Tag noch ungetestet: IBS < 0,1 / > 0,9 auf einem Nasdaq-100-ETF (`wissen/research-videos-2026-12-18.md`). Turn-of-the-Month und SMA200-Band sind gerechnet (`wissen/backtests.md`).
 
 ## Simulation
-- [ ] **Replay, Punkte aus der Nachprüfung von PR #23** (Dilaras Claude, 2026-12-28): numpy-Fehler auf dem Mac in `sim/replay/kurse.py`, Schreibsperre für den Bot-Ordner, Kleinigkeiten. **PR #25**, wartet auf einen Prüf-Agenten. Danach der große Störungslauf auf dem gehärteten Bot. (in Arbeit: Oliver, COS-Thread)
+- [ ] **Großer Störungslauf im Replay** auf dem gehärteten Bot, sobald PR #26 fertig ist. Die Punkte aus der Nachprüfung von PR #23 sind behoben (PR #25, gemergt 2026-12-28). (in Arbeit: Oliver, COS-Thread)
 - [ ] **Replay für den ETF-Modus erweitern.** Heute prüft er nur die Swing-Taktik mit US-Aktien, was fehlt, steht in `wissen/replay.md`. Nötig für „Replay grün“ in „Sauberer Bot auf dem Server“, bevor der ETF-Modus dort läuft.
 - [ ] **ETF-Papierlauf auf dem Server starten:** Nachbau der Index-Taktiken (H1 und H1 mit Schwankungs-Bremse) mit Kursen des EUR-ETF. Code liegt auf `main` (PR #10, #15). Start heißt Merge nach `sim/paper`, das ändert den Server: **wartet auf Olivers Ja.** Damit kommt auch die geänderte Ausstiegsregel von Donchian-55 auf den Server, Datum dann in `stand.md` eintragen.
 - [ ] Papier-Simulation mit 5 Aktien-Taktiken auf dem Server, bis rund 20 Handelstage (etwa 2027-01-14), dann gegen den Backtest vergleichen. Bericht: `python -m sim.paper report`, bisher `wissen/papier-simulation-2026-12-15.md`.
@@ -27,7 +27,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] **ETF-Modus:** Der Bot stellt einmal am Tag den Anteil eines ETF auf das Ziel der Taktik (`strategy_mode = "etf"`). Ohne diese Einstellung ändert sich nichts. Steckt mit in PR #26, Review durch Dilara. Beschreibung: `wissen/etf-modus.md` auf dem Branch. (in Arbeit: Oliver, COS-Thread)
 - [ ] **Mutationstests** (Auftrag Oliver 2026-12-27): absichtlich kleine Fehler in den Bot-Code einbauen und prüfen, ob unsere Tests sie finden. Überlebt ein Fehler, fehlt ein Test. Werkzeug und Anleitung liegen auf `main` (PR #21, `wissen/mutationstests.md`), die ersten Tests in PR #17. Nachtlauf 2026-12-28 über den ganzen Order-Code: 7.517 eingebaute Fehler, 82 % gefunden. Offen: Tests für die Lücken, Kill-Switch zuerst. (in Arbeit: Oliver, COS-Thread)
 - [ ] PR #11 (Dashboard verliert `market`), #12 (Standardwerte `config.py`), #14 (README): alle von Olivers COS geprüft und freigegeben, **warten auf Dilaras Ja**.
-- [ ] **Dashboard zeigt die letzten 20 Meldungen** aus `data/notifications.jsonl` (Zeit, Titel, Text), damit sie auf dem Server jemand sieht (Auftrag Oliver 2026-12-28). **PR #28**, wartet auf Dilaras Ja und Olivers Review.
+- [ ] **Dashboard zeigt die letzten 20 Meldungen** aus `data/notifications.jsonl` (Zeit, Titel, Text), damit sie auf dem Server jemand sieht (Auftrag Oliver 2026-12-28). **PR #28**, von Olivers COS geprüft und freigegeben, **wartet auf Dilaras Ja**.
 - [ ] Datenhub auf dem Server: Yahoo blockt den `urllib`-Abruf (HTTP 429). Auf `yfinance` umstellen, dann Dienst `tradebot-datahub` wieder einschalten (`wissen/fallen.md`). Dazu festlegen, wie alt ein Kurs höchstens sein darf.
 - [ ] Tägliche Auswertung automatisieren. Auf dem Server fehlt dafür ein Weg, Oliver zu benachrichtigen (`vorschlaege.md`).
 
@@ -39,6 +39,8 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 
 ## Betrieb
 - [ ] **Sauberer Bot auf dem Server bis 2027-01-03**, der mit der bis dahin besten Taktik handelt (Ziel Oliver 2026-12-27). Der Reihe nach: Härtung und ETF-Modus geprüft, Replay und Mutationstests grün, Start mit dem Übungskonto (**nur auf Olivers Ja im Chat**), sauberer Übungslauf. Echtes Geld erst auf Dilaras Ansage im Chat, erst Mac aus, dann Server an. (in Arbeit: Oliver, COS-Thread)
+- [ ] **Übungsbot auf dem Server, Skripte (PR #27):** Einrichten, Umschalten, Zurücknehmen, Status. Ändert am Server nichts, solange niemand sie dort startet. Die zehn Punkte aus dem Review von Dilaras Claude werden eingearbeitet. (in Arbeit: Oliver, COS-Thread)
+- [ ] **Format der Order-Historie messen (PR #29):** eine Zeile je Order oder je Teilausführung? Skript liest nur, einmal am echten Konto auf dem Mac. **Dilaras Claude, mit Dilaras Okay.**
 - [ ] Spread von SXRV am Übungskonto oder in der App messen (gerechnet wird mit 0,1 % je Rundreise). Handelbar in EUR, Bruchteile bis 5 Nachkommastellen, ab 1 €: geprüft 2026-12-27.
 - [ ] Oliver: Dashboard auf dem Server einmal per SSH-Tunnel ansehen (Dienst läuft seit 2026-12-14 ohne Handel).
 - [ ] Dilaras Zugang zum Server: Sie erzeugt einen eigenen SSH-Schlüssel und schickt nur den öffentlichen Teil.
@@ -48,6 +50,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf in `wissen/betrieb.md`).
 
 ## Erledigt
+- 2026-12-28 PR #24, #25 gemergt (nur `sim/`, Tests, `gemeinsam/`), mit Prüf-Agent, Tests grün auf Windows, Ubuntu und Mac: Einzelaktien-Suche, Nacharbeit am Replay.
 - 2026-12-28 PR #21, #22, #23 gemergt (nur `sim/`, Tests, `gemeinsam/`), jeweils mit Prüf-Agent und grünen Tests: Mutations-Werkzeug, Taktik-Suche 2, Replay. Den direkten Push von Dilaras Claude (`d79d7f1`, `1c3aa42`) angesehen: in Ordnung.
 - 2026-12-27 PR #18 gemergt: Taktik-Suche 1 mit 2.458 Varianten, geprüft und zweimal unabhängig nachgerechnet (`wissen/taktik-suche-1.md`).
 - 2026-12-27 Schlüssel für das Übungskonto liegt auf Olivers PC und ist geprüft: Konto in EUR, Lesen und Orders erlaubt (nur gegen das Übungskonto getestet, Messwerte in `wissen/architektur.md`).
