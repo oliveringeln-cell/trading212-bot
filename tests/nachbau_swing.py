@@ -312,7 +312,7 @@ class ZBroker(n.T212MitBuch):
         q, plan = abs(o["quantity"]), self.plaene.pop(0) if self.plaene else "normal"
         if o["quantity"] > 0:
             self.groesste[o["ticker"]] = max(self.groesste[o["ticker"]], q)
-        o["_plan"] = plan
+        o["_plan"], o["_um"] = plan, Uhr.mono
         teil = round(q * 0.4, 2)
         for s, m in {"normal": [(0.4, q)], "langsam": [(12, q)], "sehr_langsam": [(45, q)], "teil": [(1, teil), (25, q - teil)],
                      "teil_spaet": [(1, teil), (150, q - teil)], "teil_nie": [(1, teil)], "teil_verworfen": [(1, teil)],
@@ -376,8 +376,10 @@ class ZBroker(n.T212MitBuch):
                 # Stuecke des Menschen. Das kann der Bot nicht verhindern, erst nach ein paar Durchlaeufen muss der Stop angepasst sein.
                 letzte, wann = S.hand_vom_bot[t]
                 zu_schnell = o["type"] == "STOP" and o["id"] <= letzte and Uhr.mono < max(wann, S.gestoert_bis) + 300
-                # Auch das nicht: Er verkauft Stuecke des Bots und kauft gleich selbst welche, waehrend der Bot gerade verkauft.
-                getauscht = Uhr.mono - wann < 120 and Uhr.mono - S.hand_gekauft[t] < 60
+                # Auch das nicht: Er verkauft Stuecke des Bots und kauft gleich selbst welche, waehrend der Bot gerade verkauft. Es zaehlt,
+                # wann der Bot die Order geschickt hat. Ausgefuehrt wird sie manchmal in mehreren Teilen.
+                um = o["_um"] if o["type"] == "MARKET" else Uhr.mono
+                getauscht = um - wann < 120 and um - S.hand_gekauft[t] < 60
                 if not S.alles_erlaubt and not zu_schnell and not getauscht:
                     verstoss("I3b" if S.bestaetigt.get(t) else "I3u", f"{dazu - ab:g} Stueck {t} eines Menschen verkauft (Order {o['id']} {o['type']})")
         for k in bes:
