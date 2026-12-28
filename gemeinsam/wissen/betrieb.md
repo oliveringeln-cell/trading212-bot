@@ -1,6 +1,6 @@
 # Betrieb
 
-Stand: 2026-12-27 · Wo der Bot gerade läuft: `../stand.md`
+Stand: 2026-12-28 · Wo der Bot gerade läuft: `../stand.md`
 
 ## Nie zwei Live-Instanzen
 1. Vor einem Start woanders den laufenden Bot beenden und prüfen, dass kein Python-Prozess mehr läuft.
@@ -13,17 +13,20 @@ Offene Trades verwaltet der Bot in allen Fällen weiter, er kauft nur nichts Neu
 | Datei in `data/` und Meldung | Bedeutung | Was du tust |
 |---|---|---|
 | `order_unklar.json`, Meldung „Kauf … unklar“ oder „Kauf … Einstiege gesperrt“ | Der Bot weiß nicht, ob ein Kauf geklappt hat. Vielleicht liegt beim Broker eine Position ohne Stop. Er sieht jede Minute selbst nach. Erkennt er den Kauf sicher, meldet er „nachgetragen“ und die Sperre ist weg | Kommt kein „nachgetragen“: in der App nachsehen. Offene Kauf-Order stornieren, unbekannte Position verkaufen (oder als deine eintragen, siehe unten). Danach die Datei löschen |
-| `order_unklar.json`, Meldung „unbekannte Stücke …“ | In einem Titel der Watchlist liegt beim Broker mehr, als der Bot im Journal hat. Entweder hat jemand von Hand gekauft, oder dem Bot ist ein Kauf entgangen | **Es sind deine:** die Zeile aus der Meldung in `eigene_bestaende.json` speichern, die Sperre löst sich dann von selbst. **Nicht deine:** in der App verkaufen, dann `order_unklar.json` löschen |
+| `order_unklar.json`, Meldung „unbekannte Stücke …“ | In einem Titel der Watchlist liegt beim Broker mehr, als der Bot im Journal hat. Entweder hat jemand von Hand gekauft, oder dem Bot ist ein Kauf entgangen | **Es sind deine:** die Zeile aus der Meldung in `eigene_bestaende.json` speichern. **Nicht deine:** in der App verkaufen. In beiden Fällen löst sich die Sperre nach ein paar Minuten von selbst |
 | `equity_guard.json`, Meldung „NOT-AUS“ oder „Not-Aus-Datei unlesbar“ | Das Konto liegt 10 % unter seinem Hoch. Oder die Datei ist leer oder kaputt, dann sperrt der Bot zur Sicherheit | Nur Dilara. Datei löschen, dann zählt das Hoch ab dem heutigen Stand neu. Nur `halted` auf `false` setzen reicht nicht, solange das Konto unter der Grenze liegt. Die `.bak` daneben ist die vorige Fassung, sie sperrt nichts |
 
 Auszahlungen zählen beim Not-Aus und bei der Tagesgrenze wie ein Verlust, der Bot kann das nicht unterscheiden.
 
 ### Eigene Stücke im selben Konto: `data/eigene_bestaende.json`
-Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Einmal eintragen genügt, Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt).
-- Danach zählt nur, was über diese Menge hinausgeht. Der Bot verkauft deine Stücke nicht.
-- In einem Titel, in dem schon Stücke liegen, kauft der Bot nichts dazu. Alle anderen Titel handelt er normal.
-- Hast du deine Stücke verkauft, den Eintrag wieder herausnehmen.
-- Eine unbekannte Position nur behalten und `order_unklar.json` löschen reicht nicht mehr: Nach zwei Durchläufen sperrt der Bot wieder. Früher hat er denselben Titel dann ein zweites Mal gekauft.
+Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Trage deine Stückzahl ein, Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt). Danach verkauft der Bot deine Stücke nicht, und in diesem Titel kauft er nichts dazu. Alle anderen Titel handelt er normal.
+
+Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der Bot läuft. Sonst gilt:
+- **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
+- **Du verkaufst Stücke des Bots:** zuerst in der App seinen Stop stornieren, dann verkaufen, dann die Datei speichern, auch wenn sich darin nichts ändert. Der Bot trägt sie aus. Verkaufst du genau so viele, wie er hat, versteht er es auch ohne die Datei. Hast du gar keine eigenen, brauchst du die Datei nie.
+- **Der Bot verkauft gerade** (Meldung „Verkauf … wartet“): nicht zusätzlich in der App verkaufen.
+- In den 10 Minuten nach dem Speichern ist der Bot vorsichtig. Er verkauft nur, was über deine Zahl hinausgeht, und zieht seinen Stop im Markt nicht nach.
+- Eine unbekannte Position behalten und nur `order_unklar.json` löschen reicht nicht: Nach zwei Durchläufen sperrt der Bot wieder.
 
 ## Meldungen, die sich meist von selbst erledigen
 | Meldung | Bedeutung | Was du tust |
@@ -32,17 +35,27 @@ Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das ni
 | „Einstellungen fehlerhaft“, „Watchlist fehlerhaft“ | `settings.json`, `settings.local.json` oder `watchlist.json` ist nicht lesbar, z. B. `0,75` statt `0.75` oder ein Konflikt nach `git pull`. Offene Trades laufen mit den letzten gültigen Werten weiter, neue Einstiege ruhen | Die Stelle aus der Meldung korrigieren. Kein Neustart nötig |
 | „Verkauf … wartet“, „Verkauf … unklar“ | Der Verkauf ist gesendet, aber noch nicht ausgeführt, oder die Antwort fehlte. Der Bot sieht jede Minute nach und sendet keinen zweiten | Meist nichts. Bleibt es länger als eine Stunde so: in der App nachsehen |
 | „Verkauf … klappt nicht“ | Trading 212 lehnt den Verkauf ab. Der Bot versucht es jede Minute wieder | In der App nachsehen, notfalls dort verkaufen. Der Bot merkt das und schließt den Trade im Journal |
+| „Verkauf … klappt nicht“ mit „Im Depot liegen … Stück, erwartet waren …“ | Es ist weniger da, als der Bot verkaufen will. Er weiß noch nicht, ob sein Stop schon verkauft hat (dann gehört der Rest dir) oder ob du Stücke von ihm verkauft hast (dann gehört der Rest ihm) | Meist nichts, nach ein bis zwei Minuten steht es in der Order-Historie. Findet er zehn Durchläufe lang nichts, verkauft er den Rest |
+| „Verkauf … nur zum Teil ausgeführt“ | Den Rest der Order hat Trading 212 verworfen | Nichts, der Bot verkauft den Rest im nächsten Durchlauf |
+| „… von Hand verkauft“ | Jemand hat in der App Stücke des Bots verkauft. Er hat sie ausgetragen, sein Stop gilt für den Rest | Nichts |
+| „in … fehlen Stücke“ | Seit zehn Durchläufen liegt weniger im Depot, als der Bot erwartet, und die Historie erklärt es nicht | Wie es in der Meldung steht: Zahl in `eigene_bestaende.json` berichtigen oder den Rest in der App verkaufen |
+| „… fehlt im Depot“ | Trading 212 zeigt die Position nicht, der Stop dazu liegt aber noch im Markt | In der App nachsehen. Meist ist es eine Störung, der Trade bleibt offen |
+| „Aktiensplit …“ | Andere Stückzahl bei gleichem Wert. Journal und Stop sind angepasst | Nichts |
+| „Trend-Ausstieg … heute nicht geprüft“ | Yahoo liefert keine aktuellen Tageskerzen. Der Stop gilt weiter | Nichts |
 | „Kauf nicht möglich“ | In `data/` lässt sich nichts speichern (Platte voll, keine Rechte). Dann kauft der Bot nichts | Ursache beheben |
 | „Journal nicht beschreibbar“ | Gekauft ist, aber `data/journal.db` ist gerade gesperrt (in einem anderen Programm offen, Platte voll) | Anderes Programm schließen. Der Bot trägt den Kauf nach |
 
 Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo liefert für den Titel (oder den Index) keine Kerze vom letzten Handelstag. Der Bot kauft dann nicht und fragt alle 15 Minuten neu. Steht das bei allen Titeln länger als einen Tag: Yahoo ist gestört, oder die Börse hatte einen außerordentlichen freien Tag.
 
-## Kill-Switch-Knopf
-- Stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt.
-- Nennt die Antwort Fehler („läuft noch“, „ungeklärt“, „noch nicht ausgeführt“, „schon unterwegs“, „Stop ließ sich nicht stornieren“): in der App nachsehen und dort zu Ende bringen. Nach dem Kill läuft kein Bot mehr, der später noch aufräumt.
-- Ist `data/journal.db` beschädigt oder gesperrt, verkauft er nur, was sicher dem Bot gehört: Titel mit Stop im Markt, im ETF-Modus den ETF ohne deine bestätigten Stücke. Die Meldung „Journal nicht lesbar“ nennt sie. Den Rest in der App verkaufen.
-- **Er gilt nur, bis das Programm neu startet.** Mit `auto_start: true` handelt der Bot nach einem Neustart des Rechners oder des Start-Skripts wieder. Soll er aus bleiben: Start-Skript beenden oder `{"auto_start": false}` in `settings.local.json`.
+## Kill-Switch und Pause
+- Der Kill-Switch stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt.
+- Nennt die Antwort Fehler („läuft noch“, „ungeklärt“, „noch nicht ausgeführt“, „schon unterwegs“, „nicht gesendet“, „keinen Stop im Markt“, „Stop ließ sich nicht stornieren“): in der App nachsehen und dort zu Ende bringen. Nach dem Kill läuft kein Bot mehr, der später noch aufräumt. Der Fehler steht bis zum nächsten Start im Dashboard.
+- Verkauft wird nur, was sicher dem Bot gehört. Liegt weniger da, als er erwartet, sendet er nichts und sagt es: Es könnten deine Stücke sein.
+- Ist `data/journal.db` beschädigt oder gesperrt, gilt dasselbe: Titel mit Stop im Markt, im ETF-Modus den ETF ohne deine bestätigten Stücke. Die Meldung „Journal nicht lesbar“ nennt sie. Den Rest in der App verkaufen.
+- **Kill und Pause gelten auch nach einem Neustart** (`data/schalter.json`, ab dem Update vom 2026-12-28). Nach einem Kill bleibt der Bot aus, auch mit `auto_start: true`, bis jemand im Dashboard auf Start drückt. Nach einer Pause startet er pausiert.
+- Nach dem Druck auf Pause kann ein Kauf, der gerade läuft, noch bis zu einer Minute später durchgehen. Er steht dann mit Stop im Journal.
 - Steht nach einem schnellen Start im Dashboard „Nicht gestartet: Der alte Durchlauf läuft noch“: nach einer Minute noch einmal starten.
+- Warum der Bot gerade nichts kauft (Pause, Tagesgrenze, Not-Aus, Sperre), steht im Dashboard.
 
 ## Stückzahlen
 - Der Bot kauft auch Bruchteile (ab der Bot-Härtung vom 2026-12-27), zuerst auf 0,01 Stück genau. Wie fein ein Titel wirklich geht, sagt Trading 212 nur, wenn es eine Order ablehnt. Der Bot merkt sich das in `data/stueckelung.json`. Die Datei darf gelöscht werden, er lernt es neu.

@@ -1,13 +1,14 @@
 # ETF-Modus
 
-Stand: 2026-12-27 · Oliver · Code: `app/etf_modus.py`, `app/strategy/etf_ziel.py`, `app/kalender.py` · Tests: `tests/test_etf_modus.py` · Regel und Zahlen der Taktik: `taktik-suche-1.md`
+Stand: 2026-12-28 · Oliver · Code: `app/etf_modus.py`, `app/strategy/etf_ziel.py`, `app/kalender.py` · Tests: `tests/test_etf_modus.py`, `tests/test_etf_befunde.py`, `tests/test_zufall.py` · Regel und Zahlen der Taktik: `taktik-suche-1.md`
 
-**Kurz:** Mit `strategy_mode = "etf"` handelt der Bot keine Aktien mehr, sondern stellt einmal am Tag den Anteil eines Nasdaq-100-ETF auf das Ziel der Taktik. Ohne diese Einstellung ändert sich am Bot nichts. Erlaubt ist der Modus bisher nur im Übungskonto (Dilara, 2026-12-27).
+**Kurz:** Mit `strategy_mode = "etf"` handelt der Bot keine Aktien mehr, sondern stellt einmal am Tag den Anteil eines Nasdaq-100-ETF auf das Ziel der Taktik. Ohne diese Einstellung ändert sich am Bot nichts. Erlaubt ist der Modus bisher nur im Übungskonto (Dilara, 2026-12-27). Mit echtem Geld handelt er nur, wenn zusätzlich `etf_echtgeld` auf `true` steht. Das entscheidet nur Dilara.
 
 ## Ablauf an einem Handelstag
-1. Ab 09:15 holt der Bot die Schlusskurse des Nasdaq-100 bis zum letzten US-Handelstag und rechnet das Ziel aus. Fehlen sie, versucht er es alle 10 Minuten neu. Um 12 Uhr gibt er für diesen Tag auf.
+1. Ab 09:15 holt der Bot die Schlusskurse des Nasdaq-100 bis zum letzten US-Handelstag und rechnet das Ziel aus. Fehlen sie oder sind sie unglaubwürdig, versucht er es alle 10 Minuten neu, bis das Handelsfenster zu ist. Fehlt nur ein Tag mitten in den letzten vier Wochen, wartet er bis 12 Uhr darauf und rechnet dann ohne ihn.
 2. Liegt der Anteil im Konto mehr als die Schwelle neben dem Ziel, kauft oder verkauft er die Differenz per Marktorder an Xetra. Die Schwelle ist 10 Punkte, bei halbem Einsatz 5. Ist das Ziel 0, verkauft er alles.
-3. Höchstens ein Kauf je ETF und Tag. Letzte Order um 17:00, am letzten Handelstag des Jahres um 13:30.
+3. Höchstens ein Kauf je ETF und Tag. Geht ein Verkauf nur zum Teil durch, folgt der Rest am selben Tag. Nach drei Fehlversuchen ist Schluss bis morgen.
+4. Letzte Order vor 17:00, am letzten Handelstag des Jahres vor 13:30. Ist der Plan dann nicht erledigt, kommt eine Meldung mit dem Grund.
 
 Bot-Kapital = freies Bargeld + ETF-Stücke aus dem Journal des Bots. Es gibt keinen Stop beim Broker. Das gehört zur Taktik, die Grenze ist der Einsatz.
 
@@ -18,31 +19,40 @@ Bot-Kapital = freies Bargeld + ETF-Stücke aus dem Journal des Bots. Es gibt kei
 | `etf_taktik` | `h1_bremse` | H1 mit Schwankungs-Bremse. `h1_nasdaq` = H1 ohne Bremse |
 | `etf_einsatz_pct` | 50 | höchster Anteil am Bot-Kapital. 100 = voll, mehr geht nicht (kein Hebel) |
 | `etf_ticker` | `SXRV.DE` → `SXRVd_EQ` | Yahoo-Symbol → Trading-212-Ticker. Der Bot prüft ISIN und Währung selbst |
-| `etf_handel_von`, `etf_handel_bis` | 09:15, 17:00 | Handelsfenster, deutsche Zeit |
+| `etf_handel_von`, `etf_handel_bis` | 09:15, 17:00 | Handelsfenster, deutsche Zeit. Vor 9 Uhr geht nie eine Order raus |
+| `etf_echtgeld` | `false` | `true` = der Modus darf mit echtem Geld handeln. Nur auf Dilaras Wort |
 
-Not-Aus bei 10 % unter dem Hoch, Tageslimit und Pause gelten wie sonst: Dann verkauft der Bot noch, kauft aber nicht. Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade beim Broker wartet, storniert er.
+Not-Aus bei 10 % unter dem Hoch, Tagesgrenze und Pause gelten wie sonst: Dann verkauft der Bot noch, kauft aber nicht. Achtung: Auch eine Auszahlung zählt wie ein Verlust und kann den Not-Aus auslösen (`betrieb.md`).
+
+Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade beim Broker wartet, storniert er. Geht nur ein Teil durch oder wird abgelehnt, versucht er es bis zu dreimal. Ist die Börse zu, liegt der Verkauf bis zum nächsten Morgen beim Broker. Dann nichts zusätzlich in der App verkaufen. Seine Antwort sagt, was offen ist, der nächste Start bucht es nach.
 
 ## Meldungen und was zu tun ist
 | Meldung | Heißt | Tun |
 |---|---|---|
-| „KAUF … unklar“, „VERKAUF … unklar“ | Die Antwort von Trading 212 fehlte. Der Bot handelt nicht, bis der Ausgang feststeht | Meist nichts, er klärt es in wenigen Minuten selbst. Kommt nach 6 Stunden eine Erinnerung: in der App nachsehen, dann `data/order_unklar.json` löschen |
+| „KAUF … unklar“, „VERKAUF … unklar“ | Die Antwort von Trading 212 fehlte. Der Bot handelt nicht, bis der Ausgang feststeht | Nichts, er sieht jede Minute nach. Findet er bis zum nächsten Tag nichts, entscheidet der Bestand im Depot |
+| „… geklärt“ | Die Order kam nie an oder wurde abgelehnt | Nichts, er versucht es noch einmal |
 | „… wartet noch“ | Die Order liegt beim Broker und ist nicht ausgeführt | Nichts, der Bot sendet keine zweite |
-| „… von Hand verkauft“ | Es liegen weniger Stücke da als im Journal, und Geld ist eingegangen. Käufe ruhen | War das gewollt? Zum Weiterhandeln `data/order_unklar.json` löschen |
-| „Bestand in … unklar“ | Weniger Stücke, aber kein Geldeingang | In der App nachsehen. Der Bot handelt nicht, bis es wieder passt |
-| „fremde Stücke“ | Im Konto liegen mehr Stücke, als der Bot gekauft hat | Nichts, er fasst sie nicht an. Meldung abstellen: `data/eigene_bestaende.json`, z. B. `{"SXRVd_EQ": 3.5}` |
+| „… noch ungeklärt“ | Trading 212 zeigt die Order oder die Historie gerade nicht | Nichts. Kommt es am nächsten Tag wieder: in der App nachsehen |
+| „heute nicht gehandelt“ | Das Handelsfenster ist zu, der Plan nicht erledigt. Der Grund steht dabei | Nichts. Kommt es mehrere Tage hintereinander: nachsehen |
+| „… von Hand verkauft“ | Jemand hat in der App Stücke des Bots verkauft. Sie sind ausgetragen, Käufe ruhen | War das gewollt? Zum Weiterhandeln `data/order_unklar.json` löschen |
+| „Bestand in … unklar“ | Es liegen weniger Stücke da als erwartet, und kein Verkauf ist zu finden | In der App nachsehen. Der Text sagt, welche Datei zu berichtigen oder zu löschen ist |
+| „unbekannte Stücke …“ | Im Konto liegen mehr Stücke des ETF, als der Bot gekauft hat | Der Bot fasst sie nicht an, kauft aber nichts. Gehören sie dir: die Zeile aus der Meldung in `data/eigene_bestaende.json` speichern |
+| „Aktiensplit …“ | Andere Stückzahl, gleicher Wert. Das Journal ist angepasst | Nichts |
 | „Zustandsdatei unlesbar“ | `data/etf_modus.json` ist kaputt. Käufe ruhen | Bestand in der App mit dem Journal vergleichen, dann `data/order_unklar.json` löschen |
-| „heute kein Handel“ | Keine frischen oder keine glaubhaften Kurse | Nichts. Kommt es drei Tage hintereinander: nachsehen |
-| „… klappt nicht“ | Trading 212 hat dieselbe Order dreimal abgelehnt oder storniert | Grund lesen. Am nächsten Tag plant der Bot neu |
-| „falsches Papier“, „handelt in …“, „Ticker … unbekannt“ | `etf_ticker` passt nicht zum gemeinten ETF | `python check_tickers.py`, Einstellung berichtigen |
-| „ohne Verwaltung“ | Der Bot hält ETF-Stücke, läuft aber in einem anderen Modus | Modus zurückstellen oder die Stücke von Hand verkaufen |
+| „… klappt nicht“ | Trading 212 hat dieselbe Order dreimal abgelehnt, storniert oder nur zum Teil ausgeführt | Grund lesen. Am nächsten Tag plant der Bot neu |
+| „Journal nicht beschreibbar“ | Die Order ist ausgeführt, `data/journal.db` aber gerade gesperrt | Anderes Programm schließen. Der Bot trägt es nach |
+| „kein Handel mit echtem Geld“ | Der Bot läuft mit echten Schlüsseln, `etf_echtgeld` steht nicht auf `true` | Nichts, so ist es gewollt |
+| „falsches Papier“, „handelt in …“, „Ticker … unbekannt“, „Einstellung falsch“ | `etf_ticker` oder eine andere Einstellung passt nicht | `python check_tickers.py`, Einstellung berichtigen |
+| „ohne Verwaltung“ | Der Bot hält Stücke eines ETF, den die Taktik nicht mehr handelt, oder er läuft in einem anderen Modus | Einstellung zurückstellen oder die Stücke von Hand verkaufen |
 
 ## Nie doppelt senden: wie der Bot das sicherstellt
 - Vor jeder Order schreibt er seine Absicht in `data/etf_modus.json`. Nach einem Absturz oder einer verlorenen Antwort zählt nur, was der Broker zeigt: Bestand, offene Orders, Order-Historie.
-- Steht der Ausgang nach 10 Minuten immer noch nicht fest, bleibt ein Kauf gesperrt, bis ein Mensch nachgesehen hat.
+- „Nirgends zu finden“ heißt für ihn nicht „nichts passiert“. Hat der Broker die Order angenommen, entscheidet der Bestand erst am nächsten Tag. Hat er sie nie bestätigt, nach 10 Minuten und fünf vergeblichen Blicken.
+- Was ein Mensch in der App kauft oder verkauft, erkennt der Bot am Feld `initiatedFrom` der Order und hält es nie für seine eigene.
 - Ein anderer Verkauf oder der Kill-Switch läuft nie gleichzeitig (gemeinsame Sperre mit dem Rest des Bots).
 
 ## Grenzen
 - Kurse kommen von Yahoo (rund 15 Minuten alt), nach dem ersten Kauf vom Broker. Weicht der Kurs mehr als 15 % vom letzten Schluss ab, handelt der Bot nicht.
 - Außerordentliche US-Feiertage kennt der Kalender nicht. Dann wartet der Bot vergeblich auf Kurse und handelt an dem Tag nicht.
 - Gerechnet ist die Taktik mit dem Eröffnungskurs. Der Bot handelt gegen 09:15, der Unterschied wird im Übungskonto gemessen.
-- Wird ein Verkauf nur zum Teil ausgeführt, folgt der Rest erst am nächsten Handelstag.
+- Wie eine wirklich ausgeführte Order in der Historie aussieht, ist noch nie gemessen worden. Das ist die erste Aufgabe des Übungslaufs, davor kein echtes Geld.
