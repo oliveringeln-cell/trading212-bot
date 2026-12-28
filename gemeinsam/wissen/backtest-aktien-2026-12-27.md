@@ -46,12 +46,21 @@ Auftrag C5/C6 aus `../uebergaben/offen/2026-12-27-oliver-an-dilara-arbeitsteilun
 | C6b 52-Wochen-Hoch | 10, 315, 200 | +0,42 | 27,6 % | 0,19 | 0,00 | 760 | Calmar unter Vergleich, DD, Nachbarn, Kosten | 0,945 | verworfen |
 | C6c Kombination | 15, 252, 200 | +0,54 | 17,9 % | 0,37 | 0,14 | 770 | Calmar unter Vergleich, Kosten | 0,448 | verworfen |
 
-Zufallsvergleich: Median der Zufallsläufe Calmar 0,36, 95-%-Schwelle 0,55.
+Zufallsvergleich: Median der Zufallsläufe Calmar 0,36, 95-%-Schwelle 0,55. **Zu leicht**, siehe Nachprüfung.
 
 **Einordnung**
-- Am nächsten dran ist C5: schlägt den Zufall klar, aber der Rücksetzer ist zu groß und der Bereich schmal (W = 252 statt 189 halbiert den Calmar). Kein Kandidat nach den Regeln, Parameter werden nicht nachgeschoben.
+- Am nächsten dran ist C5: höchster Calmar, aber fair gerechnet nicht besser als der Zufall (siehe Nachprüfung). Der Rücksetzer ist zu groß, der Bereich schmal (W = 252 statt 189 halbiert den Calmar). Kein Kandidat nach den Regeln, Parameter werden nicht nachgeschoben.
 - C6a erfüllt alle Gates, ist aber nicht besser als zufällig gewählte Titel mit demselben Trendfilter. Der Vorteil kommt aus dem Filter, nicht aus der Auswahl.
 - Lernen und Prüfen rechnen überwiegend mit Überlebenden (Kursabdeckung 1998 40 %, 2012 69 %, 2020 90 %). Das schmeichelt Strategie und Vergleich gleichermaßen. Da nichts besteht, lohnen sich bessere Daten (EODHD) für diese Familien nicht (Olivers Antwort, Runde 2).
 - Frühere Läufe im Bot-venv (numpy 1.26.4 auf Python 3.14) waren durch den numpy-Fehler verfälscht und sind verworfen (`wissen/fallen.md`).
+
+## Nachprüfung (Olivers Prüf-Agent, 2026-12-28)
+
+Ergebnis nachgerechnet, es kommt genau so heraus. Das Urteil bleibt: Keine Familie besteht. Zwei Fehler müssen weg, bevor `sim/aktien` weiterbenutzt wird, **und zwar beide zusammen**. Nur einen zu beheben könnte das Siegel zu Unrecht öffnen (C6a käme auf p 0,049, fair rund 0,6).
+
+1. **Zufallsvergleich zu leicht** (`sim/aktien/suche.py:122`): Die Zufallsläufe tauschen jeden Monat 96 % der Titel und zahlen dafür 5,5 % Kosten im Jahr, C5 nur 2,4 %. Bei gleich viel Umschlag liegt p für C5 bei 0,16 bis 0,35 statt 0,020.
+2. **Blick in die Zukunft in der Mitgliederliste** (`sim/aktien/daten.py:74`): Eine Ersetzung im Index gilt als Nachfolger derselben Firma. Sechs Aktien sind dadurch Jahre zu früh wählbar, nur in der Zeit bis 2009.
+
+Klein: 14 Rückkehrer in den Index fehlen (`daten.py:92`), bei Gleichstand entscheidet in C6b das Alphabet (`rechnen.py:84`), `--kerne` über 1 bricht unter Windows ab, die Siegel-Sperre prüft weder Hürden noch Zufall.
 
 Nachrechnen: `python -m sim.aktien daten`, dann `nice -n 15 python -m sim.aktien suche <c5|c6a|c6b|c6c> --laeufe 200 --kerne 5` (je rund 35 Minuten auf dem Mac).
