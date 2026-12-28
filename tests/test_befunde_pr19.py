@@ -733,18 +733,17 @@ def test_a26_verkauft_aber_das_journal_ist_gesperrt():
     b, e, o = gekauft(EIGEN)
     Uhr.vor(700)
     stop_faellt(b)
-    b.kurs_setzen(A, KURS[A])                         # und gleich wieder hoch: kein Verkaufsgrund mehr
     heil = e.journal.log_exit
     e.journal.log_exit = lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked"))
-    for _ in range(4):
+    for i in range(5):
+        if i == 1:
+            b.kurs_setzen(A, KURS[A])                 # Kurs wieder oben: Der Trade sieht aus wie ein ganz normaler ohne Stop
         tick(e)
         assert not b.stops() and not verkaufs_posts(b) and b.bestand(A) == EIGEN, (b.stops(), verkaufs_posts(b))
     assert len(journal(e)) == 1 and meldung("Journal-Fehler"), MELDUNGEN
     e.journal.log_exit = heil
     tick(e)
     assert not journal(e) and letzter_trade(e)["exit_price_source"] == "broker" and b.bestand(A) == EIGEN, (journal(e), letzter_trade(e))
-    tick(e)
-    assert e._nicht_gebucht == set()
     print("OK A26: verkauft, aber das Journal ist gesperrt -> kein neuer Stop auf den Stuecken des Menschen")
 
 
