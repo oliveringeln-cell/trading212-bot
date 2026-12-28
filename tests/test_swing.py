@@ -21,7 +21,11 @@ be.fetch_twelvedata_quote = lambda sym, key, timeout_seconds=10: (_ for _ in ())
 be.fetch_next_earnings = lambda sym, timeout_seconds=20: None   # kein Netzwerk; Tests setzen eigene Termine
 
 S = {**DEFAULT_SETTINGS, "desktop_notifications_enabled": False, "swing_rs_top_pct": 60.0,
-     "swing_min_adr_pct_by_market": {}}
+     "swing_min_adr_pct_by_market": {},
+     # Testszenario braucht EU+US und mehrere Positionen. Seit 2026-12-27 sind die Standardwerte
+     # enger (nur US, 1 Position, Kill 10 %, Broker-Stop an); hier bleiben die alten Testwerte fest.
+     "swing_allowed_markets": ["EU", "US"], "swing_max_open_positions": 3,
+     "equity_kill_pct": 15.0, "swing_broker_stop_enabled": False}
 
 
 # ---------------------------------------------------------------- Hilfsfunktionen
