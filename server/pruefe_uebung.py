@@ -1,7 +1,7 @@
 """Letzte Kontrolle vor jedem Start des Übungs-Bots. Passt etwas nicht, startet er nicht.
 
-Aufruf (macht der Dienst tradebot-uebung von selbst):   python server/pruefe_uebung.py
-Liest nur. Zeigt nie Schlüssel an, nur ob welche da sind.
+Aufruf (macht der Dienst tradebot-uebung von selbst):   python server/pruefe_uebung.py [DATEI]
+DATEI: neue Zugangsdaten prüfen, bevor sie als .env gelten. Ohne sie gilt die .env. Liest nur. Zeigt nie Schlüssel an, nur ob welche da sind.
 """
 import pathlib
 import sys
@@ -28,13 +28,14 @@ def maengel(env, einstellungen: dict) -> list[str]:
 
 
 def main() -> int:
-    from app.config import env_settings, load_settings
+    from app.config import EnvSettings, env_settings, load_settings
+    env = EnvSettings(_env_file=sys.argv[1]) if len(sys.argv) > 1 else env_settings
     try:
         s = load_settings()
     except Exception as exc:
         print(f"NICHT GESTARTET: Einstellungen nicht lesbar ({type(exc).__name__}: {exc})")
         return 1
-    m = maengel(env_settings, s)
+    m = maengel(env, s)
     if m:
         print("NICHT GESTARTET: " + "; ".join(m))
         return 1

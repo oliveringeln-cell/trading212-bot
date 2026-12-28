@@ -6,6 +6,7 @@ Rückgabewert 0 = der Bot antwortet und arbeitet, 1 = antwortet nicht oder steht
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import sys
 import urllib.request
@@ -15,6 +16,12 @@ BOT = pathlib.Path(__file__).resolve().parents[1]
 DATEN = BOT / "data"
 PORT = os.environ.get("DASHBOARD_PORT", "8010")
 STILL_MIN = 15                                          # so lange darf der letzte Durchlauf höchstens her sein
+
+
+def ohne_kontostand(text) -> str:
+    """Manche Meldungen nennen den Kontostand („Eigenkapital 4321.00 (Hoch 4800.00 ...“). Hier steht dafür nur ein Strich."""
+    return re.sub(r"(?i)\b(eigenkapital|kontostand|konto|kapital|bargeld|hoch|startwert)(\s*(?:von|jetzt|bei|:|=)?\s*)\d(?:[\d.,]*\d)?",
+                  r"\1\2–", str(text))
 
 
 def lies(name: str):
@@ -40,9 +47,9 @@ def bot() -> int:
     print("Bot:", s.get("status"), "| Umgebung:", s.get("environment"), "| Handel läuft:", s.get("engine_thread_alive"),
           "| letzter Durchlauf:", "noch keiner" if alter is None else f"vor {alter:.0f} min")
     if s.get("last_error"):
-        print("Letzter Fehler:", s["last_error"])
+        print("Letzter Fehler:", ohne_kontostand(s["last_error"]))
     for t, z in (s.get("last_signals") or {}).items():
-        print(f"Signal {t}: {z.get('action')} – {z.get('reason')} ({str(z.get('time'))[:19]} UTC)")
+        print(f"Signal {t}: {z.get('action')} – {ohne_kontostand(z.get('reason'))} ({str(z.get('time'))[:19]} UTC)")
     if not s.get("engine_thread_alive") or alter is None or alter > STILL_MIN:
         return 1
     return 2 if s.get("last_error") else 0
@@ -70,12 +77,15 @@ def daten(zeilen_meldungen: int):
         for z in meldungen.read_text(encoding="utf-8", errors="replace").splitlines()[-zeilen_meldungen:]:
             try:
                 m = json.loads(z)
-                print("  ", datetime.fromtimestamp(m["ts"]).strftime("%d.%m. %H:%M"), m["title"], "|", str(m["message"])[:220])
+                print("  ", datetime.fromtimestamp(m["ts"]).strftime("%d.%m. %H:%M"), m["title"], "|", ohne_kontostand(m["message"])[:220])
             except Exception:
-                print("  ", z[:220])
+                print("  ", ohne_kontostand(z)[:220])
 
 
 if __name__ == "__main__":
-    ergebnis = bot()
-    daten(int(sys.argv[1]) if len(sys.argv) > 1 else 8)
+    ergebnis = bot()                                    # nur das zählt für den Rückgabewert: Der Bot läuft, auch wenn
+    try:                                                # gerade niemand sein Journal lesen kann
+        daten(int(sys.argv[1]) if len(sys.argv) > 1 else 8)
+    except Exception as exc:
+        print("Journal oder Meldungen gerade nicht lesbar:", exc)
     raise SystemExit(ergebnis)
