@@ -370,13 +370,21 @@ def test_05d_fremde_order_blockiert():
 
 
 def test_05e_weniger_stuecke_als_im_journal():
+    """Im Journal stehen 10, da sind 4, und die Historie erklaert es nicht. Hat ein Mensch 6 verkauft, sind die 4 vom Bot. Hat der Stop
+    alle 10 verkauft, gehoeren sie einem Menschen. Also erst 10 Durchlaeufe lang nachsehen."""
     ordner, b = ordner_neu(), FakeBroker()
-    b.halten(T, 4.0, 100.0, 95.0)                       # im Journal stehen 10, ein Mensch hat 6 verkauft
+    b.halten(T, 4.0, 100.0, 95.0)
     e = bot(b, ordner)
-    verkauf_versuchen(e, offener_trade(e))
+    trade = offener_trade(e)
+    for _ in range(10):
+        verkauf_versuchen(e, trade)
+        assert T in b.pos and e.journal.get_open_trade_for_ticker(T) is not None, "verkauft, bevor klar war, wem die 4 gehoeren"
+        e._reconcile_journal(b.get_portfolio(), S)
+    assert any("klappt nicht" in m[0] for m in MELDUNGEN) and any("fehlen Stücke" in m[0] for m in MELDUNGEN), MELDUNGEN
+    verkauf_versuchen(e, trade)
     pruefe_verkauft(b, e)
     assert "4 von 10" in letzter_trade(e)["exit_reason"], letzter_trade(e)["exit_reason"]
-    print("OK 5e: nur noch ein Teil da -> der Rest wird verkauft, steht so im Journal")
+    print("OK 5e: nur noch ein Teil da -> erst nachsehen, wer verkauft hat, dann geht der Rest weg und steht so im Journal")
 
 
 def test_05f_stop_schalter_inzwischen_aus():

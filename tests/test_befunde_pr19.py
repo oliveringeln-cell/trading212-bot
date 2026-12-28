@@ -622,6 +622,77 @@ def test_a22_genau_die_menge_des_bots_verkauft():
     print("OK A22: genau die Stueckzahl des Bots verkauft -> es waren seine, auch mitten in seinem eigenen Verkauf")
 
 
+def test_a23_unbestaetigte_stuecke_und_die_des_bots_sind_schon_weg():
+    """Der Mensch hat eben selbst gekauft und noch nichts bestaetigt. Der Stop hat die Stuecke des Bots verkauft, Storno und Historie
+    antworten gerade nicht. Oder der Kill-Switch hat sie verkauft, die Antwort fehlte, und das Programm startete neu. Vorher hielt der Bot
+    die paar Stuecke im Depot fuer den Rest seiner eigenen und verkaufte sie (Zufallstest 1010207, 1010537)."""
+    for mensch in (0.8, 20.0):
+        b, e, o = gekauft()
+        b.von_hand_kaufen(A, mensch)
+        stop_faellt(b)
+        b.bei_get = nur_historie(lambda: "502")
+        b.bei_delete = lambda x, n: "502"
+        for _ in range(3):
+            tick(e)
+            assert b.bestand(A) == mensch and not verkaufs_posts(b), (mensch, b.bestand(A), MELDUNGEN)
+        b.bei_get, b.bei_delete = lambda pfad, n: None, lambda x, n: None
+        tick(e); tick(e)
+        assert not journal(e) and b.bestand(A) == mensch and letzter_trade(e)["exit_price_source"] == "broker", (mensch, journal(e))
+
+    b, e, o = gekauft()
+    b.hist_verzug = 200.0
+    b.bei_post = lambda x: "timeout" if x["type"] == "MARKET" and x["quantity"] < 0 else None
+    r = e.kill()
+    assert A in str(r["errors"]) and b.gehoert("bot") == 0, r
+    b.bei_post = lambda x: None
+    b.von_hand_kaufen(A, 0.8)
+    e = bot(b, o, wl=NUR_A)[0]                        # Neustart, er weiss nichts mehr von seinem Verkauf
+    r = e.kill()
+    assert b.bestand(A) == 0.8 and "gehört dann dir" in str(r["errors"]), (r, b.bestand(A))
+    b.hist_verzug = 0.0
+    e.start()
+    for _ in range(3):
+        tick(e)
+    assert not journal(e) and b.bestand(A) == 0.8 and letzter_trade(e)["exit_price_source"] == "broker", journal(e)
+    print("OK A23: Stuecke des Bots schon verkauft, im Depot liegen unbestaetigte -> die bleiben")
+
+
+def test_a24_stop_nachziehen_neben_einem_menschen():
+    """Der Kurs steigt, der Bot will seinen Stop nachziehen. Hat ein Mensch gerade Stuecke des Bots verkauft (die Historie zeigt es noch
+    nicht), oder hat der alte Stop beim Storno doch noch ausgeloest, laege der neue auf den Stuecken des Menschen (Zufallstest 1011036,
+    1012133)."""
+    hoch = 170.0
+    for depot_spaet in (0.0, 40.0):                   # Teil der Bot-Stuecke von Hand verkauft
+        b, e, o = gekauft(EIGEN)
+        Uhr.vor(700)
+        alt = b.stops()[0]
+        b.hist_verzug, b.verzug = 300.0, depot_spaet
+        vom_bot_verkauft(b, 1.0); eigene(o, {A: EIGEN})
+        b.kurs_setzen(A, hoch)
+        tick(e)
+        assert [x["id"] for x in b.stops()] == [alt["id"]], (depot_spaet, "nachgezogen, obwohl Stuecke fehlen", b.stops())
+        b.hist_verzug = b.verzug = 0.0
+        tick(e); tick(e)
+        assert im_journal(e) == b.gehoert("bot") == 0.53 and len(b.stops()) == 1, (depot_spaet, journal(e), b.stops())
+        assert abs(b.stops()[0]["quantity"]) == 0.53 and b.stops()[0]["stopPrice"] > alt["stopPrice"] + 1, b.stops()
+        b.kurs_setzen(A, b.stops()[0]["stopPrice"] - 0.1)
+        tick(e); tick(e)
+        assert not journal(e) and b.bestand(A) == b.gehoert("mensch") == EIGEN, (depot_spaet, b.bestand(A))
+
+    b, e, o = gekauft(EIGEN)                          # Storno bestaetigt (HTTP 200), der alte Stop loest trotzdem noch aus
+    Uhr.vor(700)
+    alt = b.stops()[0]
+    b.bei_delete = lambda x, n: "zu_spaet"
+    b.kurs_setzen(A, hoch)
+    tick(e)
+    assert [x["id"] for x in b.posts if x["type"] == "STOP"] == [alt["id"]], "zweiter Stop, bevor klar ist, was aus dem ersten wurde"
+    b.kurs_setzen(A, alt["stopPrice"] - 0.1)
+    for _ in range(3):
+        tick(e)
+    assert not journal(e) and b.bestand(A) == b.gehoert("mensch") == EIGEN and not b.offen(), (b.bestand(A), journal(e), b.offen())
+    print("OK A24: Stop nachziehen neben Stuecken eines Menschen -> erst wenn klar ist, was noch dem Bot gehoert")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop

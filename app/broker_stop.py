@@ -140,8 +140,9 @@ class BrokerStopGuard:
         return True
 
     def sync(self, ticker: str, quantity: float, software_stop: float, live_price: float,
-             offset_pct: float = 0.3, min_raise_pct: float = 0.3) -> str:
+             offset_pct: float = 0.3, min_raise_pct: float = 0.3, mensch: bool = False, nachziehen: bool = True) -> str:
         """Stellt sicher, dass ein Stop im Markt knapp unter dem Software-Stop liegt.
+        mensch: Im selben Titel liegen auch Stuecke eines Menschen. nachziehen=False: Liegt schon einer da, bleibt er, wo er ist.
         Rueckgabe: 'ok' | 'placed' | 'replaced' | 'skip' | 'error'."""
         try:
             self._verify()
@@ -152,7 +153,7 @@ class BrokerStopGuard:
             rec = self.orders.get(ticker)
             if rec and rec.get("ausgeloest"):
                 return "skip"
-            if rec and abs(rec["qty"] - qty) < 1e-6 and price <= rec["price"] * (1 + min_raise_pct / 100.0):
+            if rec and abs(rec["qty"] - qty) < 1e-6 and (not nachziehen or price <= rec["price"] * (1 + min_raise_pct / 100.0)):
                 return "ok"
             now = time.monotonic()
             if now - self._last_try.get(ticker, float("-inf")) < 60.0:
@@ -168,6 +169,12 @@ class BrokerStopGuard:
             if rec and not replaced:
                 # Der alte liegt noch im Markt ("error") oder hat gerade ausgeloest ("skip"): keinen zweiten daneben setzen.
                 return "error" if ticker in self.orders else "skip"
+            if replaced and mensch:
+                # HTTP 200 heisst nur „Storno angenommen“. Hat der alte im selben Moment noch ausgeloest, laege der neue auf den Stuecken
+                # des Menschen. Also erst nachsehen, was aus dem alten wurde.
+                self.unklar_merken(ticker, rec["id"])
+                if self.ungeklaert(ticker):
+                    return "skip"
             try:
                 res = self.client.place_stop_order(ticker, -qty, price)
             except (OrderStatusUnknownError, OrderNotSentError):      # unklar: nie sofort neu senden, erst beim naechsten Mal suchen

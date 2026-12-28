@@ -102,6 +102,7 @@ class T212:
         self.pos = {}                                 # Ticker -> [Menge, Einstand] (echter Bestand)
         self.sichtbar = {}                            # Ticker -> [Menge, Einstand] (was das Portfolio zeigt)
         self.verzug = 0.0                             # so viele Sekunden hinkt das Portfolio hinterher
+        self.stand_nr, self.gezeigt = 0, {}
         self.cash = 1000.0                            # in EUR
         self.usd = 0.8                                # 1 USD in EUR (alle Titel hier sind in USD)
         self.stellen = {}                             # Ticker -> erlaubte Nachkommastellen (sonst 4 wie bei AAPL_US_EQ)
@@ -126,11 +127,15 @@ class T212:
         ek = (m * ek + dq * px) / neu if dq > 0 and neu > 0 else ek
         self.pos[t] = [neu, ek]
         self.cash -= dq * px * self.usd
-        stand = [neu, ek]
+        self.stand_nr = nr = self.stand_nr + 1
+
+        def zeigen():
+            if nr > self.gezeigt.get(t, 0):           # eine aeltere Anzeige ueberschreibt nie eine neuere
+                self.gezeigt[t], self.sichtbar[t] = nr, [neu, ek]
         if self.verzug > 0:
-            Uhr.wecker.append((Uhr.mono + self.verzug, lambda: self.sichtbar.__setitem__(t, stand)))
+            Uhr.wecker.append((Uhr.mono + self.verzug, zeigen))
         else:
-            self.sichtbar[t] = stand
+            zeigen()
 
     def fuelle(self, o, menge):
         if o["status"] in ("CANCELLED", "REJECTED", "FILLED"):

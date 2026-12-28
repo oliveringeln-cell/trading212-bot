@@ -1488,12 +1488,19 @@ class BotEngine:
         return (not self.dry_run) and bool(settings.get("swing_broker_stop_enabled", False))
 
     @_einzeln
-    def _broker_stop_sync(self, trade: dict, ticker: str, stop: float, live: float, settings: dict) -> None:
-        """Stop im Markt setzen/nachziehen (Fehler werden abgefangen, Software-Stop bleibt)."""
+    def _broker_stop_sync(self, trade: dict, ticker: str, stop: float, live: float, settings: dict, depot: Optional[float] = None) -> None:
+        """Stop im Markt setzen/nachziehen (Fehler werden abgefangen, Software-Stop bleibt).
+        depot: so viele Stueck liegen im Depot. Haelt ein Mensch denselben Titel, wird ein vorhandener Stop nicht nachgezogen, solange dort
+        Stuecke fehlen, und auch nicht, wenn data/eigene_bestaende.json juenger als 10 Minuten ist. Er hat dann gerade gehandelt. Waren
+        Stuecke des Bots dabei, und die Historie zeigt es noch nicht, traefe ein hoeherer Stop seine eigenen."""
         if not self._broker_stop_on(settings) or not stop or self._stop_event.is_set():      # der Kill-Switch verkauft gleich
             return
+        menge, eigene = float(trade["quantity"]), self._eigene_bestaende(settings).get(ticker, 0.0)
+        unruhig = eigene > 0 and ((depot is not None and depot - eigene < menge * 0.999)
+                                  or time.time() - self._eigene_gespeichert() < self.broker_stops.UNGEKLAERT_S)
         had = self.broker_stops.record(ticker) is not None
-        res = self.broker_stops.sync(ticker, float(trade["quantity"]), float(stop), float(live),
+        res = self.broker_stops.sync(ticker, menge, float(stop), float(live), nachziehen=not unruhig,
+                                     mensch=eigene > 0 or ticker in self._fremd_zaehler,
                                      offset_pct=float(settings.get("swing_broker_stop_offset_pct", 0.3)))
         if res == "error":
             now = time.time()
@@ -1556,7 +1563,13 @@ class BotEngine:
         ein Mensch denselben Titel, wird deshalb nachgesehen: Einen zweiten Verkauf lehnt der Broker dann nicht ab, er nimmt die
         Stuecke des Menschen."""
         stop = self.broker_stops.record(t212_ticker)
-        if not self.broker_stops.cancel(t212_ticker) or t212_ticker not in self._eigene_bestaende(settings):
+        if not self.broker_stops.cancel(t212_ticker):
+            if t212_ticker in self.broker_stops.orders and not self._stop_liegt_noch(t212_ticker):
+                # Das Storno ist gescheitert, im Markt liegt er aber auch nicht mehr: Er hat wohl ausgeloest.
+                self.broker_stops.unklar_merken(t212_ticker, stop["id"])
+                self.broker_stops.forget(t212_ticker)
+            return
+        if t212_ticker not in self._eigene_bestaende(settings) and t212_ticker not in self._fremd_zaehler:
             return
         try:
             ausgang = order_ausgang(self.client, order_id=str(stop["id"]))        # ein Storno steht dort sofort (gemessen 2026-12-27)
@@ -1682,7 +1695,8 @@ class BotEngine:
                             f"{menge:g} von {ganz:g} Stück sind verkauft. Der Trade bleibt mit dem Rest offen.", settings)
         return {**dict(trade), "quantity": ganz - menge}
 
-    def _verkaufen(self, t212_ticker: str, quantity: float, eigene: float = 0.0, unklar: bool = False) -> tuple[Optional[str], float, float]:
+    def _verkaufen(self, t212_ticker: str, quantity: float, eigene: float = 0.0, unklar: bool = False,
+                   alles: bool = False) -> tuple[Optional[str], float, float]:
         """Verkauft per Marktorder. Rueckgabe: (Order-ID, verkaufte Menge, Rest). Verkauft 0 = die Position ist beim Broker weg. Rest =
         so viele Stuecke des Bots liegen danach noch im Depot. Ist beides zusammen weniger als quantity, war weniger da als gedacht.
 
@@ -1696,7 +1710,11 @@ class BotEngine:
         verkaufen will, und bei unklar=True (siehe _ausgang_unklar) immer. Sonst wird genau die Menge des Bots verkauft: Immer „Depot
         minus eigene“ zu rechnen waere falsch, ist der Eintrag in eigene_bestaende.json veraltet, bliebe ein Teil der Position liegen.
         Passt bei unklar=True das Depot nicht zum Journal, wird erst abgewartet (_abwarten): Was da liegt, hat vielleicht gerade ein
-        Mensch gekauft und noch nicht bestaetigt."""
+        Mensch gekauft und noch nicht bestaetigt. Dasselbe gilt immer, wenn der Broker ablehnt, weil weniger da ist: Hat der Stop oder
+        ein Verkauf kurz vor einem Neustart schon alles verkauft, gehoert der Rest einem Menschen. Hat ein Mensch Stuecke des Bots
+        verkauft, gehoert er dem Bot. Meist steht das nach einer Minute in der Historie, dann bucht es der Abgleich. Findet der
+        _FEHLT_DURCHLAEUFE lang nichts, wird der Rest verkauft.
+        alles: Notverkauf samt der Stuecke des Menschen, dann ist egal, wem der Rest gehoert."""
         ganz = menge = abs(quantity)
         rest = 0.0
 
@@ -1733,7 +1751,8 @@ class BotEngine:
                 fehlt = da < ganz - 1e-6                        # dem Bot fehlen Stuecke, selbst wenn alle im Depot seine waeren
                 if da <= 0 or (fehlt and da - eigene <= 1e-6 and not unklar):
                     return None, 0.0, 0.0
-                if fehlt and unklar and self._abwarten(t212_ticker):
+                if da < ganz * 0.999 and not alles and (self._abwarten(t212_ticker)
+                                                        or self._teil_fehlt.get(t212_ticker, 0) < self._FEHLT_DURCHLAEUFE):
                     raise nicht_senden(da) from exc
                 if versuch == 2:
                     raise Trading212ApiError(
@@ -2132,7 +2151,8 @@ class BotEngine:
                             schon_weg += orders[-1][1]
                     bot_menge[ticker] -= schon_weg          # liegt nicht mehr im Depot, zaehlt unten bei liquidate_all also nicht mit
                     if schon_weg < menge * 0.999:           # noch nichts verkauft, oder ein frueherer Verkauf ging nur zum Teil durch
-                        order_id, gesendet, rest = self._verkaufen(ticker, menge - schon_weg, eigene, self._ausgang_unklar(ticker, eigene))
+                        order_id, gesendet, rest = self._verkaufen(ticker, menge - schon_weg, eigene, self._ausgang_unklar(ticker, eigene),
+                                                                   liquidate_all)
                         bot_menge[ticker] = gesendet or bot_menge[ticker]
                         fehlt = menge - schon_weg - gesendet - rest       # war gar nicht mehr im Depot: ohne Order austragen
                         if fehlt <= menge * 0.001:
@@ -2158,7 +2178,7 @@ class BotEngine:
                 try:
                     if not self.dry_run:
                         self.broker_stops.cancel(pos.ticker)
-                        self._verkaufen(pos.ticker, rest)
+                        self._verkaufen(pos.ticker, rest, alles=True)
                     closed.append(f"{pos.ticker} (extern/manuell gehalten)")
                 except Exception as exc:
                     errors.append(f"{pos.ticker}: {exc}")
@@ -2790,7 +2810,7 @@ class BotEngine:
             trade["stop_loss"] = new_stop
             stop = new_stop
 
-        self._broker_stop_sync(trade, t212, stop, live, settings)
+        self._broker_stop_sync(trade, t212, stop, live, settings, pos.quantity)
 
         if stop and live <= stop:
             self._exit_position(trade, t212, live, f"Stop-Loss ausgelöst ({stop:.4f})", settings, signal_price=live)
