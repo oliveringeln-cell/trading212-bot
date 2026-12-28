@@ -51,7 +51,7 @@ Gilt erst nach Merge, Update und Neustart auf dem jeweiligen Rechner. Alles mit 
 ### Behoben nach der Prüfung der Bot-Härtung (2026-12-28)
 Gilt erst nach Merge, Update und Neustart. Namen in Klammern: `tests/test_befunde_pr19.py`. Fast alles davon passiert nur, wenn ein Mensch **denselben Titel** im selben Konto hält oder handelt. Zum ETF-Modus: `etf-modus.md`, `tests/test_etf_befunde.py`.
 - **Stücke eines Menschen verkauft:** Der Stop hatte schon ausgelöst, die Order-Historie zeigte es noch nicht oder antwortete nicht. Der Bot verkaufte ein zweites Mal und traf dessen Stücke (A1 bis A5, A10, A15, A19, A20, A23). Auch ein nachgezogener Stop konnte auf dessen Stücken liegen (A24), ebenso ein neuer Stop, wenn der Verkauf belegt, das Journal aber gerade nicht beschreibbar war (A26).
-- **Verkauf in der App nicht verstanden:** Verkaufte ein Mensch Stücke des Bots, stand der Trade falsch im Journal, oder der Bot vergaß den Rest ohne Stop (A8, A9, A16 bis A18, A21, A22, A25, B5). Dafür spielt er jetzt die Orders des Menschen seit dem Kauf nach und erkennt sie am Feld `initiatedFrom`.
+- **Verkauf in der App nicht verstanden:** Verkaufte ein Mensch Stücke des Bots, stand der Trade falsch im Journal, oder der Bot vergaß den Rest ohne Stop (A8, A9, A16 bis A18, A21, A22, A25, B5). Dafür spielt er jetzt die Orders des Menschen seit dem Kauf nach und erkennt sie am Feld `initiatedFrom`. Zeigt die Historie noch nicht alles, wartet er bis zu fünf Durchläufe, statt falsch zu buchen (A28).
 - **Kauf eines Menschen im selben Moment** galt als Kauf des Bots (A6, A7, A13). War dabei auch die Order-Historie gestört, stand die Stückzahl zu hoch im Journal. Jetzt berichtigt der Bot sie, sobald die Historie antwortet (A27).
 - **Depot kam leer oder verspätet an:** Nach zwei Durchläufen schloss der Bot den Trade, stornierte den Stop und kaufte die nächste Aktie. Jetzt nach zehn und nur, wenn auch der Stop weg ist (B1 bis B3).
 - **Aktiensplit:** Der Kurs lag plötzlich weit unter dem Stop, der Bot verkaufte einen Teil. Jetzt passt er Journal und Stop an (B4).
@@ -63,7 +63,7 @@ Gilt erst nach Merge, Update und Neustart. Namen in Klammern: `tests/test_befund
 ### Bekannt, nicht behoben (gefunden 2026-12-28)
 Alles selten, alles nur, wenn ein Mensch im selben Titel handelt oder etwas gestört ist:
 - Unbestätigte Stücke schützt der Bot, so gut er kann, aber nicht immer. Beispiel: Sein Verkauf blieb ohne Antwort, das Programm startet neu, und in denselben Minuten kauft ein Mensch mehr Stücke, als der Bot hatte. Sicher ist nur, was in `data/eigene_bestaende.json` steht.
-- Verkauft ein Mensch die Stücke des Bots und kauft in derselben Minute eigene, während der Bot verkauft, kann der Bot die neuen erwischen.
+- Verkauft ein Mensch die Stücke des Bots und kauft in derselben Minute eigene, während der Bot verkauft oder neu startet, kann der Bot die neuen erwischen.
 - Stirbt das Programm genau zwischen einem vorsichtigen Teilverkauf und seiner Buchung, hält der Bot die eigene Order später für den Verkauf eines Menschen.
 - Ist die Zahl in `eigene_bestaende.json` veraltet, verkauft der Bot im Zweifel erst einmal zu wenig und meldet sich nach zehn Durchläufen.
 - Ändern sich bei einem Aktiensplit Stückzahl und Kurs nicht gleichzeitig, kann der Stop dazwischen auslösen.
