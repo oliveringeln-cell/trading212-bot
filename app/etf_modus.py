@@ -783,7 +783,26 @@ class EtfModus:
     def _im_bestand(self, a: dict, p) -> bool:
         """Zeigt schon der Bestand, dass die Order ganz ausgefuehrt ist? Laufen mehrere im selben Titel (Kill-Switch neben einem
         Teilverkauf), laesst sich die Bewegung keiner zuordnen. Dann zaehlt nur die Historie."""
-        return sum(x["ticker"] == a["ticker"] for x in self._offene()) == 1 and _voll(self._bewegt(a, p), a["stueck"])
+        if sum(x["ticker"] == a["ticker"] for x in self._offene()) != 1 or not _voll(self._bewegt(a, p), a["stueck"]):
+            return False
+        return a["art"] == "KAUF" or p is not None or self._wirklich_weg(a)
+
+    def _wirklich_weg(self, a: dict) -> bool:
+        """Der Bot wollte alles verkaufen, und der Titel steht nicht mehr im Depot. Ist er verkauft, oder kam das Depot nur leer an? Das
+        sagt die Order-Historie. Zeigt sie noch nichts und liegt die Order nicht mehr offen da, zaehlt ein zweiter Blick ins Depot."""
+        try:
+            ausgang = self._laut_historie(a)
+            if ausgang is not None:
+                return _voll(ausgang.menge, a["stueck"])
+            if any(self._ist_unsere(o, a) for o in self.e.client.get_open_orders() or []):
+                return False
+        except Exception:
+            logger.warning("ETF-Modus: Orders von %s nicht abrufbar, es zaehlt ein zweiter Blick ins Depot", a["ticker"], exc_info=True)
+        try:
+            be.time.sleep(3.0)
+            return self.e.client.get_position(a["ticker"]) is None
+        except Exception:
+            return False
 
     def _ausfuehrungskurs(self, a: dict, p, stueck: float) -> tuple[float, str]:
         """Echter Kurs der Order: aus der Order-Historie, sonst aus der Aenderung von Durchschnittskurs (Kauf) oder Kontostand
@@ -948,7 +967,7 @@ class EtfModus:
         try:
             schon = (self._stueck(tk) - a["journal_vorher"]) * (1 if kauf else -1)
             offen = stueck - max(schon, 0.0)
-            if not kauf and a["vorher"] - stueck <= 1e-6:
+            if not kauf and a["vorher"] > 1e-6 and a["vorher"] - stueck <= 1e-6 and _voll(stueck, a["stueck"]):
                 offen = self._stueck(tk)       # beim Broker ist nichts mehr da, also auch kein Rest hinter dem Komma im Journal
             if offen > 1e-6 and kauf:
                 self.e.journal.log_entry(ticker=tk, yf_symbol=a["symbol"], quantity=offen, entry_price=preis, entry_reason=grund,

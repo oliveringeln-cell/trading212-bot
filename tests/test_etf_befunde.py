@@ -984,6 +984,138 @@ def kurs_steigt():
     return urteil(w.b.bot == 0, "Kauf dreimal abgelehnt (zu wenig Geld), an diesem Tag kein Einstieg")
 
 
+# ------------------------------------------------------------------------------------------------ Pruefung vom 28.12.2026, zweite Runde
+def passt(w):
+    """Kennt das Journal genau die Stuecke, die beim Broker dem Bot gehoeren?"""
+    return abs(w.b.bot - w.journal) <= 1e-3
+
+
+@fall
+def verkauf_und_leeres_depot():
+    """Der Broker lehnt den taeglichen Verkauf ab oder fuehrt nur einen Teil aus. Ein einziger Blick ins Depot danach kommt leer an."""
+    abgelehnt, teil = [(20, 0, "REJECTED")], [(0.6, 0.4, "CANCELLED")]
+    schlimm = []
+    for name, stufen, order, wann, art in (("abgelehnt, Depot immer da", (3, 0, 0, 0), abgelehnt, 0, "leer"), ("abgelehnt, 1. Blick leer", (3, 0, 0, 0), abgelehnt, 1, "leer"),
+                                           ("abgelehnt, 1. Blick 502", (3, 0, 0, 0), abgelehnt, 1, "502"), ("abgelehnt, 3. Blick leer", (3, 0, 0, 0), abgelehnt, 3, "leer"),
+                                           ("nur 40 % ausgefuehrt, 1. Blick leer", (3, 0, 0, 0), teil, 1, "leer"), ("Kauf, 1. Blick leer", (0, 3, 3, 3), "sofort", 1, "leer"),
+                                           ("Kauf abgelehnt, 1. Blick leer", (1, 3, 3, 3), abgelehnt, 1, "leer")):
+        w, d = welt(stufen), folge(4)
+        tag(w, d[0])
+        w.b.naechste = [order]
+        blicke, gesendet = [], []
+
+        def haken(davor, m, pfad):
+            if davor == "nach" and m == "POST":
+                gesendet.append(1)
+
+        def stoer(pfad):
+            if pfad == "/equity/portfolio" and gesendet:
+                blicke.append(1)
+                if len(blicke) == wann:
+                    return httpx.Response(200, json=[]) if art == "leer" else httpx.Response(502, text="x")
+        w.b.haken, w.b.get_antwort = haken, stoer
+        tag(w, d[1], n=15)
+        abends = passt(w)
+        for x in d[2:]:
+            tag(w, x)
+        lage(w, name)
+        if not abends or not passt(w):
+            schlimm.append(name)
+        w.zu()
+    return urteil(schlimm, f"Journal und Bestand passen nicht: {schlimm}")
+
+
+@fall
+def kill_und_leeres_depot():
+    """Kill-Switch: Sein Blick ins Depot scheitert oder kommt leer an, und die Order wird nur zum Teil ausgefuehrt."""
+    schlimm = []
+    for depot in ("da", "502", "leer"):
+        for teil in (None, 0.7, 0.3):
+            for eigene in (0.0, 2.0):
+                w = welt((3,))
+                if eigene:
+                    w.b.mensch_handelt(eigene); eigene_eintragen(w, eigene)
+                tag(w, START)
+                if teil:
+                    w.b.naechste = [[(0.6, teil, "CANCELLED")]]
+                noch = [1] if depot != "da" else []
+
+                def stoer(pfad):
+                    if pfad in ("/equity/portfolio", "/equity/positions") and noch:
+                        noch.clear()
+                        return httpx.Response(200, json=[]) if depot == "leer" else httpx.Response(502, text="Bad Gateway")
+                w.b.get_antwort = stoer
+                r = w.e.kill()
+                Uhr.vor(600)
+                rest = w.b.bot * w.b.kurs
+                name = f"Depot {depot}, ausgefuehrt {teil or 1:.0%}, Mensch {eigene:g}"
+                sag(f"   {name}: {r}, Bot besitzt danach {w.b.bot:g}, Mensch {w.b.mensch:g}, Journal {w.journal:g}")
+                still = rest > 1 and not r["errors"]
+                w.neustart()
+                tag(w, folge(2)[1], n=12)
+                if still or w.b.mensch < eigene - 1e-6 or not passt(w):
+                    schlimm.append(name + (" (Rest verschwiegen)" if still else ""))
+                w.zu()
+    return urteil(schlimm, f"Kill-Switch vergisst einen Rest: {schlimm}")
+
+
+@fall
+def anderes_konto():
+    """Erst Uebungskonto, dann echtes Konto, und der Ordner data/ blieb liegen. Im neuen Konto haelt ein Mensch denselben ETF."""
+    schlimm = []
+    for mensch, bar in ((5.0, 10000.0), (0.0, 1000.0)):
+        w, d = welt((3, 3, 0, 0)), folge(4)
+        tag(w, d[0])
+        alt = w.journal
+        w.b = p.T212(w.m, w.z, bar)                         # neue Schluessel, derselbe Ordner
+        w.b.get_antwort = lambda pfad: httpx.Response(200, json={"currencyCode": "EUR", "id": 2}) if pfad == "/equity/account/info" else None
+        w.b.mensch, w.b.einstand = mensch, 1400.0
+        w.b._stand()
+        w.neustart()
+        n = len(w.meldungen)
+        for x in d[1:]:
+            tag(w, x, n=12)
+        r = w.e.kill()
+        lage(w, f"anderes Konto, Mensch haelt {mensch:g}"); sag("   ", r, [x[1:] for x in w.meldungen[n:]])
+        if w.b.posts or w.b.mensch != mensch or w.journal != alt:
+            schlimm.append(f"Mensch {mensch:g} -> {w.b.mensch:g}, Orders {[q for _, q, _ in w.b.posts]}")
+        gesagt = sum("anderes Konto" in titel for _, titel, _ in w.meldungen[n:])
+        if gesagt != 3 or "umbenennen" not in str(r["errors"]):
+            schlimm.append(f"einmal am Tag eine Meldung, der Kill-Switch sagt es auch: {gesagt} Meldungen, {r}")
+        w.zu()
+    return urteil(schlimm, f"handelt im anderen Konto nach dem alten Journal: {schlimm}")
+
+
+@fall
+def formen_der_historie():
+    """Die Order-Historie zeigt eine Zeile je Teilausfuehrung oder auch Orders, die noch laufen. Beides ist nicht gemessen."""
+    schlimm = []
+    for art in ("", "je Teil", "Teil allein", "ohne Summe"):
+        for laufend in (False, True):
+            for was, rest in (("Kauf", 5), ("Kauf", 90), ("Kauf", 400), ("Verkauf", 5), ("Verkauf", 90), ("Verkauf", 400), ("Mensch verkauft", 0)):
+                w, d, mensch = welt((3, 3, 0, 0)), folge(4), 0.0
+                w.b.historie_art, w.b.historie_laufend = art, laufend
+                zwei = [[(0.6, 0.4, None), (rest, 1, None)]]
+                w.b.naechste = zwei if was == "Kauf" else []
+                tag(w, d[0], n=12)
+                if was == "Verkauf":
+                    mensch = 5.0
+                    w.b.einzahlen(mensch * w.b.kurs); w.b.mensch_handelt(mensch); eigene_eintragen(w, mensch)
+                    tag(w, d[1], n=12)
+                    w.b.naechste = zwei
+                    tag(w, d[2], n=14); tag(w, d[3], n=12)
+                elif was == "Mensch verkauft":
+                    w.b.mensch_handelt(-1.0, teile=2)
+                    tag(w, d[1], n=14)
+                name = f"Historie {art!r}, laufende {laufend}: {was}, Rest nach {rest} s"
+                lage(w, name)
+                orders = len([o for o in w.b.orders if o["wer"] == "bot"])
+                if not passt(w) or w.b.mensch != mensch or orders != (2 if was == "Verkauf" else 1):
+                    schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g}, {orders} Orders")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} Faelle, der erste: {schlimm[:1]}")
+
+
 # ------------------------------------------------------------------------------------------------ kleine Konten
 @fall
 def kleine_konten():
