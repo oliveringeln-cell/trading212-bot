@@ -157,20 +157,30 @@ def _schwankung(n_tag: int) -> np.ndarray:
 @lru_cache(maxsize=128)
 def _vorlagen(ab: int, n: int, n_tag: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Vorrat zufälliger Verläufe für die Kerzen ab … ab+n eines Tages, auf Tief = 0 und Hoch = 1 gebracht.
-    Zurück: Punkte (Anzahl, n, 4), Lage von Eröffnung und Schluss (Anzahl, 2), ob das Tief zuerst kommt."""
+    Zurück: Punkte (Anzahl, n, 4), Lage von Eröffnung und Schluss (Anzahl, 2), ob das Tief zuerst kommt.
+
+    Alle Rechnungen mit großen Feldern stehen hier absichtlich als np.add(a, b) statt a + b. Mit Python 3.14 und einem
+    älteren numpy (1.26 im venv auf dem Mac) schreibt `a - b` das Ergebnis sonst still in `a` hinein, sobald das Feld über
+    256 KB groß ist (numpy-Fehler 28681). Die Verläufe sprangen dadurch an jeder Kerzengrenze."""
     anzahl = 6000 if n > 40 else 3000
     rng = np.random.default_rng([2027, ab, n, n_tag])
     sig = _schwankung(n_tag)[ab:ab + n]
-    ende = np.cumsum(rng.standard_normal((anzahl, n)) * sig, axis=1)
+    ende = np.cumsum(np.multiply(rng.standard_normal((anzahl, n)), sig), axis=1)
     anf = np.concatenate([np.zeros((anzahl, 1)), ende[:, :-1]], axis=1)
     # Hoch und Tief innerhalb jeder Kerze nach dem Gesetz der Brownschen Brücke
-    q = (ende - anf) ** 2
-    hoch = (anf + ende + np.sqrt(q - 2 * sig ** 2 * np.log(1.0 - rng.random((anzahl, n))))) / 2
-    tief = (anf + ende - np.sqrt(q - 2 * sig ** 2 * np.log(1.0 - rng.random((anzahl, n))))) / 2
-    erst_tief = rng.random((anzahl, n)) < 1 / (1 + np.exp(-6.5 * (ende - anf) / (hoch - tief)))
+    weg, summe = np.subtract(ende, anf), np.add(anf, ende)
+    q = np.square(weg)
+
+    def ausschlag() -> np.ndarray:
+        return np.sqrt(np.subtract(q, np.multiply(2 * sig ** 2, np.log(np.subtract(1.0, rng.random((anzahl, n)))))))
+    hoch = np.divide(np.add(summe, ausschlag()), 2)
+    tief = np.divide(np.subtract(summe, ausschlag()), 2)
+    erst_tief = np.less(rng.random((anzahl, n)), np.divide(1, np.add(1, np.exp(np.divide(np.multiply(-6.5, weg), np.subtract(hoch, tief))))))
     y = np.stack([anf, np.where(erst_tief, tief, hoch), np.where(erst_tief, hoch, tief), ende], axis=2)
     lo, hi = tief.min(axis=1)[:, None, None], hoch.max(axis=1)[:, None, None]
-    y = ((y - lo) / (hi - lo)).astype(np.float32)
+    y = np.divide(np.subtract(y, lo), np.subtract(hi, lo)).astype(np.float32)
+    if not np.array_equal(anf[:, 1:], ende[:, :-1]) or not np.array_equal(y[:, 1:, 0], y[:, :-1, 3]):
+        raise RuntimeError("Der erzeugte Tagesverlauf springt zwischen zwei Kerzen. Rechnet dieses numpy falsch? (numpy-Fehler 28681)")
     flach = y.reshape(anzahl, -1)
     return y, flach[:, [0, -1]].astype(float), flach.argmin(axis=1) < flach.argmax(axis=1)
 

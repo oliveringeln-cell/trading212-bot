@@ -9,6 +9,7 @@ Ersetzt wird nur innerhalb der app-Module (nicht im ganzen Python), und beim Ver
 """
 from __future__ import annotations
 
+import ast
 import datetime as _dt
 import heapq
 import itertools
@@ -16,6 +17,7 @@ import sys
 import threading as _threading
 import time as _time
 import types
+from pathlib import Path
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
@@ -294,18 +296,22 @@ def ersatz_tabelle(uhr: Uhr) -> dict[int, object]:
         ts = uhr.jetzt if sek is None else sek
         return _dt.datetime.fromtimestamp(ts, uhr.zone).timetuple()
 
-    zeit = _ModulErsatz(
-        _time, time=uhr.time, monotonic=uhr.monotonic, perf_counter=uhr.monotonic, sleep=uhr.sleep,
+    zeit = dict(
+        time=uhr.time, monotonic=uhr.monotonic, perf_counter=uhr.monotonic, sleep=uhr.sleep,
         time_ns=lambda: int(uhr.jetzt * 1e9), monotonic_ns=lambda: int(uhr.monotonic() * 1e9),
+        perf_counter_ns=lambda: int(uhr.monotonic() * 1e9),
         localtime=lokal, gmtime=lambda sek=None: _time.gmtime(uhr.jetzt if sek is None else sek),
         strftime=lambda fmt, t=None: _time.strftime(fmt, t if t is not None else lokal()),
+        ctime=lambda sek=None: _time.asctime(lokal(sek)), asctime=lambda t=None: _time.asctime(t if t is not None else lokal()),
     )
-    faeden = _ModulErsatz(_threading, Event=lambda: UhrEvent(uhr), Thread=UhrThread, RLock=UhrSperre)
+
+    def kein_timer(*a, **k):
+        raise NotImplementedError("threading.Timer gibt es im Replay nicht, bitte in sim/replay/uhr.py nachbauen")
+    faeden = _ModulErsatz(_threading, Event=lambda: UhrEvent(uhr), Thread=UhrThread, RLock=UhrSperre, Timer=kein_timer)
     return {
-        id(_time): zeit,
-        id(_time.time): uhr.time,
-        id(_time.sleep): uhr.sleep,
-        id(_time.monotonic): uhr.monotonic,
+        id(_time): _ModulErsatz(_time, **zeit),
+        **{id(getattr(_time, name)): neu for name, neu in zeit.items()},          # auch für „from time import …“
+        id(_threading.Timer): kein_timer,
         id(_dt): _ModulErsatz(_dt, datetime=dtk, date=dk),
         id(_dt.datetime): dtk,
         id(_dt.date): dk,
@@ -316,6 +322,49 @@ def ersatz_tabelle(uhr: Uhr) -> dict[int, object]:
         id(_threading.Thread): UhrThread,
         id(_threading.RLock): UhrSperre,
     }
+
+
+# Diese Funktionen ersetzt der Replay als Ganzes (umgebung.bot_umgebung), was in ihnen steht, läuft also nie.
+_GANZ_ERSETZT = ("fetch_candles", "fetch_next_earnings", "fetch_twelvedata_quote", "notify")
+_UHR_NAMEN = {"time": {"clock_gettime", "clock_gettime_ns", "process_time", "process_time_ns", "thread_time", "thread_time_ns"},
+              "threading": {"Timer", "Condition", "Semaphore", "BoundedSemaphore", "Barrier"}}
+
+
+def echte_uhr(ordner: Path) -> list[str]:
+    """Stellen im Bot-Code, an denen er trotz Zeitersatz die echte Uhr lesen würde. Leere Liste: alles erfasst.
+
+    Der Ersatz greift nur bei Namen, die im Modul ganz oben importiert sind. Ein `import time` innerhalb einer Funktion holt sich
+    das echte Modul, ein np.datetime64("now") fragt den Rechner direkt. Beides fiele sonst niemandem auf."""
+    funde = []
+    for datei in sorted((Path(ordner) / "app").rglob("*.py")):
+        if datei.name == "main.py":                            # der Webserver läuft im Replay nicht
+            continue
+        baum = ast.parse(datei.read_text(encoding="utf-8"))
+        aussen = {id(n) for n in baum.body}
+        egal = {id(n) for f in ast.walk(baum) if isinstance(f, ast.FunctionDef) and f.name in _GANZ_ERSETZT for n in ast.walk(f)}
+
+        def fund(n, text: str) -> None:
+            funde.append(f"app/{datei.relative_to(Path(ordner) / 'app').as_posix()}:{n.lineno} {text}")
+        for n in ast.walk(baum):
+            if id(n) in egal:
+                continue
+            if isinstance(n, ast.Import):
+                for a in n.names:
+                    if a.name.split(".")[0] in ("time", "datetime", "threading", "pandas", "sched") and (id(n) not in aussen or a.name == "sched"):
+                        fund(n, f"import {a.name} innerhalb einer Funktion" if id(n) not in aussen else "import sched")
+            elif isinstance(n, ast.ImportFrom):
+                for a in n.names:
+                    lokal = id(n) not in aussen and (n.module in ("time", "threading") or (n.module, a.name) in
+                                                     (("datetime", "datetime"), ("datetime", "date"), ("pandas", "Timestamp")))
+                    if lokal or a.name in _UHR_NAMEN.get(n.module or "", ()):
+                        fund(n, f"from {n.module} import {a.name}")
+            elif isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.attr in _UHR_NAMEN.get(n.value.id, ()):
+                fund(n, f"{n.value.id}.{n.attr}")
+            elif isinstance(n, ast.Call) and any(isinstance(a, ast.Constant) and a.value in ("now", "today") for a in n.args):
+                name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+                if name in ("datetime64", "to_datetime", "DatetimeIndex"):
+                    fund(n, f'{name}("now")')
+    return funde
 
 
 class Zeitersatz:

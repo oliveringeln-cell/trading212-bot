@@ -1,12 +1,16 @@
 """Tests für den Replay (sim/replay/). Künstliche Kurse, keine Datenbank, kein Netz, kein Broker.
 Start:  python tests/test_replay.py   (aus dem Projektordner, rund 20 Sekunden)"""
 import datetime as dt
+import os
 import pathlib
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
+import threading
 import time
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 try:
@@ -23,12 +27,12 @@ from sim.replay.broker import BASIS_URL, Abgelehnt, Broker
 from sim.replay.eichung import form
 from sim.replay.kurse import NY, Kalender, Kurse, Tagesverlauf, erzeuge_verlauf
 from sim.replay.lauf import Plan, Replay
-from sim.replay.uhr import Neustart, Uhr, UhrSperre, Zeitersatz
+from sim.replay.uhr import Neustart, Uhr, UhrSperre, Zeitersatz, echte_uhr
 from sim.replay.zukunft import orders_bis
 
 T_START = time.time()
 m = umgebung.lade_app()
-TMP = pathlib.Path(tempfile.mkdtemp(prefix="replay_test_"))
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="replay_test_")).resolve()      # auf dem Mac ist /var ein Link auf /private/var
 
 
 def ny(tag: str, stunde: int, minute: int = 0, sekunde: int = 0) -> float:
@@ -59,6 +63,28 @@ with Zeitersatz(uhr):
     b.time.sleep(8 * 3600 + 59 * 60)                                              # nach New Yorker Mitternacht
     assert b.datetime.now().date().isoformat() == "2025-03-08"
 assert (m.bot_engine.datetime, m.bot_engine.time, m.bot_engine.pd, m.journal.datetime) == echt     # alles zurück
+# Auch einzeln importierte Zeit-Funktionen (from time import monotonic_ns) lesen die künstliche Uhr
+probe = sys.modules["app.probe"] = ModuleType("app.probe")
+probe.monotonic_ns, probe.time_ns, probe.perf_counter, probe.ctime, probe.Timer = \
+    time.monotonic_ns, time.time_ns, time.perf_counter, time.ctime, threading.Timer
+with Zeitersatz(uhr):
+    assert probe.time_ns() == int(uhr.jetzt * 1e9) and probe.monotonic_ns() == int(uhr.monotonic() * 1e9)
+    assert probe.perf_counter() == uhr.monotonic() and probe.ctime().startswith("Sat Mar  8")
+    try:
+        probe.Timer(1, print)
+        raise AssertionError("threading.Timer würde im Replay in echter Zeit laufen")
+    except NotImplementedError:
+        pass
+del sys.modules["app.probe"]
+# Der Bot-Code liest nirgends an der künstlichen Uhr vorbei, und die Suche danach findet eingebaute Stellen
+assert echte_uhr(m.ordner) == [], echte_uhr(m.ordner)
+falle = TMP / "falle" / "app"
+falle.mkdir(parents=True)
+(falle / "a.py").write_text("import time\nimport numpy as np\nfrom threading import Timer\nfrom time import time_ns\n\ndef f():\n    import time\n"
+                            "    from datetime import timedelta, datetime\n    return time.clock_gettime(0), np.datetime64('now')\n", encoding="utf-8")
+funde = [x.split(" ", 1)[1] for x in echte_uhr(TMP / "falle")]
+assert sorted(funde) == sorted(["from threading import Timer", "import time innerhalb einer Funktion", "from datetime import datetime",
+                                "time.clock_gettime", 'datetime64("now")']), funde
 folge = []
 uhr.wecker(uhr.jetzt + 20, lambda: folge.append(("b", uhr.jetzt)))
 uhr.wecker(uhr.jetzt + 10, lambda: folge.append(("a", uhr.jetzt)))
@@ -281,7 +307,7 @@ def schwere(e) -> set:
 # ------------------------------------------------------------------ 5 Ganzer Lauf
 netz = socket.create_connection
 r1, e1 = replay(takt=300, bis="2025-02-28")
-assert len(e1["trades"]) >= 3 and e1["abbruch"] is None and r1.neustarts == 0, e1["trades"]
+assert len(e1["trades"]) == 4 and e1["abbruch"] is None and r1.neustarts == 0, e1["trades"]      # 3 Trades: numpy-Fehler 28681
 assert not schwere(e1), e1["verstoesse"]                                          # ohne Störung kein schwerer Verstoß
 fertig = [t for t in e1["trades"] if not t["offen"]]
 assert abs(sum(t["pnl_eur"] for t in fertig) - (r1.broker.bargeld - 1000 + sum(-f.eur for p in r1.broker._offene_episode.values()
@@ -353,6 +379,19 @@ assert "doppelte_order" in mit_fehler(Client, "place_limit_order", kauft_doppelt
 assert "kauf_trotz_marktfilter" in mit_fehler(Engine, "_swing_regime_ok", lambda echt: lambda self, *a: (True, "immer an"),
                                               tage={**kunstmarkt(), "^GSPC": kunstmarkt()["^GSPC"] * [1, *[-1] * 4, 1] + [0, *[12000] * 4, 0]})
 assert "ausnahme" in mit_fehler(Risiko, "check_daily_drawdown", lambda echt: lambda self, eq: 1 / 0)
+luecke = kunstmarkt()                                          # Fehlt im Archiv ein Tag, kauft der Bot nicht „auf alten Daten“
+luecke["T7"] = luecke["T7"][luecke["T7"][:, 0] != dt.date(2025, 2, 11).toordinal()]
+_, el = replay(tage=luecke)
+assert [t["ts_ein"] for t in el["trades"] if t["titel"] == "T7"][0] < ny("2025-02-12", 16)
+assert "kauf_auf_alten_daten" not in {v["regel"] for v in el["verstoesse"]}, el["verstoesse"]
+m.config.env_settings.t212_api_key = "echt"                    # Schlüssel, die der Bot erst nach dem Laden bekam: kein Start
+try:
+    replay(bis="2025-02-04")
+    raise AssertionError("Der Replay lief mit Zugangsdaten")
+except RuntimeError as exc:
+    assert "Zugangsdaten" in str(exc), exc
+finally:
+    m.config.env_settings.t212_api_key = ""
 print("OK 8: der Prüfer meldet eingebaute Fehler (kein Stop, zu viel Risiko, doppelter Kauf, Marktfilter, Programmfehler)")
 
 # ------------------------------------------------------------------ 9 Neustart und Störungen
@@ -380,10 +419,66 @@ for art in ("antwort_verloren", "gemischt"):
 assert set(stoerungen._MISCHBAR) < set(stoerungen.ARTEN)
 # Stürzt der Replay selbst in einem von vielen Läufen ab, zählen die anderen trotzdem
 schalter = SimpleNamespace(app=None, bruchteile=True, von=cli.VON, bis=cli.BIS_STOERUNG, kapital=1000.0, spanne=4.0, rutscher=5.0, setze=[], gegen=None)
-text, _ = cli.schreibe_stoerung(schalter, TMP, {"code": "Test", "annahmen": "keine", "laeufe": 3},
+text, _ = cli.schreibe_stoerung(schalter, TMP, {"code": "Test", "annahmen": "keine", "laeufe": 3, "rechner": umgebung.rechner_stand()},
                                 [{**a, "name": "gemischt-5"}, {"name": "gemischt-6", "fehler": "ValueError: Test", "spur": "Zeile 1"}])
-assert "Zwischenstand: 2 von 3" in text
+assert "Zwischenstand: 2 von 3" in text and f"Gerechnet mit Python {sys.version.split()[0]}, numpy {np.__version__}" in text
 assert "| gemischt | 1 |" in text and "1 von 2 Läufen" in text and "ValueError" in (TMP / "abstuerze.txt").read_text(encoding="utf-8"), text
 print("OK 9: Neustart mit offener Position übersteht der Bot, Störungen sind mit demselben Startwert genau wiederholbar")
+
+# ------------------------------------------------------------------ 10 Schreibsperre für den Ordner des Bots
+gesehen, spur = [], m.ordner / "data" / "replay_test_darf_nie_entstehen.json"
+
+
+def schreibt_heimlich(abfangen: bool):
+    """Ein Bot-Stand, der an der Umleitung vorbei in sein echtes data/ schreibt, so wie ein Pfad über Path(__file__)."""
+    def einbauen(echt):
+        def f(self, eq):
+            gesehen.append((m.config.DATA_DIR, m.config.JOURNAL_DB_FILE.parent))
+            try:
+                pathlib.Path(str(spur)).write_text("{}")
+            except OSError:
+                if not abfangen:
+                    raise
+            return echt(self, eq)
+        return f
+    return einbauen
+
+
+for abfangen in (False, True):                                 # auch wenn der Bot den Fehler selbst abfängt, zählt der Lauf nicht
+    try:
+        mit_fehler(Risiko, "check_daily_drawdown", schreibt_heimlich(abfangen))
+        raise AssertionError("Der Bot durfte in seinen eigenen Ordner schreiben")
+    except umgebung.SchreibenGesperrt as exc:
+        assert "replay_test_darf_nie_entstehen" in str(exc), exc
+assert not spur.exists() and gesehen and all(str(a) == str(b) and str(a).startswith(str(TMP)) for a, b in gesehen)     # DATA_DIR ist umgelenkt
+unten = m.ordner / "data" / "replay" / "x"
+with umgebung.schreibsperre(m.ordner, unten):
+    (TMP / "frei.txt").write_text("ok")                        # woanders darf jeder schreiben
+    assert (m.ordner / "settings.json").read_text(encoding="utf-8") and umgebung.sqlite3.connect(":memory:")       # Lesen ist erlaubt
+    adresse, da = spur.as_uri(), m.ordner / "settings.json"
+    lies_nur = umgebung.sqlite3.connect(f"{(TMP / 'x.db').as_uri()}?mode=memory", uri=True)
+    lies_nur.close()
+    for versuch in (lambda: open(spur, "w"), lambda: spur.open("ab"), lambda: (TMP / "frei.txt").rename(spur), lambda: spur.unlink(),
+                    lambda: umgebung.sqlite3.connect(spur), lambda: spur.with_suffix("").mkdir(), lambda: open(TMP / ".env"),
+                    lambda: umgebung.sqlite3.connect(adresse, uri=True), lambda: umgebung.sqlite3.connect(adresse + "?mode=rwc", uri=True),
+                    lambda: shutil.copy2(TMP / "frei.txt", spur), lambda: shutil.copy(TMP / "frei.txt", spur),
+                    lambda: shutil.move(shutil.copy2(TMP / "frei.txt", TMP / "weg.txt"), spur), lambda: os.utime(da), lambda: os.chmod(da, 0o600),
+                    lambda: shutil.copy2(TMP / ".env", TMP / "kopie.txt"), lambda: os.system("echo"),
+                    lambda: subprocess.run([sys.executable, "-c", "pass"]),
+                    *([lambda: open("\\\\?\\" + str(spur), "w")] if os.name == "nt" else [])):
+        try:
+            versuch()
+            raise AssertionError("Zugriff war erlaubt")
+        except umgebung.SchreibenGesperrt:
+            pass
+    try:
+        open(unten / "bericht.md", "w")                        # der Ausgabe-Ordner ist frei, er fehlt hier nur
+        raise AssertionError("Ordner gibt es doch?")
+    except FileNotFoundError:
+        pass
+    umgebung._SPERRE["versucht"].clear()
+assert (TMP / "frei.txt").exists() and umgebung._SPERRE["ordner"] is None
+assert umgebung.numpy_fehlerhaft() is False or sys.version_info >= (3, 14)       # der numpy-Fehler 28681 braucht Python 3.14
+print("OK 10: der Bot kann im Replay nicht in seinen eigenen Ordner schreiben und keine .env lesen, data/ ist umgelenkt")
 
 print(f"\nAlle Replay-Tests bestanden ({time.time() - T_START:.0f} s)")

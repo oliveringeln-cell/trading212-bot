@@ -1,7 +1,8 @@
 """Lädt den Bot-Code aus einem Ordner und dichtet ihn ab: kein Netz, keine .env, keine Schlüssel.
 
 Mit `--app <Ordner>` prüft derselbe Replay auch einen anderen Stand des Bots (z. B. einen Pull Request).
-Der fremde Ordner wird nur gelesen: keine Zwischendateien, kein data/-Ordner.
+Der fremde Ordner wird nur gelesen: keine Zwischendateien, kein data/-Ordner. Versucht der Bot doch, dort zu schreiben,
+bricht der Lauf mit einer Meldung ab (Schreibsperre).
 """
 from __future__ import annotations
 
@@ -9,11 +10,13 @@ import importlib
 import logging
 import os
 import pathlib
+import platform
 import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,6 +24,8 @@ from types import SimpleNamespace
 from typing import Callable, Optional
 
 import httpx
+import numpy as np
+import pandas as pd
 
 from sim.replay.uhr import Zeitersatz, _ModulErsatz
 
@@ -52,6 +57,97 @@ def ohne_netz():
             setattr(o, n, w)
 
 
+# ---------------------------------------------------------------------------
+# Schreibsperre: Der Ordner des geprüften Bots kann der des Live-Bots sein, mit echten Dateien in data/
+# ---------------------------------------------------------------------------
+class SchreibenGesperrt(PermissionError):
+    """Der Bot wollte im Replay in seinen eigenen Ordner schreiben, eine .env lesen oder ein anderes Programm starten."""
+
+
+_SPERRE: dict = {"ordner": None, "frei": None, "versucht": [], "waechter": False}
+_SCHREIBFLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+# Ereignis -> so viele seiner ersten Angaben sind Pfade
+_PFADE = {**dict.fromkeys(("open", "sqlite3.connect", "os.remove", "os.mkdir", "os.rmdir", "os.truncate", "os.chmod", "os.utime"), 1),
+          **dict.fromkeys(("os.rename", "os.link", "os.symlink", "_winapi.CopyFile2"), 2)}
+_PROGRAMME = ("subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.startfile")      # dort gilt die Sperre nicht
+
+
+def _liegt_in(pfad: str, ordner: Optional[str]) -> bool:
+    return ordner is not None and (pfad == ordner or pfad.startswith(ordner + os.sep))
+
+
+def _norm(pfad) -> str:
+    """Der wirkliche Ort, auch hinter Verknüpfungen und in der langen Schreibweise von Windows."""
+    text = os.fsdecode(pfad)
+    return os.path.normcase(os.path.realpath(text[4:] if text.startswith("\\\\?\\") else text))
+
+
+def _sqlite_pfad(ziel) -> Optional[str]:
+    """Die Datei hinter sqlite3.connect, auch als file:-Adresse. None = nur im Speicher oder nur zum Lesen."""
+    text = os.fsdecode(ziel)
+    if not text.lower().startswith("file:"):
+        return None if text in ("", ":memory:") else text
+    teile = urllib.parse.urlsplit(text)
+    if urllib.parse.parse_qs(teile.query).get("mode", [""])[-1] in ("ro", "memory"):
+        return None
+    pfad = urllib.parse.unquote(teile.path)
+    return pfad[1:] if os.name == "nt" and pfad[:1] == "/" and pfad[2:3] == ":" else pfad      # /C:/… -> C:/…
+
+
+def _waechter(ereignis: str, args: tuple) -> None:
+    """Python ruft diese Funktion vor jedem Dateizugriff auf (sys.addaudithook), egal auf welchem Weg der Bot ihn macht.
+    Ohne aktive Sperre tut sie nichts. Nicht zu sehen sind hier ctypes und in SQLite ATTACH und VACUUM INTO."""
+    if _SPERRE["ordner"] is None:
+        return
+    if ereignis in _PROGRAMME:
+        _verbieten("ein anderes Programm starten", str(args[0]))
+    for nr, ziel in enumerate(args[:_PFADE.get(ereignis, 0)]):
+        if ereignis == "sqlite3.connect" and ziel is not None:
+            ziel = _sqlite_pfad(ziel)
+        if ziel is None or isinstance(ziel, int):
+            continue                                    # schon offene Datei, oder nichts zu schützen
+        if os.path.basename(os.fsdecode(ziel)).lower() == ".env":
+            _verbieten(".env lesen", os.fsdecode(ziel))
+        if ereignis == "_winapi.CopyFile2" and nr == 0:
+            continue                                    # die Quelle wird nur gelesen
+        if ereignis == "open":
+            modus, flags = args[1], args[2]
+            if not (any(z in modus for z in "wax+") if isinstance(modus, str) else flags & _SCHREIBFLAGS):
+                continue                                # nur lesen
+        pfad = _norm(ziel)
+        if _liegt_in(pfad, _SPERRE["ordner"]) and not _liegt_in(pfad, _SPERRE["frei"]) and "__pycache__" not in pfad:
+            _verbieten("Schreiben in den Ordner des Bots", pfad)
+
+
+def _verbieten(was: str, ziel: str) -> None:
+    _SPERRE["versucht"].append(ziel)
+    raise SchreibenGesperrt(13, f"Im Replay gesperrt: {was}", ziel)
+
+
+@contextmanager
+def schreibsperre(ordner: Path, frei: Optional[Path] = None):
+    """Solange der Block läuft, darf in `ordner` niemand schreiben, außer in den Unterordner `frei` (Ausgabe des Laufs).
+    Ein Versuch ist ein Fehler, auch wenn der Bot ihn selbst abfängt und nur ins Log schreibt."""
+    if not _SPERRE["waechter"]:
+        sys.addaudithook(_waechter)                     # lässt sich nicht mehr abmelden, ist aber ohne Sperre untätig
+        _SPERRE["waechter"] = True
+    alt = {k: _SPERRE[k] for k in ("ordner", "frei", "versucht")}
+    _SPERRE.update(ordner=_norm(ordner), frei=_norm(str(frei)) if frei is not None else None, versucht=[])
+    try:
+        yield
+        if _SPERRE["versucht"]:
+            raise SchreibenGesperrt(13, "Der Bot wollte im Replay in seinen eigenen Ordner schreiben (oder eine .env lesen, oder ein anderes "
+                                        "Programm starten). Das muss in umgebung.bot_umgebung umgelenkt werden", _SPERRE["versucht"][0])
+    finally:
+        _SPERRE.update(alt)
+
+
+def ohne_schluessel(m: SimpleNamespace) -> None:
+    """Bricht ab, sobald der Bot echte Zugangsdaten kennt. Wird beim Laden und vor jedem Start des Bots geprüft."""
+    if m.config.env_settings.t212_api_key or m.config.env_settings.is_live:
+        raise RuntimeError("Der Bot hat Zugangsdaten geladen. Der Replay läuft nur ohne.")
+
+
 def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
     """Importiert das Paket `app` aus `app_ordner` (Standard: dieses Repo). Pro Prozess nur ein Stand möglich."""
     ordner = Path(app_ordner or EIGENER_ORDNER).resolve()
@@ -79,7 +175,8 @@ def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
         try:
             pathlib.Path.mkdir = mkdir
             os.chdir(leer)
-            importlib.import_module("app.bot_engine")
+            with schreibsperre(ordner):
+                importlib.import_module("app.bot_engine")
         finally:
             os.chdir(cwd)
             pathlib.Path.mkdir = echt_mkdir
@@ -91,9 +188,22 @@ def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
     m = SimpleNamespace(ordner=ordner, **{n.replace(".", "_"): importlib.import_module(f"app.{n}") for n in _MODULE})
     if Path(m.bot_engine.__file__).resolve().parents[1] != ordner:
         raise RuntimeError(f"Falscher Bot-Code geladen: {m.bot_engine.__file__}")
-    if m.config.env_settings.t212_api_key or m.config.env_settings.is_live:
-        raise RuntimeError("Der Bot hat Zugangsdaten geladen. Der Replay läuft nur ohne.")
+    ohne_schluessel(m)
     return m
+
+
+def numpy_fehlerhaft() -> bool:
+    """Trifft der numpy-Fehler 28681 diesen Rechner? Dann überschreibt `a - b` bei großen Feldern still das Feld a."""
+    a, b = np.ones(100_000), np.ones(100_000)
+    c = a - b
+    return bool(a[0] != 1.0 or c[0] != 0.0)
+
+
+def rechner_stand() -> str:
+    """Womit gerechnet wurde. Zwei Rechner können sonst still verschiedene Ergebnisse liefern."""
+    text = f"Python {platform.python_version()}, numpy {np.__version__}, pandas {pd.__version__}, {platform.system()} {platform.machine()}"
+    return text + (". **Achtung:** Dieses numpy überschreibt mit diesem Python still Zwischenergebnisse (numpy-Fehler 28681), das Ergebnis "
+                   "mit einem neueren numpy gegenrechnen" if numpy_fehlerhaft() else "")
 
 
 def code_stand(app_ordner: Optional[str] = None) -> str:
@@ -282,6 +392,7 @@ def bot_umgebung(m: SimpleNamespace, uhr, kurse, broker, melder: Meldungen, date
         id(m.market_data.fetch_twelvedata_quote): kurse.fetch_twelvedata_quote,
         id(m.notifications.notify): melder.notify,
         id(m.config.JOURNAL_DB_FILE): datenordner / "journal.db",
+        id(m.config.DATA_DIR): datenordner,
         id(m.market_data.yf): _ModulErsatz(SimpleNamespace(__name__="yfinance"), Ticker=_gesperrt, download=_gesperrt),
     }
     # Neuere Bot-Stände schreiben ihre Merk-Dateien über app/state_file.py. Auch die bleiben im Arbeitsspeicher.
@@ -293,7 +404,7 @@ def bot_umgebung(m: SimpleNamespace, uhr, kurse, broker, melder: Meldungen, date
         env.twelvedata_api_key = "replay" if twelvedata else ""
         if gedaechtnis:
             strat.evaluate, bot._swing_ranks = setup_gedaechtnis(strat), rang_gedaechtnis(bot)
-        with Zeitersatz(uhr, zusatz, merk_dateien), ohne_netz():
+        with Zeitersatz(uhr, zusatz, merk_dateien), ohne_netz(), schreibsperre(m.ordner, datenordner):
             yield db
     finally:
         strat.evaluate, bot._swing_ranks = echt, echte_raenge

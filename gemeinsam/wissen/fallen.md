@@ -1,6 +1,6 @@
 # Fallen und Lehren
 
-Stand: 2026-12-12 · Behobenes nicht löschen, sondern mit Datum als behoben markieren.
+Stand: 2026-12-28 · Behobenes nicht löschen, sondern mit Datum als behoben markieren.
 
 **Lies auch:** `replay.md`. Dort steht, welche Fehler die Simulation des echten Bots gefunden hat, jeder mit einem Befehl zum Nachstellen.
 
@@ -28,3 +28,4 @@ Stand: 2026-12-12 · Behobenes nicht löschen, sondern mit Datum als behoben mar
 - 2026-12-14: Vom Server aus blockt Yahoo den Datenhub dauerhaft mit HTTP 429 (Abruf über `urllib`, `datahub/sources.py`). `yfinance` und `curl` kommen vom selben Server durch. Vermutlich erkennt Yahoo den Python-Abruf. Dienst `tradebot-datahub` deshalb aus. Auf dem Mac nicht beobachtet.
 - 2026-12-27: Yahoo-Kurse von `SXRV.DE` sind vor dem 2010-11-01 unbrauchbar: Das Niveau liegt etwa 27 % daneben, dazu Open = 0 und Lücken. Erst ab 2010-11-01 verwenden. Bis 2014 sind viele Tage flach (Open = Close), weil der ETF damals dünn gehandelt wurde. Details in `wissen/gegenrechnung-h1.md`.
 - 2026-12-27: Grüne Tests heißen nicht, dass alles geprüft ist. Von rund 3.600 künstlich eingebauten Fehlern bemerkten unsere Tests nur 36 %. Zahlen, neue Tests und 23 dabei gefundene Bot-Fehler: `mutationstests.md`.
+- 2026-12-28: **Python 3.14 mit numpy 1.26** (so ist die venv auf dem Mac) rechnet mit großen Feldern still falsch: `a - b` überschreibt dabei das Feld `a`, wenn es größer als 256 KB ist (numpy-Fehler 28681). Der Bot rechnet nur mit kleinen Feldern und ist nicht betroffen. Betroffen sind Simulationen: Das Replay schreibt darum bei jedem Bericht die Versionen dazu und warnt. Abhilfe: numpy ab 2.3 oder Python 3.12 (auf dem PC und dem Server so).
