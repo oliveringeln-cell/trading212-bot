@@ -1060,6 +1060,42 @@ def kill_und_leeres_depot():
 
 
 @fall
+def kill_nach_teilverkauf_depot_spaet():
+    """Der Bot hat gerade die Haelfte verkauft, der Kill-Switch verkauft die andere. Das Depot zeigt den ersten Verkauf erst nach 20
+    Sekunden. Vom zweiten geht nur die Haelfte durch. Dann darf der erste nicht als Beleg fuer den zweiten zaehlen."""
+    schlimm = []
+    for eigene in (0.0, 2.0):
+        for spaet in (0, 8, 20, 60):
+            for teil in ([(0.6, 0.5, None), (20, 0, "CANCELLED")], [(0.6, 0.5, "CANCELLED")], "sofort"):
+                w, d = welt((2, 1)), folge(3)
+                if eigene:
+                    w.b.mensch_handelt(eigene); eigene_eintragen(w, eigene)
+                tag(w, d[0], n=12)
+                w.uhr(d[1], 560)
+                w.b.verzug.update(pos=spaet)
+                w.b.naechste = ["sofort", teil]
+
+                def druecken(wann, methode, pfad):
+                    if wann == "nach" and methode == "POST":
+                        w.e._stop_event.set()                    # gerade gedrueckt: Der Bot-Thread wartet nicht weiter
+                w.b.haken = druecken
+                w.tick(1, pause=0)
+                w.b.haken = lambda *a: None
+                r = w.e.kill()
+                Uhr.vor(600)
+                name = f"Mensch {eigene:g}, Depot {spaet} s spaeter, zweiter Verkauf {teil}"
+                sag(f"   {name}: {r}, Bot besitzt danach {w.b.bot:g}, Mensch {w.b.mensch:g}, Journal {w.journal:g}")
+                still = w.b.bot * w.b.kurs > 1 and not r["errors"]
+                w.b.verzug.update(pos=0)
+                w.neustart()
+                tag(w, d[2], n=12)
+                if still or w.b.mensch != eigene or not passt(w):
+                    schlimm.append(name + (" (Rest verschwiegen)" if still else ""))
+                w.zu()
+    return urteil(schlimm, f"Kill-Switch haelt den Verkauf davor fuer seinen: {schlimm}")
+
+
+@fall
 def anderes_konto():
     """Erst Uebungskonto, dann echtes Konto, und der Ordner data/ blieb liegen. Im neuen Konto haelt ein Mensch denselben ETF."""
     schlimm = []

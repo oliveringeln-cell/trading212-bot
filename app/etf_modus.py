@@ -767,7 +767,7 @@ class EtfModus:
             except Exception as exc:
                 logger.warning("ETF-Modus: Position %s gerade nicht abrufbar: %s", tk, exc)
                 continue
-            if self._im_bestand(a, p):
+            if self._im_bestand(a, p, settings):
                 self._buchen(a, stueck, *self._ausfuehrungskurs(a, p, stueck), settings)
                 return
             if self.e._stop_event.is_set():             # Kill-Switch gedrueckt: nicht weiter warten, er klaert es (not_aus)
@@ -780,12 +780,18 @@ class EtfModus:
         jetzt = float(p.quantity) if p is not None else 0.0
         return (jetzt - a["vorher"]) * (-1 if a["art"] == "VERKAUF" else 1)
 
-    def _im_bestand(self, a: dict, p) -> bool:
+    def _im_bestand(self, a: dict, p, settings: dict) -> bool:
         """Zeigt schon der Bestand, dass die Order ganz ausgefuehrt ist? Laufen mehrere im selben Titel (Kill-Switch neben einem
-        Teilverkauf), laesst sich die Bewegung keiner zuordnen. Dann zaehlt nur die Historie."""
+        Teilverkauf), laesst sich die Bewegung keiner zuordnen. Dann zaehlt nur die Historie. Ebenso, wenn nach einem Verkauf noch mehr
+        daliegt, als uebrig bleiben darf: Dann zeigt das Depot vielleicht gerade erst den Verkauf davor."""
         if sum(x["ticker"] == a["ticker"] for x in self._offene()) != 1 or not _voll(self._bewegt(a, p), a["stueck"]):
             return False
-        return a["art"] == "KAUF" or p is not None or self._wirklich_weg(a)
+        if a["art"] == "KAUF":
+            return True
+        if p is None:
+            return self._wirklich_weg(a)
+        bleibt = self.e._eigene_bestaende(settings).get(a["ticker"], 0.0) + a["journal_vorher"] - a["stueck"]
+        return float(p.quantity) <= bleibt + max(1e-6, 0.002 * a["stueck"])
 
     def _wirklich_weg(self, a: dict) -> bool:
         """Der Bot wollte alles verkaufen, und der Titel steht nicht mehr im Depot. Ist er verkauft, oder kam das Depot nur leer an? Das
@@ -829,7 +835,7 @@ class EtfModus:
         if not a["order_id"]:                  # Der Client sendet abgerundet neu, wenn der Broker weniger Nachkommastellen erlaubt
             a["stueck"] = self.e.client.menge_abrunden(a["ticker"], a["stueck"]) or a["stueck"]
         was, p, jetzt = f"{a['art']} {a['ticker']}", pos.get(a["ticker"]), be.time.time()
-        if self._im_bestand(a, p):
+        if self._im_bestand(a, p, settings):
             logger.warning("ETF-Modus: %s wurde beim Broker ausgefuehrt und wird jetzt gebucht", was)
             self._buchen(a, a["stueck"], *self._ausfuehrungskurs(a, p, a["stueck"]), settings)
             return
