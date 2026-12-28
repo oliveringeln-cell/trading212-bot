@@ -160,7 +160,7 @@ def herkunft(erg: dict) -> str:
     """Welcher Bot-Code, welche Einstellungen, welche Annahmen: ohne das ist ein Ergebnis später nichts wert."""
     anders = ", ".join(f"{n} = {w}" for n, w in (erg.get("einstellungen") or {}).items())
     return (f"Bot-Code: {erg.get('code') or 'unbekannt'}. Abweichende Einstellungen: {anders or 'keine'}. "
-            f"Annahmen: {erg.get('annahmen') or 'unbekannt'}.")
+            f"Annahmen: {erg.get('annahmen') or 'unbekannt'}. Gerechnet mit {erg.get('rechner') or 'unbekannt'}.")
 
 
 def bericht_text(erg: dict, titel: str) -> str:

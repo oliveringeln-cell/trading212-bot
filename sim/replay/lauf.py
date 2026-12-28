@@ -30,7 +30,7 @@ from sim.replay.kurse import NY, Kurse
 from sim.replay.uhr import BotHaengt, Neustart, Uhr
 
 BERLIN = ZoneInfo("Europe/Berlin")
-PROZESSE = 10                         # Standard, auf diesem PC rechnen noch andere mit
+PROZESSE = max(1, min(10, (os.cpu_count() or 1) // 3))      # Standard: ein Drittel der Kerne, dort läuft vielleicht der Live-Bot
 _TICKER = re.compile(r"\b[A-Z0-9]+(?:_[A-Z]{2})?[a-z]?_EQ\b")
 
 
@@ -178,6 +178,7 @@ class Replay:
         return self._wl
 
     def _baue_bot(self):
+        umgebung.ohne_schluessel(self.m)
         client = self.m.trading212_client.Trading212Client("replay", "replay", BASIS_URL)
         return self.m.bot_engine.BotEngine(client=client, state=self.m.state.BotState(), dry_run=False,
                                            settings_getter=self._hole_einstellungen, watchlist_getter=self._hole_watchlist)

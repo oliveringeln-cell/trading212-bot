@@ -33,7 +33,6 @@ REGELN = {
     "zwei_stops": ("mittel", "Zwei Stop-Orders gleichzeitig für denselben Titel"),
     "verkauf_zu_gross": ("mittel", "Verkaufs-Order größer als die Position"),
     "kauf_order_vergessen": ("hoch", "Kauf-Order bleibt beim Broker liegen, der Bot kümmert sich nicht mehr"),
-    "bargeld_negativ": ("hoch", "Bargeld unter null"),
     "position_zu_gross": ("hoch", "Position größer als der eingestellte Anteil am Konto"),
     "risiko_zu_hoch": ("hoch", "Risiko beim Einstieg über dem eingestellten Wert"),
     "kauf_trotz_kill_switch": ("hoch", "Kauf, obwohl das Konto zu weit unter seinem Hoch liegt"),
@@ -197,7 +196,9 @@ class Pruefer:
             if not ab <= t <= bis:
                 self._neu("kauf_ausserhalb_fenster", tk, f"{o.kurz()}: Börse schließt heute um "
                                                          f"{self.r.protokoll.uhr_text(sitzung[1])[11:16]} Uhr")
-        soll = self.kurse.kalender.letzter_fertiger(t)
+        T = self.kurse.titel[o.sym]                          # nach den Tagen des Titels: Fehlt im Archiv einer, kann der Bot nichts dafür
+        fertig = int(np.searchsorted(T.zu, t, side="right"))
+        soll = T.tage[fertig - 1] if fertig else None
         df = getattr(self.r.engine, "_swing_daily", {}).get(o.sym)
         if df is not None and len(df) and soll is not None and df.index[-1].date().toordinal() < soll:
             self._neu("kauf_auf_alten_daten", tk, f"Signal vom {df.index[-1].date()}, letzter Handelstag war "
@@ -211,8 +212,8 @@ class Pruefer:
         self._pos_seit[o.ticker] = f.ts
         if o.kauf or o.ticker not in self.broker.pos:         # neuer Kauf, neuer Stop
             self._stop_hoch.pop(o.ticker, None)
-        if self.broker.bargeld < -0.01:
-            self._neu("bargeld_negativ", o.ticker, f"Bargeld {self.broker.bargeld:.2f} €")
+        if self.broker.bargeld < -0.01:                       # der nachgebaute Broker lehnt so etwas vorher ab, es wäre also sein Fehler
+            raise RuntimeError(f"Fehler im nachgebauten Broker: Bargeld {self.broker.bargeld:.2f} €")
 
     # -- eigene Wahrheit --------------------------------------------------
     def _heute(self) -> str:

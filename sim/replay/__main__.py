@@ -21,9 +21,10 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from sim.replay import bericht, stoerungen
-from sim.replay.umgebung import code_stand
+from sim.replay.umgebung import EIGENER_ORDNER, code_stand, rechner_stand
 from sim.replay.lauf import PROZESSE, Plan, dauer_text, jahre, niedrige_prioritaet, parallel, plan_kopie
 from sim.replay.pruefer import REGELN
+from sim.replay.uhr import echte_uhr
 
 AUSGABE = Path(__file__).resolve().parents[2] / "data" / "replay"
 VON, BIS, BIS_STOERUNG = "2017-01-01", "2026-12-24", "2026-11-10"
@@ -126,7 +127,7 @@ def rechne_lauf(a, ordner: Path) -> list[dict]:
         stuecke = alle[i * len(teile):(i + 1) * len(teile)]
         erg = bericht.verkette(stuecke)
         erg.update(startwert=w, sekunden=round(time.time() - t0, 1), abbrueche=[e["abbruch"] for e in stuecke if e["abbruch"]],
-                   code=code, einstellungen=grund.einstellungen, annahmen=grund.annahmen())
+                   code=code, einstellungen=grund.einstellungen, annahmen=grund.annahmen(), rechner=rechner_stand())
         ergebnisse.append(erg)
     return ergebnisse
 
@@ -171,7 +172,7 @@ def befehl_stoerung(a) -> int:
         daten = stoerungen.lauf_daten(nr, art, tage)
         daten["einstellungen"].update(grund.einstellungen)
         plaene.append(plan_kopie(grund, name=f"{art}-{nr}", ordner=str(ordner / f"{art}-{nr}"), startwert=nr, **daten))
-    kopf = dict(app=a.app or "", code=code, annahmen=grund.annahmen(), startwert=a.startwert, laeufe=a.laeufe, arten=arten)
+    kopf = dict(app=a.app or "", code=code, annahmen=grund.annahmen(), rechner=rechner_stand(), startwert=a.startwert, laeufe=a.laeufe, arten=arten)
     da: dict[int, dict] = {}
 
     def melden(i, e):
@@ -230,7 +231,8 @@ def schreibe_stoerung(a, ordner: Path, kopf: dict, ergebnisse: list[dict]) -> tu
 
 def stoerungs_bericht(zeilen: list[dict], alle: list[dict], kopf: dict) -> str:
     """Tabelle: je Störungsart, wie viele Läufe einen Verstoß hatten und welchen."""
-    z = [f"# Störungsläufe ({len(zeilen)})", "", f"Bot-Code: {kopf['code']}. Annahmen: {kopf['annahmen']}.", "",
+    z = [f"# Störungsläufe ({len(zeilen)})", "", f"Bot-Code: {kopf['code']}. Annahmen: {kopf['annahmen']}. "
+         f"Gerechnet mit {kopf.get('rechner') or 'unbekannt'}.", "",
          "Gezählt werden Läufe mit mindestens einem Verstoß. „gemeldet“: Der Bot hat selbst um Hilfe gerufen.", "",
          "| Störungsart | Läufe | mit Käufen | ohne schweren Verstoß | schwere Verstöße (Läufe) |", "|---|---|---|---|---|"]
     je_lauf = defaultdict(set)
@@ -286,6 +288,7 @@ def befehl_zukunft(a) -> int:
     tag = dt.date.fromisoformat(a.stichtag)
     a.von, a.bis = a.von or (tag - dt.timedelta(days=90)).isoformat(), (tag + dt.timedelta(days=30)).isoformat()
     ok, text = pruefe(grundplan(a, ordner), a.stichtag, a.prozesse)
+    text += f"\nBot-Code: {code_stand(a.app)}. Gerechnet mit {rechner_stand()}.\n"
     (ordner / "bericht.md").write_text(text, encoding="utf-8")
     print(text)
     return 0 if ok else 1
@@ -294,7 +297,7 @@ def befehl_zukunft(a) -> int:
 def befehl_eichung(a) -> int:
     from sim.replay.eichung import pruefe
     ordner = neuer_ordner(a.name or "eichung")
-    text = pruefe(a.von, a.bis, a.db, a.app)
+    text = pruefe(a.von, a.bis, a.db, a.app) + f"\nBot-Code: {code_stand(a.app)}. Gerechnet mit {rechner_stand()}.\n"
     (ordner / "bericht.md").write_text(text, encoding="utf-8")
     print(text)
     return 0
@@ -350,6 +353,8 @@ def main(argv=None) -> int:
     p.set_defaults(fn=befehl_eichung, von="2024-12-02", bis="2026-12-23")
     a = ap.parse_args(argv)
     niedrige_prioritaet()
+    for stelle in echte_uhr(Path(a.app or EIGENER_ORDNER)):
+        print(f"ACHTUNG: Diese Stelle im Bot-Code liest die echte statt der künstlichen Uhr: {stelle}", flush=True)
     try:
         return a.fn(a)
     except FileNotFoundError as exc:                       # meist fehlt auf diesem Rechner das Kerzen-Archiv

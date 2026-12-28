@@ -29,7 +29,9 @@ Stand: 2026-12-28 · Auftrag Oliver · Code `sim/replay/`, Test `tests/test_repl
 - `--setze NAME=WERT` ändert eine Einstellung nur für diesen Lauf. Achtung: Varianten der Taktik zu vergleichen ist eine Suche und gehört ins `suchprotokoll.csv` (`suchregeln.md`).
 - Ergebnisse liegen in `data/replay/<Name>_<Zeit>/`: `bericht.md`, `trades.csv`, `orders.csv`, `konto.csv`, `verstoesse.csv` und je Lauf `ablauf.log`. Nichts davon kommt ins Repo. Störungsläufe speichern Zwischenstände, ein abgebrochener Lauf ist also nicht umsonst. Platz: rund 0,3 MB je Störungslauf.
 - Kurse: Kerzen-Archiv (`betrieb.md`), nur lesend. Es liegt auf Olivers PC, anderer Ort über die Umgebungsvariable `KERZEN_DB`. Ohne Archiv läuft nur der Test.
-- Der Replay rechnet mit niedriger Priorität und 10 Prozessen, mehr mit `--prozesse`.
+- Der Replay rechnet mit niedriger Priorität und einem Drittel der Kerne (höchstens 10 Prozesse), mehr oder weniger mit `--prozesse`. Auf dem Mac mit dem Live-Bot klein halten.
+- **Schreibsperre:** Der Bot kann im Replay nicht in seinen eigenen Ordner schreiben und keine `.env` lesen. Versucht er es, bricht der Lauf ab und nennt den Pfad. `--app` darf also auch auf den Ordner des Live-Bots zeigen.
+- Jeder Bericht nennt Python, numpy, pandas und das Betriebssystem. Warnt er vor dem numpy-Fehler 28681: siehe `fallen.md`.
 
 ## Ergebnis 2017 bis 2026
 Start 1.000 €. Kosten: 0,15 % Währungsgebühr je Richtung, Spanne Geld/Brief 0,04 % (in den ersten 15 Minuten dreimal so viel), Rutscher 0,05 % je Ausführung. Der Bot kauft Teile von Aktien (`--bruchteile`), außer im letzten Lauf.
@@ -86,6 +88,8 @@ Ob ein früherer Kauf besser wäre, könnte der Replay messen. Das wäre eine ne
 - Vor 2024-12 gibt es nur Tageskerzen. Der Verlauf innerhalb des Tages ist erzeugt.
 - Feine Kerzen zählen nur, wenn sie höchstens 1 % außerhalb der Tageskerze liegen. 43 Titel-Tage fallen durch (noch nicht eingerechneter Aktiensplit oder Fehlspitze bei Yahoo) und werden erzeugt.
 - Das Volumen der laufenden Kerze ist aus dem fertigen Tag abgeleitet, also ein kleiner Blick in die Zukunft. Der Swing-Modus nutzt kein Volumen. Wer den alten Intraday-Modus im Replay rechnen will, muss das vorher ändern.
+- Ein Limit genau auf dem Tagestief oder Tageshoch gilt als voll ausgeführt. In echt stünde man dort in der Schlange. Beim Bot kaum von Belang, seine Limits liegen über dem Kurs.
+- Erzeugte Verläufe springen zwischen zwei 5-Minuten-Kerzen um höchstens rund 0,01 bis 0,03 %. Nicht geändert, weil sonst die Startwerte in der Fehlerliste nichts mehr nachstellen.
 - EUR/USD kommt aus Tageskerzen, im einzelnen Moment 0,2 bis 0,3 % ungenau, aber nicht in eine Richtung.
 - Nicht geprüft: der Yahoo-Abruf selbst (`market_data.py`), das Dashboard, andere Märkte als US, der alte Intraday-Modus, der ETF-Modus (siehe unten).
 - Das nachgebaute Trading 212 folgt den am Übungskonto gemessenen Antworten und der API-Doku (`architektur.md`). Ausgeführte Orders sind dort noch nicht gemessen, und die Ablehnung `price-too-far` ist nicht nachgebaut. Der erste echte Trade bleibt der erste echte Test.
@@ -163,7 +167,7 @@ Je Störungsart 20 kurze Läufe, für alle drei Stände dieselben. Gezählt sind
 - **Der Preis:** In 16 der 380 Läufe sperrt sich der Bot mit PR #8, weil er nicht weiß, ob gekauft wurde. In 9 davon lag wirklich eine Position da, in 7 nicht. Er kauft erst wieder, wenn ein Mensch nachgesehen hat.
 - **Die Bot-Härtung räumt fast alles auf:** In 95 der 140 Läufe ist der schwere Verstoß weg, neue gibt es nicht. Bei Netzausfall mitten im Kauf fehlen Journal-Eintrag und Stop nur so lange, wie das Netz weg ist (8 bis 19 Minuten). Danach trägt der Bot den Kauf selbst nach. Teilverkauf von Hand und Aktiensplit meldet er und sperrt sich.
 - **Was dort noch ungemeldet bleibt:** nur die vergessene Pause (Fehler 11). Feiertage und halbe Handelstage (Fehler 20) kennt auch der gehärtete Bot nicht. Beides steht noch nicht in der Liste „Bekannt, nicht behoben“ von PR #19. Verwandt mit der Pause: Auch der Notfall-Knopf gilt nur bis zum nächsten Programmstart, das meldet PR #19 selbst.
-- **Nie aufgetreten,** auf keinem der drei Stände: gesunkener Stop, nicht ausgeführter Stop, Bargeld unter null, Kauf bei ausgeschaltetem Marktfilter, Programmabsturz, hängender Durchlauf.
+- **Nie aufgetreten,** auf keinem der drei Stände: gesunkener Stop, nicht ausgeführter Stop, Kauf bei ausgeschaltetem Marktfilter, Programmabsturz, hängender Durchlauf.
 - Ein Lauf dauert im Schnitt drei Wochen Börsenzeit, 380 Läufe sind zusammen 24 Jahre. Sie treffen bewusst die heiklen Momente. Die Zahlen sagen also, **was** schiefgehen kann, nicht, wie oft es im Alltag passiert.
 
 ## Was für den ETF-Modus noch fehlt
@@ -183,8 +187,8 @@ Was heute schon geht: `--app <ETF-Ordner>` prüft dort den Swing-Teil. In 189 gl
 | `uhr.py` | Künstliche Zeit für alle Module in `app/`. Warten stellt die Uhr vor |
 | `kurse.py` | Kurse aus dem Archiv, nur bis zum künstlichen Jetzt. Tagesverlauf aus echten 5-Minuten-Kerzen (ab 2026-10-21), echten Stundenkerzen (ab 2024-12) oder erzeugt |
 | `broker.py` | Nachgebautes Trading 212: Konto, Orders, Gebühr, Spanne, Kurslücken, HTTP-Schnittstelle mit Rate-Limits |
-| `umgebung.py` | Lädt den Bot aus einem Ordner und sperrt Netz und Schlüssel |
+| `umgebung.py` | Lädt den Bot aus einem Ordner, sperrt Netz, Schlüssel und das Schreiben in diesen Ordner |
 | `lauf.py` | Treibt die echte Schleife `_run_loop`, mehrere Läufe parallel |
-| `pruefer.py` | 28 Regeln, zu jedem Verstoß Zeit, Titel und Ablauf |
+| `pruefer.py` | 27 Regeln, zu jedem Verstoß Zeit, Titel und Ablauf |
 | `stoerungen.py` | 19 Arten von Störungen, mit Startwert wiederholbar |
 | `bericht.py`, `vergleich.py`, `zukunft.py`, `eichung.py` | Berichte und Gegenproben |
