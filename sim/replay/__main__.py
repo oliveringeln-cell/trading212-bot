@@ -172,16 +172,38 @@ def befehl_stoerung(a) -> int:
         daten = stoerungen.lauf_daten(nr, art, tage)
         daten["einstellungen"].update(grund.einstellungen)
         plaene.append(plan_kopie(grund, name=f"{art}-{nr}", ordner=str(ordner / f"{art}-{nr}"), startwert=nr, **daten))
-    fertig = [0]
+    kopf = dict(app=a.app or "", code=code, annahmen=grund.annahmen(), startwert=a.startwert, laeufe=a.laeufe, arten=arten)
+    da: dict[int, dict] = {}
 
     def melden(i, e):
-        fertig[0] += 1
-        if fertig[0] % max(25, len(plaene) // 40) == 0 or fertig[0] == len(plaene):
-            print(f"  {fertig[0]} von {len(plaene)} fertig", flush=True)
+        for k in ("orders", "konto"):                          # braucht der Bericht nicht, bei tausenden Läufen viel Speicher
+            e.pop(k, None)
+        da[i] = e
+        if len(da) % max(25, len(plaene) // 40) == 0:
+            try:
+                schreibe_stoerung(a, ordner, kopf, [da[k] for k in sorted(da)])
+            except OSError as exc:                             # z. B. gerade in Excel geöffnet: weiterrechnen
+                print(f"  Zwischenstand nicht gespeichert: {exc}", flush=True)
+            print(f"  {len(da)} von {len(plaene)} fertig", flush=True)
     ergebnisse = parallel(plaene, a.prozesse, melden)
-    _pruefe_fehler(ergebnisse)
+    text, alle = schreibe_stoerung(a, ordner, kopf, ergebnisse)
+    print("\n" + text)
+    if a.zeige:
+        for v in alle:
+            print(bericht.ablauf_text(v) + "\n")
+        for e in ergebnisse:
+            print(f"Vollständiger Ablauf: {ordner / e['name'] / 'ablauf.log'}")
+    return 1 if any(e.get("fehler") for e in ergebnisse) else 0
+
+
+def schreibe_stoerung(a, ordner: Path, kopf: dict, ergebnisse: list[dict]) -> tuple[str, list[dict]]:
+    """Schreibt Tabellen und Bericht. Auch unterwegs, damit ein abgebrochener Nachtlauf nicht umsonst war.
+    Stürzt der Replay selbst in einem Lauf ab, zählen die anderen trotzdem."""
     zeilen, alle, mehr = [], [], schalter(a)
+    kaputt = [e for e in ergebnisse if e.get("fehler")]
     for e in ergebnisse:
+        if e.get("fehler"):
+            continue
         st = e["stoerungen"]
         for v in e["verstoesse"]:
             alle.append({**v, "lauf": e["name"], "art": st["art"],
@@ -193,20 +215,18 @@ def befehl_stoerung(a) -> int:
     bericht.schreibe_csv(ordner / "verstoesse.csv", alle, ["lauf", "schwere", "regel", "zeit", "titel", "dauer_min", "gemeldet",
                                                           "text", "befehl"])
     (ordner / "verstoesse.json").write_text(json.dumps(alle, ensure_ascii=False, indent=1), encoding="utf-8")
-    kopf = dict(app=a.app or "", code=code, annahmen=grund.annahmen(), startwert=a.startwert, laeufe=a.laeufe, arten=arten,
-                zeilen=zeilen)
-    (ordner / "laeufe.json").write_text(json.dumps(kopf, ensure_ascii=False, indent=1), encoding="utf-8")
+    (ordner / "laeufe.json").write_text(json.dumps({**kopf, "zeilen": zeilen}, ensure_ascii=False, indent=1), encoding="utf-8")
     text = stoerungs_bericht(zeilen, alle, kopf)
+    if len(ergebnisse) < kopf["laeufe"]:
+        text = f"**Zwischenstand: {len(ergebnisse)} von {kopf['laeufe']} Läufen.**\n\n{text}"
     if a.gegen:
         text += "\n" + gegen_bericht(Path(a.gegen), alle, zeilen)
+    if kaputt:
+        (ordner / "abstuerze.txt").write_text("\n\n".join(f"{e['name']}: {e['fehler']}\n{e['spur']}" for e in kaputt), encoding="utf-8")
+        text += (f"\n**Abgestürzt: {len(kaputt)} von {len(ergebnisse)} Läufen**, sie fehlen oben. Das ist ein Fehler im Replay, "
+                 f"nicht im Bot: {', '.join(e['name'] for e in kaputt[:5])}. Einzelheiten: `abstuerze.txt`.\n")
     (ordner / "bericht.md").write_text(text, encoding="utf-8")
-    print("\n" + text)
-    if a.zeige:
-        for v in alle:
-            print(bericht.ablauf_text(v) + "\n")
-        for e in ergebnisse:
-            print(f"Vollständiger Ablauf: {ordner / e['name'] / 'ablauf.log'}")
-    return 0
+    return text, alle
 
 
 def stoerungs_bericht(zeilen: list[dict], alle: list[dict], kopf: dict) -> str:

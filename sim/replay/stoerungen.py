@@ -16,7 +16,7 @@ import httpx
 
 from sim.replay.broker import Fill, Order
 from sim.replay.kurse import INDEX, lese_tage, oeffne_archiv
-from sim.replay.uhr import Neustart
+from sim.replay.uhr import Neustart, UhrSperre
 
 ARTEN = {
     "antwort_verloren": "Order angenommen, die Antwort kommt nie an",
@@ -401,7 +401,13 @@ class Stoerer:
         self.zaehler["not_aus"] += 1
         self.r.protokoll("Mensch", "not_aus", "", "drückt den Notfall-Knopf (alles verkaufen, Bot stoppen)")
         self.r.pruefer.not_aus_gedrueckt = True
-        self.r.engine.kill(liquidate_all=self.rng.random() < 0.3)
+        bot, alles = self.r.engine, self.rng.random() < 0.3
+        sperre = next((s for s in vars(bot).values() if isinstance(s, UhrSperre) and s.besetzt()), None)
+        if sperre is None:
+            bot.kill(liquidate_all=alles)
+        else:                                                 # gehärteter Bot, mitten im Kauf: Stopp-Zeichen sofort,
+            bot._stop_event.set()                             # verkauft wird erst, wenn der Kauf fertig ist
+            sperre.danach(lambda: bot.kill(liquidate_all=alles))
 
     def pause_nach_stopp(self) -> float:
         return self.rng.uniform(1, 40) * 3600

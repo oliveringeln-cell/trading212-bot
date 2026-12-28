@@ -350,7 +350,7 @@ def _arbeite(plan: Plan) -> dict:
     """Läuft in einem eigenen Prozess. Ein Fehler im Replay selbst soll die anderen Läufe nicht mitreißen."""
     try:
         return Replay(plan).laufe()
-    except Exception as exc:
+    except (Exception, Neustart, BotHaengt) as exc:      # die letzten zwei sind keine Exception, parallel() würde ewig warten
         import traceback
         return {"name": plan.name, "fehler": f"{type(exc).__name__}: {exc}", "spur": traceback.format_exc()[-3000:]}
 

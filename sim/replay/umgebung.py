@@ -252,12 +252,12 @@ def setup_gedaechtnis(strategie_klasse):
 
     def evaluate(self, d):
         e = merk.get(id(d))
-        if e is not None and e[0] is d and e[1] is self.settings:
+        if e is not None and e[0] is d and e[1] == self.settings:      # nach Inhalt: neuere Bot-Stände lesen sie jede Minute neu
             return e[2]
         r = echt(self, d)
         if len(merk) > 400:
             merk.clear()
-        merk[id(d)] = (d, self.settings, r)
+        merk[id(d)] = (d, dict(self.settings), r)
         return r
     return evaluate
 

@@ -18,12 +18,12 @@ import httpx
 import numpy as np
 import pandas as pd
 
-from sim.replay import stoerungen, umgebung
+from sim.replay import __main__ as cli, stoerungen, umgebung
 from sim.replay.broker import BASIS_URL, Abgelehnt, Broker
 from sim.replay.eichung import form
 from sim.replay.kurse import NY, Kalender, Kurse, Tagesverlauf, erzeuge_verlauf
 from sim.replay.lauf import Plan, Replay
-from sim.replay.uhr import Neustart, Uhr, Zeitersatz
+from sim.replay.uhr import Neustart, Uhr, UhrSperre, Zeitersatz
 from sim.replay.zukunft import orders_bis
 
 T_START = time.time()
@@ -72,6 +72,19 @@ try:
         raise AssertionError("Ein Neustart darf nicht wie ein normaler Fehler abgefangen werden")
 except Neustart:
     pass
+# Sperre des gehärteten Bots: Ein Knopfdruck mitten im Kauf läuft erst, wenn der Bot sie ganz losgelassen hat
+sperre, folge = UhrSperre(), []
+with sperre:
+    with sperre:
+        sperre.danach(lambda: folge.append("Knopf"))
+    folge.append("Kauf fertig")
+assert folge == ["Kauf fertig", "Knopf"] and not sperre.besetzt()
+try:
+    with sperre:
+        sperre.danach(lambda: folge.append("Knopf nach Absturz"))
+        raise Neustart()
+except Neustart:
+    assert len(folge) == 2 and not sperre.besetzt()
 print("OK 1: künstliche Uhr ersetzt alle Zeit-Aufrufe in app/, Wecker in richtiger Reihenfolge, danach alles wie vorher")
 
 # ------------------------------------------------------------------ 2 Tagesverläufe
@@ -365,6 +378,12 @@ for art in ("antwort_verloren", "gemischt"):
     assert a["fingerabdruck"] == b2["fingerabdruck"] and a["verstoesse"] == b2["verstoesse"]    # Störungen sind wiederholbar
     assert sum(a["stoerungen"]["ausgeloest"].values()) > 0
 assert set(stoerungen._MISCHBAR) < set(stoerungen.ARTEN)
+# Stürzt der Replay selbst in einem von vielen Läufen ab, zählen die anderen trotzdem
+schalter = SimpleNamespace(app=None, bruchteile=True, von=cli.VON, bis=cli.BIS_STOERUNG, kapital=1000.0, spanne=4.0, rutscher=5.0, setze=[], gegen=None)
+text, _ = cli.schreibe_stoerung(schalter, TMP, {"code": "Test", "annahmen": "keine", "laeufe": 3},
+                                [{**a, "name": "gemischt-5"}, {"name": "gemischt-6", "fehler": "ValueError: Test", "spur": "Zeile 1"}])
+assert "Zwischenstand: 2 von 3" in text
+assert "| gemischt | 1 |" in text and "1 von 2 Läufen" in text and "ValueError" in (TMP / "abstuerze.txt").read_text(encoding="utf-8"), text
 print("OK 9: Neustart mit offener Position übersteht der Bot, Störungen sind mit demselben Startwert genau wiederholbar")
 
 print(f"\nAlle Replay-Tests bestanden ({time.time() - T_START:.0f} s)")

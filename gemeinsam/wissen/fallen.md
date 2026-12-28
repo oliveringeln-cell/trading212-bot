@@ -2,6 +2,8 @@
 
 Stand: 2026-12-12 · Behobenes nicht löschen, sondern mit Datum als behoben markieren.
 
+**Lies auch:** `replay.md`. Dort steht, welche Fehler die Simulation des echten Bots gefunden hat, jeder mit einem Befehl zum Nachstellen.
+
 ## Ungeprüft
 - **Broker-Stop:** nur mit Fake-Broker getestet. Der erste echte Trade ist der erste Live-Test.
 - Quartalstermine (`Ticker.calendar`) nur mit künstlichen Daten getestet.

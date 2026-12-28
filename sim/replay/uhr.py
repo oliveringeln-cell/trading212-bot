@@ -89,7 +89,7 @@ class Uhr:
 
 
 # ---------------------------------------------------------------------------
-# Ersatz für threading.Event / threading.Thread: alles läuft in EINEM Faden, reproduzierbar
+# Ersatz für threading.Event / Thread / RLock: alles läuft in EINEM Faden, reproduzierbar
 # ---------------------------------------------------------------------------
 class UhrEvent:
     """Wie threading.Event, aber wait() stellt die künstliche Uhr vor."""
@@ -146,6 +146,41 @@ class UhrThread:
             self._target(*self._args, **self._kwargs)
         finally:
             self.fertig = True
+
+
+class UhrSperre:
+    """Wie threading.RLock. Im gehärteten Bot kommt der Notfall-Knopf aus einem zweiten Faden und wartet auf dieser Sperre,
+    bis ein laufender Kauf fertig ist. Hier gibt es nur einen Faden, der die Sperre immer sofort bekommt. Der Knopfdruck
+    wird deshalb mit danach() vorgemerkt und läuft, sobald der Bot sie loslässt."""
+
+    def __init__(self):
+        self._tiefe = 0
+        self._danach: list[Callable[[], None]] = []
+
+    def besetzt(self) -> bool:
+        return self._tiefe > 0
+
+    def danach(self, fn: Callable[[], None]) -> None:
+        self._danach.append(fn)
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        self._tiefe += 1
+        return True
+
+    def release(self) -> None:
+        if not self._tiefe:
+            raise RuntimeError("cannot release un-acquired lock")
+        self._tiefe -= 1
+        while not self._tiefe and self._danach:
+            self._danach.pop(0)()
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, typ, *rest) -> None:
+        if typ is not None and issubclass(typ, (Neustart, BotHaengt)):
+            self._danach.clear()                               # der Prozess ist weg, mit ihm der Knopfdruck
+        self.release()
 
 
 # ---------------------------------------------------------------------------
@@ -265,7 +300,7 @@ def ersatz_tabelle(uhr: Uhr) -> dict[int, object]:
         localtime=lokal, gmtime=lambda sek=None: _time.gmtime(uhr.jetzt if sek is None else sek),
         strftime=lambda fmt, t=None: _time.strftime(fmt, t if t is not None else lokal()),
     )
-    faeden = _ModulErsatz(_threading, Event=lambda: UhrEvent(uhr), Thread=UhrThread)
+    faeden = _ModulErsatz(_threading, Event=lambda: UhrEvent(uhr), Thread=UhrThread, RLock=UhrSperre)
     return {
         id(_time): zeit,
         id(_time.time): uhr.time,
@@ -279,6 +314,7 @@ def ersatz_tabelle(uhr: Uhr) -> dict[int, object]:
         id(_threading): faeden,
         id(_threading.Event): faeden.Event,
         id(_threading.Thread): UhrThread,
+        id(_threading.RLock): UhrSperre,
     }
 
 

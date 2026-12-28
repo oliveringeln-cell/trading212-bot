@@ -8,6 +8,10 @@ Drei Quellen für den Verlauf INNERHALB eines Tages, in dieser Reihenfolge:
 
 Der Broker (broker.py) und der Kursabruf des Bots lesen denselben Verlauf. Die laufende Tageskerze enthält nur
 den bisherigen Verlauf, so liefert Yahoo sie auch.
+
+Gelesen wird mit eigenem SQL statt mit sim/kerzen/archiv.lesen. Für unsere Titel kommt dasselbe heraus (geprüft
+2026-12-27), nur an 17 Titel-Tagen mit Stundenkerzen rechnet `lesen` einen Aktiensplit nach. Diese Tage fallen hier
+durch die 1-%-Regel (_verlauf_neu), dann gilt Quelle 3.
 """
 from __future__ import annotations
 
@@ -436,7 +440,7 @@ class Kurse:
             return None
         k = np.full((n, 4), np.nan)
         k[platz] = z[:, 1:5]
-        for i in np.flatnonzero(np.isnan(k[:, 0])):           # einzelne fehlende Kerzen: Kurs bleibt stehen
+        for i in np.flatnonzero(np.isnan(k[:, 0])):           # fehlende Kerze: Kurs bleibt stehen (an halben Tagen die letzten zwei)
             k[i] = k[i - 1, 3]
         return verlauf_aus_kerzen(k)
 

@@ -32,6 +32,8 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
     pruefung.py           Läufe, Walk-Forward, Hold-out, Gates, Vergleichsbericht data/lab/berichte/vergleich-*.md/.csv
     taktiken.py           Schnittstelle und Verzeichnis der Taktiken (so schließt man neue an)
     abgleich.py           Ausführungsmodell gegen echte Käufe aus data/journal.db (nur auf dem Mac)
+  replay/               Replay: der echte, unveränderte Bot auf alten Kursen, mit nachgebautem Trading 212, Prüfer und Störungen:
+                        python -m sim.replay lauf | stoerung | vergleich | zukunft | eichung (Anleitung, Ergebnis, Fehlerliste: replay.md)
 run.py          Start, Dashboard auf http://127.0.0.1:8000
 settings.json (gemeinsam), settings.local.json (je Rechner, nicht im Repo), watchlist.json ("market": "EU"/"US"), datahub.json
 settings_trennen.py  einmaliger Umstieg auf settings.local.json, zeigt sonst die wirksamen Werte
