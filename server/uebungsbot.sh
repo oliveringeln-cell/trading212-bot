@@ -38,6 +38,12 @@ stop() { trap - ERR; echo "ABBRUCH: $*" >&2 || true; exit 1; }
 als()  { sudo -H -u "$BENUTZER" "$@"; }                                     # als Benutzer des Bots
 bot_python() { als env -C "$ZIEL" PYTHONIOENCODING=utf-8 "$PAKETE/aktuell/bin/python" "$@"; }
 da()   { sudo test -f "$ZIEL/settings.local.json" || stop "Der Übungs-Bot ist nicht eingerichtet. Erst: einrichten COMMIT"; }
+still() {                               # führt einen Befehl aus und zeigt seine Ausgabe erst danach, und nur bei einem Fehler. Ohne das
+  local aus                             # schreibt git in eine abgerissene Verbindung und stirbt daran, mitten im Umschalten
+  if aus=$("$@" 2>&1); then return 0; fi
+  sag "$aus"
+  return 1
+}
 laeuft() {                              # auch „wartet gerade auf den nächsten Startversuch“ zählt als laufend
   case "$(systemctl show -p ActiveState --value "$DIENST")" in active|activating|reloading|deactivating) return 0 ;; esac
   return 1
@@ -231,17 +237,17 @@ aktualisieren() {
   # Bis hier lief der alte Bot ungestört weiter. Ab jetzt wird nichts mehr aus dem Netz geholt, und eine abgerissene
   # Verbindung (SSH) hält das Skript nicht mehr an. Sonst bliebe der Bot aus.
   trap '' HUP INT TERM PIPE
-  if laeuft; then lief=ja; sudo systemctl stop "$DIENST"; fi
-  if umschalten "$neu" "$neue_pakete"; then
+  if laeuft; then lief=ja; still sudo systemctl stop "$DIENST" || stop "Der Dienst ließ sich nicht stoppen. Es bleibt bei ${alt:0:7}."; fi
+  if still umschalten "$neu" "$neue_pakete"; then
     if [ $lief = nein ]; then sag "Umgeschaltet auf ${neu:0:7}. Der Bot war aus und bleibt aus."; return; fi
-    if hochfahren; then sag "Läuft mit ${neu:0:7}"; status || true; return; fi
+    if still hochfahren; then sag "Läuft mit ${neu:0:7}"; status || true; return; fi
     protokoll
   fi
   sag "Die neue Fassung läuft nicht sauber. Zurück zu ${alt:0:7}"
-  sudo systemctl stop "$DIENST" || true
-  umschalten "$alt" "$alte_pakete" || stop "Auch das Zurückschalten ging nicht (Grund darüber). Der Bot ist aus."
+  still sudo systemctl stop "$DIENST" || true
+  still umschalten "$alt" "$alte_pakete" || stop "Auch das Zurückschalten ging nicht (Grund darüber). Der Bot ist aus."
   if [ $lief = nein ]; then stop "Zurückgenommen. Der Bot war aus und bleibt aus."; fi
-  hochfahren || stop "Auch die alte Fassung läuft nicht. Liegt es am Netz oder an Trading 212? Der Dienst versucht es weiter."
+  still hochfahren || stop "Auch die alte Fassung läuft nicht. Liegt es am Netz oder an Trading 212? Der Dienst versucht es weiter."
   stop "Zurückgenommen. Es läuft wieder ${alt:0:7}."
 }
 
