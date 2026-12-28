@@ -7,7 +7,8 @@ import json, os, pathlib, sqlite3, sys, tempfile, time
 
 import httpx
 
-from nachbau_t212 import (A, B, KURS, MELDUNGEN, SET, T212MitBuch, Uhr, be, bot, broker, gesperrt, im_journal, journal, letzter_trade, tick)
+from nachbau_t212 import (A, B, KURS, MELDUNGEN, SET, Absturz, T212MitBuch, Uhr, be, bot, broker, gesperrt, im_journal, journal,
+                          letzter_trade, tick)
 from test_ablaeufe import NUR_A, eigene, nicht_schreibbar, schleife, verkaufs_posts
 from app.config import DEFAULT_SETTINGS
 from app.state import BotStatus
@@ -517,6 +518,42 @@ def test_a19_neustart_waehrend_der_stop_ungeklaert_ist():
         e = bot(b, o, wl=NUR_A)[0]
         assert not e.broker_stops.orders and set(e.broker_stops.verschwunden) <= {"C"}, kaputt
     print("OK A19: Neustart, waehrend der Stop ungeklaert ist -> kein zweiter Verkauf")
+
+
+def test_a20_neustart_direkt_nach_einem_verkauf():
+    """Der Bot sendet den Verkauf und stirbt, bevor er die Antwort hat. Der neue Prozess weiss nichts davon. Die Historie hinkt nach oder
+    antwortet nicht, oder der Verkauf liegt noch offen beim Broker (Handel ausgesetzt). Im selben Titel haelt ein Mensch eigene Stuecke."""
+    for fall in ("Historie hinkt nach", "Historie tot", "offen, Orders nicht abrufbar"):
+        b, e, o = gekauft(EIGEN)
+        Uhr.vor(900)                                  # die Datei des Menschen ist nicht mehr frisch
+        b.auto_stop = False
+        b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+        if "hinkt" in fall:
+            b.hist_verzug = 200.0
+        if "offen" in fall:
+            b.fuellplan = lambda x: [(300.0, abs(x["quantity"]))]
+        senden = e.client.place_market_order
+        def stirbt(*a, **k):
+            senden(*a, **k)
+            raise Absturz()
+        e.client.place_market_order = stirbt
+        try:
+            tick(e)
+            raise SystemExit("Prozess lebt noch")
+        except Absturz:
+            pass
+        b.bei_get = ((lambda pfad, n: "502" if pfad == "/equity/history/orders" else None) if "tot" in fall else
+                     (lambda pfad, n: "502" if pfad == "/equity/orders" else None) if "offen" in fall else (lambda pfad, n: None))
+        e = bot(b, o, wl=NUR_A)[0]
+        for _ in range(3):
+            tick(e)
+            assert len(verkaufs_posts(b)) == 1 and b.bestand(A) >= EIGEN and not b.stops(), (fall, len(verkaufs_posts(b)), b.bestand(A), b.stops())
+        b.bei_get = lambda pfad, n: None
+        for _ in range(6):
+            tick(e)
+        assert len(verkaufs_posts(b)) == 1 and b.bestand(A) == EIGEN and not journal(e), (fall, b.bestand(A), journal(e))
+        assert letzter_trade(e)["exit_price_source"] == "broker", (fall, letzter_trade(e))
+    print("OK A20: Neustart direkt nach einem Verkauf -> kein zweiter, die Stuecke des Menschen bleiben")
 
 
 # ================================================================ B) Das Depot stimmt gerade nicht
