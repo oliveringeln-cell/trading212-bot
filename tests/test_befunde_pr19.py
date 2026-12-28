@@ -558,9 +558,9 @@ def test_a20_neustart_direkt_nach_einem_verkauf():
     print("OK A20: Neustart direkt nach einem Verkauf -> kein zweiter, die Stuecke des Menschen bleiben")
 
 
-def vom_bot_verkauft(b, menge):
-    """Der Mensch verkauft in der App Stuecke des Bots."""
-    b.von_hand_verkaufen(A, menge, stops_weg=False)
+def vom_bot_verkauft(b, menge, stops_weg=False):
+    """Der Mensch verkauft in der App Stuecke des Bots. stops_weg: Er storniert dafuer den Stop, der sie reserviert."""
+    b.von_hand_verkaufen(A, menge, stops_weg=stops_weg)
     b.buchungen += [(A, menge, "mensch"), (A, -menge, "bot")]
 
 
@@ -817,6 +817,35 @@ def test_a28_die_historie_zeigt_noch_nicht_alles():
         assert (im_journal(e) == 1.53) == (i < 4), (i, journal(e))
     assert im_journal(e) == 0.83, journal(e)          # laut seiner Datei waren 5,3 seine, also 0,7 vom Bot
     print("OK A28: Historie noch nicht vollstaendig -> erst warten, dann buchen. Der Stop liegt nie auf Stuecken des Menschen")
+
+
+def test_a29_stop_loss_in_der_minute_des_handverkaufs():
+    """Ein Mensch hat eben Stuecke des Bots verkauft und die Datei gespeichert, da greift der Stop-Loss. Die Historie ist dann evtl. noch
+    nicht vollstaendig (siehe A28). Der Bot wartet einen Durchlauf, statt mit seiner alten Stueckzahl zu verkaufen
+    (Zufallstests 1030889 und 1032182)."""
+    b, e, o = gekauft(2.0)                             # verkauft alles vom Bot, danach eine eigene. Das Depot kommt 60 s verspaetet
+    Uhr.vor(700)
+    b.verzug = 60.0
+    vom_bot_verkauft(b, b.gehoert("bot"), stops_weg=True); eigene(o, {A: 2.0}); Uhr.vor(60)
+    b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] * 0.94, 2)); Uhr.vor(30)
+    b.von_hand_verkaufen(A, 1.0, stops_weg=False); eigene(o, {A: 1.0}); Uhr.vor(6)
+    for _ in range(4):
+        tick(e)
+        assert b.bestand(A) == b.gehoert("mensch") == 1.0 and not verkaufs_posts(b), (b.bestand(A), verkaufs_posts(b))
+    assert not journal(e) and letzter_trade(e)["exit_reason"].startswith("Abgleich: von Hand verkauft"), letzter_trade(e)
+
+    b, e, o = gekauft(2.0)                             # verkauft einen Teil vom Bot und kauft selbst nach, waehrend der Bot aus ist
+    Uhr.vor(700)
+    vom_bot_verkauft(b, 1.0, stops_weg=True); eigene(o, {A: 2.0}); Uhr.vor(5)
+    b.von_hand_kaufen(A, 3.0)
+    b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.5, 2)); Uhr.vor(40)
+    wartet = 0
+    for _ in range(4):
+        tick(e)
+        wartet += bool(journal(e))
+        assert b.gehoert("mensch") == 5.0, (b.bestand(A), verkaufs_posts(b))
+    assert not journal(e) and b.gehoert("bot") == 0 and wartet <= 1, (wartet, journal(e))
+    print("OK A29: Stop-Loss kurz nach einem Verkauf von Hand -> hoechstens ein Durchlauf warten, dann genau der Rest des Bots")
 
 
 # ================================================================ B) Das Depot stimmt gerade nicht

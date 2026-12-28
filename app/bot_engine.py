@@ -1817,14 +1817,18 @@ class BotEngine:
                 # Ohne Antwort, und die Historie zeigt nichts: wohl nie angekommen, oder sie hinkt nach. Noch 10 Minuten lang wird nur
                 # verkauft, wenn das Depot dazu passt.
                 self._verkauf_unklar[t212_ticker] = {**frueher, "nachgesehen": True}
-        if lage == "frei" and eigene and not nur_klaeren and self._handverkauf_buchen(open_trade, t212_ticker, None, quantity, settings):
-            # Er hat seit dem Abgleich am Anfang dieses Durchlaufs Stuecke des Bots verkauft. Die volle Menge ginge jetzt auf seine Kosten.
-            rest_trade = next((dict(t) for t in self.journal.get_all_open_trades() if t["id"] == open_trade["id"]), None)
-            if rest_trade is None:
-                return True
-            if rest_trade["quantity"] >= quantity:
-                return False                                   # Journal nicht beschreibbar: naechster Durchlauf
-            open_trade, quantity = rest_trade, rest_trade["quantity"]
+        if lage == "frei" and eigene and not nur_klaeren:
+            von_hand = self._handverkauf_buchen(open_trade, t212_ticker, None, quantity, settings)
+            if von_hand is None:
+                return False                                   # er hat in der letzten Minute verkauft: Naechster Durchlauf, dann steht fest, wie viel
+            if von_hand:
+                # Er hat seit dem Abgleich am Anfang dieses Durchlaufs Stuecke des Bots verkauft. Die volle Menge ginge jetzt auf seine Kosten.
+                rest_trade = next((dict(t) for t in self.journal.get_all_open_trades() if t["id"] == open_trade["id"]), None)
+                if rest_trade is None:
+                    return True
+                if rest_trade["quantity"] >= quantity:
+                    return False                               # Journal nicht beschreibbar: naechster Durchlauf
+                open_trade, quantity = rest_trade, rest_trade["quantity"]
         if lage == "verkauft" and self._nur_ein_teil(ausgang, quantity):
             # Ein frueherer Verkauf ging nur zum Teil durch: erst diesen Teil buchen, dann den Rest wie gewohnt verkaufen.
             kurs = self._extract_fill_price(ausgang.eintrag)
@@ -2036,7 +2040,7 @@ class BotEngine:
             if not kauf and offen > 1e-6:
                 verkauft.append((ausgang, min(offen, ausgang.menge)))
                 offen -= ausgang.menge
-        frisch = bool(verkauft) and time.time() - gespeichert < 60.0
+        frisch = bool(verkauft) and abs(time.time() - gespeichert) < 60.0      # abs: Ein Zeitstempel in der Zukunft gilt nicht als frisch
         for ausgang, kauf, wann in orders:
             if wann <= gespeichert:
                 continue
@@ -2081,9 +2085,9 @@ class BotEngine:
             logger.warning("Verkauf %s: Order-Historie nicht abrufbar.", tk, exc_info=True)
             return None
 
-    def _handverkauf_buchen(self, trade: dict, tk: str, da: Optional[float], vom_bot: float, settings: dict) -> bool:
+    def _handverkauf_buchen(self, trade: dict, tk: str, da: Optional[float], vom_bot: float, settings: dict) -> Optional[bool]:
         """Hat ein Mensch Stuecke des Bots in der App verkauft, traegt der Bot sie aus und setzt den Stop fuer den Rest neu. False = dafuer
-        gibt es keinen Beleg. da, vom_bot: siehe _beleg_handverkauf.
+        gibt es keinen Beleg, None = der Beleg ist noch unsicher. da, vom_bot: siehe _beleg_handverkauf.
         Ist der Beleg unsicher (siehe _handverkauf), wartet er bis zu vier Durchlaeufe auf die Historie. Mit einer zu kleinen Zahl laege der
         neue Stop zum Teil auf Stuecken des Menschen. Bis dahin bleibt der alte Stop, wie er ist."""
         beleg = self._beleg_handverkauf(trade, tk, da, vom_bot, settings)
@@ -2093,7 +2097,7 @@ class BotEngine:
             self._beleg_unsicher[tk] = self._beleg_unsicher.get(tk, 0) + 1
             if self._beleg_unsicher[tk] < 5:
                 logger.info("%s: Verkauf von Hand noch nicht vollstaendig in der Historie, warte.", tk)
-                return False
+                return None
         self._beleg_unsicher.pop(tk, None)
         weg = min(beleg[2], abs(trade["quantity"]))
         teil = self._teil_abspalten(trade, weg, settings)
