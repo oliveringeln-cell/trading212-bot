@@ -1326,6 +1326,9 @@ class Runden:
     def is_set(self):
         return self.n <= 0
 
+    def set(self):
+        self.n = 0
+
     def wait(self, s):
         if s > threading.TIMEOUT_MAX:
             raise OverflowError("timestamp out of range for platform time_t")      # so antwortet das echte Event.wait

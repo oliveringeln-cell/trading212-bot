@@ -249,6 +249,8 @@ class ZBroker(n.T212MitBuch):
         was = self._zieh("GET", pfad, ("timeout", "502", "connect", "429"))
         if was:
             S.gestoert_bis = Uhr.mono + 60
+            if pfad.endswith("/history/orders"):
+                S.historie_weg = Uhr.mono
         if was == "429":
             return httpx.Response(429, headers={"x-ratelimit-reset": str(int(time.time()) + 3)}, text="")
         return was
@@ -378,7 +380,12 @@ class ZBroker(n.T212MitBuch):
                 zu_schnell = o["type"] == "STOP" and o["id"] <= letzte and Uhr.mono < max(wann, S.gestoert_bis) + 300
                 # Auch das nicht: Er verkauft Stuecke des Bots und kauft gleich selbst welche, waehrend der Bot gerade verkauft.
                 getauscht = Uhr.mono - wann < 120 and Uhr.mono - S.hand_gekauft[t] < 60
-                if not S.alles_erlaubt and not zu_schnell and not getauscht:
+                # Im Notfall schuetzt er nur die bestaetigten: Beim Kill-Switch ist der Stop weg, und die Historie antwortet nicht. Dann
+                # verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf).
+                notfall = S.kill_laeuft and Uhr.mono - S.historie_weg < 5 and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
+                if notfall:
+                    S.zu_viel.add(t)
+                if not S.alles_erlaubt and not zu_schnell and not getauscht and not notfall:
                     verstoss("I3b" if S.bestaetigt.get(t) else "I3u", f"{dazu - ab:g} Stueck {t} eines Menschen verkauft (Order {o['id']} {o['type']})")
         for k in bes:
             bes[k] = round(bes[k], 6)
@@ -491,6 +498,10 @@ def knopf(name, alles=False):
             S.kill_laeuft = True
             r = e.kill(liquidate_all=alles)
             S.kill_laeuft = False
+            for t in S.zu_viel:
+                if not any(t in text and "zu viel" in text for text in r["errors"]):
+                    verstoss("I3b", f"Kill-Switch hat Stuecke eines Menschen in {t} verkauft und sagt es nicht: {r}")
+            S.zu_viel.clear()
             S.kills.append((Uhr.mono, r))
             S.gekillt = Uhr.mono if not laeuft() and S.e is e else None
             spur(f"KILL FERTIG {r}")
@@ -839,7 +850,7 @@ def lauf(sz, mit_spur=False):
     S = SimpleNamespace(b=None, e=None, ordner=pathlib.Path(tempfile.mkdtemp(prefix="zufall_")), verstoesse={}, meldungen=[], spur=[] if mit_spur else None,
                         event=-1, journal_bis=0.0, journal_art="", gestoert_bis=0.0, yahoo_bis=0.0, kerzen_alt=0, kerzen_alt_bis=0.0, bruch={},
                         nackt={t: None for t in TITEL}, nackt_max=0.0, ende=False, start_fehler=0, kills=[], gekillt=None, alles_erlaubt=False,
-                        bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL},
+                        bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL}, zu_viel=set(), historie_weg=-1e9,
                         hand_gekauft={t: -1e9 for t in TITEL}, mehrdeutig={},
                         zaehler={"absturz": 0, "kill": 0, "freigabe": 0, "not_aus": 0, "lebendig": 0, "kein_titel_frei": 0},
                         settings={**n.SET, "swing_reentry_cooldown_days": sz["sperrfrist"], "entry_order_type": sz["order"], "poll_interval_seconds": 60})

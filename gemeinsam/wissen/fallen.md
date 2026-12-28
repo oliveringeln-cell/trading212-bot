@@ -62,7 +62,7 @@ Gilt erst nach Merge, Update und Neustart. Namen in Klammern: `tests/test_befund
 
 ### Bekannt, nicht behoben (gefunden 2026-12-28)
 Alles selten, alles nur, wenn ein Mensch im selben Titel handelt oder etwas gestört ist:
-- Unbestätigte Stücke schützt der Bot, so gut er kann, aber nicht immer. Beispiel: Sein Verkauf blieb ohne Antwort, das Programm startet neu, und in denselben Minuten kauft ein Mensch mehr Stücke, als der Bot hatte. Sicher ist nur, was in `data/eigene_bestaende.json` steht.
+- Unbestätigte Stücke schützt der Bot, so gut er kann, aber nicht immer. Beispiel: Sein Verkauf blieb ohne Antwort, das Programm startet neu, und in denselben Minuten kauft ein Mensch mehr Stücke, als der Bot hatte. Sicher ist nur, was in `data/eigene_bestaende.json` steht. Verkauft der Kill-Switch, während die Order-Historie nicht antwortet, steht in seiner Antwort, dass es zu viel gewesen sein kann (A30).
 - Verkauft ein Mensch die Stücke des Bots und kauft in derselben Minute eigene, während der Bot verkauft oder neu startet, kann der Bot die neuen erwischen.
 - Stirbt das Programm genau zwischen einem vorsichtigen Teilverkauf und seiner Buchung, hält der Bot die eigene Order später für den Verkauf eines Menschen.
 - Ist die Zahl in `eigene_bestaende.json` veraltet, verkauft der Bot im Zweifel erst einmal zu wenig und meldet sich nach zehn Durchläufen.

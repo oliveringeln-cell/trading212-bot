@@ -2212,6 +2212,9 @@ class BotEngine:
                     if schon_weg < menge * 0.999:           # noch nichts verkauft, oder ein frueherer Verkauf ging nur zum Teil durch
                         order_id, gesendet, rest = self._verkaufen(ticker, menge - schon_weg, eigene, self._ausgang_unklar(ticker, eigene),
                                                                    liquidate_all)
+                        if gesendet and ticker in self.broker_stops.verschwunden and (da is None or da > menge - schon_weg + 1e-4):
+                            errors.append(f"{ticker}: Die Order-Historie antwortet nicht. Vielleicht hatte der Stop im Markt schon vorher "
+                                          f"verkauft, dann sind {gesendet:g} Stück zu viel verkauft. Bitte in der App prüfen.")
                         bot_menge[ticker] = gesendet or bot_menge[ticker]
                         fehlt = menge - schon_weg - gesendet - rest       # war gar nicht mehr im Depot: ohne Order austragen
                         if fehlt <= menge * 0.001:

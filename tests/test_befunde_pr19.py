@@ -848,6 +848,25 @@ def test_a29_stop_loss_in_der_minute_des_handverkaufs():
     print("OK A29: Stop-Loss kurz nach einem Verkauf von Hand -> hoechstens ein Durchlauf warten, dann genau der Rest des Bots")
 
 
+def test_a30_kill_ohne_historie_neben_unbestaetigten_stuecken():
+    """Der Stop ist weg, die Historie antwortet nicht, und im Depot liegen auch Stuecke eines Menschen, von denen der Bot nur einen Teil
+    kennt. Der Kill-Switch verkauft trotzdem, die bestaetigten bleiben. Dass es zu viel gewesen sein kann, steht in der Antwort
+    (Zufallstest 1033075)."""
+    for ausgeloest in (True, False):
+        b, e, o = gekauft(EIGEN)
+        b.von_hand_kaufen(A, 40.0)
+        b.bei_get = nur_historie(lambda: "502")
+        if ausgeloest:
+            stop_faellt(b)
+        r = e.kill()
+        assert b.bestand(A) == EIGEN + 40.0 - (1.53 if ausgeloest else 0.0), b.bestand(A)
+        assert r["errors"][0].startswith(A) and "1.53 Stück zu viel" in r["errors"][0] and r["errors"][0] in e.state.last_error, r
+    b, e, o = gekauft()                                # ohne Stuecke eines Menschen kann nichts zu viel weg: keine Warnung
+    b.bei_get = nur_historie(lambda: "502")
+    assert e.kill() == {"closed_positions": [A], "errors": []} and b.bestand(A) == 0
+    print("OK A30: Kill-Switch ohne Order-Historie neben Stuecken eines Menschen -> verkauft, und sagt, dass es zu viel sein kann")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop
