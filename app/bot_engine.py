@@ -142,7 +142,7 @@ class BotEngine:
         self._kill_fehler: Optional[str] = None           # was beim letzten Kill-Switch schiefging, steht bis zum Start im Dashboard
         # Ticker -> Verkauf, der raus ist, aber noch nicht im Journal steht (evtl. fehlte die Antwort). Siehe _verkaufen, _verkauf_lage.
         self._verkauf_unklar = state_file.Merkzettel(JOURNAL_DB_FILE.parent / "verkauf_unklar.json",
-                                                     {"order_id": (str, type(None)), "zeit": (int, float), "grund": (str,)})
+                                                     {"order_id": (str, type(None)), "zeit": (int, float), "grund": (str,), "menge": (int, float)})
         self._nicht_gebucht: set[str] = set()             # Verkauf steht fest, das Journal war aber nicht beschreibbar: kein Stop mehr
         self._gestartet = time.time()                     # davor kann ein anderer Prozess verkauft haben (siehe _ausgang_unklar)
         self._equity_guard_ram: Optional[dict] = None     # Stand des Not-Aus, falls equity_guard.json nicht schreibbar ist
@@ -1582,16 +1582,24 @@ class BotEngine:
 
     def _verkauf_in_historie(self, trade, t212_ticker: str) -> Optional[OrderAusgang]:
         """Der ausgefuehrte Verkauf des Bots zu diesem Trade: zuerst die Orders, deren Nummer er kennt (sein Stop im Markt, sein letzter
-        Verkauf), dann jede seiner Verkaufs-Orders mit genau dieser Menge seit dem Kauf, die noch zu keinem Trade gehoert (z. B. von vor
-        einem Neustart). None = keiner zu finden. Was ein Mensch in der App verkauft hat, klaert _handverkauf. Verwirft der Broker den
-        Rest einer Order, ist die Menge im Ergebnis kleiner als bestellt (siehe _nur_ein_teil). Wirft, wenn die Historie nicht abrufbar ist."""
+        Verkauf), dann ein Verkauf, auf den keine Antwort kam, dann jede seiner Verkaufs-Orders mit genau dieser Menge seit dem Kauf, die
+        noch zu keinem Trade gehoert (z. B. von vor einem Neustart). None = keiner zu finden. Was ein Mensch in der App verkauft hat,
+        klaert _handverkauf. Verwirft der Broker den Rest einer Order oder hat der Bot nur einen Teil verkauft, ist die Menge im Ergebnis
+        kleiner als die des Trades (siehe _nur_ein_teil). Wirft, wenn die Historie nicht abrufbar ist."""
         gebucht = {i for t in self.journal.get_trades(limit=50) for i in str(t["t212_exit_order_id"] or "").split(",")}
         for order_id in self._offene_verkaeufe(t212_ticker):
             ausgang = order_ausgang(self.client, order_id=order_id, ohne=gebucht)
             if ausgang is not None and ausgang.menge:
                 return ausgang
-        return order_ausgang(self.client, ticker=t212_ticker, menge=-abs(trade["quantity"]), nur_ausgefuehrt=True, ohne=gebucht,
-                             seit=datetime.fromisoformat(trade["entry_time"]).timestamp() - 2.0)
+        suche = [(abs(trade["quantity"]), datetime.fromisoformat(trade["entry_time"]).timestamp() - 2.0)]
+        vermerk = self._verkauf_unklar.get(t212_ticker)
+        if vermerk and not vermerk["order_id"]:
+            suche.insert(0, (vermerk["menge"], vermerk["zeit"] - 120.0))      # 120 s: Die Uhren gehen evtl. verschieden
+        for menge, seit in suche:
+            ausgang = order_ausgang(self.client, ticker=t212_ticker, menge=-menge, nur_ausgefuehrt=True, ohne=gebucht, seit=seit)
+            if ausgang is not None:
+                return ausgang
+        return None
 
     def _offene_verkaeufe(self, t212_ticker: str) -> list[str]:
         """Nummern der Verkaufs-Orders des Bots, die noch zu keinem Trade gebucht sind: sein Stop im Markt, ein verschwundener Stop,
@@ -1784,6 +1792,10 @@ class BotEngine:
         ganz = menge = abs(quantity)
         rest, frueher = 0.0, self._verkauf_unklar.get(t212_ticker)
 
+        def vermerken(order_id: Optional[str]) -> None:
+            if grund:
+                self._verkauf_unklar[t212_ticker] = {"order_id": order_id, "zeit": time.time(), "grund": grund, "menge": menge}
+
         def nicht_senden(da: float) -> Trading212ApiError:
             return Trading212ApiError(f"Verkauf {t212_ticker} nicht gesendet: Im Depot liegen {da:g} Stück, erwartet waren {ganz + eigene:g}. "
                                       f"Vermutlich ist die Position des Bots schon verkauft (Stop im Markt?). Was noch da ist, gehört dann dir.")
@@ -1805,12 +1817,10 @@ class BotEngine:
             if menge <= 1e-6:
                 raise Trading212ApiError(f"Verkauf {t212_ticker} nicht gesendet: Im Depot liegen nur noch die Stücke, die laut "
                                          f"data/eigene_bestaende.json dir gehören. Stimmt der Eintrag noch?")
-            if grund:
-                self._verkauf_unklar[t212_ticker] = {"order_id": None, "zeit": time.time(), "grund": grund}
+            vermerken(None)
             try:
                 order = self.client.place_market_order(t212_ticker, -menge)
-                if grund:
-                    self._verkauf_unklar[t212_ticker] = {"order_id": order.order_id, "zeit": time.time(), "grund": grund}
+                vermerken(order.order_id)
                 return order.order_id, abs(order.menge) or menge, rest
             except OrderStatusUnknownError:
                 raise                                           # Ist er angekommen? Der Vermerk bleibt.
@@ -2053,7 +2063,7 @@ class BotEngine:
 
     def _handverkauf(self, tk: str, vom_bot: float, depot: Optional[float], seit: float, bekannt: Collection[str], ersatzkurs: float,
                      settings: dict, schon: float = 0.0, ausgetragen: Collection[str] = (),
-                     hatte: Callable[[float], float] = lambda wann: 0.0) -> Optional[tuple[float, str, float, bool]]:
+                     hatte: Callable[[float], float] = lambda wann: 0.0, vorher_eigene: bool = False) -> Optional[tuple[float, str, float, bool]]:
         """Hat ein Mensch in der App oder auf der Webseite Stuecke des Bots verkauft? Dann (Kurs, Order-IDs, Stueck, sicher), sonst None.
         sicher = False: Die Historie erklaert nur einen Teil von dem, was im Depot fehlt, oder er hat die Datei erst in der letzten Minute
         gespeichert. Dann steht wohl noch nicht alles in der Historie, was er getan hat.
@@ -2061,9 +2071,10 @@ class BotEngine:
         nachgespielt: Bis zum letzten Speichern von data/eigene_bestaende.json gilt, was dort steht. So viele hatte er da selbst, was er
         darueber hinaus verkauft hat, waren Stuecke des Bots. Nach dem Speichern verkauft er zuerst eigene, dann die des Bots. Nur wenn
         er genau so viele verkauft, wie der Bot in dem Moment hielt, meint er die des Bots.
-        Eigene aus der Zeit vor dem Kauf des Bots hat er nicht, der Bot kauft nur Titel, von denen nichts im Depot liegt.
-        Reicht die Historie nicht so weit zurueck, zaehlt hoechstens, was im Depot fehlt: Was dort ueber seine eigenen hinausgeht, gehoert
-        dem Bot. Sonst gelten die Orders, das Depot kann ein paar Sekunden nachhinken. depot = None: nicht abgefragt.
+        Eigene aus der Zeit vor dem Kauf des Bots hat er nicht, der Bot kauft nur Titel, von denen nichts im Depot liegt. Ausnahme:
+        vorher_eigene (ETF-Modus). Hat er die Datei seit dem Kauf geaendert, weiss der Bot nicht mehr, wie viele es waren.
+        Dann, oder wenn die Historie nicht so weit zurueckreicht, zaehlt hoechstens, was im Depot fehlt: Was dort ueber seine eigenen
+        hinausgeht, gehoert dem Bot. Sonst gelten die Orders, das Depot kann ein paar Sekunden nachhinken. depot = None: nicht abgefragt.
         bekannt: Orders des Bots. schon, ausgetragen: Stueck und Order-IDs von Hand-Verkaeufen, die nicht mehr im Journal offen sind.
         hatte(Zeit): so viele Stueck hielt der Bot da.
         ersatzkurs: falls die Historie keinen Kurs nennt. Wirft, wenn sie nicht abrufbar ist."""
@@ -2100,7 +2111,8 @@ class BotEngine:
         belegt = sum(stueck for _, stueck in verkauft) - schon
         fehlt = vom_bot - max(depot - seine, 0.0) if depot is not None else belegt if vollstaendig else 0.0
         gerundet = abs(belegt - fehlt) <= abs(fehlt) * 0.002 + 1e-6
-        menge = round(fehlt if gerundet else min(belegt, vom_bot) if vollstaendig else min(belegt, fehlt), 6)
+        orders_gelten = vollstaendig and not (vorher_eigene and gespeichert >= seit)
+        menge = round(fehlt if gerundet else min(belegt, vom_bot if orders_gelten else fehlt), 6)
         if menge <= 1e-4:
             return None
         neu = [(ausgang, stueck) for ausgang, stueck in verkauft if ausgang.order_id not in ausgetragen] or verkauft

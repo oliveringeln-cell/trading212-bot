@@ -11,9 +11,11 @@ Tritt ein Fehler wieder auf, steht „FEHLER“ dahinter, und das Programm endet
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sqlite3
 import sys
+import time
 from datetime import date, datetime, timedelta
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -547,6 +549,42 @@ def kill_teil_eigene():
         erg[eigene] = (round(w.b.bot, 5), round(eigene - w.b.mensch, 5))
         w.zu()
     return urteil(erg[5.0][1] > 0.01 or erg[0.0][0] > 0.01, f"(Rest des Bots, zu viel verkaufte Stuecke des Menschen): {erg}")
+
+
+@fall
+def hand_datei_berichtigt():
+    """Der Mensch haelt eigene Stuecke im selben ETF (eingetragen) und verkauft sie alle, dazu die Haelfte derer des Bots. Er berichtigt
+    danach data/eigene_bestaende.json, einmal loescht er auch die Sperrdatei, einmal nicht. Spaeter verkauft er noch ein wenig vom Bot.
+    Jeder Verkauf darf nur einmal zaehlen, und nur so weit, wie im Depot etwas fehlt."""
+    erg, doppelt = {}, []
+    for loeschen in (True, False):
+        w = welt((3, 3, 3, 3))
+        d, eigene, datei = folge(3), 9.0, w.ordner / "eigene_bestaende.json"
+
+        def eintragen(zahl):
+            datei.write_text(json.dumps(zahl), encoding="utf-8")
+            os.utime(datei, (time.time(), time.time()))     # gespeichert nach der virtuellen Uhr
+        w.b.mensch, w.b.einstand = eigene, 1500.0; w.b._stand()
+        w.uhr(d[0], 550); eintragen({TK: eigene})
+        tag(w, d[0]); lage(w, f"[Sperrdatei {'geloescht' if loeschen else 'bleibt'}] Tag 1")
+        n = len(w.b.protokoll)
+        w.uhr(d[1], 560); w.tick(2)
+        w.b.mensch_handelt(-round(eigene + w.b.bot / 2, 5))
+        w.tick(14); lage(w, "Tag 2, eigene und die Haelfte des Bots verkauft")
+        eintragen({})
+        if loeschen:
+            w.sperre.unlink()
+        w.tick(6); lage(w, "Tag 2, Datei berichtigt")
+        zuerst = round(w.b.bot - w.journal, 5)
+        w.uhr(d[1], 640); w.tick(1)
+        w.b.mensch_handelt(-round(w.b.bot / 10, 5))
+        w.tick(14); lage(w, "Tag 2, noch ein Zehntel vom Bot verkauft"); ablauf(w, n)
+        erg["mit Loeschen" if loeschen else "nur Datei"] = (zuerst, round(w.b.bot - w.journal, 5))
+        nummern = [t["t212_exit_order_id"] for t in w.e.journal.get_trades(limit=50) if t["t212_exit_order_id"]]
+        doppelt += [nr for nr in set(nummern) if nummern.count(nr) > 1 or "," in nr]
+        w.zu()
+    return urteil(any(abs(x) > 0.001 for paar in erg.values() for x in paar) or doppelt,
+                  f"(Bot besitzt minus Journal, nach dem ersten und zweiten Verkauf): {erg}, doppelt gezaehlte Orders: {doppelt}")
 
 
 @fall

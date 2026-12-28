@@ -1022,6 +1022,40 @@ def test_a35_zweiter_verkauf_wird_storniert():
     print("OK A35: ueberfluessiger zweiter Verkauf wird storniert, von einem noetigen weiss der Bot auch nach dem Neustart")
 
 
+def test_a36_teilverkauf_ohne_antwort():
+    """Die Zahl in eigene_bestaende.json ist veraltet, deshalb verkauft der Bot vorsichtig nur einen Teil. Der kommt an, aber der Bot stirbt
+    vor der Antwort, oder sie geht verloren. Vorher suchte er danach nur einen Verkauf der vollen Menge, fand keinen und verkaufte alles
+    noch einmal, auch Stuecke des Menschen. Jetzt steht die gesendete Menge im Vermerk."""
+    for fall in ("stirbt vor der Antwort", "Antwort verloren"):
+        for verzug in (0.0, 45.0, 200.0):
+            b, e, o = gekauft(EIGEN)
+            ganz = b.gehoert("bot")
+            b.auto_stop = False
+            b.von_hand_verkaufen(A, 0.5)                 # eigene, die Datei berichtigt er nicht
+            e = bot(b, o, wl=NUR_A)[0]; tick(e)          # frisch gestartet, deshalb neben eigenen Stuecken vorsichtig
+            b.hist_verzug = b.verzug = verzug
+            senden = e.client.place_market_order
+            def stirbt(*a, **k):
+                senden(*a, **k)
+                raise Absturz()
+            if "stirbt" in fall:
+                e.client.place_market_order = stirbt
+            else:
+                b.bei_post = lambda x: "timeout" if x["type"] == "MARKET" else None
+            b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+            try:
+                tick(e)
+            except Absturz:
+                e = bot(b, o, wl=NUR_A)[0]
+            b.bei_post = lambda x: None
+            assert len(verkaufs_posts(b)) == 1 and abs(verkaufs_posts(b)[0]["quantity"]) < ganz, (fall, verkaufs_posts(b))
+            for _ in range(20):
+                tick(e)
+                assert b.gehoert("mensch") == EIGEN - 0.5 and b.gehoert("bot") >= 0, (fall, verzug, b.gehoert("bot"), verkaufs_posts(b), MELDUNGEN)
+            assert not journal(e) and b.bestand(A) == EIGEN - 0.5 and len(verkaufs_posts(b)) == 2, (fall, verzug, journal(e), b.bestand(A), verkaufs_posts(b))
+    print("OK A36: Teilverkauf ohne Antwort -> der Bot findet ihn wieder und verkauft nur noch seinen Rest")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop

@@ -57,6 +57,7 @@ HISTORIE_FRIST_S = 600          # so lange muss eine Order in Bestand, offenen O
 MIN_BLICKE = 5                  # ... und so oft muss der Bot seit seinem Start vergeblich nach ihr gesucht haben
 UHR_SPIELRAUM_S = 120           # so weit duerfen die Uhren von Rechner und Broker auseinanderliegen
 FRAGE_NACH = 10                 # fehlen Stuecke ohne Erklaerung, fragt der Bot nach so vielen Durchlaeufen den Menschen
+UEBERNOMMEN = "Abgleich: Bestand aus dem Depot übernommen"      # Grund im Journal: Der Mensch hat bestaetigt, dass das Depot stimmt
 KILL_RUNDEN = 3                 # so oft versucht der Kill-Switch, den Rest zu verkaufen
 VOR_SCHLUSS_MIN = 30            # so lange vor Handelsschluss geht keine Order mehr raus
 NEUER_DATENVERSUCH_S = 600      # Kurse noch nicht da: alle 10 Minuten neu versuchen
@@ -471,7 +472,7 @@ class EtfModus:
             return
         gefragt = self.st.get("frage") == tk
         if gefragt and not self._frage_offen(tk):
-            if self._verkauf_buchen(tk, fehlt, self._letzter_kurs(tk), "Abgleich: Bestand aus dem Depot übernommen", None, "schaetzung", settings):
+            if self._verkauf_buchen(tk, fehlt, self._letzter_kurs(tk), UEBERNOMMEN, None, "schaetzung", settings):
                 self.st["frage"] = None
                 self._speichern()
                 self._melden(f"uebernommen-{tk}", f"ETF-Modus: {tk} angepasst", f"{fehlt:g} Stück sind aus dem Journal ausgetragen, wie "
@@ -517,10 +518,13 @@ class EtfModus:
             self.e._kaufsperre_loesen()
 
     def _handverkauf(self, tk: str, journal: float, depot: float, settings: dict) -> Optional[tuple[float, str, float, bool]]:
-        """Hat ein Mensch Stuecke des Bots verkauft (App, Webseite)? Dann (Kurs, Order-IDs, Stueck, sicher), sonst None."""
-        seit = max(datetime.fromisoformat(t["entry_time"]).timestamp() for t in self._lose(tk)) - UHR_SPIELRAUM_S
+        """Hat ein Mensch Stuecke des Bots verkauft (App, Webseite)? Dann (Kurs, Order-IDs, Stueck, sicher), sonst None. Hat der Bot
+        den Bestand zuletzt aus dem Depot uebernommen, zaehlen nur Verkaeufe danach: Die davor sind damit schon ausgetragen."""
+        zeiten = [t["entry_time"] for t in self._lose(tk)]
+        zeiten += [t["exit_time"] for t in self.e.journal.get_trades(limit=200) if t["ticker"] == tk and t["exit_reason"] == UEBERNOMMEN]
+        seit = max(datetime.fromisoformat(z).timestamp() for z in zeiten) - UHR_SPIELRAUM_S
         try:
-            return self.e._handverkauf(tk, journal, depot, seit, self._bekannte_ids(), self._letzter_kurs(tk), settings)
+            return self.e._handverkauf(tk, journal, depot, seit, self._bekannte_ids(), self._letzter_kurs(tk), settings, vorher_eigene=True)
         except Exception as exc:
             logger.warning("ETF-Modus: Order-Historie nicht abrufbar (%s), fehlende Stuecke in %s noch ungeklaert", exc, tk)
             return None

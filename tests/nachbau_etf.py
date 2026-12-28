@@ -254,6 +254,7 @@ class T212:
         self.haken = lambda wann, m, pfad: None             # wird vor und nach jeder Anfrage gerufen (Absturz, Kill ...)
         self.journal, self.genommen = lambda: 0.0, 0.0      # Stuecke im Journal des Bots, siehe mensch_handelt
         self.aufgefuellt = 0.0                              # so viele davon hat er wieder nachgekauft, siehe pruefe_bestand
+        self.bewegt = []                                    # (Zeit, Betrag): So hat der Mensch das Bargeld veraendert, siehe eben_bewegt
         self.bei_post = lambda o: None                      # Pruefung jeder Order, die beim Broker ankommt (Regeln R2, R3)
         self.sperre = threading.RLock()
         self.protokoll = []
@@ -302,6 +303,7 @@ class T212:
         # Hat der Mensch vorher Stuecke des Bots verkauft und kauft jetzt nach, bevor der Bot es gebucht hat, fuellt er sie wieder auf
         # (Stuecke haben keinen Namen). genommen: so viele Stuecke des Bots hat der Mensch verkauft, ohne dass das Journal es weiss.
         self.genommen = min(self.genommen, max(self.journal() - self.bot, 0.0))
+        self.bewegt.append((Uhr.mono, -dq * k))
         if dq > 0:
             zurueck = min(dq, self.genommen)
             if dq - zurueck:
@@ -319,7 +321,13 @@ class T212:
         self.orders.append(o)
         self.notiz(f"MENSCH {'kauft' if dq > 0 else 'verkauft'} {abs(dq):g} zu {k}  -> Bot {self.bot:g}, Mensch {self.mensch:g}, bar {self.bar:.2f}")
 
+    def eben_bewegt(self, richtung):
+        """Geld, das der Mensch in der letzten Minute ausgegeben (-1) oder bekommen (+1) hat. Der Bot hat den Kontostand am Anfang des
+        Durchlaufs gelesen, davon kann er noch nichts wissen."""
+        return sum(x for zeit, x in self.bewegt if x * richtung > 0 and Uhr.mono - zeit <= 60 + self.verzug["bar"])
+
     def einzahlen(self, betrag):
+        self.bewegt.append((Uhr.mono, betrag))
         self.bar += betrag
         self._stand()
         self.notiz(f"MENSCH zahlt {betrag:+.2f} ein -> bar {self.bar:.2f}")
@@ -663,6 +671,7 @@ class Lauf:
     def __init__(self, saat: int, profil: str, tage: int):
         self.saat, self.profil, self.pr = saat, profil, PROFILE[profil]
         self.z = random.Random(f"{profil}-{saat}")
+        self.z2 = random.Random(f"spaeter dazu-{profil}-{saat}")      # fuer neue Lagen, damit die alten Saaten ihren Ablauf behalten
         z = self.z
         self.start = naechster_handelstag(date(2026, 12, 1) + timedelta(days=z.randrange(0, 600)))
         self.w = Welt(saat=saat * 1000 + sorted(PROFILE).index(profil), start=self.start, tage=tage, bar=z.choice([500.0, 1000.0, 5000.0, 50000.0]), pendel=saat % 4 != 0,
@@ -704,7 +713,7 @@ class Lauf:
             tag = self.w.zustand.get("tag")
             soll = w.m.soll(date.fromisoformat(tag), w.einsatz, w.s["etf_taktik"] == "h1_bremse")
             offen = sum(x["quantity"] - x["filled"] for x in b.offen() if x["quantity"] > 0)
-            kapital = b.bar + b.bot * k
+            kapital = b.bar + b.bot * k - b.eben_bewegt(-1)
             wert = (b.bot + offen + q) * k
             if wert > soll * kapital + 0.01 * kapital + TOLERANZ_EUR:
                 self.bruch("R2", f"Kauf {q:g} zu {k}: danach {wert:.2f} € im ETF, erlaubt {soll:.1%} von {kapital:.2f} = {soll * kapital:.2f}")
@@ -715,7 +724,7 @@ class Lauf:
             kill = threading.current_thread() is not threading.main_thread() or w.e._stop_event.is_set()
             if not kill and w.zustand.get("tag"):
                 soll = w.m.soll(date.fromisoformat(w.zustand["tag"]), w.einsatz, w.s["etf_taktik"] == "h1_bremse")
-                kapital, wert = b.bar + b.bot * k, (b.bot - offen + q) * k
+                kapital, wert = b.bar + b.bot * k - b.eben_bewegt(1), (b.bot - offen + q) * k
                 if soll > 0 and wert < soll * kapital - 0.01 * kapital - TOLERANZ_EUR:
                     self.bruch("R2", f"Verkauf {-q:g} zu {k}: danach {wert:.2f} € im ETF, Ziel {soll:.1%} von {kapital:.2f} = {soll * kapital:.2f}")
             if -q > b.bot - offen + 1e-6:
@@ -841,6 +850,8 @@ class Lauf:
             if state_file.lesen(eigene)[1] != zahl:
                 eigene.write_text(json.dumps(zahl), encoding="utf-8")
                 w.b.notiz(f"MENSCH berichtigt eigene_bestaende.json: {zahl}")
+                if not sofort and self.z2.random() < 0.3:
+                    return                                  # und vergisst, die Sperrdatei zu loeschen
             w.sperre.unlink(missing_ok=True); w.b.notiz("MENSCH loescht order_unklar.json")
         wache = w.ordner / "equity_guard.json"
         if state_file.lesen(wache)[1].get("halted") and (sofort or self.z.random() < 0.15):
