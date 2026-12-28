@@ -859,7 +859,7 @@ class EtfModus:
     def _fremd_bewegt(self, a: dict) -> float:
         """So viel vom bewegten Bestand (Zaehlweise wie _bewegt) stammt von Orders eines Menschen in diesem Titel. Sicher fremd ist nur
         eine Order ueber eine andere Menge. Bei derselben Menge kann es unsere sein, wenn die Uhren weit auseinandergehen."""
-        fremd = [(v.menge, bestellt) for v, bestellt in orders_laut_historie(self.e.client, a["ticker"], float(a["zeit"]) - UHR_SPIELRAUM_S, self._bekannte_ids())
+        fremd = [(v.menge, bestellt) for v, bestellt, _ in orders_laut_historie(self.e.client, a["ticker"], float(a["zeit"]) - UHR_SPIELRAUM_S, self._bekannte_ids())
                  if not _voll(abs(bestellt), a["stueck"])]
         return sum(menge if (bestellt > 0) == (a["art"] == "KAUF") else -menge for menge, bestellt in fremd)
 

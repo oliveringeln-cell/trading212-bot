@@ -623,16 +623,16 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
     return None
 
 
-def orders_laut_historie(client, ticker: str, seit: float, ohne: Collection[str] = ()) -> list[tuple[OrderAusgang, float]]:
+def orders_laut_historie(client, ticker: str, seit: float, ohne: Collection[str] = ()) -> list[tuple[OrderAusgang, float, float]]:
     """Alle ausgefuehrten Orders eines Titels, neueste zuerst, egal wer sie gesendet hat (Bot, App, Webseite):
-    [(Ausgang, bestellte Menge, Verkaeufe mit Minuszeichen)]. ohne: Order-IDs, die nicht zaehlen (schon gebucht).
+    [(Ausgang, bestellte Menge, angelegt um)], Verkaeufe mit Minuszeichen. ohne: Order-IDs, die nicht zaehlen (schon gebucht).
     Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
     gefunden = []
     for item, order, stueck in _historie(client):
         bestellt = zahl(order.get("quantity", order.get("orderedQuantity"))) or stueck
         verkauf = str(order.get("side") or "").upper() == "SELL" or bestellt < 0
         if order.get("ticker") == ticker and stueck and str(order.get("id")) not in ohne and (_angelegt(order) or 0.0) >= seit:
-            gefunden.append((OrderAusgang(str(order.get("id")), abs(stueck), item), -abs(bestellt) if verkauf else abs(bestellt)))
+            gefunden.append((OrderAusgang(str(order.get("id")), abs(stueck), item), -abs(bestellt) if verkauf else abs(bestellt), _angelegt(order) or 0.0))
     return gefunden
 
 

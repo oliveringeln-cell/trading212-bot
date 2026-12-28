@@ -113,7 +113,7 @@ class BrokerStopGuard:
             logger.warning("Broker-Stop %s fuer %s nicht mehr aktiv - wird neu gesetzt.", rec["id"], tk)
             self.forget(tk)
 
-    def _ungeklaert(self, ticker: str) -> bool:
+    def ungeklaert(self, ticker: str) -> bool:
         """Verschwand der letzte Stop, ohne dass die Historie schon zeigt, was daraus wurde? Dann noch keinen neuen setzen: Hat er
         ausgeloest, laege der neue auf den Stuecken eines Menschen. Wirft, wenn die Historie nicht abrufbar ist."""
         order_id, seit = self.verschwunden.get(ticker, ("", 0.0))
@@ -144,7 +144,7 @@ class BrokerStopGuard:
             if now - self._last_try.get(ticker, float("-inf")) < 60.0:
                 return "skip"
             self._last_try[ticker] = now
-            if not rec and self._ungeklaert(ticker):
+            if not rec and self.ungeklaert(ticker):
                 return "skip"
             # Kein Stop gemerkt? Dann erst beim Broker nachsehen, ob doch schon einer liegt: nach einem unklaren
             # Versuch (Antwort fehlte), nach einem Neustart oder wenn broker_stops.json verloren ging.

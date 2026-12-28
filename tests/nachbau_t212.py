@@ -1,6 +1,6 @@
 """Pruefstand fuer ganze Ablaeufe: echter Trading212Client und echte BotEngine, nur Trading 212 selbst ist nachgebaut
 (httpx.MockTransport, kein Netz, kein Konto, kein Schluessel). Entstanden bei der Pruefung von PR #8.
-Wird von test_ablaeufe.py benutzt (selbst kein Test).
+Selbst kein Test: benutzt von test_ablaeufe.py, test_befunde_pr19.py, nachbau_swing.py und nachbau_etf.py.
 Felder, Zeitformate und Fehlertexte sind die echten, gemessen am 2026-12-27 im Uebungskonto. Nur `fill` (ausgefuehrte
 Orders) und die Felder von /equity/positions sind noch nach der Doku nachgebaut.
 
@@ -318,6 +318,71 @@ class T212:
         return sorted(t for t, (q, _) in self.pos.items() if q > 0)
 
 
+class T212MitBuch(T212):
+    """Fuehrt zusaetzlich Buch, wem jedes Stueck gehoert (Bot oder Mensch), und kennt zwei weitere Eigenheiten:
+      hist_verzug   erledigte Orders erscheinen erst nach so vielen Sekunden in der Order-Historie
+      auto_stop     Verkaufs-Stops loesen aus, sobald der Kurs den Stop-Preis erreicht (kurs_setzen)"""
+
+    def __init__(self, kurs):
+        super().__init__(kurs)
+        self.hist_verzug = 0.0
+        self.auto_stop = True
+        self.buchungen = []                           # (Titel, Stueck mit Vorzeichen, "bot" oder "mensch")
+
+    # -- Bestand
+    def fuelle(self, o, menge):
+        vorher = o["filledQuantity"]
+        super().fuelle(o, menge)
+        dazu = round(o["filledQuantity"] - vorher, 6)
+        if dazu:
+            o["_fertig"] = Uhr.mono
+            self.buchungen.append((o["ticker"], dazu if o["quantity"] > 0 else -dazu, "mensch" if o.get("_mensch") else "bot"))
+
+    def _von_hand(self, t, menge):
+        self.nid += 1
+        o = {"id": self.nid, "ticker": t, "quantity": menge, "type": "MARKET", "status": "NEW", "filledQuantity": 0.0,
+             "side": "BUY" if menge > 0 else "SELL", "createdAt": iso(), "limitPrice": None, "stopPrice": None, "_mensch": True}
+        self.orders.append(o)
+        self.fuelle(o, abs(menge))
+
+    def von_hand_kaufen(self, t, menge):
+        self._von_hand(t, menge)
+
+    def von_hand_verkaufen(self, t, menge, stops_weg=True):
+        """stops_weg: Trading 212 gibt die Stuecke des Stops nur frei, wenn sie fuer den Verkauf gebraucht werden."""
+        for o in self.stops() if stops_weg else []:
+            if o["ticker"] == t:
+                o["status"], o["_fertig"] = "CANCELLED", Uhr.mono
+        self._von_hand(t, -menge)
+
+    def kurs_setzen(self, t, kurs):
+        """Kurs aendern. Liegt ein Verkaufs-Stop darueber, loest er aus (zum neuen Kurs, wie bei einem Kurssprung)."""
+        self.kurs[t] = kurs
+        for o in self.stops() if self.auto_stop else []:
+            if o["ticker"] == t and kurs <= o["stopPrice"]:
+                self.fuelle(o, abs(o["quantity"]) - o["filledQuantity"])
+
+    # -- HTTP
+    def _get(self, req, pfad, n):
+        if pfad == "/equity/history/orders" and self.hist_verzug > 0:
+            if (was := self.bei_get(pfad, n)) is None:
+                fertig = [o for o in reversed(self.orders) if o not in self.offen()
+                          and Uhr.mono - o.get("_fertig", float("-inf")) >= self.hist_verzug]      # ein Storno steht sofort drin
+                anzahl = int(req.url.params.get("limit", 20))
+                return httpx.Response(200, json={"items": [self._historie(o) for o in fertig][:anzahl], "nextPagePath": None})
+            echt, self.bei_get = self.bei_get, lambda pfad, n: was      # die Stoerung nur einmal ziehen
+            try:
+                return super()._get(req, pfad, n)
+            finally:
+                self.bei_get = echt
+        return super()._get(req, pfad, n)
+
+    # -- Auswertung
+    def gehoert(self, wem, t="AAA_US_EQ"):
+        """gekauft minus verkauft nach der Buchfuehrung des Brokers. wem: "bot" oder "mensch"."""
+        return round(sum(m for tk, m, wer in self.buchungen if tk == t and wer == wem), 6)
+
+
 # ---------------------------------------------------------------- Marktdaten (kuenstlich, wie in test_swing.py)
 SET = {**DEFAULT_SETTINGS, **json.loads((WURZEL / "settings.json").read_text(encoding="utf-8")),
        "desktop_notifications_enabled": False, "swing_min_adr_pct_by_market": {}, "swing_rs_top_pct": 100.0}
@@ -365,12 +430,12 @@ be.fetch_next_earnings = lambda sym, timeout_seconds=20: None
 
 
 # ---------------------------------------------------------------- Bot
-def broker():
+def broker(art=T212):
     """Frischer Broker, keine Reste aus dem vorigen Ablauf."""
     Uhr.wecker.clear()
     MELDUNGEN.clear()
     be.fetch_candles = kerzen
-    return T212(KURS)
+    return art(KURS)
 
 
 def bot(b, ordner=None, settings=None, wl=None):
