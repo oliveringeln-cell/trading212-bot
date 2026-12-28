@@ -50,9 +50,9 @@ Gilt erst nach Merge, Update und Neustart auf dem jeweiligen Rechner. Alles mit 
 
 ### Behoben nach der Prüfung der Bot-Härtung (2026-12-28)
 Gilt erst nach Merge, Update und Neustart. Namen in Klammern: `tests/test_befunde_pr19.py`. Fast alles davon passiert nur, wenn ein Mensch **denselben Titel** im selben Konto hält oder handelt. Zum ETF-Modus: `etf-modus.md`, `tests/test_etf_befunde.py`.
-- **Stücke eines Menschen verkauft:** Der Stop hatte schon ausgelöst, die Order-Historie zeigte es noch nicht oder antwortete nicht. Der Bot verkaufte ein zweites Mal und traf dessen Stücke (A1 bis A5, A10, A15, A19, A20, A23). Auch ein nachgezogener Stop konnte auf dessen Stücken liegen (A24).
-- **Verkauf in der App nicht verstanden:** Verkaufte ein Mensch Stücke des Bots, stand der Trade falsch im Journal, oder der Bot vergaß den Rest ohne Stop (A8, A9, A16 bis A18, A21, A22, B5). Dafür spielt er jetzt die Orders des Menschen seit dem Kauf nach und erkennt sie am Feld `initiatedFrom`.
-- **Kauf eines Menschen im selben Moment** galt als Kauf des Bots (A6, A7, A13).
+- **Stücke eines Menschen verkauft:** Der Stop hatte schon ausgelöst, die Order-Historie zeigte es noch nicht oder antwortete nicht. Der Bot verkaufte ein zweites Mal und traf dessen Stücke (A1 bis A5, A10, A15, A19, A20, A23). Auch ein nachgezogener Stop konnte auf dessen Stücken liegen (A24), ebenso ein neuer Stop, wenn der Verkauf belegt, das Journal aber gerade nicht beschreibbar war (A26).
+- **Verkauf in der App nicht verstanden:** Verkaufte ein Mensch Stücke des Bots, stand der Trade falsch im Journal, oder der Bot vergaß den Rest ohne Stop (A8, A9, A16 bis A18, A21, A22, A25, B5). Dafür spielt er jetzt die Orders des Menschen seit dem Kauf nach und erkennt sie am Feld `initiatedFrom`.
+- **Kauf eines Menschen im selben Moment** galt als Kauf des Bots (A6, A7, A13). War dabei auch die Order-Historie gestört, stand die Stückzahl zu hoch im Journal. Jetzt berichtigt der Bot sie, sobald die Historie antwortet (A27).
 - **Depot kam leer oder verspätet an:** Nach zwei Durchläufen schloss der Bot den Trade, stornierte den Stop und kaufte die nächste Aktie. Jetzt nach zehn und nur, wenn auch der Stop weg ist (B1 bis B3).
 - **Aktiensplit:** Der Kurs lag plötzlich weit unter dem Stop, der Bot verkaufte einen Teil. Jetzt passt er Journal und Stop an (B4).
 - **Order nur zum Teil ausgeführt:** Der Rest war vergessen oder doppelt verkauft (C1 bis C4, A11).

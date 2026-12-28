@@ -41,6 +41,7 @@ Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der
 | „in … fehlen Stücke“ | Seit zehn Durchläufen liegt weniger im Depot, als der Bot erwartet, und die Historie erklärt es nicht | Wie es in der Meldung steht: Zahl in `eigene_bestaende.json` berichtigen oder den Rest in der App verkaufen |
 | „… fehlt im Depot“ | Trading 212 zeigt die Position nicht, der Stop dazu liegt aber noch im Markt | In der App nachsehen. Meist ist es eine Störung, der Trade bleibt offen |
 | „Aktiensplit …“ | Andere Stückzahl bei gleichem Wert. Journal und Stop sind angepasst | Nichts |
+| „Kauf … berichtigt“ | Beim Kauf war die Order-Historie gestört, der Bot hat die Stückzahl aus dem Depot geschätzt. Jetzt steht die wirkliche Zahl im Journal | Nichts. Die übrigen Stücke sind deine und gehören in `eigene_bestaende.json` |
 | „Trend-Ausstieg … heute nicht geprüft“ | Yahoo liefert keine aktuellen Tageskerzen. Der Stop gilt weiter | Nichts |
 | „Kauf nicht möglich“ | In `data/` lässt sich nichts speichern (Platte voll, keine Rechte). Dann kauft der Bot nichts | Ursache beheben |
 | „Journal nicht beschreibbar“ | Gekauft ist, aber `data/journal.db` ist gerade gesperrt (in einem anderen Programm offen, Platte voll) | Anderes Programm schließen. Der Bot trägt den Kauf nach |
