@@ -3,11 +3,11 @@ leer oder verspaetet ankommt, Aktiensplit, Verkauf von Hand, teilweise ausgefueh
 Echter Client, echte Engine, nur Trading 212 ist nachgebaut (tests/nachbau_t212.py). Kein Netz, kein Konto.
 Start:  python tests/test_befunde_pr19.py            alle Tests
         python tests/test_befunde_pr19.py test_a     nur Tests, deren Name so beginnt"""
-import json, os, pathlib, sqlite3, sys, tempfile, time
+import json, os, pathlib, sqlite3, sys, tempfile, threading, time
 
 import httpx
 
-from nachbau_t212 import (A, B, KURS, MELDUNGEN, SET, Absturz, T212MitBuch, Uhr, be, bot, broker, gesperrt, im_journal, journal,
+from nachbau_t212 import (A, B, ECHTES_SLEEP, KURS, MELDUNGEN, SET, Absturz, T212MitBuch, Uhr, be, bot, broker, gesperrt, im_journal, journal,
                           letzter_trade, tick)
 from test_ablaeufe import NUR_A, eigene, nicht_schreibbar, schleife, verkaufs_posts
 from app.config import DEFAULT_SETTINGS
@@ -1419,6 +1419,66 @@ def test_d3_auto_start_scheitert():
     finally:
         m._engine, m._client, m.load_settings, m.notify = merk
     print("OK D3: gescheiterter Auto-Start steht im Dashboard und kommt als Meldung")
+
+
+def test_d4_programm_endet_mitten_im_kauf():
+    """Der Dienst wird gestoppt (Update, Neustart des Servers), waehrend der Bot auf die Ausfuehrung eines Kaufs wartet. Vorher war das
+    Programm sofort weg: Die Stuecke lagen ohne Stop im Depot, bis der Bot wieder lief."""
+    import app.main as m
+    b = broker(T212MitBuch); e, o = bot(b, wl=NUR_A)
+    im_kauf, weiter = threading.Event(), threading.Event()
+
+    def bei_get(pfad, n):
+        if pfad == "/equity/portfolio" and b.kaeufe() and not im_kauf.is_set():
+            im_kauf.set()
+            assert weiter.wait(20)
+    b.bei_get = bei_get
+    merk, m._engine = m._engine, None
+    try:
+        m._sauber_beenden()                           # Dashboard lief, der Bot nie: nichts zu tun
+        m._engine = e
+        e.start()
+        assert im_kauf.wait(20)
+        ende = threading.Thread(target=m._sauber_beenden, daemon=True); ende.start()
+        ende.join(0.3)
+        assert ende.is_alive() and not im_journal(e), "das Beenden wartet auf den Kauf"
+        weiter.set(); ende.join(20)
+    finally:
+        m._engine = merk
+    assert not ende.is_alive() and im_journal(e) == b.gehoert("bot") > 0 and len(b.stops()) == 1, (journal(e), b.stops())
+    # Danach geht keine Order mehr raus, auch kein Verkauf: Der Bot-Thread wuerde sonst mitten darin beendet.
+    verkauf = threading.Thread(target=lambda: e._exit_position(journal(e)[0], A, 100.0, "Test", SET), daemon=True); verkauf.start()
+    ECHTES_SLEEP(0.3)
+    assert verkauf.is_alive() and not verkaufs_posts(b)
+    e._stop_event.set()
+    e = neuer_prozess(b, o)                           # kein Druck auf einen Knopf: Der naechste Start laeuft wie immer
+    assert e.is_running() and e.state.status == BotStatus.RUNNING, e.state.last_error
+    print("OK D4: Programm endet mitten im Kauf -> erst fertig kaufen, buchen und den Stop setzen, danach keine Order mehr")
+
+
+def test_d5_programm_endet_nach_dem_kill_switch():
+    """Kill-Switch, waehrend ein Kauf haengt: Der Bot-Thread verkauft ihn, sobald er fertig ist. Wird das Programm genau dann beendet,
+    wartet es auch darauf. Und es wartet nie ewig."""
+    b = broker(T212MitBuch); e, o = bot(b, wl=NUR_A)
+    e._KILL_WARTEZEIT_S = 0.2
+    haengt, weiter = threading.Event(), threading.Event()
+
+    def bei_get(pfad, n):
+        if pfad == "/equity/portfolio" and b.kaeufe() and not haengt.is_set():
+            haengt.set()
+            assert weiter.wait(20)
+    b.bei_get = bei_get
+    e.start()
+    assert haengt.wait(20)
+    r = e.kill()
+    assert "läuft noch" in r["errors"][0] and not verkaufs_posts(b), r
+    assert e.herunterfahren(0.2) is False and e._schalter_lock.acquire(timeout=5), "nach Ablauf der Zeit gibt es auf"
+    e._schalter_lock.release()
+    ergebnis = []
+    ende = threading.Thread(target=lambda: ergebnis.append(e.herunterfahren(20)), daemon=True); ende.start()
+    weiter.set(); ende.join(25)
+    assert ergebnis == [True] and b.bestand(A) == 0 and len(verkaufs_posts(b)) == 1 and not journal(e), (ergebnis, b.bestand(A), journal(e))
+    print("OK D5: Programm endet direkt nach dem Kill-Switch -> der nachgeholte Notverkauf wird noch fertig")
 
 
 # ================================================================ E) Meldungen

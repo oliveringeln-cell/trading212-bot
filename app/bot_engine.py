@@ -301,6 +301,24 @@ class BotEngine:
         self.state.update(last_error=self._kill_fehler)
         return {"closed_positions": closed, "errors": errors}
 
+    def herunterfahren(self, warten_s: float = 50.0) -> bool:
+        """Das Programm endet gleich (Dienst gestoppt, Strg+C): laesst eine laufende Order noch fertig werden und danach keine neue mehr
+        zu. Sonst laege ein gerade gekaufter Titel ohne Stop im Depot, bis der Bot wieder laeuft. Das zaehlt nicht als Knopf: Beim
+        naechsten Start gilt auto_start wie immer. False = nach warten_s Sekunden war immer noch etwas unterwegs. Der naechste Start sieht
+        dann nach, was daraus wurde, wie nach einem Absturz."""
+        ende = time.monotonic() + warten_s
+        logger.info("Bot-Engine wird beendet, wartet hoechstens %.0f s auf eine laufende Order.", warten_s)
+        self._pause_event.set()                      # ab jetzt kein neuer Kauf, auch wenn der Bot-Thread die Sperre zuerst bekommt
+        if self._stop_event.is_set() and self._thread is not None:
+            self._thread.join(timeout=warten_s)      # nach dem Kill-Switch: Vielleicht holt der Bot-Thread gerade den Notverkauf nach
+        if self._schalter_lock.acquire(timeout=max(0.0, ende - time.monotonic())):         # Reihenfolge wie in kill
+            if self._order_lock.acquire(timeout=max(0.0, ende - time.monotonic())):
+                logger.info("Bot-Engine beendet, keine Order unterwegs.")
+                return True                          # beide Sperren bleiben zu, bis das Programm weg ist
+            self._schalter_lock.release()
+        logger.warning("Beim Beenden ist noch eine Order unterwegs. Der naechste Start sieht nach, was daraus wurde.")
+        return False
+
     def _kill_etf(self, settings: dict, frei: bool) -> Optional[tuple[list[str], list[str]]]:
         """Notverkauf der ETF-Anteile: (verkaufte Titel, Meldungen). Das macht der ETF-Modus selbst, er weiss, welche seiner Orders
         noch unterwegs sind. None = Trockenlauf oder Programmfehler dort: Dann verkauft _liquidate_positions auch diese Anteile."""
