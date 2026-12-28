@@ -34,6 +34,9 @@ def lauf(datei: pathlib.Path) -> tuple[str, bool, float, str]:
 def main() -> int:
     woerter = sys.argv[1:]
     dateien = [d for d in sorted((WURZEL / "tests").glob("test_*.py")) if not woerter or any(w in d.name for w in woerter)]
+    if not dateien:
+        print(f"Keine Testdatei passt zu: {' '.join(woerter)}")
+        return 1
     zusammen, allein = [d for d in dateien if d.name not in ALLEIN], [d for d in dateien if d.name in ALLEIN]
     rot = []
 

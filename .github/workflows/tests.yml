@@ -1,5 +1,6 @@
 # Laesst bei jedem Pull Request und jedem Merge nach main alle Tests laufen. Umgebung wie auf dem Server: Ubuntu 24.04,
-# Python 3.12, genau die Versionen aus requirements.txt. Kein Schluessel, kein Konto, kein Zugriff auf den Server.
+# Python 3.12, Pakete nach requirements.txt. Vier davon sind dort nicht festgelegt (pydantic, pydantic-settings, yfinance, tzdata),
+# die koennen hier neuer sein als auf dem Server. Kein Schluessel, kein Konto, kein Zugriff auf den Server.
 name: Tests
 
 on:
