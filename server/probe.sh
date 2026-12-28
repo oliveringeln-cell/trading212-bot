@@ -153,7 +153,7 @@ muss sudo test ! -e $BASIS/uebungsbot-pruefung
 schritt "aktualisieren: Die Verbindung reißt mitten im Umschalten ab. Der Bot muss trotzdem wieder laufen"
 bot aktualisieren "$GUT2" 2>&1 | {
   sed '/test_swing grün/q'                          # danach liest niemand mehr mit, wie nach einem Abbruch von SSH
-  while systemctl is-active --quiet tradebot-uebung; do sleep 0.2; done
+  while systemctl is-active --quiet tradebot-uebung; do sleep 0.02; done      # kurz genug, dass die Verbindung vor dem Umschalten weg ist
   pkill -HUP -f 'uebungsbot.sh aktualisieren'
 }
 muss test "$(fassung)" = "$GUT2"
