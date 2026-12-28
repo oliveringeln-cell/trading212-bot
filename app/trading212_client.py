@@ -545,8 +545,8 @@ class Trading212Client:
         """Ist `order` (aus einer Broker-Liste) die Order, die wir gesendet haben?
         "yes" = gleicher Ticker, gleiche Art, gleiche Menge, gleicher Preis und nach dem Senden angelegt.
         "maybe" = sieht passend aus, aber die Anlage-Zeit ist nicht lesbar.
-        "no" = passt nicht."""
-        if not isinstance(order, dict) or order.get("ticker") != body.get("ticker"):
+        "no" = passt nicht, oder ein Mensch hat sie in der App oder auf der Webseite gesendet."""
+        if not isinstance(order, dict) or order.get("ticker") != body.get("ticker") or von_mensch(order):
             return "no"
         if str(order.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED"):
             return "no"   # z. B. der gerade ersetzte alte Stop: gleiche Menge, aber nicht mehr aktiv
@@ -657,6 +657,14 @@ def _historie(client) -> Iterator[tuple[dict, dict, float]]:
         if not stueck and str(order.get("status") or "").upper() == "FILLED":
             stueck = zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
         yield item, order, stueck
+
+
+def von_mensch(eintrag: dict) -> Optional[bool]:
+    """Kam diese Order aus der App oder von der Webseite (True) oder ueber die API, also vom Bot (False)? None = steht nicht dabei.
+    Das Feld initiatedFrom steht in jeder Order (gemessen 2026-12-28), laut Doku: API, IOS, ANDROID, WEB, SYSTEM oder AUTOINVEST."""
+    order = eintrag["order"] if isinstance(eintrag.get("order"), dict) else eintrag
+    herkunft = str(order.get("initiatedFrom") or "").upper()
+    return herkunft != "API" if herkunft else None
 
 
 def _abrunden(menge: float, stellen: int) -> float:

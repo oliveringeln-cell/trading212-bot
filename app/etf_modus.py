@@ -46,7 +46,7 @@ from app.kalender import handelstage, letzter_handelstag_vor, xetra_offen, xetra
 from app.market_data import MarketDataError
 from app.strategy.etf_ziel import ISIN, KENNUNG, ZuWenigDaten, ist_etf_trade, taktik
 from app.trading212_client import (OrderAusgang, OrderNotSentError, OrderStatusUnknownError, Trading212ApiError,
-                                   Trading212Client, order_ausgang, orders_laut_historie, zahl)
+                                   Trading212Client, order_ausgang, orders_laut_historie, von_mensch, zahl)
 
 logger = logging.getLogger("etf_modus")
 
@@ -858,10 +858,10 @@ class EtfModus:
         return n
 
     def _fremd_bewegt(self, a: dict) -> float:
-        """So viel vom bewegten Bestand (Zaehlweise wie _bewegt) stammt von Orders eines Menschen in diesem Titel. Sicher fremd ist nur
-        eine Order ueber eine andere Menge. Bei derselben Menge kann es unsere sein, wenn die Uhren weit auseinandergehen."""
+        """So viel vom bewegten Bestand (Zaehlweise wie _bewegt) stammt von anderen Orders in diesem Titel. Sicher fremd ist, was aus der
+        App kam oder ueber eine andere Menge geht. Sonst kann es unsere sein, wenn die Uhren weit auseinandergehen."""
         orders, _ = orders_laut_historie(self.e.client, a["ticker"], float(a["zeit"]) - UHR_SPIELRAUM_S, self._bekannte_ids())
-        fremd = [(v.menge, bestellt) for v, bestellt, _ in orders if not _voll(abs(bestellt), a["stueck"])]
+        fremd = [(v.menge, bestellt) for v, bestellt, _ in orders if von_mensch(v.eintrag) or not _voll(abs(bestellt), a["stueck"])]
         return sum(menge if (bestellt > 0) == (a["art"] == "KAUF") else -menge for menge, bestellt in fremd)
 
     def _noch_abwarten(self, a: dict, was: str, jetzt: float, settings: dict) -> bool:

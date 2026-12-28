@@ -556,6 +556,72 @@ def test_a20_neustart_direkt_nach_einem_verkauf():
     print("OK A20: Neustart direkt nach einem Verkauf -> kein zweiter, die Stuecke des Menschen bleiben")
 
 
+def vom_bot_verkauft(b, menge):
+    """Der Mensch verkauft in der App Stuecke des Bots."""
+    b.von_hand_verkaufen(A, menge, stops_weg=False)
+    b.buchungen += [(A, menge, "mensch"), (A, -menge, "bot")]
+
+
+def test_a21_eigene_verkauft_und_der_rest_des_bots_ist_genau_so_gross():
+    """Der Mensch hat seine Datei eben gespeichert und verkauft gleich danach einen Teil seiner eigenen Stuecke. Der Bot steigt aus und
+    verkauft vorsichtig nur, was ueber die Zahl in der Datei hinausgeht. Der Rest ist dann immer genau so gross wie der Verkauf des
+    Menschen. Vorher hielt der Bot diese Order fuer seine, schloss den Trade und vergass die Stuecke (Zufallstest 1001554, 1002109)."""
+    for menge in (1.0, 0.4, 1.53):
+        for kill in (False, True):
+            b, e, o = gekauft(EIGEN)
+            Uhr.vor(700)
+            eigene(o, {A: EIGEN})
+            Uhr.vor(3)
+            b.von_hand_verkaufen(A, menge, stops_weg=False)
+            b.auto_stop = False
+            b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+            if menge == 1.53:                         # genau die Menge des Bots: Hier meint er dessen Stuecke, und die sind dann weg
+                b.buchungen += [(A, menge, "mensch"), (A, -menge, "bot")]
+            if kill:
+                e.kill()
+                e.start()
+            for _ in range(3):
+                tick(e)
+                assert im_journal(e) == b.gehoert("bot"), (menge, kill, journal(e), b.buchungen, MELDUNGEN)
+            mensch = b.gehoert("mensch")
+            assert mensch == (EIGEN if menge == 1.53 else EIGEN - menge), (menge, kill, b.buchungen)
+            eigene(o, {A: mensch})                    # er berichtigt die Datei
+            for _ in range(13):
+                tick(e)
+            assert not journal(e) and b.bestand(A) == mensch, (menge, kill, journal(e), b.bestand(A), MELDUNGEN)
+    print("OK A21: eigene verkauft, der Rest des Bots ist zufaellig genau so gross -> nichts wird vergessen")
+
+
+def test_a22_genau_die_menge_des_bots_verkauft():
+    """Der Mensch haelt eigene und verkauft in der App genau so viele Stuecke, wie der Bot hat. Das sind die des Bots, auch ohne die Datei neu
+    zu speichern. Er tut es mitten im Verkauf des Bots, also nach dem Abgleich: kein zweiter Verkauf auf seine Kosten."""
+    for fall in ("vor dem Durchlauf", "mitten im Verkauf", "mitten im Kill-Switch", "mitten im Verkauf, nur ein Teil"):
+        b, e, o = gekauft(EIGEN)
+        Uhr.vor(900)
+        b.auto_stop = False
+        if fall == "vor dem Durchlauf":
+            vom_bot_verkauft(b, 1.53)
+            tick(e)
+        else:
+            teil = 1.0 if "Teil" in fall else 1.53
+            def storno(x, n):                         # der Bot storniert gerade seinen Stop
+                if len(b.orders) == vorher:
+                    vom_bot_verkauft(b, teil)
+                    if "Teil" in fall:
+                        eigene(o, {A: EIGEN})         # nur ein Teil der Bot-Stuecke: Das muss er sagen
+            vorher = len(b.orders)
+            b.bei_delete = storno
+            b.kurs[A] = round(journal(e)[0]["stop_loss"] - 0.01, 2)
+            e.kill() if "Kill" in fall else tick(e)
+        for _ in range(3):
+            tick(e)
+        assert b.bestand(A) == b.gehoert("mensch") == EIGEN and not journal(e), (fall, b.bestand(A), journal(e), MELDUNGEN)
+        assert [abs(x["quantity"]) for x in verkaufs_posts(b)] == ([0.53] if "Teil" in fall else []), (fall, verkaufs_posts(b))
+        z = [x for x in map(dict, e.journal.get_trades(limit=9)) if "von Hand" in x["exit_reason"]]
+        assert len(z) == 1 and z[0]["exit_price_source"] == "broker" and (meldung("von Hand verkauft") or "Kill" in fall), (fall, z, MELDUNGEN)
+    print("OK A22: genau die Stueckzahl des Bots verkauft -> es waren seine, auch mitten in seinem eigenen Verkauf")
+
+
 # ================================================================ B) Das Depot stimmt gerade nicht
 def test_b1_depot_kommt_leer_an():
     """Trading 212 meldet ein leeres Depot (HTTP 200, []). Vorher schloss der Bot den Trade nach zwei Durchlaeufen, stornierte den Stop

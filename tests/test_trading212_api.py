@@ -9,7 +9,8 @@ import httpx
 
 from nachbau_t212 import (A, ALTE_PFADE, KURS, MELDUNGEN, NEUE_PFADE, SET, WL, Uhr, bot, broker, fehler, gesperrt, im_journal, journal,
                           letzter_trade, tick, time)
-from app.trading212_client import OrderStatusUnknownError, Trading212ApiError, orders_laut_historie
+from app.trading212_client import (OrderStatusUnknownError, Trading212ApiError, Trading212Client, order_ausgang, orders_laut_historie,
+                                   von_mensch)
 
 NUR_A = WL[:1]
 
@@ -326,6 +327,25 @@ def test_h1_orders_laut_historie():
         except Trading212ApiError:
             pass
     print("OK H1: Historie je Titel: ausgefuehrte Menge, bestellte Menge mit Vorzeichen, Zeitpunkt, neueste zuerst")
+
+
+def test_h2_order_aus_der_app_ist_nie_unsere():
+    """Jede Order nennt ihre Herkunft (initiatedFrom, gemessen 2026-12-28). Gleiche Menge, gleicher Preis, gleiche Zeit: Kam sie aus der App,
+    ist es trotzdem nicht die, die der Bot sucht. Fehlt das Feld, zaehlt wie bisher der Rest."""
+    b = broker(); c = client(b)
+    b.von_hand_kaufen(A, 5.0); b.von_hand_verkaufen(A, 2.0)
+    assert order_ausgang(c, ticker=A, menge=-2.0, nur_ausgefuehrt=True) is None
+    assert [von_mensch(a.eintrag) for a, *_ in orders_laut_historie(c, A, 0.0)[0]] == [True], "steht aber mit seiner Herkunft in der Historie"
+    c.place_market_order(A, -2.0); Uhr.vor(1)
+    assert order_ausgang(c, ticker=A, menge=-2.0, nur_ausgefuehrt=True).menge == 2.0
+    grund = {"ticker": A, "type": "MARKET", "quantity": 2.0, "createdAt": "2026-12-28T10:00:00Z"}
+    for herkunft, mensch, passt in (("API", False, "yes"), ("IOS", True, "no"), ("ANDROID", True, "no"), ("WEB", True, "no"), ("SYSTEM", True, "no"),
+                                    ("", None, "yes"), (None, None, "yes")):
+        o = {**grund, "initiatedFrom": herkunft}
+        assert von_mensch(o) is mensch and von_mensch({"order": o}) is mensch, herkunft
+        assert Trading212Client._order_matches(o, "MARKET", {"ticker": A, "quantity": 2.0}, 0.0) == passt, herkunft
+    assert von_mensch(grund) is None
+    print("OK H2: eine Order aus der App oder von der Webseite gilt nie als die des Bots")
 
 
 if __name__ == "__main__":

@@ -42,12 +42,23 @@ time.monotonic = lambda: Uhr.mono
 time.time = lambda: Uhr.basis + Uhr.mono
 
 import app.bot_engine as be
+import app.journal
 from app.config import DEFAULT_SETTINGS
 from app.indicators import add_swing_indicators
 from app.state import BotState
 from app.strategy.swing_pullback import SwingPullbackStrategy
 from app.trading212_client import Trading212Client
 
+
+
+class VirtuelleZeit(datetime):
+    """datetime.now() nach der virtuellen Uhr. So schreibt das Journal Kauf- und Verkaufszeiten, die zu denen des Brokers passen."""
+    @classmethod
+    def now(cls, tz=None):
+        return cls.fromtimestamp(time.time(), tz)
+
+
+app.journal.datetime = VirtuelleZeit
 logging.disable(logging.CRITICAL)
 MELDUNGEN = []
 be.notify = lambda titel, text="", **k: MELDUNGEN.append((titel, text))
@@ -136,7 +147,7 @@ class T212:
                 o["status"] = "CANCELLED"
         self.nid += 1
         o = {"id": self.nid, "ticker": t, "quantity": -menge, "type": "MARKET", "status": "NEW", "filledQuantity": 0.0, "side": "SELL",
-             "createdAt": iso(), "limitPrice": None, "stopPrice": None}
+             "createdAt": iso(), "limitPrice": None, "stopPrice": None, "_mensch": True}
         self.orders.append(o)
         self.fuelle(o, menge)
 
@@ -287,7 +298,7 @@ class T212:
         zeit = (zeit.strftime("%Y-%m-%dT%H:%M:%S.000Z") if historie
                 else zeit.astimezone(timezone(timedelta(hours=2))).isoformat(timespec="milliseconds"))
         return {**{k: v for k, v in o.items() if v is not None and not k.startswith("_")}, "createdAt": zeit, "strategy": "QUANTITY",
-                "currency": "USD", "extendedHours": False, "initiatedFrom": "API",
+                "currency": "USD", "extendedHours": False, "initiatedFrom": "IOS" if o.get("_mensch") else "API",
                 "instrument": {"ticker": o["ticker"], "name": o["ticker"], "isin": "US0000000000", "currency": "USD"}}
 
     def _historie(self, o):

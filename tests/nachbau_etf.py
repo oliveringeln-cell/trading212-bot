@@ -426,7 +426,7 @@ class T212:
         zeit = zeit.strftime("%Y-%m-%dT%H:%M:%S.000Z") if historie else zeit.astimezone(BERLIN).isoformat(timespec="milliseconds")
         return {"id": o["id"], "ticker": o["ticker"], "type": "MARKET", "status": o["status"], "quantity": o["quantity"], "filledQuantity": o["filled"],
                 "side": "BUY" if o["quantity"] > 0 else "SELL", "createdAt": zeit, "strategy": "QUANTITY", "currency": "EUR", "extendedHours": False,
-                "initiatedFrom": "API", "instrument": {"ticker": o["ticker"], "name": "iShares Nasdaq 100", "isin": "IE00B53SZB19", "currency": "EUR"}}
+                "initiatedFrom": "IOS" if o["wer"] == "mensch" else "API", "instrument": {"ticker": o["ticker"], "name": "iShares Nasdaq 100", "isin": "IE00B53SZB19", "currency": "EUR"}}
 
     def _get(self, req, pfad):
         was = self.get_antwort(pfad)

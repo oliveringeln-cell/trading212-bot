@@ -23,7 +23,7 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Collection, Optional
+from typing import Callable, Collection, Optional
 
 import pandas as pd
 
@@ -1527,10 +1527,10 @@ class BotEngine:
             notify(titel, text, enabled=settings.get("desktop_notifications_enabled", True))
 
     def _verkauf_in_historie(self, trade, t212_ticker: str) -> Optional[OrderAusgang]:
-        """Der ausgefuehrte Verkauf zu diesem Trade: zuerst die Orders, deren Nummer der Bot kennt (sein Stop im Markt, sein letzter
-        Verkauf), dann jede Verkaufs-Order mit genau dieser Menge seit dem Kauf, die noch zu keinem Trade gehoert (auch aus der App).
-        None = keiner zu finden. Verwirft der Broker den Rest einer Order, ist die Menge im Ergebnis kleiner als bestellt (siehe
-        _nur_ein_teil). Wirft, wenn die Historie nicht abrufbar ist."""
+        """Der ausgefuehrte Verkauf des Bots zu diesem Trade: zuerst die Orders, deren Nummer er kennt (sein Stop im Markt, sein letzter
+        Verkauf), dann jede seiner Verkaufs-Orders mit genau dieser Menge seit dem Kauf, die noch zu keinem Trade gehoert (z. B. von vor
+        einem Neustart). None = keiner zu finden. Was ein Mensch in der App verkauft hat, klaert _handverkauf. Verwirft der Broker den
+        Rest einer Order, ist die Menge im Ergebnis kleiner als bestellt (siehe _nur_ein_teil). Wirft, wenn die Historie nicht abrufbar ist."""
         gebucht = {i for t in self.journal.get_trades(limit=50) for i in str(t["t212_exit_order_id"] or "").split(",")}
         for order_id in self._offene_verkaeufe(t212_ticker):
             ausgang = order_ausgang(self.client, order_id=order_id, ohne=gebucht)
@@ -1767,6 +1767,14 @@ class BotEngine:
                 # Ohne Antwort, und die Historie zeigt nichts: wohl nie angekommen, oder sie hinkt nach. Noch 10 Minuten lang wird nur
                 # verkauft, wenn das Depot dazu passt.
                 self._verkauf_unklar[t212_ticker] = {**frueher, "nachgesehen": True}
+        if lage == "frei" and eigene and not nur_klaeren and self._handverkauf_buchen(open_trade, t212_ticker, None, quantity, settings):
+            # Er hat seit dem Abgleich am Anfang dieses Durchlaufs Stuecke des Bots verkauft. Die volle Menge ginge jetzt auf seine Kosten.
+            rest_trade = next((dict(t) for t in self.journal.get_all_open_trades() if t["id"] == open_trade["id"]), None)
+            if rest_trade is None:
+                return True
+            if rest_trade["quantity"] >= quantity:
+                return False                                   # Journal nicht beschreibbar: naechster Durchlauf
+            open_trade, quantity = rest_trade, rest_trade["quantity"]
         if lage == "verkauft" and self._nur_ein_teil(ausgang, quantity):
             # Ein frueherer Verkauf ging nur zum Teil durch: erst diesen Teil buchen, dann den Rest wie gewohnt verkaufen.
             kurs = self._extract_fill_price(ausgang.eintrag)
@@ -1939,16 +1947,19 @@ class BotEngine:
 
     _VON_HAND = "Abgleich: von Hand verkauft"      # so heisst der Grund im Journal
 
-    def _handverkauf(self, tk: str, vom_bot: float, depot: float, seit: float, bekannt: Collection[str], ersatzkurs: float, settings: dict,
-                     schon: float = 0.0, ausgetragen: Collection[str] = ()) -> Optional[tuple[float, str, float]]:
+    def _handverkauf(self, tk: str, vom_bot: float, depot: Optional[float], seit: float, bekannt: Collection[str], ersatzkurs: float,
+                     settings: dict, schon: float = 0.0, ausgetragen: Collection[str] = (),
+                     hatte: Callable[[float], float] = lambda wann: 0.0) -> Optional[tuple[float, str, float]]:
         """Hat ein Mensch in der App oder auf der Webseite Stuecke des Bots verkauft? Dann (Kurs, Order-IDs, Stueck), sonst None.
         Er kann im selben Titel eigene halten und dazwischen gekauft haben. Deshalb werden seine Orders seit dem Kauf des Bots
         nachgespielt: Bis zum letzten Speichern von data/eigene_bestaende.json gilt, was dort steht. So viele hatte er da selbst, was er
-        darueber hinaus verkauft hat, waren Stuecke des Bots. Nach dem Speichern verkauft er zuerst eigene, dann die des Bots.
+        darueber hinaus verkauft hat, waren Stuecke des Bots. Nach dem Speichern verkauft er zuerst eigene, dann die des Bots. Nur wenn
+        er genau so viele verkauft, wie der Bot in dem Moment hielt, meint er die des Bots.
         Eigene aus der Zeit vor dem Kauf des Bots hat er nicht, der Bot kauft nur Titel, von denen nichts im Depot liegt.
         Reicht die Historie nicht so weit zurueck, zaehlt hoechstens, was im Depot fehlt: Was dort ueber seine eigenen hinausgeht, gehoert
-        dem Bot. Sonst gelten die Orders, das Depot kann ein paar Sekunden nachhinken.
+        dem Bot. Sonst gelten die Orders, das Depot kann ein paar Sekunden nachhinken. depot = None: nicht abgefragt.
         bekannt: Orders des Bots. schon, ausgetragen: Stueck und Order-IDs von Hand-Verkaeufen, die nicht mehr im Journal offen sind.
+        hatte(Zeit): so viele Stueck hielt der Bot da.
         ersatzkurs: falls die Historie keinen Kurs nennt. Wirft, wenn sie nicht abrufbar ist."""
         seine, gespeichert = self._eigene_bestaende(settings).get(tk, 0.0), self._eigene_gespeichert()
         # Kaeufe zaehlen schon kurz vor dem Eintrag im Journal: Er kann gekauft haben, waehrend die Order des Bots lief.
@@ -1962,12 +1973,17 @@ class BotEngine:
                 verkauft.append((ausgang, min(offen, ausgang.menge)))
                 offen -= ausgang.menge
         for ausgang, kauf, wann in orders:
-            if wann > gespeichert:
-                seine += ausgang.menge if kauf else -ausgang.menge
-                if seine < -1e-6:
-                    verkauft.append((ausgang, -seine))
-                seine = max(seine, 0.0)
-        belegt, fehlt = sum(stueck for _, stueck in verkauft) - schon, vom_bot - max(depot - seine, 0.0)
+            if wann <= gespeichert:
+                continue
+            if not kauf and abs(ausgang.menge - hatte(wann)) <= 1e-4:
+                verkauft.append((ausgang, ausgang.menge))
+                continue
+            seine += ausgang.menge if kauf else -ausgang.menge
+            if seine < -1e-6:
+                verkauft.append((ausgang, -seine))
+            seine = max(seine, 0.0)
+        belegt = sum(stueck for _, stueck in verkauft) - schon
+        fehlt = vom_bot - max(depot - seine, 0.0) if depot is not None else belegt if vollstaendig else 0.0
         gerundet = abs(belegt - fehlt) <= abs(fehlt) * 0.002 + 1e-6
         menge = round(fehlt if gerundet else min(belegt, vom_bot) if vollstaendig else min(belegt, fehlt), 6)
         if menge <= 1e-4:
@@ -1976,24 +1992,30 @@ class BotEngine:
         erloes = sum(stueck * (self._extract_fill_price(ausgang.eintrag) or ersatzkurs) for ausgang, stueck in neu)
         return erloes / sum(stueck for _, stueck in neu), ",".join(ausgang.order_id for ausgang, _ in neu), menge
 
-    def _beleg_handverkauf(self, trade: dict, tk: str, da: float, vom_bot: float, settings: dict) -> Optional[tuple[float, str, float]]:
-        """_handverkauf fuer einen Trade aus dem Journal. da: Stueck im Depot, vom_bot: so viele davon gehoeren laut Journal dem Bot.
-        None = kein Beleg, oder die Historie ist nicht abrufbar."""
+    def _beleg_handverkauf(self, trade: dict, tk: str, da: Optional[float], vom_bot: float,
+                           settings: dict) -> Optional[tuple[float, str, float]]:
+        """_handverkauf fuer einen Trade aus dem Journal. da: Stueck im Depot (None = nicht abgefragt), vom_bot: so viele davon gehoeren
+        laut Journal dem Bot. None = kein Beleg, oder die Historie ist nicht abrufbar."""
         def nummern(t: dict, feld: str) -> set[str]:
             return set(str(t[feld] or "").split(",")) - {""}
+
+        def hatte(wann: float) -> float:
+            return sum(abs(t["quantity"]) for t in teile if not t["exit_time"] or datetime.fromisoformat(t["exit_time"]).timestamp() > wann)
         try:
             trades = [dict(t) for t in self.journal.get_trades(limit=50)]
-            von_hand = [t for t in trades if t["entry_time"] == trade["entry_time"] and str(t["exit_reason"] or "").startswith(self._VON_HAND)]
+            teile = [t for t in trades if t["ticker"] == tk and t["entry_time"] == trade["entry_time"]]      # derselbe Kauf
+            von_hand = [t for t in teile if str(t["exit_reason"] or "").startswith(self._VON_HAND)]
             ausgetragen = {nr for t in von_hand for nr in nummern(t, "t212_exit_order_id")}
             bekannt = {nr for t in trades for feld in ("t212_entry_order_id", "t212_exit_order_id") for nr in nummern(t, feld)} - ausgetragen
             kurs = float((self.state.last_signals.get(tk) or {}).get("price") or 0.0) or float(trade["entry_price"])
             return self._handverkauf(tk, vom_bot, da, datetime.fromisoformat(trade["entry_time"]).timestamp() - 2.0,
-                                     bekannt | set(self._offene_verkaeufe(tk)), kurs, settings, sum(abs(t["quantity"]) for t in von_hand), ausgetragen)
+                                     bekannt | set(self._offene_verkaeufe(tk)), kurs, settings, sum(abs(t["quantity"]) for t in von_hand),
+                                     ausgetragen, hatte)
         except Exception:
             logger.warning("Verkauf %s: Order-Historie nicht abrufbar.", tk, exc_info=True)
             return None
 
-    def _handverkauf_buchen(self, trade: dict, tk: str, da: float, vom_bot: float, settings: dict) -> bool:
+    def _handverkauf_buchen(self, trade: dict, tk: str, da: Optional[float], vom_bot: float, settings: dict) -> bool:
         """Hat ein Mensch Stuecke des Bots in der App verkauft, traegt der Bot sie aus und setzt den Stop fuer den Rest neu. False = dafuer
         gibt es keinen Beleg. da, vom_bot: siehe _beleg_handverkauf."""
         beleg = self._beleg_handverkauf(trade, tk, da, vom_bot, settings)
@@ -2001,12 +2023,13 @@ class BotEngine:
             return False
         weg = min(beleg[2], abs(trade["quantity"]))
         teil = self._teil_abspalten(trade, weg, settings)
-        if teil is not None and self._close_in_journal(teil, tk, beleg[0], self._VON_HAND, beleg[1], settings, price_source="broker") is not None:
+        pnl = self._close_in_journal(teil, tk, beleg[0], self._VON_HAND, beleg[1], settings, price_source="broker") if teil is not None else None
+        if pnl is not None:
             self._teil_fehlt.pop(tk, None)
             rest = abs(trade["quantity"]) - weg
             logger.warning("%s: %g Stueck wurden von Hand verkauft, der Rest (%g) bleibt offen.", tk, weg, rest)
             notify(f"Trading212-Bot: {tk} {'zum Teil ' if rest > 1e-6 else ''}von Hand verkauft",
-                   f"{weg:g} Stück des Bots wurden außerhalb des Bots verkauft und sind ausgetragen."
+                   f"{weg:g} Stück des Bots wurden außerhalb des Bots verkauft (@ {beleg[0]:.2f}, P&L netto {pnl:+.2f}) und sind ausgetragen."
                    + (f" Die übrigen {rest:g} verwaltet er weiter, der Stop gilt jetzt für sie." if rest > 1e-6 else ""),
                    enabled=settings.get("desktop_notifications_enabled", True))
         return True
@@ -2062,11 +2085,12 @@ class BotEngine:
         closed, errors = (list(etf[0]), list(etf[1])) if etf is not None else ([], [])
         # (Journal, Kurs vorher, [(Order-ID, Stueck, Kurs)]). Der Kurs steht nur bei Verkaeufen, die ein Mensch vorher in der App gemacht hat.
         verkauft: list[tuple[list[dict], float, list[tuple[Optional[str], float, Optional[float]]]]] = []
+        abgerufen = True
         try:
             bestand = {p.ticker: p for p in self.client.get_portfolio()}      # Stand VOR den Verkaeufen
         except Exception as exc:
             logger.warning("Kill-Switch: Depot nicht abrufbar, verkaufe die Bot-Positionen trotzdem.", exc_info=True)
-            bestand = {}
+            bestand, abgerufen = {}, False
             if liquidate_all:
                 errors.append(f"Portfolio-Abruf fehlgeschlagen, andere Positionen nicht verkauft: {exc}")
 
@@ -2097,10 +2121,11 @@ class BotEngine:
                         continue
                     schon_weg = ausgang.menge if lage == "verkauft" else 0.0
                     orders = [(ausgang.order_id, schon_weg, None)] if schon_weg else []
-                    eigene, da = self._eigene_bestaende(settings).get(ticker, 0.0), bestand[ticker].quantity if ticker in bestand else 0.0
-                    if da and abs(menge - schon_weg - (da - eigene)) > 1e-4:
-                        # Das Depot passt nicht zum Journal. Hat ein Mensch eben noch Stuecke des Bots in der App verkauft und haelt selbst
-                        # welche, ginge die volle Menge jetzt auf seine Kosten.
+                    eigene = self._eigene_bestaende(settings).get(ticker, 0.0)
+                    da = (bestand[ticker].quantity if ticker in bestand else 0.0) if abgerufen else None
+                    if eigene or (da is not None and abs(menge - schon_weg - da) > 1e-4):
+                        # Hat ein Mensch eben noch Stuecke des Bots in der App verkauft? Haelt er selbst welche, ginge die volle Menge jetzt
+                        # auf seine Kosten.
                         beleg = self._beleg_handverkauf(letzter, ticker, da, menge - schon_weg, settings)
                         if beleg:
                             orders.append((beleg[1], min(beleg[2], menge - schon_weg), beleg[0]))
