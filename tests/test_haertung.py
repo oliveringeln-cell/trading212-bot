@@ -136,6 +136,7 @@ def test_01b_absturz_beim_schreiben_der_not_aus_datei():
     e = bot(FakeBroker(), ordner)
     e._equity_kill_halt(1000.0, S)
     e._equity_kill_halt(890.0, S)
+    e._equity_kill_halt(890.0, S)      # erst der zweite Durchlauf in Folge loest ihn aus
     with absturz_beim_schreiben():
         e._equity_kill_halt(880.0, S)
     st = json.loads((ordner / "equity_guard.json").read_text())
@@ -163,7 +164,7 @@ def test_01d_not_aus_datei_nicht_schreibbar():
     e = bot(FakeBroker(), ordner_neu())
     with platte_voll():
         assert e._equity_kill_halt(1000.0, S) is False
-        assert e._equity_kill_halt(890.0, S) is True
+        assert e._equity_kill_halt(890.0, S) is True and e._equity_kill_halt(890.0, S) is True
         assert e._equity_kill_halt(990.0, S) is True, "der Not-Aus bleibt, auch wenn das Konto sich erholt"
     assert len(MELDUNGEN) == 1, "nicht in jedem Durchlauf melden"
     print("OK 1d: Datei nicht schreibbar -> Not-Aus gilt aus dem Speicher weiter")
@@ -204,10 +205,16 @@ def test_02c_kurz_nach_dem_einschalten_des_rechners():
     ordner, b = ordner_neu(), FakeBroker()
     b.halten(T, 10.0, 100.0, 110.0)
     e = bot(b, ordner)
-    e.broker_stops.orders[T] = {"id": "weg", "price": 95.71, "qty": 10.0}      # diesen Stop gibt es beim Broker nicht mehr
+    e.broker_stops.orders[T] = {"id": "weg", "price": 95.71, "qty": 10.0}      # diesen Stop hat jemand in der App geloescht
+    b.historie = [{"order": {"id": "weg", "ticker": T, "type": "STOP", "side": "SELL", "quantity": 10.0, "status": "CANCELLED"}}]
     echt, time.monotonic = time.monotonic, lambda: 40.0
     try:
         assert e.broker_stops.sync(T, 10.0, 96.0, 110.0) == "placed" and len(b.offen) == 1, "Position ohne Stop im Markt"
+        # Steht er auch in der Historie nicht, hat er vielleicht gerade ausgeloest: erst beim naechsten Nachsehen neu setzen.
+        b.offen, b.historie = [], []
+        for uhr, soll in ((400.0, "ok"), (500.0, "ok"), (701.0, "placed")):
+            time.monotonic = lambda: uhr
+            assert e.broker_stops.sync(T, 10.0, 96.0, 110.0) == soll and len(b.offen) == (soll == "placed"), uhr
     finally:
         time.monotonic = echt
     print("OK 2c: Rechner gerade erst gestartet -> fehlender Stop wird trotzdem sofort bemerkt und gesetzt")
@@ -364,13 +371,21 @@ def test_05d_fremde_order_blockiert():
 
 
 def test_05e_weniger_stuecke_als_im_journal():
+    """Im Journal stehen 10, da sind 4, und die Historie erklaert es nicht. Hat ein Mensch 6 verkauft, sind die 4 vom Bot. Hat der Stop
+    alle 10 verkauft, gehoeren sie einem Menschen. Also erst 10 Durchlaeufe lang nachsehen."""
     ordner, b = ordner_neu(), FakeBroker()
-    b.halten(T, 4.0, 100.0, 95.0)                       # im Journal stehen 10, ein Mensch hat 6 verkauft
+    b.halten(T, 4.0, 100.0, 95.0)
     e = bot(b, ordner)
-    verkauf_versuchen(e, offener_trade(e))
+    trade = offener_trade(e)
+    for _ in range(10):
+        verkauf_versuchen(e, trade)
+        assert T in b.pos and e.journal.get_open_trade_for_ticker(T) is not None, "verkauft, bevor klar war, wem die 4 gehoeren"
+        e._reconcile_journal(b.get_portfolio(), S)
+    assert any("klappt nicht" in m[0] for m in MELDUNGEN) and any("fehlen Stücke" in m[0] for m in MELDUNGEN), MELDUNGEN
+    verkauf_versuchen(e, trade)
     pruefe_verkauft(b, e)
     assert "4 von 10" in letzter_trade(e)["exit_reason"], letzter_trade(e)["exit_reason"]
-    print("OK 5e: nur noch ein Teil da -> der Rest wird verkauft, steht so im Journal")
+    print("OK 5e: nur noch ein Teil da -> erst nachsehen, wer verkauft hat, dann geht der Rest weg und steht so im Journal")
 
 
 def test_05f_stop_schalter_inzwischen_aus():
@@ -468,6 +483,17 @@ def test_06d_tagesstart_datei_unlesbar():
         assert e.risk_manager.daily_limit_hit, f"{inhalt!r}: Startwert unbekannt, trotzdem Einstiege erlaubt"
         assert len(MELDUNGEN) == 1 and "unlesbar" in MELDUNGEN[0][1], MELDUNGEN
     print("OK 6d: Tagesstart unlesbar -> heute keine neuen Einstiege, mit Meldung")
+
+
+# ================================================================ 7) Schrittweiten, die keine Zehnerpotenz sind
+def test_07_stueckzahl_wird_nie_aufgerundet():
+    """Falls Trading 212 wieder eine Schrittweite nennt: Bei 0,05 oder 0,5 wurde aufgerundet, also mehr gekauft als erlaubt."""
+    for menge, schritt, soll in ((1.37, 0.05, 1.35), (1.37, 0.25, 1.25), (1.6, 0.5, 1.5), (0.7, 0.2, 0.6), (7.9, 2.5, 7.5),
+                                 (0.29, 0.01, 0.29), (1.53, 1.0, 1.0), (5.9999, 0.001, 5.999), (0.00012, 0.00001, 0.00012),
+                                 (0.4, 1.0, 0.0), (1234.567, 10.0, 1230.0)):
+        ist = rm.round_quantity_to_step(menge, schritt)
+        assert ist == soll, f"{menge} mit Schritt {schritt} ergibt {ist}, richtig ist {soll}"
+    print("OK 7: Stueckzahl wird bei jeder Schrittweite abgerundet")
 
 
 if __name__ == "__main__":

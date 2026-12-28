@@ -11,6 +11,7 @@ import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
@@ -42,7 +43,7 @@ def round_quantity_to_step(quantity: float, step: float) -> float:
         return 0.0
     steps = math.floor(quantity / step + 1e-9)  # kleine Toleranz gegen Float-Rundungsfehler
     result = steps * step
-    decimals = max(0, -int(round(math.log10(step)))) if step < 1 else 0
+    decimals = max(0, -Decimal(repr(step)).normalize().as_tuple().exponent)      # 0.05 -> 2, 0.001 -> 3, 1 -> 0
     return round(max(result, 0.0), decimals)
 
 

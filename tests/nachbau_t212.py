@@ -1,6 +1,6 @@
 """Pruefstand fuer ganze Ablaeufe: echter Trading212Client und echte BotEngine, nur Trading 212 selbst ist nachgebaut
 (httpx.MockTransport, kein Netz, kein Konto, kein Schluessel). Entstanden bei der Pruefung von PR #8.
-Wird von test_ablaeufe.py benutzt (selbst kein Test).
+Selbst kein Test: benutzt von test_ablaeufe.py, test_befunde_pr19.py, nachbau_swing.py und nachbau_etf.py.
 Felder, Zeitformate und Fehlertexte sind die echten, gemessen am 2026-12-27 im Uebungskonto. Nur `fill` (ausgefuehrte
 Orders) und die Felder von /equity/positions sind noch nach der Doku nachgebaut.
 
@@ -42,12 +42,23 @@ time.monotonic = lambda: Uhr.mono
 time.time = lambda: Uhr.basis + Uhr.mono
 
 import app.bot_engine as be
+import app.journal
 from app.config import DEFAULT_SETTINGS
 from app.indicators import add_swing_indicators
 from app.state import BotState
 from app.strategy.swing_pullback import SwingPullbackStrategy
 from app.trading212_client import Trading212Client
 
+
+
+class VirtuelleZeit(datetime):
+    """datetime.now() nach der virtuellen Uhr. So schreibt das Journal Kauf- und Verkaufszeiten, die zu denen des Brokers passen."""
+    @classmethod
+    def now(cls, tz=None):
+        return cls.fromtimestamp(time.time(), tz)
+
+
+app.journal.datetime = VirtuelleZeit
 logging.disable(logging.CRITICAL)
 MELDUNGEN = []
 be.notify = lambda titel, text="", **k: MELDUNGEN.append((titel, text))
@@ -72,6 +83,26 @@ ALTE_PFADE = ("/equity/portfolio", "/equity/account/cash", "/equity/account/info
 NEUE_PFADE = ("/equity/positions", "/equity/account/summary")
 
 
+def historie_zeilen(order, teile, art):
+    """Eine Order, die in mehreren Teilen ausgefuehrt wurde, in der Order-Historie. Neueste Zeile zuerst, teile = [(Menge, Kurs), ...].
+    Wie Trading 212 so etwas zeigt, hat noch niemand gemessen (Stand 2026-12-28). Der Bot muss deshalb mit jeder Art zurechtkommen:
+      ""             eine Zeile je Order mit der ganzen Menge
+      "je Teil"      eine Zeile je Teilausfuehrung, unter `order` steht jedes Mal die ganze ausgefuehrte Menge
+      "Teil allein"  eine Zeile je Teilausfuehrung, auch unter `order` steht nur die Menge dieser Zeile (Verkaeufe mit Minuszeichen)
+      "ohne Summe"   eine Zeile je Teilausfuehrung, unter `order` fehlt die ausgefuehrte Menge"""
+    richtung = 1 if order["quantity"] > 0 else -1
+    if not teile:
+        return [{"order": order}]
+    if not art:
+        return [{"order": order, "fill": {"price": teile[-1][1], "quantity": richtung * order["filledQuantity"]}}]
+    zeilen = []
+    for nr, (menge, kurs) in reversed(list(enumerate(teile))):
+        summe = {"je Teil": order["filledQuantity"], "Teil allein": richtung * menge, "ohne Summe": None}[art]
+        zeilen.append({"order": {**order, "filledQuantity": summe},
+                       "fill": {"id": order["id"] * 100 + nr, "type": "TRADE", "price": kurs, "quantity": richtung * menge}})
+    return zeilen
+
+
 class Absturz(BaseException):
     """Der Prozess stirbt (Strg+C, Fenster zu, Stromausfall): laeuft an jedem `except Exception` vorbei."""
 
@@ -91,7 +122,9 @@ class T212:
         self.pos = {}                                 # Ticker -> [Menge, Einstand] (echter Bestand)
         self.sichtbar = {}                            # Ticker -> [Menge, Einstand] (was das Portfolio zeigt)
         self.verzug = 0.0                             # so viele Sekunden hinkt das Portfolio hinterher
-        self.cash = 1000.0
+        self.stand_nr, self.gezeigt = 0, {}
+        self.cash = 1000.0                            # in EUR
+        self.usd = 0.8                                # 1 USD in EUR (alle Titel hier sind in USD)
         self.stellen = {}                             # Ticker -> erlaubte Nachkommastellen (sonst 4 wie bei AAPL_US_EQ)
         self.posts = []                               # jede gesendete Order (auch nicht angekommene)
         self.letzter_post = {}                        # Order-Art -> wann zuletzt (hoechstens 1 Limit- und 1 Stop-Order je 2 s)
@@ -113,12 +146,16 @@ class T212:
         neu = round(m + dq, 6)
         ek = (m * ek + dq * px) / neu if dq > 0 and neu > 0 else ek
         self.pos[t] = [neu, ek]
-        self.cash -= dq * px * 0.8
-        stand = [neu, ek]
+        self.cash -= dq * px * self.usd
+        self.stand_nr = nr = self.stand_nr + 1
+
+        def zeigen():
+            if nr > self.gezeigt.get(t, 0):           # eine aeltere Anzeige ueberschreibt nie eine neuere
+                self.gezeigt[t], self.sichtbar[t] = nr, [neu, ek]
         if self.verzug > 0:
-            Uhr.wecker.append((Uhr.mono + self.verzug, lambda: self.sichtbar.__setitem__(t, stand)))
+            Uhr.wecker.append((Uhr.mono + self.verzug, zeigen))
         else:
-            self.sichtbar[t] = stand
+            zeigen()
 
     def fuelle(self, o, menge):
         if o["status"] in ("CANCELLED", "REJECTED", "FILLED"):
@@ -135,7 +172,7 @@ class T212:
                 o["status"] = "CANCELLED"
         self.nid += 1
         o = {"id": self.nid, "ticker": t, "quantity": -menge, "type": "MARKET", "status": "NEW", "filledQuantity": 0.0, "side": "SELL",
-             "createdAt": iso(), "limitPrice": None, "stopPrice": None}
+             "createdAt": iso(), "limitPrice": None, "stopPrice": None, "_mensch": True}
         self.orders.append(o)
         self.fuelle(o, menge)
 
@@ -165,7 +202,10 @@ class T212:
         return httpx.Response(404, json={"pfad": pfad})
 
     def _get(self, req, pfad, n):
-        was = self.bei_get(pfad, n)
+        return self._antwort(req, pfad, self.bei_get(pfad, n))
+
+    def _antwort(self, req, pfad, was):
+        """was: die Stoerung aus bei_get, None = gesund."""
         if was == "timeout":
             Uhr.vor(15)
             raise httpx.ReadTimeout("Antwort kam nicht", request=req)
@@ -177,8 +217,8 @@ class T212:
             return was
         if pfad in self.abgeschaltet:
             return httpx.Response(self.abgeschaltet[pfad], text="")
-        kosten = sum(q * ek * 0.8 for q, ek in self.pos.values())
-        gewinn = sum(q * (self.kurs[t] - ek) * 0.8 for t, (q, ek) in self.pos.items())
+        kosten = sum(q * ek * self.usd for q, ek in self.pos.values())
+        gewinn = sum(q * (self.kurs[t] - ek) * self.usd for t, (q, ek) in self.pos.items())
         if pfad == "/equity/account/cash":
             return httpx.Response(200, json={"free": self.cash, "total": self.cash + kosten + gewinn, "invested": kosten, "ppl": gewinn,
                                              "result": 12.5, "blocked": 0.0, "pieCash": 0.0})
@@ -190,7 +230,7 @@ class T212:
                 "cash": {"availableToTrade": self.cash, "reservedForOrders": 0.0, "inPies": 0.0},
                 "investments": {"currentValue": kosten + gewinn, "totalCost": kosten, "unrealizedProfitLoss": gewinn,
                                 "realizedProfitLoss": 12.5}})
-        depot = [(t, q, ek, self.kurs[t], q * (self.kurs[t] - ek) * 0.8) for t, (q, ek) in self.sichtbar.items() if q > 0]
+        depot = [(t, q, ek, self.kurs[t], q * (self.kurs[t] - ek) * self.usd) for t, (q, ek) in self.sichtbar.items() if q > 0]
         if pfad == "/equity/portfolio":
             return httpx.Response(200, json=[{"ticker": t, "quantity": q, "averagePrice": ek, "currentPrice": k, "ppl": g}
                                              for t, q, ek, k, g in depot])
@@ -199,7 +239,7 @@ class T212:
                 "instrument": {"ticker": t, "name": t, "isin": "US0000000000", "currency": "USD"}, "createdAt": "2026-12-28T15:30:10.123+01:00",
                 "quantity": q, "quantityAvailableForTrading": q - self.reserviert(t), "quantityInPies": 0.0,
                 "averagePricePaid": ek, "currentPrice": k,
-                "walletImpact": {"currency": "EUR", "totalCost": q * ek * 0.8, "currentValue": q * k * 0.8, "unrealizedProfitLoss": g,
+                "walletImpact": {"currency": "EUR", "totalCost": q * ek * self.usd, "currentValue": q * k * self.usd, "unrealizedProfitLoss": g,
                                  "fxImpact": 0.0}} for t, q, ek, k, g in depot])
         if pfad == "/equity/orders":
             return httpx.Response(200, json=[self._json(o) for o in self.offen()])
@@ -241,13 +281,13 @@ class T212:
         if o["quantity"] < 0 and abs(o["quantity"]) > da - self.reserviert(o["ticker"]) + 1e-9:
             return fehler(400, "selling-equity-not-owned", f"Selling more equities than owned, owned: {da:g}")
         if o["quantity"] > 0:                         # der Broker prueft das Geld, offene Kaeufe sind reserviert
-            if o["quantity"] * kurs * 0.8 < 1.0:
-                return fehler(400, "min-quantity-exceeded", f"must trade at least {1 / (kurs * 0.8):.8f}")
+            if o["quantity"] * kurs * self.usd < 1.0:
+                return fehler(400, "min-quantity-exceeded", f"must trade at least {1 / (kurs * self.usd):.8f}")
             if typ == "LIMIT" and o["limitPrice"] < kurs * 0.55:
                 return fehler(400, "price-too-far", "Price is too far from the market price")
-            res = sum((x["quantity"] - x["filledQuantity"]) * (x["limitPrice"] or self.kurs[x["ticker"]]) * 0.8
+            res = sum((x["quantity"] - x["filledQuantity"]) * (x["limitPrice"] or self.kurs[x["ticker"]]) * self.usd
                       for x in self.offen() if x["quantity"] > 0)
-            if o["quantity"] * (o["limitPrice"] or kurs) * 0.8 > self.cash - res + 1e-9:
+            if o["quantity"] * (o["limitPrice"] or kurs) * self.usd > self.cash - res + 1e-9:
                 return fehler(400, "insufficient-free-for-stocks-buy", "Insufficient free funds")
         self.orders.append(o)
         if typ != "STOP":
@@ -286,7 +326,7 @@ class T212:
         zeit = (zeit.strftime("%Y-%m-%dT%H:%M:%S.000Z") if historie
                 else zeit.astimezone(timezone(timedelta(hours=2))).isoformat(timespec="milliseconds"))
         return {**{k: v for k, v in o.items() if v is not None and not k.startswith("_")}, "createdAt": zeit, "strategy": "QUANTITY",
-                "currency": "USD", "extendedHours": False, "initiatedFrom": "API",
+                "currency": "USD", "extendedHours": False, "initiatedFrom": "IOS" if o.get("_mensch") else "API",
                 "instrument": {"ticker": o["ticker"], "name": o["ticker"], "isin": "US0000000000", "currency": "USD"}}
 
     def _historie(self, o):
@@ -315,6 +355,75 @@ class T212:
 
     def hat(self):
         return sorted(t for t, (q, _) in self.pos.items() if q > 0)
+
+
+class T212MitBuch(T212):
+    """Fuehrt zusaetzlich Buch, wem jedes Stueck gehoert (Bot oder Mensch), und kennt weitere Eigenheiten:
+      hist_verzug       erledigte Orders erscheinen erst nach so vielen Sekunden in der Order-Historie
+      historie_art      so steht eine in Teilen ausgefuehrte Order in der Historie, siehe historie_zeilen
+      historie_laufend  auch Orders, die noch laufen und erst zum Teil ausgefuehrt sind, stehen schon darin
+      auto_stop         Verkaufs-Stops loesen aus, sobald der Kurs den Stop-Preis erreicht (kurs_setzen)"""
+
+    def __init__(self, kurs):
+        super().__init__(kurs)
+        self.hist_verzug = 0.0
+        self.historie_art, self.historie_laufend = "", False
+        self.auto_stop = True
+        self.buchungen = []                           # (Titel, Stueck mit Vorzeichen, "bot" oder "mensch")
+
+    # -- Bestand
+    def fuelle(self, o, menge):
+        vorher = o["filledQuantity"]
+        super().fuelle(o, menge)
+        dazu = round(o["filledQuantity"] - vorher, 6)
+        if dazu:
+            o["_fertig"] = Uhr.mono
+            o.setdefault("_teile", []).append((dazu, self.kurs[o["ticker"]]))
+            self.buchungen.append((o["ticker"], dazu if o["quantity"] > 0 else -dazu, "mensch" if o.get("_mensch") else "bot"))
+
+    def _von_hand(self, t, menge, teile=1):
+        self.nid += 1
+        o = {"id": self.nid, "ticker": t, "quantity": menge, "type": "MARKET", "status": "NEW", "filledQuantity": 0.0,
+             "side": "BUY" if menge > 0 else "SELL", "createdAt": iso(), "limitPrice": None, "stopPrice": None, "_mensch": True}
+        self.orders.append(o)
+        for i in range(teile, 0, -1):
+            self.fuelle(o, abs(menge) - o["filledQuantity"] if i == 1 else round(abs(menge) / teile, 2))
+
+    def von_hand_kaufen(self, t, menge):
+        self._von_hand(t, menge)
+
+    def von_hand_verkaufen(self, t, menge, stops_weg=True, teile=1):
+        """stops_weg: Trading 212 gibt die Stuecke des Stops nur frei, wenn sie fuer den Verkauf gebraucht werden.
+        teile: In so vielen Teilen wird die Order ausgefuehrt."""
+        for o in self.stops() if stops_weg else []:
+            if o["ticker"] == t:
+                o["status"], o["_fertig"] = "CANCELLED", Uhr.mono
+        self._von_hand(t, -menge, teile)
+
+    def kurs_setzen(self, t, kurs):
+        """Kurs aendern. Liegt ein Verkaufs-Stop darueber, loest er aus (zum neuen Kurs, wie bei einem Kurssprung)."""
+        self.kurs[t] = kurs
+        for o in self.stops() if self.auto_stop else []:
+            if o["ticker"] == t and kurs <= o["stopPrice"]:
+                self.fuelle(o, abs(o["quantity"]) - o["filledQuantity"])
+
+    # -- HTTP
+    def _get(self, req, pfad, n):
+        was = self.bei_get(pfad, n)
+        if was is not None or pfad != "/equity/history/orders" or pfad in self.abgeschaltet:
+            return self._antwort(req, pfad, was)
+        offen, zeilen = self.offen(), []
+        for o in reversed(self.orders):
+            if o in offen and not (self.historie_laufend and o["filledQuantity"]):
+                continue
+            if Uhr.mono - o.get("_fertig", float("-inf")) >= self.hist_verzug:      # ein Storno steht sofort drin
+                zeilen += historie_zeilen(self._json(o, historie=True), o.get("_teile"), self.historie_art)
+        return httpx.Response(200, json={"items": zeilen[:int(req.url.params.get("limit", 20))], "nextPagePath": None})
+
+    # -- Auswertung
+    def gehoert(self, wem, t="AAA_US_EQ"):
+        """gekauft minus verkauft nach der Buchfuehrung des Brokers. wem: "bot" oder "mensch"."""
+        return round(sum(m for tk, m, wer in self.buchungen if tk == t and wer == wem), 6)
 
 
 # ---------------------------------------------------------------- Marktdaten (kuenstlich, wie in test_swing.py)
@@ -364,12 +473,12 @@ be.fetch_next_earnings = lambda sym, timeout_seconds=20: None
 
 
 # ---------------------------------------------------------------- Bot
-def broker():
+def broker(art=T212):
     """Frischer Broker, keine Reste aus dem vorigen Ablauf."""
     Uhr.wecker.clear()
     MELDUNGEN.clear()
     be.fetch_candles = kerzen
-    return T212(KURS)
+    return art(KURS)
 
 
 def bot(b, ordner=None, settings=None, wl=None):
