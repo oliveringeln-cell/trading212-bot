@@ -550,6 +550,8 @@ def hand_verkauf(t, menge, vom_bot=False):
         return
     if vom_bot:
         S.hand_vom_bot[t] = (b.nid, Uhr.mono)
+    elif abs(menge - b.besitz[t]["bot"]) <= 1e-4:                # genau so viele, wie der Bot hat: Ob er dessen Stuecke meint, weiss nur er
+        S.mehrdeutig[t] = menge
     if menge > b.bestand(t) - b.reserviert(t) + 1e-9:
         for o in b.offen():
             if o["ticker"] == t and o["quantity"] < 0:
@@ -766,8 +768,10 @@ def pruefen():
     offen = [dict(x) for x in S.e.journal.get_all_open_trades()]
     for t in TITEL:
         j, d = round(sum(x["quantity"] for x in offen if x["ticker"] == t), 6), b.besitz[t]["bot"]
-        if abs(j - d) > 1e-4:
-            m = gemeldet(t)
+        m = gemeldet(t)
+        if t in S.mehrdeutig and m and abs(j - d) > 1e-4 and abs(j + S.mehrdeutig[t] - d) <= 1e-4:
+            pass                                                # der Bot hielt den Verkauf fuer einen seiner Stuecke und fragt nun nach dem Rest
+        elif abs(j - d) > 1e-4:
             verstoss("I4m" if m else "I4", f"{t}: Journal {j:g}, Bot-Bestand {d:g}, Mensch {b.besitz[t]['mensch']:g}, Meldungen {sorted(set(m))}")
         elif d > 1e-4 and not geschuetzt(t):
             m = gemeldet(t)
@@ -836,7 +840,7 @@ def lauf(sz, mit_spur=False):
                         event=-1, journal_bis=0.0, journal_art="", gestoert_bis=0.0, yahoo_bis=0.0, kerzen_alt=0, kerzen_alt_bis=0.0, bruch={},
                         nackt={t: None for t in TITEL}, nackt_max=0.0, ende=False, start_fehler=0, kills=[], gekillt=None, alles_erlaubt=False,
                         bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL},
-                        hand_gekauft={t: -1e9 for t in TITEL},
+                        hand_gekauft={t: -1e9 for t in TITEL}, mehrdeutig={},
                         zaehler={"absturz": 0, "kill": 0, "freigabe": 0, "not_aus": 0, "lebendig": 0, "kein_titel_frei": 0},
                         settings={**n.SET, "swing_reentry_cooldown_days": sz["sperrfrist"], "entry_order_type": sz["order"], "poll_interval_seconds": 60})
     be.notify, be.fetch_candles, be.fetch_next_earnings = melden, kerzen, lambda s, timeout_seconds=20: None
