@@ -1,8 +1,11 @@
 """Tests für den Replay (sim/replay/). Künstliche Kurse, keine Datenbank, kein Netz, kein Broker.
 Start:  python tests/test_replay.py   (aus dem Projektordner, rund 20 Sekunden)"""
 import datetime as dt
+import os
 import pathlib
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -29,7 +32,7 @@ from sim.replay.zukunft import orders_bis
 
 T_START = time.time()
 m = umgebung.lade_app()
-TMP = pathlib.Path(tempfile.mkdtemp(prefix="replay_test_"))
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="replay_test_")).resolve()      # auf dem Mac ist /var ein Link auf /private/var
 
 
 def ny(tag: str, stunde: int, minute: int = 0, sekunde: int = 0) -> float:
@@ -376,6 +379,19 @@ assert "doppelte_order" in mit_fehler(Client, "place_limit_order", kauft_doppelt
 assert "kauf_trotz_marktfilter" in mit_fehler(Engine, "_swing_regime_ok", lambda echt: lambda self, *a: (True, "immer an"),
                                               tage={**kunstmarkt(), "^GSPC": kunstmarkt()["^GSPC"] * [1, *[-1] * 4, 1] + [0, *[12000] * 4, 0]})
 assert "ausnahme" in mit_fehler(Risiko, "check_daily_drawdown", lambda echt: lambda self, eq: 1 / 0)
+luecke = kunstmarkt()                                          # Fehlt im Archiv ein Tag, kauft der Bot nicht „auf alten Daten“
+luecke["T7"] = luecke["T7"][luecke["T7"][:, 0] != dt.date(2025, 2, 11).toordinal()]
+_, el = replay(tage=luecke)
+assert [t["ts_ein"] for t in el["trades"] if t["titel"] == "T7"][0] < ny("2025-02-12", 16)
+assert "kauf_auf_alten_daten" not in {v["regel"] for v in el["verstoesse"]}, el["verstoesse"]
+m.config.env_settings.t212_api_key = "echt"                    # Schlüssel, die der Bot erst nach dem Laden bekam: kein Start
+try:
+    replay(bis="2025-02-04")
+    raise AssertionError("Der Replay lief mit Zugangsdaten")
+except RuntimeError as exc:
+    assert "Zugangsdaten" in str(exc), exc
+finally:
+    m.config.env_settings.t212_api_key = ""
 print("OK 8: der Prüfer meldet eingebaute Fehler (kein Stop, zu viel Risiko, doppelter Kauf, Marktfilter, Programmfehler)")
 
 # ------------------------------------------------------------------ 9 Neustart und Störungen
@@ -439,8 +455,17 @@ unten = m.ordner / "data" / "replay" / "x"
 with umgebung.schreibsperre(m.ordner, unten):
     (TMP / "frei.txt").write_text("ok")                        # woanders darf jeder schreiben
     assert (m.ordner / "settings.json").read_text(encoding="utf-8") and umgebung.sqlite3.connect(":memory:")       # Lesen ist erlaubt
+    adresse, da = spur.as_uri(), m.ordner / "settings.json"
+    lies_nur = umgebung.sqlite3.connect(f"{(TMP / 'x.db').as_uri()}?mode=memory", uri=True)
+    lies_nur.close()
     for versuch in (lambda: open(spur, "w"), lambda: spur.open("ab"), lambda: (TMP / "frei.txt").rename(spur), lambda: spur.unlink(),
-                    lambda: umgebung.sqlite3.connect(spur), lambda: spur.with_suffix("").mkdir(), lambda: open(TMP / ".env")):
+                    lambda: umgebung.sqlite3.connect(spur), lambda: spur.with_suffix("").mkdir(), lambda: open(TMP / ".env"),
+                    lambda: umgebung.sqlite3.connect(adresse, uri=True), lambda: umgebung.sqlite3.connect(adresse + "?mode=rwc", uri=True),
+                    lambda: shutil.copy2(TMP / "frei.txt", spur), lambda: shutil.copy(TMP / "frei.txt", spur),
+                    lambda: shutil.move(shutil.copy2(TMP / "frei.txt", TMP / "weg.txt"), spur), lambda: os.utime(da), lambda: os.chmod(da, 0o600),
+                    lambda: shutil.copy2(TMP / ".env", TMP / "kopie.txt"), lambda: os.system("echo"),
+                    lambda: subprocess.run([sys.executable, "-c", "pass"]),
+                    *([lambda: open("\\\\?\\" + str(spur), "w")] if os.name == "nt" else [])):
         try:
             versuch()
             raise AssertionError("Zugriff war erlaubt")

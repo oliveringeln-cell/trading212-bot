@@ -30,7 +30,8 @@ Stand: 2026-12-28 · Auftrag Oliver · Code `sim/replay/`, Test `tests/test_repl
 - Ergebnisse liegen in `data/replay/<Name>_<Zeit>/`: `bericht.md`, `trades.csv`, `orders.csv`, `konto.csv`, `verstoesse.csv` und je Lauf `ablauf.log`. Nichts davon kommt ins Repo. Störungsläufe speichern Zwischenstände, ein abgebrochener Lauf ist also nicht umsonst. Platz: rund 0,3 MB je Störungslauf.
 - Kurse: Kerzen-Archiv (`betrieb.md`), nur lesend. Es liegt auf Olivers PC, anderer Ort über die Umgebungsvariable `KERZEN_DB`. Ohne Archiv läuft nur der Test.
 - Der Replay rechnet mit niedriger Priorität und einem Drittel der Kerne (höchstens 10 Prozesse), mehr oder weniger mit `--prozesse`. Auf dem Mac mit dem Live-Bot klein halten.
-- **Schreibsperre:** Der Bot kann im Replay nicht in seinen eigenen Ordner schreiben und keine `.env` lesen. Versucht er es, bricht der Lauf ab und nennt den Pfad. `--app` darf also auch auf den Ordner des Live-Bots zeigen.
+- **Schreibsperre:** Der Bot kann im Replay nicht in seinen eigenen Ordner schreiben, keine `.env` lesen und kein anderes Programm starten. Versucht er es, bricht der Lauf ab und nennt den Pfad. Sie fängt Versehen ab, keinen bösen Code: `ctypes` und die SQLite-Befehle `ATTACH` und `VACUUM INTO` sieht sie nicht. `--app` deshalb auf eine Kopie oder einen eigenen Checkout zeigen lassen, nicht auf den Ordner des Live-Bots.
+- Änderungszeiten von Dateien (`st_mtime`) kommen weiter von der echten Uhr. Der Bot liest sie nur bei `eigene_bestaende.json`, und die gibt es im Replay nicht.
 - Jeder Bericht nennt Python, numpy, pandas und das Betriebssystem. Warnt er vor dem numpy-Fehler 28681: siehe `fallen.md`.
 
 ## Ergebnis 2017 bis 2026
