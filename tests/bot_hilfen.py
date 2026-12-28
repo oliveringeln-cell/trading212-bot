@@ -260,7 +260,7 @@ class Broker:
             o = next((o for o in self.offen() if str(o["id"]) == pfad.rsplit("/", 1)[-1]), None)
             if o is None:
                 return httpx.Response(404, json={"code": "NotFound"})
-            o["status"] = "CANCELLED"
+            o.update(status="CANCELLED", um=UHR.jetzt)
             if o["type"] == "STOP":
                 self.gesperrt.setdefault(o["ticker"], []).append((UHR.jetzt + self.freigabe_s, -o["quantity"]))
             return httpx.Response(204)
@@ -277,8 +277,11 @@ class Broker:
             anzahl = int(params.get("limit", 20))
             if not 1 <= anzahl <= 50:
                 return httpx.Response(400, json={"code": "limit"})
-            fertig = [o for o in self.orders if o["status"] == "FILLED" and UHR.jetzt - o["um"] >= self.historie_nach_s]
-            return ok({"items": [{"order": self._zeige(o), "fill": {"price": o["fillPrice"], "quantity": o["filledQuantity"]}}
+            # Eine stornierte Order steht dort sofort, ohne "fill" (im Uebungskonto gemessen am 28.12.2026).
+            fertig = [o for o in self.orders if o["status"] == "CANCELLED"
+                      or o["status"] == "FILLED" and UHR.jetzt - o["um"] >= self.historie_nach_s]
+            return ok({"items": [{"order": {**self._zeige(o), "filledQuantity": o.get("filledQuantity", 0)},
+                                  **({"fill": {"price": o["fillPrice"], "quantity": o["filledQuantity"]}} if o["status"] == "FILLED" else {})}
                                  for o in fertig[::-1][:anzahl]]})
         if pfad == "/equity/metadata/instruments":
             return ok([{"ticker": t, "currencyCode": x["waehrung"], "minTradeQuantity": x["schritt"]}

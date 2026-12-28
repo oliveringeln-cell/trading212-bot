@@ -10,6 +10,7 @@ from app.state import BotStatus
 from app.trading212_client import OrderStatusUnknownError, Trading212ApiError
 
 AAA, EUR, FREMD, FUELL = "AAA_US_EQ", "BBBd_EQ", "FREMD_US_EQ", "FUELL1_US_EQ"
+LANGE = be.BotEngine._FEHLT_DURCHLAEUFE                         # so viele Durchlaeufe lang muss eine Position ohne Beleg fehlen
 
 
 def aufbau(ticker: str = AAA, menge: float = 2.0, kurs: float = 100.0, stop: float = 96.0, stop_im_markt: bool = True, **k):
@@ -59,9 +60,20 @@ def test_03_ohne_stop_im_markt():
     assert not b.depot and not any(m == "DELETE" for _, m, _, _ in b.anfragen)
     assert next(z for z, m, _, _ in b.anfragen if m == "POST") == start, "sofort verkaufen, nicht erst warten"
     b, e, t = aufbau()
-    b.orders.clear()                                            # kein Stop beim Broker, Schalter aus
+    b.orders[0]["status"] = "CANCELLED"                         # von Hand in der App storniert, Schalter aus
     e._exit_position(t, AAA, 95.0, "Stop", {**S, "swing_broker_stop_enabled": False})
     assert not b.depot
+
+
+def test_03b_stop_verschwunden():
+    """Der Stop liegt nicht mehr da, und niemand weiss warum: Hat er gerade verkauft? Erst nach einer Minute verkauft der Bot selbst"""
+    b, e, t = aufbau()
+    b.orders.clear()
+    e._exit_position(t, AAA, 95.0, "Stop", S)
+    assert b.menge(AAA) == 2.0 and trade(e, AAA) is not None and not b.verkaeufe()
+    UHR.vor(seconds=61)
+    e._exit_position(t, AAA, 95.0, "Stop", S)
+    assert not b.depot and trade(e, AAA) is None and len(b.verkaeufe()) == 1
 
 
 # ================================================================ Echter Verkaufskurs
@@ -102,7 +114,11 @@ def test_06_kurs_ohne_auskunft():
     b.stoere("GET", "/account/cash", 500, mal=9)
     e._exit_position(t, EUR, 97.0, "Test", S)
     assert not b.depot and geschlossen(e)[0]["exit_price"] == 97.0 and geschlossen(e)[0]["exit_price_source"] == "schaetzung"
-    assert [x for _, _, p, x in b.anfragen if p.endswith("/history/orders")].count({"limit": "10"}) == 4, "bis zu 4-mal nachsehen"
+    b.stoere("GET", "/history/orders", 500, mal=9)
+    b.anfragen.clear()
+    assert e._sell_fill_price("1", EUR, 2.0, None, 97.0) == (97.0, "schaetzung")
+    assert sum(p.endswith("/history/orders") for _, _, p, _ in b.anfragen) == 4, "bis zu 4-mal nachsehen"
+    b.stoerungen.clear()
     assert e._sell_fill_price("1", EUR, 0.0, 500.0, 97.0) == (97.0, "schaetzung")          # Menge 0: nicht teilen
     # Ohne Order-Nummer ist die Historie nutzlos, gerechnet wird mit dem Kontostand
     b, e, t = aufbau(ticker=EUR, stop_im_markt=False)
@@ -120,18 +136,22 @@ def test_06_kurs_ohne_auskunft():
 def test_07_richtige_order_in_der_historie():
     """In der Historie wird die eigene Order an der Nummer erkannt, in jedem Format, das Trading 212 liefert"""
     b, e, t = aufbau(stop_im_markt=False)
-    fremd = {"order": {"id": 1}, "fill": {"price": 50.0}}
-    for daten in ({"items": [fremd, {"order": {"id": 9}, "fill": {"price": 99.5}}]}, [fremd, {"id": 9, "fillPrice": 99.5}],
-                  {"data": [fremd, "kaputt", {"id": "9", "order": {"averagePrice": 99.5}}]}):
+    fertig = {"status": "FILLED", "quantity": -2.0}
+    fremd = {"order": {"id": 1, **fertig}, "fill": {"price": 50.0}}
+    for daten in ({"items": [fremd, {"order": {"id": 9, **fertig}, "fill": {"price": 99.5}}]}, [fremd, {"id": 9, **fertig, "fillPrice": 99.5}],
+                  {"data": [fremd, "kaputt", {"id": "9", "order": {**fertig, "averagePrice": 99.5}}]},
+                  # je Teilausfuehrung eine Zeile: Es zaehlt der mittlere Kurs aller Teile
+                  {"items": [{"order": {"id": 9, **fertig}, "fill": {"price": 100.0, "quantity": -1.5}}, fremd,
+                             {"order": {"id": 9, **fertig}, "fill": {"price": 98.0, "quantity": -0.5}}]}):
         b.stoere("GET", "/history/orders", lambda: httpx.Response(200, json=daten))
         assert e._sell_fill_price("9", AAA, 2.0, None, 77.0) == (99.5, "broker"), daten
-    b.stoere("GET", "/history/orders", lambda: httpx.Response(200, json={"items": [fremd, {"id": 9}]}), mal=4)
+    b.stoere("GET", "/history/orders", lambda: httpx.Response(200, json={"items": [fremd, {"id": 9, **fertig}]}), mal=4)
     assert e._sell_fill_price("9", AAA, 2.0, None, 77.0) == (77.0, "schaetzung"), "ohne Kurs nichts erfinden"
     ablage = e.ordner / "last_sell_history_item.json"           # der Eintrag wird zum Nachpruefen abgelegt
-    assert json.loads(ablage.read_text()) == {"id": 9}
+    assert json.loads(ablage.read_text()) == {"id": 9, **fertig}
     ablage.unlink()
     ablage.mkdir()                                              # Ablegen klappt nicht: Kurs trotzdem verwenden
-    b.stoere("GET", "/history/orders", lambda: httpx.Response(200, json=[{"id": 9, "price": 99.5}]))
+    b.stoere("GET", "/history/orders", lambda: httpx.Response(200, json=[{"id": 9, **fertig, "price": 99.5}]))
     assert e._sell_fill_price("9", AAA, 2.0, None, 77.0) == (99.5, "broker")
 
 
@@ -195,7 +215,7 @@ def test_11_journal_klemmt():
     assert e._close_in_journal(t, AAA, 97.0, "Stop", None, S) is None and gemeldet("Platte voll") == 1
     assert len(versuche) == 3 and versuche[-1] - versuche[0] >= 1, "zwischen den Versuchen kurz warten"
     e._exit_position(t, AAA, 97.0, "Stop", S)
-    assert trade(e, AAA) is not None and gemeldet("Journal-Fehler") == 2 and len(MELDUNGEN) == vorher + 2
+    assert trade(e, AAA) is not None and gemeldet("Journal-Fehler") == 1 and len(MELDUNGEN) == vorher + 1, "einmal melden, nicht jede Minute"
 
 
 def test_12_gewinn_ohne_waehrungsgebuehr():
@@ -299,19 +319,20 @@ def abgleich(e, mal: int = 1):
         e._reconcile_journal(e.client.get_portfolio(), S)
 
 
-def test_18_abgleich_erst_beim_zweiten_mal():
-    """Fehlt eine Position beim Broker, wird sie erst nach dem 2. Durchlauf in Folge ausgetragen (kurze Aussetzer)"""
+def test_18_abgleich_erst_nach_zehn_minuten():
+    """Fehlt eine Position beim Broker ohne Beleg, wird sie erst nach 10 Durchlaeufen in Folge ausgetragen (leeres Depot, Aussetzer)"""
+    assert LANGE == 10
     b, e, t = aufbau(stop_im_markt=False)
     depot = dict(b.depot)
-    abgleich(e, 3)
+    abgleich(e, LANGE + 1)
     assert trade(e, AAA) is not None, "Position ist da: nichts tun"
     b.depot.clear()
-    abgleich(e)
+    abgleich(e, LANGE - 1)
     assert trade(e, AAA) is not None
     b.depot.update(depot)                                       # wieder da: Zaehler beginnt von vorn
     abgleich(e)
     b.depot.clear()
-    abgleich(e)
+    abgleich(e, LANGE - 1)
     assert trade(e, AAA) is not None and not MELDUNGEN
     abgleich(e)
     assert trade(e, AAA) is None and gemeldet("Journal abgeglichen") == 1 and not b.gesendet
@@ -331,20 +352,20 @@ def test_19_abgleich_kurs():
     b, e, t = aufbau(stop_im_markt=False)
     b.depot.clear()
     e.state.set_signal(AAA, "HOLD", "", 98.0, {})
-    abgleich(e, 2)
+    abgleich(e, LANGE)
     assert geschlossen(e)[0]["exit_price"] == 98.0
     b, e, t = aufbau(kurs=0.8, stop=0.7, stop_im_markt=False)   # auch bei Aktien unter 1 Euro
     b.depot.clear()
     e.state.set_signal(AAA, "HOLD", "", 0.75, {})
-    abgleich(e, 2)
+    abgleich(e, LANGE)
     assert geschlossen(e)[0]["exit_price"] == 0.75
     b, e, t = aufbau(stop_im_markt=False)
     b.depot.clear()
-    abgleich(e, 2)
+    abgleich(e, LANGE)
     assert geschlossen(e)[0]["exit_price"] == 96.0 and "Stop-Preis als Naeherung" in geschlossen(e)[0]["exit_reason"]
     b, e, t = aufbau(stop_im_markt=False, stop=0.0)
     b.depot.clear()
-    abgleich(e, 2)
+    abgleich(e, LANGE)
     assert geschlossen(e)[0]["exit_price"] == 100.0
 
 
@@ -352,23 +373,23 @@ def test_20_abgleich_nur_fehlende():
     """Nur der fehlende Titel wird ausgetragen, alle anderen bleiben offen. Im Trockenlauf passiert nichts"""
     b, e = zwei_positionen(stop_im_markt=False)
     del b.depot[AAA]
-    abgleich(e, 2)
+    abgleich(e, LANGE)
     assert trade(e, AAA) is None and trade(e, EUR) is not None
     b.depot.clear()
     b.depot[EUR] = [0.0, 50.0]                                  # Bestand 0 zaehlt nicht als Position
-    abgleich(e, 2)
+    abgleich(e, LANGE)
     assert trade(e, EUR) is None
     b, e = zwei_positionen(stop_im_markt=False)                 # der erste ist da, der zweite fehlt
     del b.depot[EUR]
-    abgleich(e, 2)
+    abgleich(e, LANGE)
     assert trade(e, AAA) is not None and trade(e, EUR) is None
     b, e = zwei_positionen(stop_im_markt=False)                 # beide fehlen
     b.depot.clear()
-    abgleich(e, 2)
+    abgleich(e, LANGE)
     assert not e.journal.get_all_open_trades()
     b, e = zwei_positionen(stop_im_markt=False, trocken=True)
     b.depot.clear()
-    abgleich(e, 3)
+    abgleich(e, LANGE + 1)
     assert len(e.journal.get_all_open_trades()) == 2
 
 
@@ -381,7 +402,8 @@ def test_21_abgleich_nach_neuem_kauf():
         assert trade(e, AAA) is not None
     b, e, t = aufbau(stop_im_markt=False)
     b.depot.clear()
-    abgleich(e, 2)                                              # beim ersten Mal gefehlt und ausgetragen
+    abgleich(e, LANGE)                                          # beim ersten Mal gefehlt und ausgetragen
+    assert trade(e, AAA) is None
     neu_gekauft_und_noch_nicht_im_depot(b, e)
     b, e, t = aufbau(stop_im_markt=False)
     b.depot.clear()

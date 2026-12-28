@@ -122,6 +122,17 @@ def test_07_verschwundener_stop():
     assert w.sync(AAA, 2.0, 100.0, 110.0) == "placed" and len(b.stops()) == 1 and len(b.gesendet) == 2
 
 
+def test_07b_stop_verschwunden_und_niemand_weiss_warum():
+    """Weder offen noch in der Historie: Er hat wohl gerade ausgeloest. Ein neuer kommt erst, wenn es 5 Minuten spaeter noch so ist"""
+    b, w, e = waechter()
+    w.sync(AAA, 2.0, 100.0, 110.0)
+    b.orders[0]["status"] = "WEG"
+    UHR.vor(seconds=301)
+    assert w.sync(AAA, 2.0, 100.0, 110.0) == "ok" and not b.stops()
+    UHR.vor(seconds=300)
+    assert w.sync(AAA, 2.0, 100.0, 110.0) == "placed" and len(b.stops()) == 1
+
+
 def test_08_pruefung_ohne_auskunft():
     """Ist die Liste der offenen Orders nicht abrufbar, gilt der Stop weiter. Kein zweiter wird gesetzt"""
     b, w, e = waechter()

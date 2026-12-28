@@ -4,7 +4,7 @@ Start:  python tests/test_bot_risiko.py   (aus dem Projektordner, venv aktiv)"""
 import json
 import threading
 
-from bot_hilfen import S, UHR, Broker, Kurse, alle, be, bot, gemeldet, kaufe, kaufsignal, kerzen, nah, trade
+from bot_hilfen import MELDUNGEN, S, UHR, Broker, Kurse, alle, be, bot, gemeldet, kaufe, kaufsignal, kerzen, nah, trade
 
 from app.risk_manager import RiskManager, round_quantity_to_step
 from app.state import BotStatus
@@ -206,16 +206,24 @@ def merker(e) -> dict:
 
 
 def test_12_kill_switch():
-    """Faellt das Konto mehr als 10 % unter sein Hoch, gibt es keine Kaeufe mehr. Auch nicht nach Erholung oder Neustart"""
+    """Zwei Durchlaeufe lang mehr als 10 % unter dem Hoch: keine Kaeufe mehr. Auch nicht nach Erholung oder Neustart"""
     b = Broker()
     e = bot(b)
-    for konto, soll in ((1000.0, False), (1100.0, False), (1000.0, False), (990.0, False), (989.9, True), (985.0, True),
-                        (1000.0, True), (1500.0, True)):
+    for konto, soll in ((1000.0, False), (1100.0, False), (1100.0, False), (1000.0, False), (990.0, False), (989.9, True), (989.9, True),
+                        (985.0, True), (1000.0, True), (1500.0, True)):
         assert halt(e, konto) is soll, konto
     assert gemeldet("NOT-AUS") == 1 and gemeldet("989.90") == 1
     assert halt(bot(b, ordner=e.ordner), 1500.0) is True, "Neustart hebt den Kill-Switch nicht auf"
     (e.ordner / "equity_guard.json").unlink()                             # Freigabe durch den Menschen
     assert halt(e, 989.9) is False and merker(e)["peak"] == 989.9
+
+
+def test_12b_ein_einzelner_falscher_kontowert():
+    """Ein einziger falscher Kontowert haelt nur diesen einen Durchlauf auf, sperrt nicht und zaehlt nicht als Hoch"""
+    e = bot(Broker())
+    for konto, soll in ((1000.0, False), (1000.0, False), (500.0, True), (1000.0, False), (9000.0, False), (1000.0, False), (901.0, False)):
+        assert halt(e, konto) is soll, konto
+    assert merker(e)["halted"] is False and merker(e)["peak"] == 1000.0 and not MELDUNGEN
 
 
 def test_13_kill_switch_zustand():
@@ -233,6 +241,8 @@ def test_13_kill_switch_zustand():
     UHR.vor(seconds=5)
     halt(e, 950.0)
     assert merker(e) == {"peak": 1000.0, "halted": False, "last_equity": 950.0, "ts": start + 601}
+    halt(e, 800.0)
+    assert merker(e)["halted"] is False, "erst der zweite Durchlauf zaehlt"
     halt(e, 800.0)
     assert merker(e)["halted"] is True
     (e.ordner / "equity_guard.json").write_text(json.dumps({**merker(e), "halted": False}))
@@ -269,7 +279,9 @@ def test_15_kill_switch_stoppt_kaeufe():
     kaufe(x.e, x.b, "ALT_US_EQ", 0.01, 50.0, 45.0)
     x.b.titel["ALT_US_EQ"]["kurs"] = 44.0
     x.e._tick(x.st)
-    assert gemeldet("NOT-AUS") == 1 and not x.b.kaeufe() and trade(x.e, "ALT_US_EQ") is None
+    assert not gemeldet("NOT-AUS") and not x.b.kaeufe() and trade(x.e, "ALT_US_EQ") is None
+    x.e._tick(x.st)
+    assert gemeldet("NOT-AUS") == 1 and not x.b.kaeufe()
     x.b.geld = 2000.0
     x.e._tick(x.st)
     assert not x.b.kaeufe()
@@ -334,8 +346,10 @@ def test_19_abgleich_laeuft_im_durchlauf_mit():
     x = kaufsignal(einstellungen={"swing_reentry_cooldown_days": 0})
     kaufe(x.e, x.b, "ALT_US_EQ", 1.0, 50.0, 45.0)
     x.b.depot.clear()
-    x.e._tick(x.st)
-    assert not x.b.gesendet, "eine Position ist noch eingetragen, mehr ist nicht erlaubt"
+    for _ in range(be.BotEngine._FEHLT_DURCHLAEUFE - 1):
+        x.e._tick(x.st)
+        assert not x.b.kaeufe(), "eine Position ist noch eingetragen, mehr ist nicht erlaubt"
+        UHR.vor(minutes=1)
     x.e._tick(x.st)
     assert trade(x.e, "ALT_US_EQ") is None and len(x.b.kaeufe()) == 1
 

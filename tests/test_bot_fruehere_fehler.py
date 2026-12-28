@@ -1,24 +1,17 @@
-"""Bekannte Fehler im Bot, jeder mit einem Ablauf zum Nachspielen. Wird nie rot, damit die anderen Tests brauchbar bleiben.
+"""Fehler, die der Bot frueher hatte, jeder mit einem Ablauf zum Nachspielen. Kommt einer zurueck, wird dieser Test rot.
 
-Jede Funktion verlangt das RICHTIGE Verhalten. Solange der Fehler im Bot steckt, scheitert sie, und hier steht "OFFEN".
-Steht "BEHOBEN" da: Funktion in die passende Datei tests/test_bot_*.py verschieben (als normalen Test) und hier streichen.
-Beschreibung und Rangfolge: gemeinsam/wissen/mutationstests.md
-
-Start:  python tests/test_bot_bekannte_fehler.py            alle Fehler
-        python tests/test_bot_bekannte_fehler.py 3          nur Nummer 3, mit genauer Meldung
-
-Kein Netz, kein Konto. Mutationstest: auslassen   (ein Test, der nie rot wird, kann keine Fehler erwischen)"""
-import json
+Gefunden beim Schreiben der Tests zu PR #17 (Stand 4816c94), behoben mit PR #19 und #26. Liste und Rangfolge von damals:
+gemeinsam/wissen/mutationstests.md. Kein Netz, kein Konto.
+Start:  python tests/test_bot_fruehere_fehler.py   (aus dem Projektordner, venv aktiv)"""
 import sqlite3
-import sys
 
 import httpx
-from bot_hilfen import (S, SIGNAL, UHR, Broker, Kurse, bot, frisch, geschlossen, kaufe, kaufsignal, kerzen, nah, trade)
+from bot_hilfen import S, SIGNAL, UHR, Broker, Kurse, alle, bot, fehler, frisch, geschlossen, kaufe, kaufsignal, kerzen, nah, trade
 
 from app.risk_manager import round_quantity_to_step
+from app.trading212_client import Trading212ApiError
 
 AAA, BBB = "AAA_US_EQ", "BBB_US_EQ"
-BEKANNTE_FEHLER: list = []
 
 
 class Aufbau(Exception):
@@ -28,14 +21,6 @@ class Aufbau(Exception):
 def sicher(bedingung, text: str) -> None:
     if not bedingung:
         raise Aufbau(text)
-
-
-def fehler(schwere: str, stelle: str, titel: str):
-    """stelle = Datei:Zeile auf Stand 4816c94"""
-    def merke(fn):
-        BEKANNTE_FEHLER.append((len(BEKANNTE_FEHLER) + 1, schwere, stelle, titel, fn))
-        return fn
-    return merke
 
 
 def offen_mit_stop(einstellungen=None, **k):
@@ -50,8 +35,8 @@ def offen_mit_stop(einstellungen=None, **k):
 
 
 # ================================================================ Hoch: Geld in Gefahr
-@fehler("hoch", "bot_engine.py:1502", "Journal klemmt nach dem Kauf: Der Bot kauft in jedem Durchlauf noch einmal, ohne Eintrag und ohne Stop")
-def kauf_ohne_journal():
+def test_01_kauf_ohne_journal():
+    """Journal klemmt nach dem Kauf: Es bleibt bei einem Kauf"""
     x = kaufsignal()
 
     def klemmt(**k):
@@ -64,8 +49,8 @@ def kauf_ohne_journal():
     assert len(x.b.kaeufe()) == 1, f"{len(x.b.kaeufe())} Käufe, {x.b.menge(AAA):g} Stück, {len(x.b.stops())} Stops, {trade(x.e, AAA)} im Journal"
 
 
-@fehler("hoch", "bot_engine.py:918", "Verkauf abgelehnt, weil der Broker die Aktien noch für den alten Stop reserviert: gilt als verkauft, Position bleibt ohne Stop")
-def aktien_noch_reserviert():
+def test_02_aktien_noch_reserviert():
+    """Verkauf abgelehnt, weil die Aktien noch reserviert sind: Der Trade bleibt offen, bis wirklich verkauft ist"""
     # Annahme fuer Nr. 2 bis 4: Trading 212 meldet reservierte Aktien mit demselben Text wie fehlende
     # ("selling-equity-not-owned"). Ungeprueft, im Uebungskonto nachsehen.
     b, e = offen_mit_stop()
@@ -76,8 +61,8 @@ def aktien_noch_reserviert():
     assert b.menge(AAA) == 0 or trade(e, AAA), f"Journal geschlossen, beim Broker liegen {b.menge(AAA):g} Stück, {len(b.stops())} Stops"
 
 
-@fehler("hoch", "broker_stop.py:55", "Storno des Stops scheitert: Der Bot vergisst ihn, der Verkauf wird abgelehnt und gilt trotzdem als erledigt")
-def storno_scheitert():
+def test_03_storno_scheitert():
+    """Storno des Stops scheitert: Der Trade gilt erst als geschlossen, wenn die Aktien weg sind"""
     b, e = offen_mit_stop()
     b.stoere("DELETE", "", (500, "Broker klemmt"), mal=9)
     b.titel[AAA]["kurs"] = 94.9                                           # unter dem Software-Stop, ueber dem im Markt
@@ -87,8 +72,8 @@ def storno_scheitert():
 
 
 # ================================================================ Mittel
-@fehler("mittel", "bot_engine.py:898", "Stop im Markt ausgeschaltet, während einer liegt: Er wird vor dem Verkauf nicht storniert, der Verkauf scheitert und gilt als erledigt")
-def schalter_aus():
+def test_04_schalter_aus():
+    """Stop im Markt ausgeschaltet, während noch einer liegt: Er wird vor dem Verkauf trotzdem storniert"""
     b, e = offen_mit_stop()
     b.titel[AAA]["kurs"] = 94.9
     e._tick({**S, "swing_broker_stop_enabled": False})
@@ -96,8 +81,8 @@ def schalter_aus():
     assert b.menge(AAA) == 0 or trade(e, AAA), f"Journal geschlossen, beim Broker liegen {b.menge(AAA):g} Stück"
 
 
-@fehler("mittel", "bot_engine.py:155", "Not-Aus während eines laufenden Kaufs: Die Order wird danach noch ausgeführt, die Position bleibt offen")
-def not_aus_waehrend_kauf():
+def test_05_not_aus_waehrend_kauf():
+    """Kill-Switch mitten in einem Kauf: Danach liegt nichts mehr im Depot"""
     x = kaufsignal()
     x.b.limit_nach_s = 10.0
     echt, gedrueckt = UHR.sleep, []
@@ -115,8 +100,8 @@ def not_aus_waehrend_kauf():
     assert x.b.menge(AAA) == 0, f"nach dem Not-Aus ({gedrueckt[0]}) liegen {x.b.menge(AAA):g} Stück im Depot"
 
 
-@fehler("mittel", "bot_engine.py:709", "Eigene Aktien im selben Titel gelten als Kauf des Bots: falsche Menge im Journal, beim Verkauf werden auch sie verkauft")
-def eigene_aktien():
+def test_06_eigene_aktien():
+    """Eigene Aktien eines Menschen im selben Titel verkauft der Bot nie"""
     x = kaufsignal()
     x.e._tick(x.st)
     sicher(x.b.kaeufe(), "ohne eigene Aktien muss der Bot kaufen")
@@ -132,8 +117,8 @@ def eigene_aktien():
     assert x.b.menge(AAA) == 5.0, f"Journal: {t['quantity']:g} Stück zu {t['entry_price']:g}. Von 5 eigenen Aktien sind noch {x.b.menge(AAA):g} da"
 
 
-@fehler("mittel", "bot_engine.py:1589", "Trend-Verkauf scheitert (z. B. kurze Störung): nächster Versuch erst am nächsten Tag statt im nächsten Durchlauf")
-def trend_verkauf_scheitert():
+def test_07_trend_verkauf_scheitert():
+    """Trend-Verkauf scheitert an einer kurzen Störung: nächster Versuch im nächsten Durchlauf, nicht erst morgen"""
     b, k = Broker(), Kurse()
     e = bot(b, k)
     kaufe(e, b, AAA, 1.0, 100.0, 60.0, vor_tagen=5)
@@ -147,8 +132,8 @@ def trend_verkauf_scheitert():
     assert b.menge(AAA) == 0, "eine halbe Stunde später immer noch nicht verkauft"
 
 
-@fehler("mittel", "risk_manager.py:50", "Neustart setzt das Tagesverlust-Limit zurück: Der Verlust von vorher zählt nicht mehr (Neustart nach jedem Update)")
-def tageslimit_nach_neustart():
+def test_08_tageslimit_nach_neustart():
+    """Das Tagesverlust-Limit zählt auch den Verlust von vor einem Neustart"""
     b = Broker(geld=1000.0)
     e = bot(b)
     e._tick(S)
@@ -164,26 +149,27 @@ def tageslimit_nach_neustart():
     assert neu.risk_manager.daily_limit_hit, "4,5 % Tagesverlust, das Limit von 3 % greift nicht"
 
 
-@fehler("mittel", "bot_engine.py:358", "Kill-Switch-Datei kaputt (z. B. Stromausfall beim Schreiben): Die Sperre ist weg, der Bot kauft wieder")
-def kill_switch_datei_kaputt():
+def test_09_kill_switch_datei_kaputt():
+    """Datei des Not-Aus kaputt: Die Sperre gilt weiter"""
     b = Broker()
     e = bot(b)
-    sicher(not e._equity_kill_halt(1000.0, S) and e._equity_kill_halt(880.0, S), "Kill-Switch loest nicht aus")
+    sicher([e._equity_kill_halt(konto, S) for konto in (1000.0, 880.0, 880.0)] == [False, True, True], "Not-Aus loest nicht aus")
     (e.ordner / "equity_guard.json").write_text('{"peak": 10', encoding="utf-8")
     assert e._equity_kill_halt(880.0, S), "nach -12 % sind Käufe wieder erlaubt, das Hoch ist jetzt 880"
 
 
-@fehler("mittel", "bot_engine.py:374", "Kill-Switch-Datei nicht schreibbar: Das Hoch wird nie gemerkt, der Kill-Switch löst nie aus, und niemand erfährt es")
-def kill_switch_nicht_schreibbar():
+def test_10_kill_switch_nicht_schreibbar():
+    """Datei des Not-Aus nicht schreibbar: Er löst trotzdem aus"""
     b = Broker()
     e = bot(b)
     (e.ordner / "equity_guard.json").mkdir()
-    e._equity_kill_halt(1000.0, S)
-    assert e._equity_kill_halt(880.0, S), "Konto 12 % unter dem Hoch, keine Sperre, keine Meldung"
+    for konto in (1000.0, 880.0, 880.0):
+        e._equity_kill_halt(konto, S)
+    assert e._equity_kill_halt(1000.0, S), "Konto war 12 % unter dem Hoch, keine Sperre, keine Meldung"
 
 
-@fehler("mittel", "bot_engine.py:1273", "Nach einem Neustart fehlt der Wechselkurs im Journal: Gewinn und Verlust stehen in Dollar statt Euro")
-def wechselkurs_nach_neustart():
+def test_11_wechselkurs_nach_neustart():
+    """Gewinn und Verlust stehen auch nach einem Neustart in Euro im Journal"""
     x = kaufsignal()
     x.e._tick(x.st)
     t = trade(x.e, AAA)
@@ -198,8 +184,8 @@ def wechselkurs_nach_neustart():
     assert nah(z[0]["pnl_abs"], soll, 0.5), f"Journal: {z[0]['pnl_abs']:.2f}, wirklich {soll:.2f} Euro (vor Gebühr)"
 
 
-@fehler("mittel", "bot_engine.py:990", "Not-Aus-Knopf: Journal rechnet Dollar-Gewinne als Euro und kennt den echten Verkaufskurs nicht")
-def journal_nach_not_aus():
+def test_12_journal_nach_not_aus():
+    """Kill-Switch: Im Journal stehen der echte Verkaufskurs und der Gewinn in Euro"""
     x = kaufsignal()
     x.e._tick(x.st)
     t = trade(x.e, AAA)
@@ -212,16 +198,16 @@ def journal_nach_not_aus():
         f"Journal: Kurs {z['exit_price']:g}, {z['pnl_abs']:.2f}. Wirklich: Kurs 98, {soll:.2f} Euro (vor Gebühr)"
 
 
-@fehler("mittel", "bot_engine.py:984", "Not-Aus-Knopf, während das Depot gerade nicht abrufbar ist: Es wird nichts verkauft, obwohl Verkaufen ginge")
-def not_aus_ohne_depot():
+def test_13_not_aus_ohne_depot():
+    """Kill-Switch, während das Depot nicht abrufbar ist: Verkauft wird trotzdem"""
     b, e = offen_mit_stop()
     b.stoere("GET", "/portfolio", 500, mal=9)
     r = e.kill()
     assert b.menge(AAA) == 0, f"{b.menge(AAA):g} Stück liegen noch da, gemeldet: {r['errors']}"
 
 
-@fehler("mittel", "trading212_client.py:497", "Wiederholtes Storno, 'nicht gefunden' gilt als storniert: War die Order gerade ausgeführt, bleibt eine Position ohne Journal und Stop")
-def storno_404_gilt_als_storniert():
+def test_14_storno_404_gilt_als_storniert():
+    """Order beim Storno gerade ausgeführt: Der Kauf steht im Journal, oder der Bot sperrt sich"""
     x = kaufsignal()
     x.b.limit_nach_s = 9999.0
     echt = x.b._bearbeite
@@ -242,8 +228,8 @@ def storno_404_gilt_als_storniert():
     assert gesperrt or trade(x.e, AAA), f"{x.b.menge(AAA):g} Stück im Depot, kein Eintrag im Journal, keine Sperre, {len(x.b.stops())} Stops"
 
 
-@fehler("mittel", "trading212_client.py:280", "Trading 212 liefert keine Schrittweite mehr (gemeldet von Dilaras Claude): Es werden nur ganze Aktien gekauft, teure gar nicht")
-def schrittweite_fehlt():
+def test_15_schrittweite_fehlt():
+    """Trading 212 liefert keine Schrittweite: Der Bot kauft trotzdem Bruchteile"""
     x = kaufsignal(geld=500.0)
     echt = x.b._bearbeite
 
@@ -257,12 +243,12 @@ def schrittweite_fehlt():
 
 
 # ================================================================ Niedrig
-@fehler("niedrig", "risk_manager.py:54", "Meldet der Broker beim ersten Abruf des Tages Kontostand 0, ist das Tagesverlust-Limit den ganzen Tag aus")
-def tagesstart_null():
+def test_16_tagesstart_null():
+    """Kommt der erste Kontostand des Tages leer an, gilt das Tagesverlust-Limit trotzdem"""
     b = Broker(geld=1000.0)
     e = bot(b)
     b.stoere("GET", "/equity/account/cash", lambda: httpx.Response(200, json={}))
-    e._tick(S)
+    fehler(Trading212ApiError, e._tick, S)                                # die Schleife faengt das ab und versucht es wieder
     for geld in (1000.0, 940.0):                                          # -6 %
         UHR.vor(minutes=1)
         b.geld = geld
@@ -270,18 +256,8 @@ def tagesstart_null():
     assert e.risk_manager.daily_limit_hit, "6 % Tagesverlust, das Limit von 3 % greift nicht"
 
 
-@fehler("niedrig", "bot_engine.py:359", "Freigabe des Kill-Switch über \"halted\": false wirkt nicht, solange das Konto noch 10 % unter dem alten Hoch liegt")
-def kill_switch_freigabe():
-    b = Broker()
-    e = bot(b)
-    sicher(not e._equity_kill_halt(1000.0, S) and e._equity_kill_halt(880.0, S), "Kill-Switch loest nicht aus")
-    datei = e.ordner / "equity_guard.json"
-    datei.write_text(json.dumps({**json.loads(datei.read_text()), "halted": False}))
-    assert not e._equity_kill_halt(880.0, S), "vom Menschen freigegeben, sofort wieder gesperrt"
-
-
-@fehler("niedrig", "risk_manager.py:25", "Schrittweiten wie 0,05, 0,25 oder 0,5: Stückzahl wird ungültig oder aufgerundet (Risiko über 0,75 %)")
-def krumme_schrittweiten():
+def test_17_krumme_schrittweiten():
+    """Schrittweiten wie 0,05, 0,25 oder 0,5: Die Stückzahl passt und wird nie aufgerundet"""
     falsch = []
     for menge, schritt in ((1.37, 0.05), (1.37, 0.25), (1.6, 0.5), (0.7, 0.2)):
         r = round_quantity_to_step(menge, schritt)
@@ -290,8 +266,8 @@ def krumme_schrittweiten():
     assert not falsch, ", ".join(falsch)
 
 
-@fehler("niedrig", "bot_engine.py:718", "Kauf-Order liegt bis zu 1 Minute im Markt statt der eingestellten 20 Sekunden: Die Wartezeit der Abfragen zählt nicht mit")
-def order_liegt_zu_lange():
+def test_18_order_liegt_zu_lange():
+    """Eine Kauf-Order liegt höchstens 30 Sekunden im Markt"""
     x = kaufsignal()
     x.b.limit_nach_s = 9999.0
     x.e._tick(x.st)
@@ -300,16 +276,16 @@ def order_liegt_zu_lange():
     assert dauer <= 30, f"{dauer:.0f} Sekunden"
 
 
-@fehler("niedrig", "bot_engine.py:1076", "Alte Tagesdaten gelten als frisch: Liefert Yahoo nur Kerzen bis vor zwei Wochen, kauft der Bot auf ein altes Signal")
-def alte_tagesdaten():
+def test_19_alte_tagesdaten():
+    """Tageskerzen von vor zwei Wochen sind kein Kaufsignal"""
     x = kaufsignal()
     x.k.tage["AAA"] = kerzen(SIGNAL, bis="2026-02-24")
     x.e._tick(x.st)
     assert not x.b.kaeufe(), "gekauft auf eine Signalkerze vom 24.02., heute ist der 10.03."
 
 
-@fehler("niedrig", "bot_engine.py:918", "Teil von Hand verkauft: Der Bot will die alte Menge verkaufen, wird abgelehnt und vergisst den Rest")
-def teilverkauf_von_hand():
+def test_20_teilverkauf_von_hand():
+    """Ein Mensch hat einen Teil verkauft: Der Bot verkauft den Rest oder behält den Trade offen"""
     b, e = offen_mit_stop({**S, "swing_broker_stop_enabled": True})
     b._bearbeite("DELETE", f"/equity/orders/{b.stops(AAA)[0]['id']}", None, {})
     b.depot[AAA][0] = 0.4
@@ -319,8 +295,8 @@ def teilverkauf_von_hand():
     assert b.menge(AAA) == 0 or trade(e, AAA), f"Journal geschlossen, {b.menge(AAA):g} Stück liegen weiter beim Broker, {len(b.stops())} Stops"
 
 
-@fehler("niedrig", "broker_stop.py:80", "Bei mehreren Positionen: Ausgelöster Stop im Markt wird vor dem Abgleich vergessen, das Journal bekommt einen geratenen Kurs")
-def stop_vor_dem_abgleich_vergessen():
+def test_21_stop_vor_dem_abgleich_vergessen():
+    """Stop im Markt ausgelöst, zwei Positionen: Im Journal steht der Kurs des Stops"""
     st = {**S, "swing_max_open_positions": 2}
     b = Broker()
     e = bot(b, einstellungen=st)
@@ -339,8 +315,8 @@ def stop_vor_dem_abgleich_vergessen():
     assert nah(z[0]["exit_price"], 94.72, 1.0), f"Journal: verkauft zu {z[0]['exit_price']:g}, der Stop lag bei 94,72"
 
 
-@fehler("niedrig", "bot_engine.py:862", "Euro und Dollar fast gleich viel wert: Der Verkaufserlös in Euro wird als Dollar-Kurs ins Journal geschrieben")
-def kontostand_kurs_nahe_paritaet():
+def test_22_kontostand_kurs_nahe_paritaet():
+    """Euro und Dollar fast gleich viel wert: Im Journal steht trotzdem der Dollar-Kurs"""
     b = Broker(usd=0.98)
     e = bot(b)
     kaufe(e, b, AAA, 1.0, 100.0, 95.0)
@@ -352,25 +328,5 @@ def kontostand_kurs_nahe_paritaet():
     assert nah(z[0]["exit_price"], 94.0, 0.01), f"Journal: {z[0]['exit_price']:g} ({z[0]['exit_price_source']}), verkauft zu 94 Dollar"
 
 
-# ================================================================ Auswertung
-def main() -> None:
-    nur = int(sys.argv[1]) if len(sys.argv) > 1 else None
-    stand = {"OFFEN": 0, "BEHOBEN": 0, "ABLAUF PASST NICHT MEHR": 0}
-    for nr, schwere, stelle, titel, fn in BEKANNTE_FEHLER:
-        if nur not in (None, nr):
-            continue
-        frisch()
-        try:
-            fn()
-            art, text = "BEHOBEN", "Diesen Ablauf als normalen Test in tests/test_bot_*.py uebernehmen und hier streichen"
-        except AssertionError as exc:
-            art, text = "OFFEN", str(exc)
-        except Exception as exc:                                          # auch das macht die Suite nicht rot, ist aber zu klaeren
-            art, text = "ABLAUF PASST NICHT MEHR", f"{type(exc).__name__}: {exc}"
-        stand[art] += 1
-        print(f"{art} {nr:2} [{schwere}] {stelle}  {titel}\n      -> {text}")
-    print("BEKANNTE FEHLER: " + ", ".join(f"{n} {art.lower()}" for art, n in stand.items() if n))
-
-
 if __name__ == "__main__":
-    main()
+    alle(globals(), "Frühere Fehler")
