@@ -49,15 +49,18 @@ ARTEN = {
     "tageslimit": "Tageslimit erreicht (Schwelle im Test 0,4 %) am Morgen eines fälligen Kaufs, danach Neustart",
     "aktiensplit": "Aktiensplit des ETF über Nacht",
     "pause": "Mensch pausiert den Bot vor einer fälligen Umschichtung, danach startet der Prozess neu",
-    "not_aus": "Notfall-Knopf, auch mitten in der Order; danach startet mal das Programm von selbst, mal ein Mensch",
+    "not_aus": "Notfall-Knopf, auch mitten in der Order, oft mit einem zweiten Problem; danach startet mal das Programm von selbst, mal ein Mensch",
     "datei_kaputt": "Stromausfall beim Schreiben: eine der Merk-Dateien ist leer oder abgeschnitten",
     "platte_voll": "Festplatte voll oder journal.db von einem anderen Programm gesperrt, auch direkt nach einer Order",
     "uhr_falsch": "Die Uhr des Rechners geht bis zu 110 Sekunden falsch, dazu eine Order mit Problem",
+    "depot_leer": "Trading 212 meldet das Depot ein- bis dreimal leer, obwohl Stücke darin liegen, dazu eine Order mit Problem",
+    "historie_je_teil": "Orders werden in zwei Teilen ausgeführt, und die Historie zeigt je Teil eine Zeile (Format nicht gemessen, PR #29)",
     "gemischt": "Vier Arten gleichzeitig",
 }
 _MISCHBAR = ("antwort_verloren", "netz_weg", "zu_viele_anfragen", "serverfehler", "yahoo_aus", "schluss_spaet", "neustart", "kurz_vor_schluss",
              "spaet_sichtbar", "teilausfuehrung", "order_haengt", "boerse_zu", "hand_verkauf", "hand_kauf", "geld_bewegt", "kursluecke",
-             "yahoo_unsinn", "platte_voll")
+             "yahoo_unsinn", "platte_voll", "depot_leer")
+_ORDER_PROBLEM = ("antwort_verloren", "teilausfuehrung", "order_haengt", "spaet_sichtbar")      # der Ausgang einer Order bleibt eine Weile offen
 EINSTELLUNGEN = {"kill_switch": {"equity_kill_pct": 1.5}, "tageslimit": {"daily_drawdown_limit_pct": 0.4}}
 NACHLAUF = {"kill_switch": 18, "pause": 14, "hand_kauf": 14, "hand_verkauf": 14}
 NACHLAUF_NORMAL = 12                       # Handelstage nach dem ersten Kauf
@@ -119,6 +122,7 @@ class StoererEtf(Stoerer):
         self.mensch = rng_fuer("mensch", konfig["art"], konfig.get("startwert", 0))
         self._faellig_ab: dict[str, float] = {}
         self.platte_bis = self.journal_bis = 0.0              # bis dahin lassen sich Dateien bzw. das Journal nicht schreiben
+        self.leer_noch = 0                                    # so viele Abfragen des Depots kommen noch leer zurück
         super().__init__(replay, konfig)
         self._plane_mensch()
 
@@ -291,6 +295,28 @@ class StoererEtf(Stoerer):
         self._starte_neu(grund)
 
     # -- Broker ---------------------------------------------------------------
+    def _plane_depot_leer(self) -> None:
+        """Allein richtet ein leeres Depot wenig an. Heikel wird es, wenn zugleich der Ausgang einer Order offen ist oder gerade eine
+        rausgeht: Dann merkt sich der Bot einen falschen Bestand von vorher."""
+        if self.art != "gemischt":
+            self.an.add(self.rng.choice(_ORDER_PROBLEM))
+        self._verteile(0.3, self._depot_leer)
+        if self.rng.random() < 0.5:
+            self.uhr.wecker(max(self.r.kalender.auf[self._tag()] + self.rng.uniform(780, 900), self.uhr.jetzt), self._depot_leer)
+
+    def _depot_leer(self) -> None:
+        self.leer_noch = self.rng.choice([1, 1, 2, 3])
+
+    def _plane_historie_je_teil(self) -> None:
+        self.broker.historie_je_teil = self.rng.choice(["Summe", "Teil"])
+        self.an.add(self.rng.choice(["antwort_verloren", "hand_verkauf"]))      # sonst sieht der Bot kaum in die Historie
+        self._melde("historie_je_teil", "Die Historie zeigt je Teilausführung eine Zeile, filledQuantity ist "
+                                        + ("die ganze Menge der Order" if self.broker.historie_je_teil == "Summe" else "nur die Menge dieses Teils"))
+
+    def _plane_not_aus(self) -> None:
+        if self.rng.random() < 0.7:
+            self.an.add(self.rng.choice([*_ORDER_PROBLEM, "depot_leer"]))
+
     def _erste(self) -> bool:
         """Ist es die erste Order des Bots? In einem kurzen Lauf gibt es nur zwei oder drei, die erste trifft es deshalb immer."""
         return sum(o.herkunft == "API" for o in self.broker.orders.values()) <= 1
@@ -304,6 +330,8 @@ class StoererEtf(Stoerer):
 
     def neue_order(self, o: Order) -> None:
         r, t = self.rng, self.uhr.jetzt
+        if "historie_je_teil" in self.an:                     # auch die Orders des Menschen
+            o.teile = [(r.uniform(0.2, 0.8), r.uniform(0.2, 5))]
         if o.herkunft != "API":
             return
         if "order_haengt" in self.an and (r.random() < 0.7 or self._erste()):
@@ -323,6 +351,12 @@ class StoererEtf(Stoerer):
                 self.uhr.wecker(o.wirksam + r.uniform(2, 900), lambda: self.broker.verwirf_rest(o.id, "Rest vom Broker verworfen"))
 
     def nach_anfrage(self, methode: str, pfad: str, koerper: dict, request: httpx.Request, status: int, daten) -> Optional[httpx.Response]:
+        if pfad == "/equity/portfolio" and daten and self.leer_noch > 0:
+            self.leer_noch -= 1
+            self._melde("depot_leer", "Trading 212 meldet ein leeres Depot, obwohl Stücke darin liegen")
+            return httpx.Response(200, json=[])
+        if methode == "POST" and status == 200 and "depot_leer" in self.an and self.rng.random() < 0.6:
+            self._depot_leer()
         if methode == "POST" and status == 200 and "hand_kauf" in self.an and self.rng.random() < 0.35:
             self.uhr.wecker(self.uhr.jetzt + self.rng.uniform(0.5, 90), self._kauft)
         if methode == "POST" and status == 200 and "platte_voll" in self.an and self.rng.random() < 0.6:

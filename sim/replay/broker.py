@@ -21,7 +21,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from email.utils import formatdate
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
@@ -196,6 +197,7 @@ class Broker:
         self.protokoll: Optional[Callable] = None
         self.anfragen = 0
         self.uhr_versatz = 0.0                                  # Störung: so viele Sekunden geht die Uhr des Brokers vor der des Rechners
+        self.historie_je_teil = ""                              # Störung, siehe _zeilen: "Summe" | "Teil", sonst eine Zeile je Order
         # Einhängepunkte
         self.stoerer = None                                     # stoerungen.Stoerer
         self.sicht_verzug: Callable[[Order], float] = lambda o: 0.0
@@ -558,6 +560,7 @@ class Broker:
             if antwort is not None:
                 return antwort
         status, daten, kopf = self.bearbeite(methode, pfad, dict(request.url.params), koerper)
+        kopf = {**kopf, "date": formatdate(self.uhr.jetzt + self.uhr_versatz, usegmt=True)}
         if self.stoerer is not None:
             antwort = self.stoerer.nach_anfrage(methode, pfad, koerper, request, status, daten)
             if antwort is not None:
@@ -681,19 +684,31 @@ class Broker:
                 continue
             if o.fills and o.fills[-1].sichtbar_ab > t:
                 continue                            # Störung: Historie hängt hinterher
-            it = {"order": self.order_json(o, historie=True)}
-            if o.fills:
-                netto = sum(f.eur for f in o.fills)
-                it["fill"] = {"id": o.id + 1, "price": round(o.schnitt, 6), "quantity": round(math.copysign(o.gefuellt, o.menge), 6),
-                              "filledAt": iso(o.fills[-1].ts + self.uhr_versatz), "type": "TRADE", "tradingMethod": "TOTV",
-                              "walletImpact": {"currency": "EUR", "netValue": round(netto, 2), "realisedProfitLoss": 0.0,
-                                               "fxRate": round(1 / o.fills[-1].fx, 6),
-                                               "taxes": [] if self.waehrung.get(o.ticker) == "EUR" else [
-                                                   {"name": "CURRENCY_CONVERSION_FEE", "currency": "EUR",
-                                                    "quantity": round(-sum(f.gebuehr for f in o.fills), 2),
-                                                    "chargedAt": iso(o.fills[-1].ts + self.uhr_versatz)}]}}
-            items.append(it)
-        return {"items": items, "nextPagePath": None}
+            items += self._zeilen(o)
+        return {"items": items[:n], "nextPagePath": None}
+
+    def _zeilen(self, o: Order) -> list[dict]:
+        """Die Zeilen einer erledigten Order in der Historie. Angenommen ist eine Zeile je Order, gemessen hat das noch niemand (PR #29).
+        Mit `historie_je_teil` steht jede Teilausführung in einer eigenen Zeile, neueste zuerst. Als filledQuantity der Order nennt dann
+        jede Zeile die ganze Menge („Summe“) oder nur die dieses Teils („Teil“)."""
+        if not self.historie_je_teil or len(o.fills) < 2:
+            return [self._zeile(o, o, o.id + 1)]
+        teile = [replace(o, fills=[f], gefuellt=abs(f.menge), wert=abs(f.menge) * f.preis) for f in reversed(o.fills)]
+        return [self._zeile(o if self.historie_je_teil == "Summe" else teil, teil, o.id * 10 + i) for i, teil in enumerate(teile)]
+
+    def _zeile(self, order: Order, o: Order, nr: int) -> dict:
+        it = {"order": self.order_json(order, historie=True)}
+        if o.fills:
+            netto = sum(f.eur for f in o.fills)
+            it["fill"] = {"id": nr, "price": round(o.schnitt, 6), "quantity": round(math.copysign(o.gefuellt, o.menge), 6),
+                          "filledAt": iso(o.fills[-1].ts + self.uhr_versatz), "type": "TRADE", "tradingMethod": "TOTV",
+                          "walletImpact": {"currency": "EUR", "netValue": round(netto, 2), "realisedProfitLoss": 0.0,
+                                           "fxRate": round(1 / o.fills[-1].fx, 6),
+                                           "taxes": [] if self.waehrung.get(o.ticker) == "EUR" else [
+                                               {"name": "CURRENCY_CONVERSION_FEE", "currency": "EUR",
+                                                "quantity": round(-sum(f.gebuehr for f in o.fills), 2),
+                                                "chargedAt": iso(o.fills[-1].ts + self.uhr_versatz)}]}}
+        return it
 
     def _neu_market(self, params, k) -> dict:
         return self.order_json(self.nimm_order("MARKET", k["ticker"], float(k["quantity"])))

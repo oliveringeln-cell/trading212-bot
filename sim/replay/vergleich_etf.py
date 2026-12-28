@@ -199,7 +199,8 @@ def _text(v: VergleichEtf, stufen: list[Konto], zufall: list[dict], ordner: Path
     for j in bot:
         teile = [werte[i + 1][j]["rendite"] - werte[i][j]["rendite"] for i in range(3)] + [bot[j]["rendite"] - werte[3][j]["rendite"]]
         zeilen.append(dict(jahr=j, rechnung=werte[0][j]["rendite"], bot=bot[j]["rendite"], abweichung=bot[j]["rendite"] - werte[0][j]["rendite"],
-                           **dict(zip([*STUFEN, "Rest"], teile)), zufall=float(np.std([z[j] for z in zufall], ddof=1)) if len(zufall) > 1 else 0.0))
+                           **dict(zip([*STUFEN, "Rest"], teile)), zufall_mittel=float(np.mean([z[j] for z in zufall])) - werte[0][j]["rendite"],
+                           zufall=float(np.std([z[j] for z in zufall], ddof=1)) if len(zufall) > 1 else 0.0))
     bericht.schreibe_csv(ordner / "vergleich.csv", [{k: round(x, 3) if isinstance(x, float) else x for k, x in z.items()} for z in zeilen])
     kb, kr = erg["kennzahlen"], [kennzahlen(k.verlauf) for k in stufen]
     punkte = lambda x: "0,00" if abs(x) < 0.005 else f"{x:+.2f}".replace(".", ",").replace("-", "−")      # noqa: E731
@@ -210,14 +211,14 @@ def _text(v: VergleichEtf, stufen: list[Konto], zufall: list[dict], ordner: Path
          f"| im Monat | {fmt(kr[0]['monat_pct'], 3, ' %')} | {fmt(kb['monat_pct'], 3, ' %')} |",
          f"| größter Rücksetzer | {fmt(kr[0]['max_dd_pct'], 1, ' %')} | {fmt(kb['max_dd_pct'], 1, ' %')} |",
          f"| Umschichtungen | {len(stufen[0].orders)} | {kb['umschichtungen']} |", "",
-         "## Rendite je Jahr", "", "Abweichung und Gründe in Prozentpunkten, Minus heißt: Der Bot steht schlechter da. „Zufall“: So stark schwankt "
-         f"die Spalte „{STUFEN[0]}“ üblicherweise, wenn man den Tagesverlauf {len(zufall)}-mal neu würfelt.", "",
-         "| Jahr | Rechnung | Bot | Abweichung | " + " | ".join(STUFEN) + " | Rest | Zufall |", "|" + "---|" * 9]
+         "## Rendite je Jahr", "", "Abweichung und Gründe in Prozentpunkten, Minus heißt: Der Bot steht schlechter da. Letzte Spalte: So sieht "
+         f"„{STUFEN[0]}“ aus, wenn man den Tagesverlauf {len(zufall)}-mal neu würfelt, im Mittel und wie weit ein Verlauf üblicherweise davon abweicht.",
+         "", "| Jahr | Rechnung | Bot | Abweichung | " + " | ".join(STUFEN) + " | Rest | neu gewürfelt |", "|" + "---|" * 9]
     for x in zeilen:
         z.append(f"| {x['jahr']} | {fmt(x['rechnung'], 2, ' %')} | {fmt(x['bot'], 2, ' %')} | **{punkte(x['abweichung'])}** | "
-                 + " | ".join(punkte(x[s]) for s in [*STUFEN, "Rest"]) + f" | ±{fmt(x['zufall'], 2)} |")
-    schnitt = {s: float(np.mean([x[s] for x in zeilen])) for s in ["abweichung", *STUFEN, "Rest"]}
-    z.append(f"| Mittel | | | **{punkte(schnitt['abweichung'])}** | " + " | ".join(punkte(schnitt[s]) for s in [*STUFEN, "Rest"]) + " | |")
+                 + " | ".join(punkte(x[s]) for s in [*STUFEN, "Rest"]) + f" | {punkte(x['zufall_mittel'])} ±{fmt(x['zufall'], 2)} |")
+    schnitt = {s: float(np.mean([x[s] for x in zeilen])) for s in ["abweichung", *STUFEN, "Rest", "zufall_mittel"]}
+    z.append(f"| Mittel | | | **{punkte(schnitt['abweichung'])}** | " + " | ".join(punkte(schnitt[s]) for s in [*STUFEN, "Rest", "zufall_mittel"]) + " |")
     m = [x["monat"] for x in zufall if x["monat"] is not None]      # kurze Läufe haben keinen Monatswert
     if m:
         z += ["", f"Handel um 9:15 Uhr bringt mit {len(m)} verschiedenen Tagesverläufen im Mittel {fmt(float(np.mean(m)), 3, ' %')} im Monat "

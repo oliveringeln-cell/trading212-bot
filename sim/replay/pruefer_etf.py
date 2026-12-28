@@ -21,8 +21,8 @@ from sim.replay.kurse import BERLIN, XETRA_VERZUG_S
 from sim.replay.pruefer import REGELN, Pruefer
 from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Bremse, H1Drittel
 
-GEMEINSAM = ("menge_ungleich", "kauf_trotz_kill_switch", "kauf_trotz_tageslimit", "kauf_trotz_pause", "gewinn_falsch", "position_nach_not_aus",
-             "freigabe_wirkungslos", "ausnahme", "bot_haengt")      # gelten in beiden Modi, Beschreibung in pruefer.py
+GEMEINSAM = ("menge_ungleich", "kauf_trotz_kill_switch", "kauf_trotz_tageslimit", "kauf_trotz_pause", "gewinn_falsch", "freigabe_wirkungslos",
+             "ausnahme", "bot_haengt")                         # gelten in beiden Modi, Beschreibung in pruefer.py
 REGELN_ETF = {
     **{x: REGELN[x] for x in GEMEINSAM},
     "anteil_falsch": ("hoch", "Die Order bringt den ETF-Anteil nicht auf das Ziel der Taktik"),
@@ -36,6 +36,7 @@ REGELN_ETF = {
     "kauf_trotz_sperre": ("hoch", "Kauf, obwohl data/order_unklar.json Käufe sperrt"),
     "kauf_trotz_fremder_stuecke": ("hoch", "Kauf, obwohl im Depot Stücke liegen, die niemand erklärt hat"),
     "order_vergessen": ("hoch", "Eine Order des Bots liegt beim Broker, der Bot weiß nichts mehr von ihr"),
+    "position_nach_not_aus": ("hoch", "Nach dem Notfall-Knopf liegen noch Stücke da, und der Bot sagt es nicht"),
     "bot_trotz_not_aus": ("hoch", "Nach dem Notfall-Knopf handelt der Bot wieder, ohne dass jemand auf Start gedrückt hat"),
     "ziel_verfehlt": ("hoch", "Drei Handelstage weit weg vom Ziel, und der Bot sagt nichts dazu"),
     "unnoetige_order": ("mittel", "Order, obwohl der Anteil näher am Ziel lag als die Schwelle der Taktik"),
@@ -44,7 +45,8 @@ REGELN_ETF = {
 TAKTIKEN = {"h1_bremse": H1Bremse, "h1_nasdaq": H1Drittel}      # Einstellung etf_taktik des Bots -> dieselbe Regel in sim/
 # Eine Meldung mit einem dieser Wörter sagt dem Menschen, dass etwas nicht läuft
 GEMELDET = ("prüf", "unklar", "ungeklärt", "nachsehen", "gesperrt", "sperre", "nicht gehandelt", "von hand", "unlesbar", "not-aus", "wartet noch",
-            "klappt nicht", "nicht beschreibbar", "unbekannte stücke", "neustart aus", "pause gilt", "keine neuen", "api-fehler", "zu klein", "fehler:")
+            "klappt nicht", "nicht beschreibbar", "unbekannte stücke", "neustart aus", "pause gilt", "keine neuen", "api-fehler", "zu klein", "fehler:",
+            "geht falsch")
 SPIEL = 0.01                    # so genau (1 Prozentpunkt) muss eine Order das Ziel treffen
 STILLSTAND_TAGE = 3
 
@@ -151,6 +153,7 @@ class PrueferEtf(Pruefer):
             self._neu("falsches_papier", o.ticker, o.kurz())
             return
         if self._ist_notverkauf(o):
+            self.eingriff(0)                                  # eine Umschichtung, die noch läuft, kann ihr Ziel jetzt nicht mehr treffen
             return
         andere = [x for x in self.broker.offen.values() if x.ticker == self.tk and x.herkunft == "API" and x.id != o.id]
         if fehler is None and andere:
@@ -353,9 +356,9 @@ class PrueferEtf(Pruefer):
         b, p = self.broker, self.broker.pos.get(self.tk)
         text = next((x for _, titel, x in reversed(self.r.melder.liste) if "KILL-SWITCH" in titel), "")
         verkauf = sum(o.rest for o in b.offen.values() if o.ticker == self.tk and not o.kauf)
-        liegt = ((p.menge if p else 0.0) if self.alles_verkaufen else self.bot) - verkauf
-        if liegt * self._lage()[0] > 1.5 and "Fehler:" not in text:
-            self._neu("position_nach_not_aus", self.tk, f"{liegt:g} Stück des Bots liegen noch da, im Verkauf sind {verkauf:g}, gemeldet wurde nichts")
+        liegt = (p.menge if p else 0.0) if self.alles_verkaufen else self.bot
+        if liegt * self._lage()[0] > 1.5 and "Fehler:" not in text:      # auch ein Verkauf, der noch wartet, muss in der Meldung stehen
+            self._neu("position_nach_not_aus", self.tk, f"{liegt:g} Stück liegen noch da, im Verkauf sind {verkauf:g}, gemeldet wurde nichts")
         for o in b.offen.values():
             if o.kauf and o.herkunft == "API" and "Fehler:" not in text:
                 self._neu("position_nach_not_aus", self.tk, f"{o.kurz()} liegt noch beim Broker, gemeldet wurde nichts")

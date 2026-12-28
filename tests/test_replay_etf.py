@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from email.utils import parsedate_to_datetime
 from types import SimpleNamespace
 
 ORDNER = pathlib.Path(__file__).resolve().parents[1]
@@ -22,12 +23,13 @@ try:
 except AttributeError:
     pass
 
+import httpx
 import numpy as np
 import pandas as pd
 
 from sim.etf_papier import rechnen, xetra_offen
 from sim.replay import __main__ as cli, stoerungen_etf, umgebung, vergleich_etf
-from sim.replay.broker import ETF, Broker
+from sim.replay.broker import BASIS_URL, ETF, Broker
 from sim.replay.kurse import BERLIN, Kurse, XetraKalender, erzeuge_verlauf
 from sim.replay.lauf import Plan, Replay, zeitfenster_etf
 from sim.replay.pruefer_etf import REGELN_ETF
@@ -110,7 +112,17 @@ zeiten = []
 for b.uhr_versatz in (0.0, 60.0):                                                 # Störung: Die Uhr des Rechners geht eine Minute nach
     x = b._verlauf({}, {})["items"][0]
     zeiten.append([pd.Timestamp(z).timestamp() for z in (x["order"]["createdAt"], x["fill"]["filledAt"], b.order_json(o)["createdAt"])])
+    kopf = b.http(httpx.Request("GET", BASIS_URL + "/equity/portfolio")).headers["date"]      # die Uhrzeit steht in jeder Antwort
+    assert abs(parsedate_to_datetime(kopf).timestamp() - u.jetzt - b.uhr_versatz) < 2
 assert np.allclose(np.diff(zeiten, axis=0), 60) and abs(zeiten[0][1] - o.fills[0].ts) < 0.002
+# Zwei Teilausführungen: eine Zeile je Order (so ist es angenommen) oder je Teil (nicht gemessen, neueste zuerst)
+o = b.nimm_order("MARKET", TK, 0.5)
+o.teile = [(0.4, 2.0)]
+u.sleep(10); b.bis(u.jetzt)
+zeilen = {}
+for b.historie_je_teil in ("Summe", "Teil", ""):
+    zeilen[b.historie_je_teil] = [(x["order"]["filledQuantity"], x["fill"]["quantity"]) for x in b._verlauf({}, {})["items"] if x["order"]["id"] == o.id]
+assert zeilen == {"": [(0.5, 0.5)], "Summe": [(0.5, 0.3), (0.5, 0.2)], "Teil": [(0.3, 0.3), (0.2, 0.2)]}, zeilen
 # Mensch: kauft und bewegt Geld. Der Broker verwirft den Rest einer Order
 assert b.mensch_kauft(TK, 0.5) and b.orders[max(b.orders)].herkunft == "APP"
 u.sleep(5); b.bis(u.jetzt)
@@ -400,13 +412,14 @@ assert gefunden == set(REGELN_ETF), gefunden ^ set(REGELN_ETF)                  
 print(f"OK 7: Für jede der {len(gefunden)} Regeln findet der Prüfer einen eingebauten Fehler, vom falschen Ziel bis zum Neustart trotz Notfall-Knopf")
 
 # ------------------------------------------------------------------ 8 Störungen
-for art in ("antwort_verloren", "gemischt", "platte_voll", "uhr_falsch", "yahoo_unsinn", "hand_kauf"):
+BOT_FEHLER = ("depot_leer", "historie_je_teil")                                   # hier kann der Bot wirklich scheitern, siehe replay.md
+for art in ("antwort_verloren", "gemischt", "platte_voll", "uhr_falsch", "yahoo_unsinn", "hand_kauf", "not_aus", *BOT_FEHLER):
     st = dict(stoerung={"art": art, "startwert": 3, "zweite": "2025-02-10"}, bis="2025-02-14")
     (ra, a), (rb, b2) = replay(**st), replay(**st)
     assert a["fingerabdruck"] == b2["fingerabdruck"] and a["verstoesse"] == b2["verstoesse"], art      # Störungen sind wiederholbar
-    assert sum(a["stoerungen"]["ausgeloest"].values()) > 0 and not regeln(a, ("hoch",)), (art, a["verstoesse"])
-text, _ = cli.schreibe_stoerung(befehl(etf=True, gegen=None), TMP, {"code": "Test", "annahmen": "keine", "laeufe": 1, "etf": True}, [{**a, "name": "hand_kauf-3"}])
-assert "| hand_kauf | 1 |" in text, text
+    assert sum(a["stoerungen"]["ausgeloest"].values()) > 0 and (art in BOT_FEHLER or not regeln(a, ("hoch",))), (art, a["verstoesse"])
+text, _ = cli.schreibe_stoerung(befehl(etf=True, gegen=None), TMP, {"code": "Test", "annahmen": "keine", "laeufe": 1, "etf": True}, [{**a, "name": f"{art}-3"}])
+assert f"| {art} | 1 |" in text, text
 print("OK 8: Störungen im ETF-Modus sind mit demselben Startwert genau wiederholbar")
 
 print(f"\nAlle Tests für den ETF-Modus im Replay bestanden ({time.time() - T_START:.0f} s, Bot aus {BOT})")
