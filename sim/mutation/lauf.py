@@ -80,16 +80,29 @@ def kopiere(wurzel: Path, ziel: Path) -> None:
             shutil.copy2(p, ziel / p.name)
 
 
-def umgebung(wurzel: Path) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(GEHEIM)}
+def eigenes_git(wurzel: Path, ordner: Path) -> Optional[Path]:
+    """Kleines Git-Verzeichnis nur fuer die Kopien, mit settings.json aus dem letzten Commit (test_settings_split.py liest sie dort).
+    Das echte .git bekommen die Tests nie: Ein Test, der selbst etwas committet, wuerde sonst ins Projekt schreiben."""
+    r = subprocess.run(["git", "show", "HEAD:settings.json"], cwd=wurzel, capture_output=True)
+    if r.returncode != 0:
+        return None                                # kein Git-Projekt oder keine settings.json
+    ordner.mkdir()
+    (ordner / "settings.json").write_bytes(r.stdout)
+    absender = ["-c", "user.name=Mutationstest", "-c", "user.email=mutationstest@example.invalid", "-c", "commit.gpgsign=false"]
+    for befehl in (["init", "-q"], ["add", "settings.json"], [*absender, "commit", "-q", "-m", "settings.json aus dem Projekt"]):
+        subprocess.run(["git", *befehl], cwd=ordner, env=umgebung(), check=True, capture_output=True)
+    return ordner / ".git"
+
+
+def umgebung(git_ordner: Optional[Path] = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith((*GEHEIM, "GIT_"))}
     # Ohne diesen Schalter koennte Python eine alte uebersetzte Fassung (.pyc) statt des Mutanten laden.
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8", GIT_OPTIONAL_LOCKS="0")
     # numpy legt sonst je Prozess fuer jeden Kern einen Puffer an (850 statt 80 MB): Bei 24 Prozessen geht dem PC der Speicher aus.
     env.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
     env.pop("PYTHONPATH", None)
-    r = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=wurzel, capture_output=True, text=True)
-    if r.returncode == 0:
-        env["GIT_DIR"] = r.stdout.strip()          # test_settings_split.py liest settings.json aus dem letzten Commit
+    if git_ordner:
+        env["GIT_DIR"] = str(git_ordner)           # siehe eigenes_git()
     return env
 
 
@@ -173,8 +186,8 @@ def pruefe(wurzel: Path, mutanten: list[Mutant], tests: list[str], prozesse: int
     egal, erg.veraltet = gleichwertige(mutanten, gleichwertig or [])
     dateien = sorted({m.datei for m in mutanten})
     original = {d: (wurzel / d).read_bytes() for d in dateien}
-    env = umgebung(wurzel)
     with tempfile.TemporaryDirectory(prefix="mutation-", ignore_cleanup_errors=True) as tmp:
+        env = umgebung(eigenes_git(wurzel, Path(tmp) / "git"))
         kopien: queue.Queue = queue.Queue()
         for i in range(prozesse):
             kopiere(wurzel, Path(tmp) / f"k{i}")

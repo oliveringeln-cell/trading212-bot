@@ -34,7 +34,7 @@ def main(argv=None) -> int:
     p.add_argument("--datei", action="append", default=[], help="nur diese Datei (Teil des Pfads genügt, mehrfach möglich)")
     p.add_argument("--funktion", action="append", default=[], help="nur diese Funktion (* erlaubt, mehrfach möglich)")
     p.add_argument("--prozesse", type=int, default=min(lauf.STANDARD_PROZESSE, max(1, (os.cpu_count() or 2) - 2)),
-                   help=f"gleichzeitige Läufe, höchstens {lauf.MAX_PROZESSE} (ohne Angabe {lauf.STANDARD_PROZESSE})")
+                   help=f"gleichzeitige Läufe, höchstens {lauf.MAX_PROZESSE} (ohne Angabe {lauf.STANDARD_PROZESSE}, auf kleineren Rechnern Kerne minus 2)")
     p.add_argument("--nur-offene", action="store_true", help="nur überlebte und ungetestete aus dem letzten Ergebnis")
     p.add_argument("--ausnahmen-pruefen", action="store_true", help="auch die Ausnahmen aus gleichwertig.json testen")
     p.add_argument("--liste", action="store_true", help="Fehler nur anzeigen, nichts ausführen")

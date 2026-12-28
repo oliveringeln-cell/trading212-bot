@@ -1,9 +1,9 @@
 # Mutationstests: Merken unsere Tests, wenn im Bot etwas kaputtgeht?
 
-Stand: 2026-12-27 · Oliver · Werkzeug `sim/mutation/` · Neue Tests `tests/test_bot_*.py` (PR #17, kommt nach PR #8) · **Lies auch:** `fallen.md`
+Stand: 2026-12-28 · Oliver · Werkzeug `sim/mutation/` · Neue Tests `tests/test_bot_*.py` (PR #17, kommt nach PR #8) · **Lies auch:** `fallen.md`
 
 ## Kurz
-- Ein Programm hat 3.595 kleine Fehler in Kopien des Bots eingebaut. Unsere bisherigen Tests bemerkten **36 %**, mit den neuen Tests sind es **97 %**.
+- Ein Programm hat 3.595 kleine Fehler in Kopien des Bots eingebaut. Unsere bisherigen Tests bemerkten **36 %**, mit den neuen Tests sind es **97 %**. Das gilt für den Bot mit PR #8 und den Tests aus PR #17. Bis beide gemergt sind, gilt auf `main` weiter der alte Wert.
 - Im Code, an dem direkt Geld hängt (Order, Stop, Größe, Not-Aus): von 38 % auf **99 %**, Ziel waren 90 %.
 - Beim Schreiben der Tests sind **23 echte Fehler im Bot** aufgefallen, 3 davon schwer. PR #19 (Bot-Härtung) behebt 18 davon, auch die 3 schweren. Siehe [Gefundene Fehler](#gefundene-fehler-im-bot).
 
@@ -25,9 +25,10 @@ Der echte Arbeitsordner wird dabei nie verändert. Kein Netz, kein Broker, keine
 | `python -m sim.mutation --liste --funktion _buy_inner` | nur zeigen, welche Fehler eingebaut würden |
 | `python -m sim.mutation --vergleich vorher` | zwei gespeicherte Ergebnisse vergleichen (`--name` gibt einem Lauf seinen Namen) |
 
-Ergebnis: Tabelle im Fenster und `data/mutation/ergebnis.md` (nicht im Repo), mit jeder überlebten Stelle vorher und nachher. Ohne Angabe laufen 12 Prozesse gleichzeitig, mit `--prozesse 28` mehr. Immer mit niedriger Priorität.
+Ergebnis: Tabelle im Fenster und `data/mutation/ergebnis.md` (nicht im Repo), mit jeder überlebten Stelle vorher und nachher. Ohne Angabe laufen 12 Prozesse gleichzeitig (auf kleineren Rechnern Kerne minus 2), mit `--prozesse 28` mehr. Immer mit niedriger Priorität.
 
 **Dauer:** bis zu 2,5 Sekunden Rechenzeit je Fehler, geteilt durch die Zahl der Prozesse. Bei 3.700 Fehlern und 28 Prozessen sind das hochgerechnet rund 6 Minuten, wenn sonst nichts läuft. Auf einem völlig überlasteten PC waren es mit 24 Prozessen 64 Minuten.
+Der Test des Replays (`test_replay.py`, PR #23) rechnet allein rund 16 Sekunden und führt fast den ganzen Bot aus. Mit `--ohne-tests test_replay.py` geht es viel schneller.
 
 **Wann?** Nach jeder Änderung am Order-, Stop-, Größen- oder Kill-Switch-Code für die geänderte Funktion. Den ganzen Lauf nur gelegentlich.
 **Neuen Test schreiben:** `tests/bot_hilfen.py` spielt Trading 212, Yahoo und die Uhr nach. Ein Test ist damit 3 bis 10 Zeilen lang.
@@ -196,7 +197,7 @@ Ergebnis: Tabelle im Fenster und `data/mutation/ergebnis.md` (nicht im Repo), mi
 
 </details>
 
-**Ausnahmen:** 88 Fehler zählen nicht mit, weil sie am Verhalten nichts ändern (z. B. „warte 0 Sekunden“ statt „warte nicht“). Jeder steht mit Begründung in `sim/mutation/gleichwertig.json`, alle nur im Geld-Code. Zählt man sie als „überlebt“, sind es dort 93 % statt 99 %. `--ausnahmen-pruefen` testet sie mit: Bei keinem schlägt ein Test an.
+**Ausnahmen:** 88 Fehler (Stand PR #8, auf `main` kommen davon 70 vor) zählen nicht mit, weil sie am Verhalten nichts ändern (z. B. „warte 0 Sekunden“ statt „warte nicht“). Jeder steht mit Begründung in `sim/mutation/gleichwertig.json`, alle nur im Geld-Code. Zählt man sie als „überlebt“, sind es dort 93 % statt 99 %. `--ausnahmen-pruefen` testet sie mit: Bei keinem schlägt ein Test an.
 **Fehlalarme:** keine. Am Ende jedes Laufs laufen die beteiligten Tests noch einmal parallel ohne eingebauten Fehler.
 
 ## Was im Geld-Code offen bleibt

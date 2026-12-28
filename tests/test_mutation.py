@@ -194,7 +194,7 @@ except RuntimeError as e:
     assert "schon ohne eingebauten Fehler rot" in str(e)
 (mini / "tests/test_rot.py").write_text(f"# {lauf.AUSLASSEN}\n", encoding="utf-8")
 (mini / "tests/langsam.py").write_text("import time\ntime.sleep(1.5)\n", encoding="utf-8")
-assert lauf.starte(mini, "tests/langsam.py", 1.0, lauf.umgebung(mini), ["app/rechner.py"]) == 0, "Rechenzeit zaehlt: Wer nur wartet, haengt nicht"
+assert lauf.starte(mini, "tests/langsam.py", 1.0, lauf.umgebung(), ["app/rechner.py"]) == 0, "Rechenzeit zaehlt: Wer nur wartet, haengt nicht"
 assert json.loads((mini / "zeilen_langsam.json").read_text(encoding="utf-8"))["rechenzeit"] < 1.4, "gemessen wird Rechenzeit, nicht die Uhr"
 (mini / "tests/wartet_ewig.py").write_text("import time\ntime.sleep(600)\n", encoding="utf-8")
 assert subprocess.run([sys.executable, str(lauf.STARTER), "5", "1", "tests/wartet_ewig.py"], cwd=mini).returncode == lauf.ZEIT_UM, "ewig warten endet trotzdem"
@@ -247,5 +247,33 @@ assert "Keine passende Datei" in (text := rufe("--funktion", "gibt_es_nicht")) a
 assert "nachher: return x - 1" in (text := rufe("--liste", "--funktion", "nie_getestet")) and "4 Fehler." in text
 assert bericht.nach_datei(bericht.lade(mini, "nachher")).count("\n") == 2
 print("OK 6: Tabelle, Liste der Ueberlebenden, gezieltes Nachpruefen und Vergleich vorher/nachher stimmen")
+
+# ---------------------------------------------------------------- 7 Das echte Git bleibt aussen vor
+with tempfile.TemporaryDirectory(prefix="mutation-git-", ignore_cleanup_errors=True) as tmp:
+    projekt, kopie = Path(tmp) / "projekt", Path(tmp) / "kopie"
+    projekt.mkdir(), kopie.mkdir()
+
+
+    def git(ordner: Path, *befehl, env=None) -> str:
+        r = subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", *befehl],
+                           cwd=ordner, env=env or lauf.umgebung(), capture_output=True, text=True, encoding="utf-8", check=True)
+        return r.stdout.strip()
+
+
+    git(projekt, "init", "-q")
+    assert lauf.eigenes_git(projekt, Path(tmp) / "leer") is None, "ohne Commit gibt es nichts zu lesen"
+    (projekt / "settings.json").write_text('{"stand": "committet"}', encoding="utf-8")
+    git(projekt, "add", "settings.json"), git(projekt, "commit", "-q", "-m", "eins")
+    (projekt / "settings.json").write_text('{"stand": "nur auf der Platte"}', encoding="utf-8")
+    vorher = git(projekt, "rev-parse", "HEAD"), git(projekt, "status", "--porcelain")
+    os.environ["GIT_DIR"] = str(projekt / ".git")                  # so kaeme das echte Verzeichnis versehentlich herein
+    try:
+        env = lauf.umgebung(lauf.eigenes_git(projekt, Path(tmp) / "git"))
+    finally:
+        del os.environ["GIT_DIR"]
+    assert json.loads(git(kopie, "show", "HEAD:settings.json", env=env)) == {"stand": "committet"}, "test_settings_split.py liest den letzten Commit"
+    git(kopie, "commit", "-q", "--allow-empty", "-m", "ein Test committet", env=env)
+    assert (git(projekt, "rev-parse", "HEAD"), git(projekt, "status", "--porcelain")) == vorher, "Commit eines Tests landet nicht im Projekt"
+print("OK 7: Die Tests bekommen ein eigenes kleines Git-Verzeichnis. Committet einer etwas, bleibt das Projekt unberuehrt")
 
 print("ALLE MUTATIONSTEST-TESTS BESTANDEN")
