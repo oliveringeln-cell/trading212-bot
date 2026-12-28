@@ -36,7 +36,7 @@ from sim.replay.zukunft import orders_bis
 from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Bremse
 
 T_START = time.time()
-TMP = pathlib.Path(tempfile.mkdtemp(prefix="replay_etf_test_"))
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="replay_etf_test_")).resolve()
 TK, VON, BIS = ETF["t212_ticker"], "2025-02-03", "2025-02-28"
 
 
@@ -89,6 +89,15 @@ k.fehlt[NASDAQ] = {dt.date(2025, 3, 3)}                                         
 u.stelle(berlin("2025-03-05", 9, 15))
 x = k.fetch_candles(NASDAQ, "1d", "2y")
 assert [str(t.date()) for t in x.index] == ["2025-03-04"] and k.geliefert[NASDAQ][1] == dt.date(2025, 3, 4)
+k.fehlt.clear()
+for art, soll in {"null": 0, "zehnmal zu hoch": 5150, "der vom Vortag": 505}.items():      # Störung: unsinniger Schlusskurs
+    k.unsinn[NASDAQ] = {dt.date(2025, 3, 4): art}
+    assert k.fetch_candles(NASDAQ, "1d", "2y")["close"].iloc[-1] == soll and not k.ohne_schluss(NASDAQ), art
+k.unsinn[NASDAQ] = {dt.date(2025, 3, 4): "leer"}                                  # zählt wie ein fehlender Tag
+assert np.isnan(k.fetch_candles(NASDAQ, "1d", "2y")["close"].iloc[-1]) and k.geliefert[NASDAQ][1] == dt.date(2025, 3, 3)
+assert k.ohne_schluss(NASDAQ) == {dt.date(2025, 3, 4)}
+k.unsinn.clear()
+assert k.fetch_candles(NASDAQ, "1d", "2y")["close"].iloc[-1] == 515               # die echten Kurse sind heil geblieben
 # Euro ohne Umrechnung und Gebühr, halbe Spanne 5 Basispunkte, echte ISIN, fünf Nachkommastellen
 u, k, b = klein([(500, 500, 500, 500)] * 3)
 o = b.nimm_order("MARKET", TK, 1.23456)
@@ -97,6 +106,11 @@ assert abs(b.bargeld - (1000 - 1.23456 * 500 * 1.0005)) < 1e-9 and b.pos[TK].men
 assert b.instrumente[0]["isin"] == "IE00B53SZB19" and b.instrumente[0]["currencyCode"] == "EUR" and b.instrumente[0]["type"] == "ETF"
 assert abs(b.eigenkapital(mitte=True) - (1000 - 1.23456 * 500 * 0.0005)) < 1e-9
 assert b._verlauf({}, {})["items"][0]["fill"]["walletImpact"]["taxes"] == []      # keine Währungsgebühr in der Historie
+zeiten = []
+for b.uhr_versatz in (0.0, 60.0):                                                 # Störung: Die Uhr des Rechners geht eine Minute nach
+    x = b._verlauf({}, {})["items"][0]
+    zeiten.append([pd.Timestamp(z).timestamp() for z in (x["order"]["createdAt"], x["fill"]["filledAt"], b.order_json(o)["createdAt"])])
+assert np.allclose(np.diff(zeiten, axis=0), 60) and abs(zeiten[0][1] - o.fills[0].ts) < 0.002
 # Mensch: kauft und bewegt Geld. Der Broker verwirft den Rest einer Order
 assert b.mensch_kauft(TK, 0.5) and b.orders[max(b.orders)].herkunft == "APP"
 u.sleep(5); b.bis(u.jetzt)
@@ -282,7 +296,7 @@ def um_uhr(tag, stunde, minute, fn):
 def absturz(tag, stunde, minute, faktor):
     def los(r):
         r.kurse.schock(NASDAQ_ETF, r.uhr.jetzt, faktor)
-        r.pruefer.eingriff()
+        r.pruefer.eingriff(900)
     return um_uhr(tag, stunde, minute, los)
 
 
@@ -386,7 +400,7 @@ assert gefunden == set(REGELN_ETF), gefunden ^ set(REGELN_ETF)                  
 print(f"OK 7: Für jede der {len(gefunden)} Regeln findet der Prüfer einen eingebauten Fehler, vom falschen Ziel bis zum Neustart trotz Notfall-Knopf")
 
 # ------------------------------------------------------------------ 8 Störungen
-for art in ("antwort_verloren", "gemischt", "hand_kauf"):
+for art in ("antwort_verloren", "gemischt", "platte_voll", "uhr_falsch", "yahoo_unsinn", "hand_kauf"):
     st = dict(stoerung={"art": art, "startwert": 3, "zweite": "2025-02-10"}, bis="2025-02-14")
     (ra, a), (rb, b2) = replay(**st), replay(**st)
     assert a["fingerabdruck"] == b2["fingerabdruck"] and a["verstoesse"] == b2["verstoesse"], art      # Störungen sind wiederholbar

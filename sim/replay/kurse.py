@@ -43,6 +43,9 @@ BALKEN_S = 300.0
 XETRA_VERZUG_S = 900.0                          # so alt sind Yahoos Xetra-Kurse
 SPALTEN = ["open", "high", "low", "close", "volume"]
 _STUFEN = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000)
+# Falsche Schlusskurse, wie Yahoo sie manchmal liefert: aus dem echten Schluss c und dem vom Vortag v
+UNSINN = {"leer": lambda c, v: float("nan"), "null": lambda c, v: 0.0, "zehnmal zu hoch": lambda c, v: c * 10,
+          "zehnmal zu tief": lambda c, v: c / 10, "der vom Vortag": lambda c, v: v}
 
 
 # ---------------------------------------------------------------------------
@@ -399,6 +402,7 @@ class Kurse:
         self.abrufe = 0
         self.geliefert: dict[str, tuple[float, dt.date]] = {}      # Titel -> (wann, Datum der letzten Tageskerze), für den Prüfer
         self.fehlt: dict[str, set[dt.date]] = {}                   # Störung: Tage, die der Kursabruf bei diesem Titel gerade auslässt
+        self.unsinn: dict[str, dict[dt.date, str]] = {}            # Störung: Tage mit falschem Schlusskurs und was dort steht, siehe UNSINN
 
     # -- Aufbau -----------------------------------------------------------
     @classmethod
@@ -724,7 +728,11 @@ class Kurse:
                 df = df.iloc[:-1]
             if self.fehlt.get(symbol):
                 df = df[[t.date() not in self.fehlt[symbol] for t in df.index]]
-            self.geliefert[symbol] = (self.uhr.jetzt, df.index[-1].date())
+            letzter = df.index[-1]
+            if self.unsinn.get(symbol):
+                df = self._mit_unsinn(df, self.unsinn[symbol])
+                letzter = df["close"].last_valid_index()
+            self.geliefert[symbol] = (self.uhr.jetzt, letzter.date())
         elif timeframe == "5m":
             df = self.minutenkerzen(symbol, lookback_period or "1d")
         else:
@@ -732,6 +740,18 @@ class Kurse:
         if df.index[-1].timestamp() > self.uhr.jetzt:
             raise AssertionError(f"Zukunftsblick: {symbol} {timeframe} {df.index[-1]} liegt nach {self.uhr.datum()}")
         return df
+
+    @staticmethod
+    def _mit_unsinn(df: pd.DataFrame, tage: dict[dt.date, str]) -> pd.DataFrame:
+        df, spalte = df.copy(), df.columns.get_loc("close")
+        for i in range(1, len(df)):
+            if (art := tage.get(df.index[i].date())) is not None:
+                df.iat[i, spalte] = UNSINN[art](float(df.iat[i, spalte]), float(df.iat[i - 1, spalte]))
+        return df
+
+    def ohne_schluss(self, sym: str) -> set[dt.date]:
+        """Tage, für die der Kursabruf gerade keinen Schlusskurs zeigt."""
+        return self.fehlt.get(sym, set()) | {t for t, art in self.unsinn.get(sym, {}).items() if art == "leer"}
 
     def fetch_next_earnings(self, symbol: str, timeout_seconds: int = 20):
         """Archiv enthält keine Quartalszahlen-Termine: unbekannt, außer ein künstlicher Kalender ist gesetzt."""

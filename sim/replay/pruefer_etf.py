@@ -68,10 +68,10 @@ class PrueferEtf(Pruefer):
         self._soll: dict[int, tuple[float, float]] = {}       # Order -> (Anteil danach laut Taktik, Kurs, mit dem gerechnet wurde)
         self._splits: list[tuple[float, float]] = []
         self._ziele: dict = {}
-        self._plan_tag = ""
+        self._plan_tag, self._plan_ziel = "", 0.0             # Tag des letzten Plans und das Ziel, wie es zu diesem Zeitpunkt richtig war
         self._journal_menge = 0.0
         self._st: dict = {}
-        self._eingriff = self._blind = self._fremd_seit = -1e18
+        self._eingriff = self._schonfrist = self._blind = self._fremd_seit = -1e18
         self._letzter_knopf = "start"
         self._daneben: list[float] = []
         self.broker.bei_split.append(self._split)
@@ -86,7 +86,7 @@ class PrueferEtf(Pruefer):
 
     def ziel(self, tag: dt.date) -> float:
         """Zielanteil für diesen Tag: aus allen Schlusskursen des Nasdaq-100 davor, mal Einsatz."""
-        T, ohne = self.kurse.titel[NASDAQ], self.kurse.fehlt.get(NASDAQ) or set()
+        T, ohne = self.kurse.titel[NASDAQ], self.kurse.ohne_schluss(NASDAQ)
         i = bisect_left(T.tage, tag.toordinal())
         key = (i, self.einsatz, str(self.s.get("etf_taktik")), tuple(sorted(ohne)))
         if key not in self._ziele:
@@ -105,10 +105,10 @@ class PrueferEtf(Pruefer):
         kapital = self.broker.bargeld + self.bot * kurs
         return kurs, kapital, self.bot * kurs / kapital if kapital > 0 else 0.0
 
-    def eingriff(self) -> None:
-        """Ein Mensch oder der Markt hat die Lage gerade geändert (Handel in der App, Geld, Kurssprung). Rechnet der Bot in diesem Moment
-        noch mit dem alten Stand, ist das kein Fehler."""
-        self._eingriff = self.uhr.jetzt
+    def eingriff(self, dauer_s: float = 120.0) -> None:
+        """Ein Mensch oder der Markt hat die Lage gerade geändert (Handel in der App, Geld, Kurssprung). Rechnet der Bot so kurz danach
+        noch mit dem alten Stand, ist das kein Fehler. Nach einem Kurssprung dauert das länger, denn Yahoo hinkt 15 Minuten hinterher."""
+        self._eingriff, self._schonfrist = self.uhr.jetzt, max(self._schonfrist, self.uhr.jetzt + dauer_s)
 
     def _split(self, ticker: str, v: float) -> None:
         if ticker == self.tk:
@@ -116,7 +116,7 @@ class PrueferEtf(Pruefer):
             p = self.broker.pos.get(ticker)
             self.mensch *= v
             self.bot = max((p.menge if p else 0.0) - self.mensch, 0.0)
-            self.eingriff()
+            self.eingriff(XETRA_VERZUG_S)
 
     def _lies(self, name: str) -> dict:
         """Eine Merk-Datei des Bots. Fehlt sie oder ist sie kaputt: leer."""
@@ -207,22 +207,23 @@ class PrueferEtf(Pruefer):
         kapital = frei + self.bot * kurs
         if kapital <= 0:
             return
-        ziel, ist = self.ziel(self._datum()), self.bot * kurs / kapital
+        heute = self._datum()
+        ziel, ist = self._plan_ziel if self._plan_tag == heute.isoformat() else self.ziel(heute), self.bot * kurs / kapital
         # Ohne Position kennt der Bot nur den Kurs von Yahoo, und der ist 15 Minuten alt
         bezug = kurs if self.broker.pos.get(self.tk) else self.kurse.kurs(self.sym, t - XETRA_VERZUG_S)
         soll = ziel
         if o.kauf:                                            # etwas Bargeld bleibt immer übrig, nach jeder Ablehnung 1 % mehr
             puffer = float(self.s.get("cash_safety_buffer_pct", 1.0)) + int(st.get("versuche") or 0)
             soll = min(ziel, ist + (1 - puffer / 100) * frei / kapital)
+        if t < self._schonfrist:
+            return
         if o.id:
             self._soll[o.id] = (soll, bezug)
-        if t - self._eingriff < 900:
-            return
         nachher = ist + o.menge * kurs / kapital
         if abs(nachher - soll) > SPIEL + abs(kurs / bezug - 1):
             self._neu("anteil_falsch", self.tk, f"{o.kurz()} bringt den Anteil von {ist:.1%} auf {nachher:.1%}, laut Taktik wären es {soll:.1%}")
-        heute = [u for u in self.umschichtungen if u["tag"] == self._datum().isoformat()]
-        if ziel > 0 and not heute and abs(ziel - ist) < self.schwelle - 0.003:
+        schon = [u for u in self.umschichtungen if u["tag"] == heute.isoformat()]
+        if ziel > 0 and not schon and abs(ziel - ist) < self.schwelle - 0.003:
             self._neu("unnoetige_order", self.tk, f"{o.kurz()}: Ziel {ziel:.1%}, Anteil {ist:.1%}, gehandelt wird erst ab {self.schwelle * 100:.0f} Punkten")
 
     # -- Ausführung ----------------------------------------------------------
@@ -240,7 +241,7 @@ class PrueferEtf(Pruefer):
                 eigene = min(self.mensch, -f.menge)
                 self.mensch -= eigene
                 self.bot = max(self.bot + f.menge + eigene, 0.0)
-            self.eingriff()
+            self.eingriff(120 + max(f.sichtbar_ab - self.uhr.jetzt, 0.0))
             return
         vorher = self.bot
         self.bot += f.menge
@@ -265,7 +266,7 @@ class PrueferEtf(Pruefer):
                                       mitte=f.mitte, eroeffnung=float(T.werte[k, 0]), notverkauf=self._ist_notverkauf(o))
             self.umschichtungen.append(u)
         u.update(stueck=o.gefuellt, kurs=o.schnitt, nachher=nachher, fertig=o.status == "FILLED")
-        if u["notverkauf"] or o.id not in self._soll or o.erstellt - self._eingriff < 900 or self._eingriff > o.erstellt:
+        if u["notverkauf"] or o.id not in self._soll or self._eingriff > o.erstellt:
             return
         soll, bezug = self._soll[o.id]
         spiel = SPIEL + abs(f.mitte / bezug - 1)              # so weit kann sich der Kurs seit der Berechnung bewegt haben
@@ -295,8 +296,8 @@ class PrueferEtf(Pruefer):
         tag = self._st.get("tag")
         if not tag or tag == self._plan_tag:
             return
-        self._plan_tag = tag
         ziel, ist = self.ziel(dt.date.fromisoformat(tag)), (self._st.get("ziel") or {}).get(self.sym)
+        self._plan_tag, self._plan_ziel = tag, ziel
         if ist is None or abs(float(ist) - ziel) > 1e-6:
             self._neu("ziel_falsch", self.tk, f"Plan für {tag}: Ziel {ist}, laut Taktik {ziel:.6f}")
 
@@ -379,6 +380,11 @@ class PrueferEtf(Pruefer):
             if abs(float(j[preis]) / echt - 1) > 0.002:
                 self._neu("gewinn_falsch", self.tk, f"Journal-Eintrag {j['id']}: {'Kauf' if preis == 'entry_price' else 'Verkauf'}skurs "
                                                     f"{float(j[preis]):.2f}, echt {echt:.2f} (Quelle: {j['exit_price_source'] or 'unbekannt'})")
+
+    # -- Log des Bots -------------------------------------------------------------------
+    def ausnahme(self, record, text: str, exc: BaseException, ticker: str) -> None:
+        if not getattr(exc, "eingebaut", False):              # sonst Folge der Störung „platte_voll“, der Bot hat sie bemerkt
+            super().ausnahme(record, text, exc, ticker)
 
     # -- Hat der Bot selbst um Hilfe gerufen? ------------------------------------------
     def _hat_gemeldet(self, ab: float, bis: float) -> bool:

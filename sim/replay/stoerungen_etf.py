@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import sqlite3
 from bisect import bisect_left
 from pathlib import Path
 from typing import Optional
@@ -20,7 +21,7 @@ import httpx
 import pandas as pd
 
 from sim.replay.broker import ETF, Fill, Order
-from sim.replay.kurse import BERLIN, lese_tage, oeffne_archiv
+from sim.replay.kurse import BERLIN, UNSINN, XETRA_VERZUG_S, lese_tage, oeffne_archiv
 from sim.replay.stoerungen import Stoerer, rng_fuer
 from sim.replay.uhr import UhrSperre
 from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Bremse
@@ -33,6 +34,7 @@ ARTEN = {
     "yahoo_aus": "Yahoo antwortet nicht oder leer",
     "schluss_spaet": "Der Nasdaq-Schluss von gestern steht erst im Lauf des Tages bei Yahoo",
     "schluss_fehlt": "Einer der letzten 21 Nasdaq-Schlusskurse fehlt tagelang",
+    "yahoo_unsinn": "Ein Schlusskurs ist leer, null, zehnfach oder der vom Vortag",
     "neustart": "Neustart an beliebiger Stelle, auch direkt nach einer Order",
     "kurz_vor_schluss": "Rechner aus, erst kurz vor Ende des Handelsfensters wieder an",
     "spaet_sichtbar": "Ausführungen erscheinen Sekunden bis Stunden später in Depot und Historie",
@@ -49,10 +51,13 @@ ARTEN = {
     "pause": "Mensch pausiert den Bot vor einer fälligen Umschichtung, danach startet der Prozess neu",
     "not_aus": "Notfall-Knopf, auch mitten in der Order; danach startet mal das Programm von selbst, mal ein Mensch",
     "datei_kaputt": "Stromausfall beim Schreiben: eine der Merk-Dateien ist leer oder abgeschnitten",
+    "platte_voll": "Festplatte voll oder journal.db von einem anderen Programm gesperrt, auch direkt nach einer Order",
+    "uhr_falsch": "Die Uhr des Rechners geht bis zu 110 Sekunden falsch, dazu eine Order mit Problem",
     "gemischt": "Vier Arten gleichzeitig",
 }
 _MISCHBAR = ("antwort_verloren", "netz_weg", "zu_viele_anfragen", "serverfehler", "yahoo_aus", "schluss_spaet", "neustart", "kurz_vor_schluss",
-             "spaet_sichtbar", "teilausfuehrung", "order_haengt", "boerse_zu", "hand_verkauf", "hand_kauf", "geld_bewegt", "kursluecke")
+             "spaet_sichtbar", "teilausfuehrung", "order_haengt", "boerse_zu", "hand_verkauf", "hand_kauf", "geld_bewegt", "kursluecke",
+             "yahoo_unsinn", "platte_voll")
 EINSTELLUNGEN = {"kill_switch": {"equity_kill_pct": 1.5}, "tageslimit": {"daily_drawdown_limit_pct": 0.4}}
 NACHLAUF = {"kill_switch": 18, "pause": 14, "hand_kauf": 14, "hand_verkauf": 14}
 NACHLAUF_NORMAL = 12                       # Handelstage nach dem ersten Kauf
@@ -113,6 +118,7 @@ class StoererEtf(Stoerer):
         self.boerse_zu: set[int] = set()                      # Tage, an denen die Börse überraschend zu bleibt
         self.mensch = rng_fuer("mensch", konfig["art"], konfig.get("startwert", 0))
         self._faellig_ab: dict[str, float] = {}
+        self.platte_bis = self.journal_bis = 0.0              # bis dahin lassen sich Dateien bzw. das Journal nicht schreiben
         super().__init__(replay, konfig)
         self._plane_mensch()
 
@@ -153,7 +159,7 @@ class StoererEtf(Stoerer):
 
     def _sprung(self, tk: str, sym: str, ts: float, faktor: float) -> None:
         super()._sprung(tk, sym, ts, faktor)
-        self.uhr.wecker(ts, self.r.pruefer.eingriff)
+        self.uhr.wecker(ts, lambda: self.r.pruefer.eingriff(XETRA_VERZUG_S))
 
     def _verlust(self, ts: float, von: float, bis: float) -> None:
         """Kurssprung nach unten, der das ganze Konto um `von` bis `bis` Prozent drückt."""
@@ -167,7 +173,7 @@ class StoererEtf(Stoerer):
                 faktor = max(0.6, 1 - pct / 100 / anteil)
                 self._melde("kurssprung", f"Kurs springt um {(faktor - 1) * 100:+.1f} %", self.tk)
                 self.kurse.schock(self.sym, self.uhr.jetzt, faktor)
-                self.r.pruefer.eingriff()
+                self.r.pruefer.eingriff(XETRA_VERZUG_S)
         self.uhr.wecker(ts, los)
 
     # -- Kurse und Börse ------------------------------------------------------
@@ -196,6 +202,28 @@ class StoererEtf(Stoerer):
         self._schluss_weg(dt.date.fromordinal(tag), von, K.auf[self._tag(self.rng.randint(0, 5))] + 14 * 3600, "schluss_fehlt",
                           f"Yahoo lässt den Nasdaq-Schluss vom {dt.date.fromordinal(tag)} aus bis ")
 
+    def _plane_yahoo_unsinn(self) -> None:
+        """Beim Nasdaq einer der letzten 21 Schlusskurse, beim ETF nur der letzte (die anderen benutzt der Bot nicht)."""
+        K = self.r.kalender
+        for t in K.tage:
+            if not self.uhr.jetzt <= K.auf[t] <= self.r.ende or t != self._tag() and self.rng.random() < 0.6:
+                continue
+            sym = self.rng.choice([NASDAQ, NASDAQ, NASDAQ, self.sym])
+            zurueck = 1 if sym == self.sym or self.rng.random() < 0.7 else self.rng.randint(2, 20)
+            tage = self.kurse.kalender.tage if sym == NASDAQ else K.tage
+            tag = dt.date.fromordinal(tage[bisect_left(tage, t) - zurueck])
+            art = self.rng.choice([x for x in UNSINN if x != "der vom Vortag" or zurueck == 1])      # mitten drin merkt das niemand
+            self._unsinn(sym, tag, art, K.auf[t] - 1800, K.auf[t] + self.rng.uniform(-0.3, 9) * 3600)
+
+    def _unsinn(self, sym: str, tag: dt.date, art: str, von: float, bis: float) -> None:
+        tage = self.kurse.unsinn.setdefault(sym, {})
+
+        def an():
+            tage[tag] = art
+            self._melde("yahoo_unsinn", f"Yahoo zeigt als Schluss von {sym} am {tag} bis {self.r.protokoll.uhr_text(bis)}: {art}")
+        self.uhr.wecker(max(von, self.uhr.jetzt), an)
+        self.uhr.wecker(max(bis, self.uhr.jetzt), lambda: tage.pop(tag, None))
+
     def _plane_boerse_zu(self) -> None:
         tag = self._tag() if self.rng.random() < 0.7 else self._tag(self.rng.choice([-1, 1]))
         if tag != self._tag(-10 ** 6):                         # nicht der erste Tag des Laufs
@@ -220,6 +248,40 @@ class StoererEtf(Stoerer):
             fenster_ende = min(mitternacht + 17 * 3600, K.zu[t] - 1800)
             aus, an = K.auf[t] - 1200, fenster_ende + self.rng.uniform(-25, 6) * 60
             self.uhr.wecker(max(aus, self.uhr.jetzt + 1), lambda dauer=an - max(aus, self.uhr.jetzt + 1): self._starte_neu("Rechner aus", dauer))
+
+    def _plane_platte_voll(self) -> None:
+        self._verteile(0.25, self._platte)
+
+    def _platte(self) -> None:
+        dauer, nur_journal = self.rng.choice([3, 20, 60, 240, 1500]) * 60 * self.rng.uniform(0.5, 1.5), self.rng.random() < 0.5
+        self.journal_bis = max(self.journal_bis, self.uhr.jetzt + dauer)
+        if not nur_journal:
+            self.platte_bis = max(self.platte_bis, self.uhr.jetzt + dauer)
+        self.r.db.vor_journal, self.r.db.vor_datei = self._journal_zu, self._datei_zu
+        self._melde("platte_voll", f"{'journal.db ist gesperrt' if nur_journal else 'Festplatte voll'} für {dauer / 60:.0f} min")
+
+    @staticmethod
+    def _eingebaut(fehler: Exception) -> Exception:
+        """Kennzeichnet einen Fehler als Teil der Störung. Schreibt der Bot ihn ins Log, ist das für den Prüfer in Ordnung."""
+        fehler.eingebaut = True
+        return fehler
+
+    def _journal_zu(self) -> None:
+        if self.uhr.jetzt < self.platte_bis:
+            raise self._eingebaut(sqlite3.OperationalError("database or disk is full"))
+        if self.uhr.jetzt < self.journal_bis:
+            self.uhr.sleep(5.0)                               # so lange wartet Python auf eine gesperrte Datenbank
+            raise self._eingebaut(sqlite3.OperationalError("database is locked"))
+
+    def _datei_zu(self, pfad: Path) -> None:
+        if self.uhr.jetzt < self.platte_bis:
+            raise self._eingebaut(OSError(28, "No space left on device", pfad.name))
+
+    def _plane_uhr_falsch(self) -> None:
+        """Eine falsche Uhr fällt nur auf, wenn der Bot in der Order-Historie nachsehen muss. Deshalb kommt ein zweites Problem dazu."""
+        self.broker.uhr_versatz = self.rng.choice([-1, 1]) * self.rng.choice([2, 8, 30, 60, 110])
+        self.an.add(self.rng.choice(["antwort_verloren", "hand_verkauf", "spaet_sichtbar", "teilausfuehrung"]))
+        self._melde("uhr_falsch", f"Die Uhr des Rechners geht {abs(self.broker.uhr_versatz):.0f} s {'nach' if self.broker.uhr_versatz > 0 else 'vor'}")
 
     def _stromausfall(self, grund: str) -> None:
         if not self.r.laeuft:
@@ -263,6 +325,8 @@ class StoererEtf(Stoerer):
     def nach_anfrage(self, methode: str, pfad: str, koerper: dict, request: httpx.Request, status: int, daten) -> Optional[httpx.Response]:
         if methode == "POST" and status == 200 and "hand_kauf" in self.an and self.rng.random() < 0.35:
             self.uhr.wecker(self.uhr.jetzt + self.rng.uniform(0.5, 90), self._kauft)
+        if methode == "POST" and status == 200 and "platte_voll" in self.an and self.rng.random() < 0.6:
+            self._platte()                                    # die Order ist raus, aber der Bot kann sie nicht aufschreiben
         if methode == "POST" and status == 200 and "antwort_verloren" in self.an and self._erste():
             self._antwort_weg("Order", pfad, self.tk, request)
         return super().nach_anfrage(methode, pfad, koerper, request, status, daten)

@@ -226,6 +226,12 @@ def code_stand(app_ordner: Optional[str] = None) -> str:
 # ---------------------------------------------------------------------------
 class _DauerVerbindung(sqlite3.Connection):
     """close() lässt die Datei offen. Das Journal öffnet sie sonst viele tausend Mal am simulierten Tag."""
+    halter: Optional["SqliteErsatz"] = None
+
+    def execute(self, sql, *a):
+        if self.halter is not None and self.halter.vor_journal is not None and sql.lstrip()[:6].upper() in ("INSERT", "UPDATE", "DELETE"):
+            self.halter.vor_journal()
+        return super().execute(sql, *a)
 
     def close(self) -> None:
         if self.in_transaction:
@@ -241,12 +247,16 @@ class SqliteErsatz:
     def __init__(self):
         self._offen: dict[str, _DauerVerbindung] = {}
         self.modul = _ModulErsatz(sqlite3, connect=self.connect)
+        # Einhängepunkte für Störungen: gerufen, bevor der Bot ins Journal bzw. in eine Merk-Datei schreibt. Ein Fehler darin verhindert es
+        self.vor_journal: Optional[Callable[[], None]] = None
+        self.vor_datei: Optional[Callable[[Path], None]] = None
 
     def connect(self, pfad, *a, **k):
         key = str(pfad)
         c = self._offen.get(key)
         if c is None:
             c = self._offen[key] = sqlite3.connect(key, factory=_DauerVerbindung)
+            c.halter = self
             for pragma in ("synchronous=OFF", "journal_mode=MEMORY", "locking_mode=EXCLUSIVE"):
                 c.execute(f"PRAGMA {pragma}")
         return c
@@ -392,8 +402,12 @@ def bot_umgebung(m: SimpleNamespace, uhr, kurse, broker, melder: Meldungen, date
         id(m.config.DATA_DIR): datenordner,
         id(m.market_data.yf): _ModulErsatz(SimpleNamespace(__name__="yfinance"), Ticker=_gesperrt, download=_gesperrt),
     }
+    def ersetzen(pfad, text):
+        if db.vor_datei is not None:
+            db.vor_datei(pfad)
+        pfad.write_text(text, encoding="utf-8")
     # Neuere Bot-Stände schreiben ihre Merk-Dateien über app/state_file.py. Auch die bleiben im Arbeitsspeicher.
-    merk_dateien = {("app.state_file", "_ersetzen"): lambda pfad, text: pfad.write_text(text, encoding="utf-8")}
+    merk_dateien = {("app.state_file", "_ersetzen"): ersetzen}
     env, alt_key = m.config.env_settings, m.config.env_settings.twelvedata_api_key
     strat, bot = m.strategy_swing_pullback.SwingPullbackStrategy, m.bot_engine.BotEngine
     echt, echte_raenge = strat.evaluate, bot._swing_ranks

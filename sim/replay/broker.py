@@ -195,6 +195,7 @@ class Broker:
         self.ereignisse: list[dict] = []                        # nur benutzt, wenn kein Protokoll gesetzt ist
         self.protokoll: Optional[Callable] = None
         self.anfragen = 0
+        self.uhr_versatz = 0.0                                  # Störung: so viele Sekunden geht die Uhr des Brokers vor der des Rechners
         # Einhängepunkte
         self.stoerer = None                                     # stoerungen.Stoerer
         self.sicht_verzug: Callable[[Order], float] = lambda o: 0.0
@@ -642,7 +643,7 @@ class Broker:
             wert = menge * kurs / self.fx(tk, t)
             out.append({"ticker": tk, "quantity": round(menge, 6), "averagePrice": round(schnitt, 6),
                         "currentPrice": round(kurs, 6), "ppl": round(wert - kosten, 2), "fxPpl": 0.0,
-                        "initialFillDate": iso(seit), "frontend": "API", "maxBuy": 0.0,
+                        "initialFillDate": iso(seit + self.uhr_versatz), "frontend": "API", "maxBuy": 0.0,
                         "maxSell": round(max(menge - self.reserviert(tk), 0.0), 6), "pieQuantity": 0.0})
         return out
 
@@ -650,10 +651,10 @@ class Broker:
         return self.instrumente
 
     def order_json(self, o: Order, historie: bool = False) -> dict:
-        waehrung = self.waehrung.get(o.ticker, "USD")
+        waehrung, erstellt = self.waehrung.get(o.ticker, "USD"), o.erstellt + self.uhr_versatz
         d = {"id": o.id, "ticker": o.ticker, "type": o.art, "side": "BUY" if o.kauf else "SELL", "quantity": round(o.menge, 6),
              "filledQuantity": round(o.gefuellt, 6), "status": o.status, "strategy": "QUANTITY", "currency": waehrung,
-             "createdAt": iso(math.floor(o.erstellt)) if historie else iso(o.erstellt, SOFIA),
+             "createdAt": iso(math.floor(erstellt)) if historie else iso(erstellt, SOFIA),
              "extendedHours": False, "initiatedFrom": "API" if o.herkunft == "API" else "IOS",
              "instrument": {"ticker": o.ticker, "name": o.sym, "currency": waehrung, "isin": self.isin.get(o.ticker, KEINE_ISIN)}}
         if not historie:
@@ -684,13 +685,13 @@ class Broker:
             if o.fills:
                 netto = sum(f.eur for f in o.fills)
                 it["fill"] = {"id": o.id + 1, "price": round(o.schnitt, 6), "quantity": round(math.copysign(o.gefuellt, o.menge), 6),
-                              "filledAt": iso(o.fills[-1].ts), "type": "TRADE", "tradingMethod": "TOTV",
+                              "filledAt": iso(o.fills[-1].ts + self.uhr_versatz), "type": "TRADE", "tradingMethod": "TOTV",
                               "walletImpact": {"currency": "EUR", "netValue": round(netto, 2), "realisedProfitLoss": 0.0,
                                                "fxRate": round(1 / o.fills[-1].fx, 6),
                                                "taxes": [] if self.waehrung.get(o.ticker) == "EUR" else [
                                                    {"name": "CURRENCY_CONVERSION_FEE", "currency": "EUR",
                                                     "quantity": round(-sum(f.gebuehr for f in o.fills), 2),
-                                                    "chargedAt": iso(o.fills[-1].ts)}]}}
+                                                    "chargedAt": iso(o.fills[-1].ts + self.uhr_versatz)}]}}
             items.append(it)
         return {"items": items, "nextPagePath": None}
 
