@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
-from typing import Any, Collection, Optional
+from typing import Any, Collection, Iterator, Optional
 
 import httpx
 
@@ -246,12 +246,18 @@ class Trading212Client:
     # Account
     # ------------------------------------------------------------------
     def get_account_cash(self) -> AccountCash:
+        """Kontostand. Fehlt das freie Geld oder der Gesamtwert (leere oder halbe Antwort), gibt es einen Fehler statt einer Null:
+        Mit 0 Euro Bargeld hielte der ETF-Modus seinen Anteil fuer doppelt so gross und wuerde verkaufen."""
         data = self._abfrage("/equity/account/cash") or {}
+        if not isinstance(data, dict):
+            raise Trading212ApiError(f"Kontostand in unbekanntem Format: {str(data)[:200]}")
         werte = data
         if isinstance(data.get("cash"), dict):      # neue Fassung
             depot = data.get("investments") or {}
             werte = {"free": data["cash"].get("availableToTrade"), "total": data.get("totalValue"), "invested": depot.get("totalCost"),
                      "ppl": depot.get("unrealizedProfitLoss"), "result": depot.get("realizedProfitLoss")}
+        if zahl(werte.get("free")) is None or zahl(werte.get("total")) is None:
+            raise Trading212ApiError("Kontostand unvollstaendig: freies Geld oder Gesamtwert fehlt")
         return AccountCash(raw=data, **{feld: zahl(werte.get(feld)) or 0.0 for feld in ("free", "total", "invested", "ppl", "result")})
 
     def get_account_info(self) -> dict:
@@ -599,14 +605,7 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
     nur_ausgefuehrt: stornierte und abgelehnte Orders ueberspringen (z. B. ersetzte Stops derselben Menge).
     ohne: Order-IDs, die nicht gemeint sein koennen (gehoeren schon zu einem anderen Trade).
     Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
-    history = client.get_order_history(limit=50)
-    items = history.get("items", history.get("data")) if isinstance(history, dict) else history
-    if not isinstance(items, list):
-        raise Trading212ApiError(f"Order-Historie in unbekanntem Format: {str(history)[:200]}")
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        order = item["order"] if isinstance(item.get("order"), dict) else item      # je nach API-Version verpackt oder direkt
+    for item, order, stueck in _historie(client):
         if order_id is not None:
             if str(order_id) not in {str(item.get("id")), str(order.get("id")), str(order.get("parentOrder"))}:
                 continue
@@ -616,17 +615,40 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
             if (Trading212Client._order_matches({**order, "status": None}, typ, gesucht, seit) != "yes"
                     or _angelegt(order) > bis):
                 continue
-        fill = item["fill"] if isinstance(item.get("fill"), dict) else {}
-        status = str(order.get("status") or "").upper()
-        stueck = zahl(order.get("filledQuantity")) or zahl(fill.get("quantity")) or 0.0
-        if not stueck and status == "FILLED":
-            stueck = zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
         if (nur_ausgefuehrt and not stueck) or str(order.get("id")) in ohne:
             continue
-        if stueck or status in ("CANCELLED", "REJECTED"):
+        if stueck or str(order.get("status") or "").upper() in ("CANCELLED", "REJECTED"):
             return OrderAusgang(str(order.get("id")), abs(stueck), item)
         return None
     return None
+
+
+def verkaeufe_laut_historie(client, ticker: str, seit: float, ohne: Collection[str] = ()) -> list[OrderAusgang]:
+    """Alle ausgefuehrten Verkaeufe eines Titels, neueste zuerst, egal wer sie gesendet hat (Bot, App, Webseite).
+    ohne: Order-IDs, die nicht zaehlen (schon gebucht). Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
+    gefunden = []
+    for item, order, stueck in _historie(client):
+        verkauf = str(order.get("side") or "").upper() == "SELL" or (zahl(order.get("quantity", order.get("orderedQuantity"))) or stueck) < 0
+        if order.get("ticker") == ticker and verkauf and stueck and str(order.get("id")) not in ohne and (_angelegt(order) or 0.0) >= seit:
+            gefunden.append(OrderAusgang(str(order.get("id")), abs(stueck), item))
+    return gefunden
+
+
+def _historie(client) -> Iterator[tuple[dict, dict, float]]:
+    """Die letzten 50 erledigten Orders, neueste zuerst: (Rohdaten, Order, ausgefuehrte Stueck mit dem Vorzeichen des Brokers)."""
+    history = client.get_order_history(limit=50)
+    items = history.get("items", history.get("data")) if isinstance(history, dict) else history
+    if not isinstance(items, list):
+        raise Trading212ApiError(f"Order-Historie in unbekanntem Format: {str(history)[:200]}")
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        order = item["order"] if isinstance(item.get("order"), dict) else item      # je nach API-Version verpackt oder direkt
+        fill = item["fill"] if isinstance(item.get("fill"), dict) else {}
+        stueck = zahl(order.get("filledQuantity")) or zahl(fill.get("quantity")) or 0.0
+        if not stueck and str(order.get("status") or "").upper() == "FILLED":
+            stueck = zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
+        yield item, order, stueck
 
 
 def _abrunden(menge: float, stellen: int) -> float:

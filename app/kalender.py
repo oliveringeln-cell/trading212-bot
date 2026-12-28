@@ -85,7 +85,18 @@ def vorheriger_handelstag(d: date, offen) -> date:
     return t
 
 
+def _boerse(symbol: str):
+    """Kalender zum Yahoo-Symbol: ".DE" = Xetra, sonst USA."""
+    return xetra_offen if symbol.endswith(".DE") else us_offen
+
+
 def letzter_handelstag_vor(d: date, symbol: str) -> date:
-    """Letzter Handelstag VOR dem Tag d an der Boerse des Yahoo-Symbols (".DE" = Xetra, sonst USA).
-    Dessen Schlusskurs steht fest, wenn Xetra am Morgen von d oeffnet."""
-    return vorheriger_handelstag(d, xetra_offen if symbol.endswith(".DE") else us_offen)
+    """Letzter Handelstag VOR dem Tag d an der Boerse des Yahoo-Symbols. Dessen Schlusskurs steht fest, wenn Xetra am Morgen
+    von d oeffnet."""
+    return vorheriger_handelstag(d, _boerse(symbol))
+
+
+def handelstage(von: date, bis: date, symbol: str) -> int:
+    """Zahl der Handelstage von `von` bis `bis` (beide mitgezaehlt) an der Boerse des Yahoo-Symbols."""
+    offen = _boerse(symbol)
+    return sum(offen(von + timedelta(days=i)) for i in range((bis - von).days + 1))

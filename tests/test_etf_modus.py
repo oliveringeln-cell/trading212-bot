@@ -89,7 +89,7 @@ def fake_candles(symbol, timeframe, period=None, timeout_seconds=20):
         fertig = [t for t in tage if t < heute]
         n = len(fertig)
         werte = {"hoch": [100.0 + i for i in range(n)],
-                 "mitte": [200.0] * (n - 50) + [100.0] * 49 + [110.0],
+                 "mitte": [200.0] * (n - 150) + [200.0 - i for i in range(100)] + [100.0] * 49 + [110.0],
                  "tief": [500.0 - i for i in range(n)]}[Boerse.lage]
         werte = werte + [werte[-1] * 10 if Boerse.lage == "tief" else 1.0] * (len(tage) - n)   # laufende Kerze: wuerde das Signal kippen
     else:
@@ -116,6 +116,7 @@ class FakeBroker:
     unklar_wartet, unklar_teil, unklar_storniert: wie ohne „unklar_“, aber die Antwort geht verloren
     erlaubt = Nachkommastellen, die der Broker annimmt. gelernt = was der Client davon schon weiss (siehe trading212_client.py).
     aufschlag = so viel teurer als der angezeigte Kurs wird ausgefuehrt. ohne_kurs = die Historie nennt keinen Kurs.
+    hand_sichtbar = Orders eines Menschen stehen in der Order-Historie (so steht es in der API-Doku, gemessen ist es nicht).
     uhr = um so viele Sekunden geht die Uhr des Brokers vor (+) oder nach (-)."""
 
     def __init__(self, bar=1000.0):
@@ -125,7 +126,7 @@ class FakeBroker:
         self.meta = {TK: {"ticker": TK, "isin": "IE00B53SZB19", "currencyCode": "EUR"}}
         self.konto = "EUR"
         self.stoerung = False            # Portfolio kommt leer zurueck
-        self.nr = 0
+        self.nr, self.hand, self.hand_sichtbar = 0, 0, True
 
     # --- lesen
     def get_account_cash(self):
@@ -175,6 +176,11 @@ class FakeBroker:
         return {"items": self.historie[::-1][:limit]}
 
     # --- handeln
+    def mensch(self, t, q, kurs=None):
+        """Ein Mensch handelt in der App."""
+        self.hand += 1
+        self._fuelle(f"hand{self.hand}", t, q, kurs)
+
     def _fuelle(self, nr, t, q, kurs=None, bestellt=None):
         kurs = kurs or Boerse.kurs * self.aufschlag
         alt, avg = self.pos.get(t, (0.0, 0.0))
@@ -188,7 +194,7 @@ class FakeBroker:
             self.pos.pop(t)
         self.bar -= q * kurs
         self.orders.append(dict(id=nr, ticker=t, stueck=q, kurs=kurs, zeit=Uhr.jetzt))
-        if nr != "hand":                 # auch Orders eines Menschen stehen dort, hier genuegen die des Bots
+        if self.hand_sichtbar or not nr.startswith("hand"):
             self.historie.append(self._zeile(nr, t, bestellt or q, "FILLED" if bestellt is None else "CANCELLED", q, kurs))
 
     def place_market_order(self, t, q):
@@ -289,6 +295,10 @@ class Welt:
     @property
     def sperre(self):
         return self.ordner / "order_unklar.json"
+
+    def eigene(self, stueck):
+        """Der Mensch traegt ein, wie viele Stuecke des ETF ihm gehoeren."""
+        (self.ordner / "eigene_bestaende.json").write_text(json.dumps({TK: stueck} if stueck else {}), encoding="utf-8")
 
     def gleich(self):
         assert abs(self.journal - self.broker) < 1e-6, f"Journal {self.journal}, Broker {self.broker}"
@@ -506,15 +516,19 @@ def test_14_kauf_unklar_angekommen():
 
 
 def test_15_kauf_unklar_nie_angekommen():
-    w = Welt()
-    w.b.plan = ["unklar_weg"]; w.tick(10)
-    assert not w.orders and w.b.nr == 1 and w.zustand["absicht"]["unklar"]
-    w.am("2027-01-13 10:00", 5); w.neustart(); w.tick(3)
-    assert w.b.nr == 1, "ohne Freigabe wird nie erneut gesendet"
-    w.sperre.unlink(); w.tick(3)
-    assert w.b.nr == 2 and w.orders == [1.66]
-    w.gleich()
-    print("OK 15: Kauf nie angekommen -> kein zweites Senden, bis ein Mensch freigibt")
+    for freigabe in (True, False):
+        w = Welt()
+        w.b.plan = ["unklar_weg"]; w.tick(200)
+        assert not w.orders and w.b.nr == 1 and w.zustand["absicht"]["unklar"] and w.sperre.exists(), "am selben Tag nie von selbst"
+        w.neustart(); w.tick(3)
+        assert w.b.nr == 1
+        if freigabe:                                         # ein Mensch hat nachgesehen: sofort neuer Versuch
+            w.sperre.unlink(); w.tick(3)
+        else:                                                # sonst am naechsten Tag: Bestand, offene Orders und Historie zeigen nichts
+            w.am("2027-01-13 10:00", 3)
+        assert w.b.nr == 2 and w.orders == [1.66] and not w.sperre.exists() and meldung("geklärt"), (freigabe, w.orders)
+        w.gleich()
+    print("OK 15: Kauf nie angekommen -> neuer Versuch erst nach Freigabe oder am naechsten Tag")
 
 
 def test_16_verkauf_unklar():
@@ -615,13 +629,13 @@ def test_22_stueckelung():
 # ================================================================ Mensch greift ein
 def test_23_von_hand_verkauft():
     w = Welt(); Boerse.lage = "hoch"; w.tick(2)
-    w.b._fuelle("hand", TK, -2.0, 101.0); w.tick(2)
+    w.b.mensch(TK, -2.0, 101.0); w.tick(2)
     assert w.journal == 5.0, "erst nach drei Durchlaeufen"
     w.tick(2)
     w.gleich()
     assert w.journal == 3.0 and w.sperre.exists() and meldung("von Hand verkauft")
     zu = [t for t in w.e.journal.get_trades(50) if t["status"] == "closed"]
-    assert len(zu) == 1 and abs(zu[0]["exit_price"] - 101.0) < 1e-6 and zu[0]["exit_price_source"] == "kontostand"
+    assert len(zu) == 1 and abs(zu[0]["exit_price"] - 101.0) < 1e-6 and zu[0]["exit_price_source"] == "broker"
     w.am("2027-01-13 10:00", 3)
     assert w.orders == [5.0, -2.0], "der Bot kauft nicht gegen den Menschen an"
     w.sperre.unlink(); w.am("2027-01-14 10:00", 3)
@@ -632,29 +646,39 @@ def test_23_von_hand_verkauft():
 
 def test_24_stoerung_ist_kein_verkauf():
     w = Welt(); Boerse.lage = "hoch"; w.tick(2)
-    w.b.stoerung = True; w.tick(20)
-    assert w.journal == 5.0 and not w.sperre.exists() and meldung("unklar") and w.orders == [5.0]
-    w.b.stoerung = False; Boerse.lage = "tief"; w.am("2027-01-13 10:00", 3)
+    w.b.stoerung = True; w.tick(9)
+    assert w.journal == 5.0 and not MELDUNGEN[1:] and not w.sperre.exists(), "kurze Stoerung: still abwarten"
+    w.tick(20)
+    assert w.journal == 5.0 and w.sperre.exists() and meldung("Bestand in SXRVd_EQ unklar") and w.orders == [5.0]
+    w.b.stoerung = False; w.tick()
+    assert not w.sperre.exists() and w.zustand["frage"] is None, "Bestand stimmt wieder: Die Frage hat sich erledigt"
+    Boerse.lage = "tief"; w.am("2027-01-13 10:00", 3)
     assert w.broker == 0 and not w.lose, "nach der Stoerung geht es normal weiter"
-    print("OK 24: leeres Depot ohne Geldeingang -> nichts umbuchen, nichts kaufen, melden")
+    print("OK 24: leeres Depot ohne Beleg fuer einen Verkauf -> nichts umbuchen, nichts kaufen, nach zehn Minuten fragen")
 
 
 def test_25_fremde_stuecke():
     w = Welt(bar=2000.0)
-    w.b._fuelle("hand", TK, 5.0)                             # Mensch besitzt schon 5 Stueck
+    w.b.mensch(TK, 5.0)                                      # Mensch besitzt schon 5 Stueck
     w.tick(3)
-    assert w.orders == [5.0, 2.5] and w.journal == 2.5, w.orders
-    w.tick(); assert meldung("fremde Stücke")
+    assert w.orders == [5.0] and w.sperre.exists() and meldung("unbekannte Stücke") and meldung(f'{{"{TK}": 5.0}}'), (w.orders, MELDUNGEN)
+    w.eigene(5.0); w.tick(3)                                 # er bestaetigt sie als seine: weiter geht es
+    assert w.orders == [5.0, 2.5] and w.journal == 2.5 and not w.sperre.exists(), w.orders
     Boerse.lage = "tief"; w.am("2027-01-13 10:00", 3)
-    assert w.broker == 5.0 and not w.lose, "nur die eigenen Stuecke werden verkauft"
-    print("OK 25: von Hand gekaufte Anteile bleiben unberuehrt")
+    assert w.broker == 5.0 and not w.lose, "nur die Stuecke des Bots werden verkauft"
+    # Unbekannte Stuecke tauchen auf, wenn der Bot schon welche hat: Verkaeufe gehen weiter, aber nur seine eigenen.
+    w = Welt(bar=2000.0); Boerse.lage = "hoch"; w.tick(); w.b.mensch(TK, 2.0); w.tick(3)
+    assert w.sperre.exists() and meldung("unbekannte Stücke")
+    Boerse.lage = "tief"; w.am("2027-01-13 10:00", 3)
+    assert w.broker == 2.0 and not w.lose
+    print("OK 25: unbekannte Stuecke im ETF -> keine Kaeufe, bis ein Mensch sie bestaetigt, und sie bleiben unberuehrt")
 
 
 def test_26_kleine_order_auf_grossem_bestand():
     w = Welt(bar=2000.0)
-    w.b.pos[TK] = (5000.0, 100.0)                            # riesiger fremder Bestand
+    w.b.pos[TK] = (5000.0, 100.0); w.eigene(5000.0)          # riesiger eigener Bestand des Menschen
     w.b.plan = ["unklar_weg"]; w.tick(5)
-    assert w.journal == 0, "nicht ausgefuehrte Order darf nicht als ausgefuehrt gelten"
+    assert w.b.nr == 1 and w.journal == 0, "nicht ausgefuehrte Order darf nicht als ausgefuehrt gelten"
     w = Welt(bar=300.0); Boerse.kurs = 1500.0; w.b.erlaubt = w.b.gelernt = 5      # wie der echte ETF: 0,0333 Stueck
     w.b.plan = ["unklar_weg"]; w.tick(5)
     assert w.journal == 0 and w.b.nr == 1
@@ -703,7 +727,7 @@ def test_30_not_aus():
     w = Welt(); Boerse.lage = "hoch"; w.tick()
     Boerse.lage = "mitte"; w.am("2027-01-13 10:00"); Boerse.lage = "hoch"; w.am("2027-01-14 10:00")
     assert len(w.lose) >= 2
-    w.b._fuelle("hand", TK, 1.0)
+    w.b.mensch(TK, 1.0)
     res = w.e.kill()
     assert abs(w.broker - 1.0) < 1e-6 and not w.lose and not res["errors"], (w.broker, res)
     n = len(w.orders); Boerse.lage = "mitte"; w.am("2027-01-15 10:00")
@@ -790,18 +814,20 @@ def test_33_zufall():
             if not w.zustand.get("absicht"):
                 assert abs(w.broker - fremd - w.journal) < 1e-6, f"{wo()}: Broker {w.broker}, Mensch {fremd}, Journal {w.journal}"
                 if fremd and z.random() < 0.3:               # der Mensch verkauft seine Stuecke wieder
-                    w.b._fuelle("hand", TK, -fremd); fremd = 0.0
+                    w.b.mensch(TK, -fremd); fremd = 0.0; w.eigene(0)
                 elif not fremd and z.random() < 0.05 and w.b.bar > 2 * Boerse.kurs:
-                    w.b._fuelle("hand", TK, 1.0); fremd = 1.0
+                    w.b.mensch(TK, 1.0); fremd = 1.0
+                    if z.random() < 0.7:                     # manchmal vergisst er, sie einzutragen
+                        w.eigene(1.0)
             eigen = (w.broker - fremd) * Boerse.kurs
             assert eigen / (w.b.bar + eigen) <= w.s["etf_einsatz_pct"] / 100 + 0.12, f"{wo()}: Anteil {eigen / (w.b.bar + eigen):.0%}"
             if w.sperre.exists() and z.random() < 0.5:
-                w.sperre.unlink()                            # der Mensch hat nachgesehen und freigegeben
+                w.eigene(fremd); w.sperre.unlink()           # der Mensch hat nachgesehen, seine Stuecke eingetragen und freigegeben
             gesendet += len(heute)
             tag += timedelta(days=1)
         # Am Ende ohne Stoerung: Nach ein paar Tagen muss alles verkauft und im Journal geschlossen sein. Uebrig bleiben darf nur
         # ein Rest unter 0,01 Stueck (halbe Ausfuehrung einer Order mit zwei Nachkommastellen), und der steht auch im Journal.
-        w.sperre.unlink(missing_ok=True)
+        w.eigene(fremd); w.sperre.unlink(missing_ok=True)
         Boerse.lage = "tief"
         for _ in range(5):
             tag += timedelta(days=1)
@@ -857,7 +883,7 @@ def test_35_falscher_indexschluss():
         return f
     try:
         for tag, faktor, handel in ((1, 1.3, False), (1, 0.7, False), (5, 0.7, False), (25, 10.0, False), (3, -1.0, False), (3, 0.0, False),
-                                    (40, 1.3, True), (5, 1.0, True)):
+                                    (40, 1.3, False), (199, 0.7, False), (249, 1.3, False), (260, 1.3, True), (5, 1.0, True)):
             w = Welt(etf_taktik="h1_bremse"); Boerse.lage = "hoch"
             be.fetch_candles = gestoert(tag, faktor); w.tick(3)
             assert bool(w.orders) == handel, (tag, faktor, w.orders)
@@ -865,7 +891,22 @@ def test_35_falscher_indexschluss():
             assert meldung("heute kein Handel") != handel, (tag, faktor)
     finally:
         be.fetch_candles = echt
-    print("OK 35: ein unmoeglicher Schlusskurs unter den letzten 25 -> kein Handel, Meldung am Mittag")
+    # Tage fehlen oder kommen doppelt, oder der letzte Schluss ist nur der vom Vortag noch einmal
+    def fehlt(von, zahl):
+        return lambda df: df.drop(df.index[len(df) - 1 - von:len(df) - 1 - von + zahl])
+    def doppelt(df):
+        return pd.concat([df.iloc[:-2], df.iloc[-3:-2], df.iloc[-2:]])
+    def steht(df):
+        df = df.copy(); df.iloc[-2] = df.iloc[-3]; return df
+    for aendern, handel in ((fehlt(100, 5), True), (fehlt(100, 6), False), (fehlt(4, 3), True), (doppelt, False), (steht, False)):
+        w = Welt(); Boerse.lage = "hoch"
+        be.fetch_candles = lambda symbol, *a, **k: aendern(echt(symbol, *a, **k)) if symbol == NDX else echt(symbol, *a, **k)
+        try:
+            w.tick(3)
+        finally:
+            be.fetch_candles = echt
+        assert bool(w.orders) == handel, (aendern, w.orders)
+    print("OK 35: falsche, fehlende, doppelte oder stehende Schlusskurse im letzten Jahr -> kein Handel, Meldung am Mittag")
 
 
 # ================================================================ Weitere Stoerungen
@@ -910,13 +951,13 @@ def test_38_historie_weg():
 def test_39_eigene_stuecke_bestaetigt():
     for datei, meldet in (({TK: 5.0}, False), ({TK: 3.0}, True), ({}, True)):
         w = Welt(bar=2000.0)
-        w.b._fuelle("hand", TK, 5.0)
+        w.b.mensch(TK, 5.0)
         (w.ordner / "eigene_bestaende.json").write_text(json.dumps(datei), encoding="utf-8")
         w.tick(3)
-        assert w.journal == 2.5 and meldung("fremde Stücke") == meldet, (datei, MELDUNGEN)
+        assert w.journal == (0 if meldet else 2.5) and meldung("unbekannte Stücke") == w.sperre.exists() == meldet, (datei, MELDUNGEN)
         Boerse.lage = "tief"; w.am("2027-01-13 10:00", 3)
         assert w.broker == 5.0 and not w.lose
-    print("OK 39: bestaetigte eigene Stuecke -> keine Meldung, und sie bleiben liegen")
+    print("OK 39: nur ganz bestaetigte eigene Stuecke geben den Kauf frei, und sie bleiben liegen")
 
 
 def test_40_moduswechsel_mit_offener_order():
@@ -1026,10 +1067,10 @@ def test_45_rundung_zwischen_journal_und_broker():
 
 def test_46_mensch_verkauft_vor_dem_bot():
     w = Welt(); Boerse.lage = "hoch"; w.tick()
-    w.b._fuelle("hand", "ANDERE", 0.0001)                     # stoert nicht
-    w.b._fuelle("hand", TK, 3.0)                              # eigene Stuecke des Menschen
+    w.b.mensch("ANDERE", 0.0001)                     # stoert nicht
+    w.b.mensch(TK, 3.0)                              # eigene Stuecke des Menschen
     Boerse.lage = "mitte"; w.b.plan = ["abgelehnt"]; w.am("2027-01-13 10:00")
-    w.b._fuelle("hand", TK, -5.0)                             # er verkauft mehr als seine, dem Bot bleiben 3
+    w.b.mensch(TK, -5.0)                             # er verkauft mehr als seine, dem Bot bleiben 3
     w.tick(5)
     w.gleich()
     assert w.broker == 1.67 and w.orders[-1] == -1.33, w.orders      # 3,00 - 1,33 = ein Sechstel von 1000 €. Nach dem alten Plan waeren es -3,34
@@ -1120,10 +1161,10 @@ def test_51_kill_oder_pause_beim_kursabruf():
         w.e._pause_event.clear(); w.tick(2)
         assert w.orders == danach, w.orders                   # nach dem Kill nie, nach der Pause im naechsten Durchlauf
     w = Welt(); Boerse.lage = "hoch"; w.tick()                # der Bot hat die Verkaufsmenge schon gerechnet, da kommt ihm der Kill zuvor
-    w.b._fuelle("hand", TK, 5.0)                              # so viele Stuecke gehoeren einem Menschen
+    w.b.mensch(TK, 5.0)                              # so viele Stuecke gehoeren einem Menschen
     Boerse.lage = "tief"; Uhr.stelle("2027-01-13 10:00")
     etf = w.e._etf; speichern = etf._speichern
-    etf._speichern = lambda: (speichern(), w.e.kill() if etf.st.get("schritte") and not w.e._stop_event.is_set() else None)
+    etf._speichern = lambda *a, **k: (speichern(*a, **k), w.e.kill() if etf.st.get("schritte") and not w.e._stop_event.is_set() else None)
     w.tick()
     assert w.orders[-1] == -5.0 and w.broker == 5.0 and not w.lose, "nur einmal verkauft, die Stuecke des Menschen bleiben"
     print("OK 51: Kill-Switch oder Pause, waehrend Kurse geladen werden -> die Order geht nicht mehr raus")
@@ -1187,7 +1228,7 @@ def test_56_not_aus_mit_kaputtem_journal():
     """journal.db ist beschaedigt. Vorher brach der Kill-Switch mit einem Fehler ab und verkaufte gar nichts."""
     for mode, uebrig in (("etf", 1.5), ("swing", 3.16)):      # Swing-Modus: Ob die ETF-Stuecke vom Bot sind, ist nicht sicher
         w = Welt(); w.tick()
-        w.b._fuelle("hand", TK, 1.5)
+        w.b.mensch(TK, 1.5)
         (w.ordner / "eigene_bestaende.json").write_text(json.dumps({TK: 1.5}), encoding="utf-8")
         (w.ordner / "journal.db").write_bytes(b"kein Journal mehr " * 500)
         w.s["strategy_mode"] = mode
@@ -1196,6 +1237,249 @@ def test_56_not_aus_mit_kaputtem_journal():
         assert len(res["errors"]) == 1 and "Journal nicht lesbar" in res["errors"][0], res
         assert (TK in res["errors"][0]) == (mode == "etf") and res["closed_positions"] == ([TK] if mode == "etf" else []), res
     print("OK 56: Not-Aus mit kaputtem Journal verkauft den ETF-Bestand ohne die bestaetigten eigenen Stuecke")
+
+
+# ================================================================ Befunde der Pruefung vom 2026-12-27
+def halten(ziel="hoch", **k):
+    """Eine Welt, in der der Bot schon 5 Stueck haelt. Danach ist der 13.01., 10 Uhr, mit neuem Ziel."""
+    w = Welt(**k); Boerse.lage = "hoch"; w.tick()
+    assert w.orders == [5.0] and w.zustand["erledigt"]
+    Boerse.lage = ziel; Uhr.stelle("2027-01-13 10:00"); MELDUNGEN.clear()
+    return w
+
+
+def test_57_kill_neben_teilverkauf():
+    """Ein Teilverkauf wartet beim Broker, da kommt der Kill-Switch: Nur der Rest geht zusaetzlich raus, nie dieselben Stuecke."""
+    for eigene in (0.0, 4.0):
+        w = halten("mitte")
+        if eigene:
+            w.b.pos[TK] = (5.0 + eigene, 100.0); w.eigene(eigene)
+        w.b.plan = ["wartet"]; w.tick(4)
+        teil = -w.b.offen[0]["order"]["quantity"]
+        assert 0 < teil < 5.0 and w.zustand["absicht"]["zuletzt_offen"]
+        res = w.e.kill()
+        assert [round(-x, 9) for x in w.orders[1:]] == [round(5.0 - teil, 9)] and len(w.b.offen) == 1, (w.orders, w.b.offen)
+        assert not res["closed_positions"] and len(res["errors"]) == 1 and "schon unterwegs" in res["errors"][0], res
+        assert abs(w.journal - teil) < 1e-9, "der Rest ist gebucht, der wartende Teil noch nicht"
+        w.b.ausfuehren(); w.neustart(); w.am("2027-01-14 10:00", 2)
+        assert not [q for q in w.orders if q < 0][2:] and abs(w.journal - (w.broker - eigene)) < 1e-6, (w.orders, w.journal, w.broker)
+        zu = [x for x in w.e.journal.get_trades(50) if x["status"] == "closed"]
+        assert abs(sum(x["quantity"] for x in zu) - 5.0) < 1e-6 and sum("Kill-Switch" in x["exit_reason"] for x in zu) == 1, [dict(x) for x in zu]
+    print("OK 57: Kill-Switch neben einem wartenden Teilverkauf -> nur der Rest wird zusaetzlich verkauft")
+
+
+def test_58_kill_wird_spaeter_ausgefuehrt():
+    """Boerse zu: Der Verkauf des Kill-Switch wartet, der Bot ist aus. Nach dem naechsten Start wird er gebucht, die eigenen Stuecke
+    des Menschen bleiben liegen. Das muss auch nach einem Neustart klappen, also in der Zustandsdatei stehen."""
+    for ausgang in ("ausgefuehrt", "storniert"):
+        w = halten("mitte")
+        w.b.pos[TK] = (8.0, 100.0); w.eigene(3.0)
+        w.b.plan = ["wartet"]; res = w.e.kill()
+        assert w.b.offen[0]["order"]["quantity"] == -5.0 and not res["closed_positions"] and len(w.zustand["notverkauf"]) == 1, res
+        nr = w.b.nr
+        assert "schon unterwegs" in w.e.kill()["errors"][0] and w.b.nr == nr, "ein zweiter Druck sendet nichts"
+        if ausgang == "ausgefuehrt":
+            w.b.ausfuehren()
+        else:
+            w.b.cancel_order(str(nr))
+        Boerse.lage = "tief"; w.neustart(); w.am("2027-01-14 10:00", 8)
+        assert abs(w.broker - 3.0) < 1e-9 and not w.lose and not w.zustand["notverkauf"], (ausgang, w.broker, w.journal, w.orders)
+        assert w.b.nr == nr + (ausgang == "storniert"), "storniert: Der Bot verkauft nach seinem Plan (Ziel 0) selbst"
+    print("OK 58: Verkauf des Kill-Switch wartet -> nach dem Start gebucht oder nachgeholt, eigene Stuecke bleiben")
+
+
+def test_59_kill_teilausfuehrung_und_ablehnung():
+    w = halten(); w.b.plan = ["teil"]
+    res = w.e.kill()
+    assert w.orders == [5.0, -2.5, -2.5] and not w.lose and res == {"closed_positions": [TK], "errors": []}, (w.orders, res)
+    w = halten(); w.b.plan = ["abgelehnt"]                    # einmal abgelehnt: noch einmal versuchen
+    assert w.e.kill() == {"closed_positions": [TK], "errors": []} and w.broker == 0
+    w = halten(); w.b.plan = ["abgelehnt"] * 9
+    res = w.e.kill()
+    assert w.b.nr == 4 and not res["closed_positions"] and w.journal == 5.0 and not w.zustand["notverkauf"], (w.b.nr, res)
+    assert len(res["errors"]) == 1 and "5 Stück sind NICHT verkauft" in res["errors"][0] and "abgelehnt" in res["errors"][0], res
+    w = halten(); w.b.plan = ["unklar_weg"]                   # Antwort fehlt: kein zweiter Verkauf auf Verdacht
+    res = w.e.kill()
+    assert w.b.nr == 2 and "ungeklärt" in res["errors"][0] and w.zustand["notverkauf"][0]["unklar"], res
+    w = halten(); w.b.pos.clear()                             # im Depot ist nichts zu sehen: trotzdem versuchen und es sagen
+    res = w.e.kill()
+    assert w.b.nr == 4 and not res["closed_positions"] and "NICHT verkauft" in res["errors"][0], res
+    print("OK 59: Kill-Switch wird nur zum Teil ausgefuehrt oder abgelehnt -> neuer Versuch, was liegen bleibt, wird gemeldet")
+
+
+def test_60_mensch_hat_die_haelfte_verkauft():
+    """Der Mensch hat vorher genau die Haelfte verkauft. Der Kill-Switch darf diesen Verkauf nicht fuer seinen halten."""
+    w = halten(); w.b.mensch(TK, -2.5); w.tick(4)
+    assert w.journal == 2.5 and w.sperre.exists()
+    assert w.e.kill() == {"closed_positions": [TK], "errors": []} and w.orders == [5.0, -2.5, -2.5] and w.broker == 0
+    print("OK 60: Kill-Switch verwechselt einen frueheren Verkauf von Hand nicht mit seinem")
+
+
+def test_61_journal_gesperrt():
+    """Die Order ist ausgefuehrt, das Journal laesst sich aber nicht beschreiben: merken, nachholen, so lange nicht handeln."""
+    for kauf in (True, False):
+        w = Welt() if kauf else halten("tief")
+        echt = (w.e.journal.log_entry, w.e.journal.log_exit)
+        def gesperrt(*a, **k): raise OSError("database is locked")
+        w.e.journal.log_entry = w.e.journal.log_exit = gesperrt
+        w.tick(5)
+        n = len(w.orders)
+        assert n == (1 if kauf else 2) and w.zustand["absicht"]["ausgefuehrt"] and meldung("Journal nicht beschreibbar"), (kauf, w.orders)
+        assert sum("nicht beschreibbar" in x for x, _ in MELDUNGEN) == 1, "eine Meldung, nicht jede Minute"
+        w.e.journal.log_entry, w.e.journal.log_exit = echt
+        w.tick(2)
+        w.gleich()
+        assert len(w.orders) == n and w.zustand["absicht"] is None and w.zustand["erledigt"], (kauf, w.orders)
+        preise = [x["entry_price"] if kauf else x["exit_price"] for x in w.e.journal.get_trades(5)]
+        assert preise[0] == 100.0, preise
+    print("OK 61: Journal gesperrt beim Buchen -> spaeter genau einmal nachgetragen, keine zweite Order")
+
+
+def test_62_verkauf_von_hand_ohne_beleg():
+    """Der Verkauf steht nicht in der Order-Historie. Dann raet der Bot nicht, sondern fragt. Loescht der Mensch die Datei, gilt das Depot."""
+    w = halten(); w.b.hand_sichtbar = False
+    w.b.mensch(TK, -2.0); w.tick(9)
+    assert w.journal == 5.0 and not w.sperre.exists() and not MELDUNGEN
+    w.tick()
+    assert w.sperre.exists() and w.zustand["frage"] == TK and meldung("Im Journal stehen 5 Stück SXRVd_EQ, im Depot liegen 3"), MELDUNGEN
+    w.neustart(); w.tick(5)
+    assert w.journal == 5.0 and w.orders == [5.0, -2.0], "ohne Antwort passiert nichts, auch nach einem Neustart"
+    w.sperre.unlink(); w.tick()
+    w.gleich()
+    assert w.journal == 3.0 and not w.sperre.exists() and w.zustand["frage"] is None and meldung("angepasst")
+    w.tick(2)
+    assert w.orders == [5.0, -2.0, 2.0], "danach geht es normal weiter"
+    print("OK 62: Bestand fehlt ohne Beleg -> der Mensch entscheidet, ob der Bestand im Depot gilt")
+
+
+def test_63_eigene_und_bot_stuecke_im_selben_etf():
+    """Mit eigenen Stuecken im selben ETF weiss nur der Mensch, wessen Stuecke verkauft wurden. Der Bot bucht nichts von selbst."""
+    for berichtigt in (True, False):
+        w = halten(); w.b.pos[TK] = (9.0, 100.0); w.eigene(4.0); w.tick(2)
+        assert not w.sperre.exists() and w.orders == [5.0]
+        w.b.mensch(TK, -1.0); w.tick(12)
+        assert w.journal == 5.0 and w.sperre.exists() and meldung("Davon sind laut eigene_bestaende.json 4 deine"), MELDUNGEN
+        if berichtigt:                                        # er hat eines von seinen verkauft
+            w.eigene(3.0); w.tick()
+        else:                                                 # er hat eines vom Bot verkauft
+            w.sperre.unlink(); w.tick()
+        assert w.journal == (5.0 if berichtigt else 4.0) and not w.sperre.exists() and w.zustand["frage"] is None, (berichtigt, w.journal)
+        Boerse.lage = "tief"; w.am("2027-01-14 10:00", 2)
+        assert w.broker == (3.0 if berichtigt else 4.0) and not w.lose, (berichtigt, w.broker)
+    print("OK 63: eigene Stuecke im selben ETF -> bei fehlenden Stuecken fragt der Bot, statt zu buchen")
+
+
+def test_64_order_verschwunden():
+    """Trading 212 hat die Order angenommen, zeigt sie aber nirgends. Am selben Tag wird nichts neu gesendet und nichts geraten."""
+    for was, soll in (("wartet", 0.0), ("teil", 0.83)):
+        w = Welt(); w.b.plan = [was]; w.tick()
+        w.b.offen, w.b.historie = [], []
+        w.tick(120)
+        assert w.b.nr == 1 and not w.lose and w.zustand["absicht"] and meldung("zeigt sie aber nirgends"), (was, w.b.nr)
+        w.am("2027-01-13 10:00")
+        assert w.b.nr == 1 and w.journal == soll, "der Bestand zeigt eine Teilausfuehrung: genau die wird gebucht"
+        w.tick(2)
+        assert w.b.nr == 2 and w.orders == ([0.83, 0.83] if soll else [1.66]) and w.zustand.get("verworfen") == (None if soll else ["1"]), w.orders
+        w.gleich()
+    # Taucht sie doch noch auf, gilt die Historie.
+    w = Welt(); w.b.plan = ["teil"]; w.tick(); weg, w.b.historie = w.b.historie, []; w.tick(30)
+    assert not w.lose
+    w.b.historie = weg; w.tick(2)
+    w.gleich(); assert w.journal == 0.83 and w.b.nr == 1
+    print("OK 64: angenommene Order nirgends zu finden -> warten, am naechsten Tag entscheidet der Bestand")
+
+
+def test_65_lange_wartende_order():
+    """Die Order wartet eine halbe Stunde und wird dann ausgefuehrt. Depot und Historie zeigen das erst spaeter. Kein zweiter Kauf."""
+    w = Welt(); w.b.plan = ["wartet"]; w.tick(30)
+    w.b.offen = []; w.tick(5)                                 # nicht mehr offen, aber auch noch nirgends sonst zu sehen
+    assert w.b.nr == 1 and not w.lose
+    w.b._fuelle("1", TK, 1.66); w.tick(2)
+    w.gleich(); assert w.b.nr == 1 and w.orders == [1.66]
+    print("OK 65: lange wartende Order -> gerechnet wird ab dem letzten Lebenszeichen")
+
+
+def test_66_meldung_bei_stillstand():
+    w = halten("tief"); w.b.meta = {}; w.tick(3)
+    assert w.orders == [5.0] and not MELDUNGEN
+    w.am("2027-01-13 17:01", 3)
+    assert [x for x, _ in MELDUNGEN] == ["Trading212-Bot: ETF-Modus: heute nicht gehandelt"] and meldung("Instrumentenliste"), MELDUNGEN
+    for tag in ("2027-01-14", "2027-01-15"):                  # jeden Tag eine, solange es klemmt
+        MELDUNGEN.clear(); w.am(f"{tag} 10:00", 2); w.am(f"{tag} 17:01", 2)
+        assert len(MELDUNGEN) == 1, MELDUNGEN
+    MELDUNGEN.clear(); w.am("2027-01-16 17:30", 2)
+    assert not MELDUNGEN, "am Wochenende nicht"
+    w = halten("tief"); w.tick(3); MELDUNGEN.clear(); w.am("2027-01-13 17:01", 2)
+    assert not MELDUNGEN, "gehandelt: keine Meldung"
+    w = Welt(); w.e._pause_event.set(); w.tick(3); w.am("2027-01-12 17:01", 2)
+    assert not MELDUNGEN, "nur der Kauf ruht wegen der Pause: keine Meldung"
+    w = Welt(); w.am("2027-01-12 17:01", 2)
+    assert not MELDUNGEN, "der Bot lief heute gar nicht im Handelsfenster"
+    print("OK 66: ein Tag mit Hindernis endet mit einer Meldung, ein normaler nicht")
+
+
+def test_67_anderer_modus_bucht_weiter():
+    for was in ("hand", "kauf"):
+        w = halten() if was == "hand" else Welt()
+        if was == "kauf":
+            w.b.plan = ["wartet"]; w.tick(2)
+        w.s["strategy_mode"] = "swing"
+        if was == "hand":
+            w.b.mensch(TK, -5.0); w.tick(4)
+            assert not w.lose and meldung("von Hand verkauft") and not w.sperre.exists(), "im anderen Modus wird deswegen nichts gesperrt"
+        else:
+            w.b.ausfuehren(); w.tick(2)
+            w.gleich(); assert w.journal == 1.66
+        n = w.b.nr; w.tick(5)
+        assert w.b.nr == n, "gesendet wird nichts"
+    w = halten(); w.s["strategy_mode"] = "swing"              # ein Fehler dort darf den Swing-Modus nicht aufhalten
+    w.e._etf.nebenbei = lambda *a: 1 / 0
+    gelaufen = []; w.e._tick_swing = lambda *a, **k: gelaufen.append(1)
+    w.tick(2); assert len(gelaufen) == 2
+    print("OK 67: in einem anderen Modus werden offene ETF-Orders und Verkaeufe von Hand trotzdem gebucht")
+
+
+def test_68_kurs_und_geld():
+    def ohne_yahoo(symbol, *a, **k):
+        if symbol == ETF:
+            raise MarketDataError("Yahoo liefert nichts")
+        return fake_candles(symbol, *a, **k)
+    be.fetch_candles = ohne_yahoo
+    try:
+        w = Welt(); w.tick(3)
+        assert not w.orders, "ohne Kurs kein erster Kauf"
+        be.fetch_candles = fake_candles; w = halten("tief"); be.fetch_candles = ohne_yahoo; w.tick(2)
+        assert w.orders == [5.0, -5.0], "liegt der ETF im Depot, reicht der Kurs von Trading 212"
+    finally:
+        be.fetch_candles = fake_candles
+    # Der Kurs ist seit dem letzten Stand von Yahoo gestiegen: Nach einer Ablehnung bleibt je Versuch 1 % mehr Geld uebrig.
+    w = Welt(etf_einsatz_pct=100.0); Boerse.lage = "hoch"; w.b.aufschlag = 1.015; w.tick(4)
+    assert w.b.nr == 2 and w.orders == [9.8] and w.b.bar >= 0, (w.b.nr, w.orders)
+    print("OK 68: Kurs von Trading 212 reicht, wenn Yahoo ausfaellt, und nach einer Ablehnung wird weniger gekauft")
+
+
+def test_69_ticker_gewechselt_und_unvollstaendige_absicht():
+    w = halten(); w.s["etf_ticker"] = {ETF: "NEU_EQ"}; w.b.meta["NEU_EQ"] = {"ticker": "NEU_EQ", "isin": "IE00B53SZB19", "currencyCode": "EUR"}
+    w.tick(2)
+    assert meldung("SXRVd_EQ ohne Verwaltung") and w.journal >= 5.0
+    for feld in ("vorher", "zeit", "art", "order_id"):
+        w = Welt(); w.b.plan = ["wartet"]; w.tick()
+        st = w.zustand; st["absicht"].pop(feld)
+        (w.ordner / "etf_modus.json").write_text(json.dumps(st), encoding="utf-8")
+        w.neustart(); w.tick(3)
+        assert w.b.nr == 1 and w.sperre.exists() and meldung("unlesbar") and w.zustand["absicht"] is None, feld
+        assert w.e.kill()["errors"] == [], feld
+    print("OK 69: Ticker gewechselt -> Meldung. Halbe Absicht in der Datei -> gesperrt, der Kill-Switch laeuft trotzdem")
+
+
+def test_70_erinnerung_nennt_die_menge():
+    """Der Bot haelt schon Stuecke, ein Nachkauf ist unklar und zur Haelfte da: Die Erinnerung muss die Stuecke nennen."""
+    w = halten("hoch"); w.b.pos[TK] = (7.0, 100.0)
+    w.e._kaufsperre_setzen(TK, "Test"); w.e._order_unklar_erinnert = 1.0; MELDUNGEN.clear()
+    assert w.e._order_unklar_sperre(w.s, w.b.get_portfolio()) and meldung("liegen 2 Stück OHNE Eintrag"), MELDUNGEN
+    w.eigene(2.0); w.e._order_unklar_erinnert = 1.0; MELDUNGEN.clear()
+    assert w.e._order_unklar_sperre(w.s, w.b.get_portfolio()) and meldung("keine unbekannte Position"), MELDUNGEN
+    print("OK 70: Erinnerung vergleicht Stueckzahlen, nicht nur, ob der Titel im Journal steht")
 
 
 def test_53_order_nur_mit_sperre():
