@@ -8,7 +8,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from dateutil.easter import easter
 
-from app.kalender import (letzter_handelstag_vor, ostersonntag, us_feiertage, us_offen, vorheriger_handelstag, xetra_offen,
+from app.kalender import (handelstage, letzter_handelstag_vor, ostersonntag, us_feiertage, us_offen, vorheriger_handelstag, xetra_offen,
                           xetra_schluss)
 
 # Wochentage ohne Kurse von S&P 500 und Nasdaq-100: Jahr -> MMTT
@@ -88,6 +88,18 @@ def test_05_letzter_handelstag():
             assert t == vorheriger_handelstag(d, offen) and t < d and offen(t), (d, symbol)
             assert not any(offen(x) for x in tage(t + timedelta(days=1), d - timedelta(days=1))), (d, symbol)
     print("OK 5: letzter Handelstag vor einem Tag, je Börse")
+
+
+def test_06_zahl_der_handelstage():
+    zu = {"^NDX": menge(US_ZU), "SXRV.DE": menge(XETRA_ZU)}
+    for symbol, frei in zu.items():
+        for von in tage(date(2025, 12, 15), date(2026, 1, 10)):
+            for laenge in (0, 1, 2, 5, 9, 30, 200):
+                bis = von + timedelta(days=laenge)
+                erwartet = sum(d.weekday() < 5 and d.strftime("%Y%m%d") not in frei for d in tage(von, bis))
+                assert handelstage(von, bis, symbol) == erwartet, (symbol, von, bis)
+    assert handelstage(date(2026, 12, 24), date(2026, 12, 27), "SXRV.DE") == 0 and handelstage(date(2026, 12, 24), date(2026, 12, 27), "QQQ") == 1
+    print("OK 6: Zahl der Handelstage zwischen zwei Tagen, beide mitgezählt")
 
 
 if __name__ == "__main__":

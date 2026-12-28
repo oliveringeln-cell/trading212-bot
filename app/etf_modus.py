@@ -477,8 +477,9 @@ class EtfModus:
                 self._melden(f"uebernommen-{tk}", f"ETF-Modus: {tk} angepasst", f"{fehlt:g} Stück sind aus dem Journal ausgetragen, wie "
                              f"freigegeben. Der Kurs dazu ist geschätzt.", settings)
             return
-        beleg = None if eigene else self._handverkauf(tk, fehlt)      # mit eigenen Stuecken: Wessen verkauft wurden, weiss nur der Mensch
+        beleg = None if eigene else self._handverkauf(tk, journal, depot, settings)      # mit eigenen: Wessen verkauft wurden, weiss nur der Mensch
         if beleg:
+            fehlt = beleg[2]                       # evtl. mehr als fehlt (er hat danach selbst welche gekauft) oder erst ein Teil davon
             if not self._verkauf_buchen(tk, fehlt, beleg[0], "Abgleich: von Hand verkauft", beleg[1], "broker", settings):
                 return
             self.st["frage"] = None
@@ -515,11 +516,11 @@ class EtfModus:
         if info and info.get("art") == "etf" and info.get("ticker") == tk:
             self.e._kaufsperre_loesen()
 
-    def _handverkauf(self, tk: str, fehlt: float) -> Optional[tuple[float, str]]:
-        """Erklaeren Verkaeufe, die nicht vom Bot sind (App, Webseite), die fehlende Menge? Dann (Kurs, Order-IDs), sonst None."""
+    def _handverkauf(self, tk: str, journal: float, depot: float, settings: dict) -> Optional[tuple[float, str, float]]:
+        """Hat ein Mensch Stuecke des Bots verkauft (App, Webseite)? Dann (Kurs, Order-IDs, Stueck), sonst None."""
         seit = max(datetime.fromisoformat(t["entry_time"]).timestamp() for t in self._lose(tk)) - UHR_SPIELRAUM_S
         try:
-            return self.e._handverkauf(tk, fehlt, seit, self._bekannte_ids(), self._letzter_kurs(tk))
+            return self.e._handverkauf(tk, journal, depot, seit, self._bekannte_ids(), self._letzter_kurs(tk), settings)
         except Exception as exc:
             logger.warning("ETF-Modus: Order-Historie nicht abrufbar (%s), fehlende Stuecke in %s noch ungeklaert", exc, tk)
             return None
@@ -859,8 +860,8 @@ class EtfModus:
     def _fremd_bewegt(self, a: dict) -> float:
         """So viel vom bewegten Bestand (Zaehlweise wie _bewegt) stammt von Orders eines Menschen in diesem Titel. Sicher fremd ist nur
         eine Order ueber eine andere Menge. Bei derselben Menge kann es unsere sein, wenn die Uhren weit auseinandergehen."""
-        fremd = [(v.menge, bestellt) for v, bestellt, _ in orders_laut_historie(self.e.client, a["ticker"], float(a["zeit"]) - UHR_SPIELRAUM_S, self._bekannte_ids())
-                 if not _voll(abs(bestellt), a["stueck"])]
+        orders, _ = orders_laut_historie(self.e.client, a["ticker"], float(a["zeit"]) - UHR_SPIELRAUM_S, self._bekannte_ids())
+        fremd = [(v.menge, bestellt) for v, bestellt, _ in orders if not _voll(abs(bestellt), a["stueck"])]
         return sum(menge if (bestellt > 0) == (a["art"] == "KAUF") else -menge for menge, bestellt in fremd)
 
     def _noch_abwarten(self, a: dict, was: str, jetzt: float, settings: dict) -> bool:

@@ -50,7 +50,7 @@ from nachbau_t212 import Absturz, Uhr, be, fehler, nachkommastellen
 import httpx
 import pandas as pd
 
-from app import etf_modus as em, journal as jm, risk_manager as rm, state_file, trading212_client as tc
+from app import journal as jm, risk_manager as rm, state_file, trading212_client as tc
 from app.config import DEFAULT_SETTINGS
 from app.kalender import us_offen, xetra_offen, xetra_schluss      # von Hand gegen die veroeffentlichten Plaene 2026-2028 geprueft
 from app.market_data import MarketDataError
@@ -826,7 +826,9 @@ class Lauf:
         elif was == "hebt ab" and b.bar > 100:
             b.einzahlen(-round(z.uniform(0.05, 0.5) * b.bar, 2))
         elif was == "bestaetigt" and b.mensch > 0:
-            (w.ordner / "eigene_bestaende.json").write_text(json.dumps({TK: round(b.mensch, 6)}), encoding="utf-8")
+            datei = w.ordner / "eigene_bestaende.json"
+            datei.write_text(json.dumps({TK: round(b.mensch, 6)}), encoding="utf-8")
+            os.utime(datei, (time.time(), time.time()))         # gespeichert nach der virtuellen Uhr, der Bot fragt danach
 
     def mensch_gibt_frei(self, sofort=False):
         """Der Mensch macht, was in den Meldungen steht: in der App nachsehen, die Zahl seiner eigenen Stuecke in eigene_bestaende.json
@@ -844,8 +846,7 @@ class Lauf:
 
     # ---- Ablauf
     def laufe(self):
-        z, w, b, pr = self.z, self.w, self.w.b, self.pr
-        tag = self.start
+        w, tag = self.w, self.start
         for nr in range(self.tage):
             self.ein_tag(tag, nr)
             tag = naechster_handelstag(tag)
@@ -872,7 +873,6 @@ class Lauf:
         w.uhr(tag, z.choice([525, 550, 553, 555, 556, 560, 580, 600, 660, 719, 725, 800, min(spaet, 960)]) + z.random())
         if pr.get("uhr") and z.random() < 0.15:
             Rechner.verstellen(z.choice([-3600, -600, -30, -6, 6, 30, 600, 3600]) if abs(Rechner.versatz) < 100 else -Rechner.versatz)
-        gestoert = False
         for _ in range(z.choice([1, 2, 2, 3])):
             if z.random() < pr.get("absturz", 0):
                 self.absturz_in = z.randrange(1, 90)

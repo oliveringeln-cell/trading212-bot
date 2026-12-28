@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from app import state_file
-from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, order_ausgang
+from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, order_ausgang, zahl
 
 logger = logging.getLogger(__name__)
 
@@ -18,28 +18,32 @@ logger = logging.getLogger(__name__)
 class BrokerStopGuard:
     VERIFY_EVERY_S = 300.0
     UNGEKLAERT_S = 600.0      # so lange wird hoechstens auf Auskunft gewartet, was aus einem verschwundenen Stop wurde
+    VERSCHWUNDEN = "_verschwunden"      # unter diesem Namen stehen sie in broker_stops.json
 
     def __init__(self, client, state_file: Path):
         self.client = client
         self.file = Path(state_file)
-        self.orders: dict[str, dict] = self._load()
+        # verschwunden: Ticker -> (Order-ID, Zeit). Der Stop war beim Storno schon weg, hat also vermutlich ausgeloest. Bis die
+        # Order-Historie das zeigt, sind die Stuecke im Depot vielleicht nur noch die eines Menschen (siehe BotEngine._verkauf_lage).
+        self.orders, self.verschwunden = self._load()
         self._last_verify = float("-inf")
         self._last_try: dict[str, float] = {}
-        # Ticker -> (Order-ID, Zeit): Der Stop war beim Storno schon weg, hat also vermutlich ausgeloest. Bis die Order-Historie das
-        # zeigt, sind die Stuecke im Depot vielleicht nur noch die eines Menschen (siehe BotEngine._verkauf_lage).
-        self.verschwunden: dict[str, tuple[str, float]] = {}
 
     # -- Zustand --
-    def _load(self) -> dict:
+    def _load(self) -> tuple[dict[str, dict], dict[str, tuple[str, float]]]:
         """Unlesbare Datei oder Eintraege: leer starten. Liegt doch ein Stop beim Broker, findet ihn _adopt_open_stop."""
         zustand, data = state_file.lesen(self.file)
         if zustand == state_file.KAPUTT:
             logger.warning("broker_stops.json nicht lesbar - starte leer, vorhandene Stops werden beim Broker gesucht.")
-        return {tk: rec for tk, rec in data.items() if isinstance(rec, dict) and {"id", "price", "qty"} <= rec.keys()}
+        weg = data.get(self.VERSCHWUNDEN)
+        return ({tk: rec for tk, rec in data.items() if isinstance(rec, dict) and {"id", "price", "qty"} <= rec.keys()},
+                {tk: (str(wert[0]), zahl(wert[1]) or 0.0) for tk, wert in (weg.items() if isinstance(weg, dict) else ())
+                 if isinstance(wert, list) and len(wert) == 2})
 
     def _save(self) -> None:
         try:
-            state_file.schreiben(self.file, self.orders, mit_sicherung=False)
+            state_file.schreiben(self.file, {**self.orders, **({self.VERSCHWUNDEN: self.verschwunden} if self.verschwunden else {})},
+                                 mit_sicherung=False)
         except Exception:
             logger.warning("broker_stops.json nicht schreibbar.", exc_info=True)
 
@@ -48,6 +52,16 @@ class BrokerStopGuard:
 
     def forget(self, ticker: str) -> None:
         if self.orders.pop(ticker, None) is not None:
+            self._save()
+
+    def unklar_merken(self, ticker: str, order_id, zeit: Optional[float] = None) -> None:
+        """Was aus diesem Stop wurde, ist unklar (siehe verschwunden). Gespeichert, denn der Bot kann gleich neu starten.
+        zeit=0: nicht auf Auskunft warten, nur vorsichtig verkaufen."""
+        self.verschwunden[ticker] = (str(order_id), time.time() if zeit is None else zeit)
+        self._save()
+
+    def geklaert(self, ticker: str) -> None:
+        if self.verschwunden.pop(ticker, None) is not None:
             self._save()
 
     # -- Aktionen --
@@ -63,7 +77,7 @@ class BrokerStopGuard:
         except Exception as exc:
             logger.warning("Broker-Stop %s fuer %s nicht stornierbar (evtl. schon ausgeloest/weg): %s", rec["id"], ticker, exc)
             if getattr(exc, "status_code", None) == 404:
-                self.verschwunden[ticker] = (str(rec["id"]), time.time())
+                self.unklar_merken(ticker, rec["id"])
                 self.forget(ticker)
             return False
         self.forget(ticker)
@@ -121,7 +135,7 @@ class BrokerStopGuard:
             return False
         ausgang = order_ausgang(self.client, order_id=order_id)
         if ausgang is not None and not ausgang.menge:
-            self.verschwunden.pop(ticker, None)      # storniert: Die Stuecke des Bots sind noch da
+            self.geklaert(ticker)      # storniert: Die Stuecke des Bots sind noch da
             return False
         return True
 

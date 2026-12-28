@@ -19,8 +19,10 @@ NUR_A = WL[:1]                                        # Watchlist mit nur einem 
 
 
 def eigene(ordner, inhalt):
-    """Ein Mensch bestaetigt Stuecke als seine eigenen (data/eigene_bestaende.json)."""
-    (ordner / "eigene_bestaende.json").write_text(inhalt if isinstance(inhalt, str) else json.dumps(inhalt), encoding="utf-8")
+    """Ein Mensch bestaetigt Stuecke als seine eigenen (data/eigene_bestaende.json). Gespeichert "jetzt" nach der virtuellen Uhr."""
+    datei = ordner / "eigene_bestaende.json"
+    datei.write_text(inhalt if isinstance(inhalt, str) else json.dumps(inhalt), encoding="utf-8")
+    os.utime(datei, (time.time(), time.time()))
 
 
 def titel_der_meldungen():
@@ -903,7 +905,11 @@ def test_p10e_mensch_verkauft_nur_eigene_stuecke():
     tick(e); tick(e); tick(e)
     assert len(journal(e)) == 1 and b.stops()[0]["stopPrice"] > alt, "Stop muss weiter nachgezogen werden"
     unter_den_stop(b, e)
+    # Die Datei ist erst ein paar Minuten alt, ihre Zahl gilt also noch: Ein Teil bleibt liegen, hoechstens 10 Minuten nach dem Speichern
     tick(e)
+    assert im_journal(e) == 1.0 and b.bestand(A) == 1.53, (journal(e), b.bestand(A))
+    for _ in range(10):
+        tick(e)
     assert not journal(e) and b.bestand(A) == 0.53
     print("OK P10e: eigene Stuecke fehlen, der Verkauf des Bots steht nirgends -> Trade wird normal weiter verwaltet")
 

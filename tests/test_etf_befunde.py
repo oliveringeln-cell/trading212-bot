@@ -358,7 +358,7 @@ def verkauf_wartet_lange():
 def verkauf_alles_wartet_lange():
     """Wie wartet_lange, aber alles wird verkauft (Ziel 0). Das Geld ist sofort zu sehen, Depot und Historie 100 s spaeter. Kein Mensch greift ein.
     Danach ist das Ziel wieder 50 %. (Mit 20 s Verzug tritt es nicht auf.)"""
-    haengt, geloest, kaeufe = [], [], 0
+    haengt, geloest = [], []
     for i in range(0, 30, SCHRITT):
         w = welt((3, 0, 3, 3, 3, 3))
         d = folge(6)
@@ -420,7 +420,6 @@ def erinnerung_falsch():
     tag(w, d[0]); lage(w, "Tag 1 (Ziel 16,7 %)")
     n, m = len(w.b.protokoll), len(w.meldungen)
     w.b.naechste, w.b.antwort = ["teil"], ["post_timeout_da"]
-    netz = [0]
     def aussetzer(pfad):                                    # direkt nach dem Senden ist das Netz 20 s weg, der Client kann nicht nachsehen
         if w.b.posts and w.b.posts[-1][2] == "post_timeout_da" and Rechner.wahr() - w.b.posts[-1][0] < 40:
             return httpx.Response(502, text="x")
@@ -485,7 +484,6 @@ def kill_halb():
     w.b.mensch_handelt(-haelfte)
     w.tick(6); lage(w, "Tag 2, Mensch hat die Haelfte verkauft")
     n = len(w.b.protokoll)
-    vorher = w.b.bot
     r = w.e.kill()
     sag("   Kill-Switch meldet:", r)
     Uhr.vor(600); lage(w, "10 Minuten nach dem Kill"); ablauf(w, n)
@@ -719,7 +717,6 @@ def yahoo_alt_falsch():
         w = welt((3, 3))
         d = folge(2)
         tag(w, d[0])
-        echt = w.y.__call__
         class Y(p.Yahoo):
             def __call__(self, symbol, tf, periode=None, timeout_seconds=20):
                 df = super().__call__(symbol, tf, periode, timeout_seconds)
@@ -811,7 +808,6 @@ def kurs_steigt():
     """Voller Einsatz (100 %), erster Kauf mit dem 15 Minuten alten Kurs von Yahoo, der Kurs ist seitdem um 1,2 % gestiegen."""
     w = welt((3,), etf_einsatz_pct=100.0)
     w.uhr(START, 560)
-    frueher = w.m.etf
     w.m.etf = lambda t: 1500.0 if t < p.datetime(2027, 1, 12, 9, 12, tzinfo=p.BERLIN) else 1518.0
     w.tick(20); lage(w, "Tag 1"); ablauf(w)
     return urteil(w.b.bot == 0, "Kauf dreimal abgelehnt (zu wenig Geld), an diesem Tag kein Einstieg")

@@ -9,6 +9,7 @@ mitten im Durchlauf, verspaetetes Depot, teilweise ausgefuehrte Orders, Kaeufe u
     python tests/nachbau_swing.py --laeufe 1200 --ab 5000 --prozesse 6
     python tests/nachbau_swing.py --saat 5136                    einen Ablauf genau ansehen
     python tests/nachbau_swing.py --saat 5136 --kuerzen I3b      die kuerzeste Folge mit diesem Verstoss
+    python tests/nachbau_swing.py --ab 1000000                   ab diesem Startwert: Gedraenge in einem Titel (siehe gedraenge)
 
 Der Nachbau fuehrt Buch, wem jedes Stueck gehoert. Daraus folgen Regeln, die IMMER gelten muessen:
   I1  nie mehr als 1 Titel mit Bot-Stuecken oder offener Kauf-Order
@@ -264,6 +265,8 @@ class ZBroker(n.T212MitBuch):
         was = self._zieh("DELETE", o["type"] if o else "?", ("timeout", "502", "408", "timeout_an"))
         if was:
             S.gestoert_bis = Uhr.mono + 60
+        if was == "zu_spaet":                                   # angenommen. Loest er in den naechsten Sekunden nicht aus, ist er weg
+            Uhr.wecker.append((Uhr.mono + 10, lambda: self._verwerfen(o, "CANCELLED")))
         if was == "timeout_an":                                 # das Storno kam an, nur die Antwort fehlt
             if o in self.offen():
                 o["status"], o["_fertig"] = "CANCELLED", Uhr.mono
@@ -369,7 +372,13 @@ class ZBroker(n.T212MitBuch):
             bes["bot"] -= ab
             if dazu - ab > 1e-6:
                 bes["mensch"] -= dazu - ab
-                if not S.alles_erlaubt:
+                # Er hat Stuecke des Bots verkauft und dessen Stop stehen lassen. Loest der aus, bevor der Bot nachsehen konnte, nimmt er
+                # Stuecke des Menschen. Das kann der Bot nicht verhindern, erst nach ein paar Durchlaeufen muss der Stop angepasst sein.
+                letzte, wann = S.hand_vom_bot[t]
+                zu_schnell = o["type"] == "STOP" and o["id"] <= letzte and Uhr.mono < max(wann, S.gestoert_bis) + 300
+                # Auch das nicht: Er verkauft Stuecke des Bots und kauft gleich selbst welche, waehrend der Bot gerade verkauft.
+                getauscht = Uhr.mono - wann < 120 and Uhr.mono - S.hand_gekauft[t] < 60
+                if not S.alles_erlaubt and not zu_schnell and not getauscht:
                     verstoss("I3b" if S.bestaetigt.get(t) else "I3u", f"{dazu - ab:g} Stueck {t} eines Menschen verkauft (Order {o['id']} {o['type']})")
         for k in bes:
             bes[k] = round(bes[k], 6)
@@ -411,7 +420,7 @@ def melden(titel, text="", **k):
 
 
 PROBLEM = ("unklar", "unbekannte", "wartet", "klappt nicht", "fehlgeschlagen", "gesperrt", "unlesbar", "nicht beschreibbar", "Journal-Fehler",
-           "KILL-SWITCH", "ungeklärt")
+           "KILL-SWITCH", "ungeklärt", "fehlen Stücke", "fehlt im Depot")
 
 
 def gemeldet(t, seit=-1e9):
@@ -461,7 +470,7 @@ def prozess_start():
 
 def absturz(pause):
     spur("PROZESS STIRBT")
-    S.e = None
+    S.e, S.kill_laeuft = None, False
     WELT.prozess_toeten()
     S.zaehler["absturz"] += 1
     S.neustart_um = Uhr.mono + pause
@@ -479,7 +488,9 @@ def knopf(name, alles=False):
         if name == "kill":
             if alles:
                 S.alles_erlaubt = True
+            S.kill_laeuft = True
             r = e.kill(liquidate_all=alles)
+            S.kill_laeuft = False
             S.kills.append((Uhr.mono, r))
             S.gekillt = Uhr.mono if not laeuft() and S.e is e else None
             spur(f"KILL FERTIG {r}")
@@ -507,6 +518,7 @@ def eigene_schreiben():
     datei = S.ordner / "eigene_bestaende.json"
     datei.write_text(json.dumps(S.bestaetigt), encoding="utf-8")
     os.utime(datei, (time.time(), time.time()))                 # der Bot fragt, wann die Datei zuletzt gespeichert wurde
+    S.datei_um = Uhr.mono
     spur(f"MENSCH schreibt eigene_bestaende.json {S.bestaetigt}")
 
 
@@ -536,6 +548,8 @@ def hand_verkauf(t, menge, vom_bot=False):
     b = S.b
     if menge <= 1e-6 or not markt():
         return
+    if vom_bot:
+        S.hand_vom_bot[t] = (b.nid, Uhr.mono)
     if menge > b.bestand(t) - b.reserviert(t) + 1e-9:
         for o in b.offen():
             if o["ticker"] == t and o["quantity"] < 0:
@@ -555,6 +569,11 @@ def stop_von(t):
 
 def ereignis(ev):
     b, name, a = S.b, ev[1], ev[2:]
+    if name in ("hand_kauf", "hand_verkauf"):
+        WELT.schlafen(max(S.datei_um + 3 - Uhr.mono, 0))        # zwischen zwei Handgriffen vergehen ein paar Sekunden
+        if S.kill_laeuft:
+            spur("MENSCH wartet auf den Kill-Switch und handelt so lange nicht")
+            return
     spur(f"-- EREIGNIS {name} {a}")
     if name == "kurs":
         t, art = a
@@ -590,12 +609,15 @@ def ereignis(ev):
     elif name == "hand_kauf":
         if markt():
             b.von_hand_kaufen(a[0], a[1])
+            S.hand_gekauft[a[0]] = Uhr.mono
             if a[2] is not None:
                 Uhr.wecker.append((Uhr.mono + a[2], eigene_schreiben))
     elif name == "hand_verkauf":
         t, art = a[:2]
         bes = b.besitz[t]
-        if art == "eigene":
+        if art.startswith("bot") and any(o["ticker"] == t and o["type"] == "MARKET" and o["quantity"] < 0 for o in b.offen()):
+            spur("MENSCH sieht in der App, dass der Verkauf des Bots noch offen ist, und verkauft nicht zusaetzlich")
+        elif art == "eigene":
             hand_verkauf(t, bes["mensch"])
         elif art == "eigene_teil":
             hand_verkauf(t, round(bes["mensch"] / 2, 2))
@@ -603,8 +625,8 @@ def ereignis(ev):
             hand_verkauf(t, bes["bot"], vom_bot=True)
         elif art == "bot_teil":
             hand_verkauf(t, round(bes["bot"] / 2, 2), vom_bot=True)
-        if a[2]:
-            eigene_schreiben()
+        if a[2] or (art.startswith("bot") and bes["mensch"] > 1e-4):
+            eigene_schreiben()                                  # verkauft er Stuecke des Bots und hat selbst welche, muss er das sagen
     elif name == "journal":
         S.journal_bis, S.journal_art = Uhr.mono + a[0], a[1]
         S.gestoert_bis = max(S.gestoert_bis, S.journal_bis + 60)
@@ -637,7 +659,44 @@ def nacht():
 GET_WEGE = ("/portfolio", "/equity/orders", "/history/orders", "/account/cash")
 
 
+def gedraenge(seed):
+    """Fast alles passiert innerhalb weniger Minuten im selben Titel: Ein Mensch haelt oder kauft dort Stuecke, der Stop loest aus,
+    Antworten fehlen, Orders gehen nur zum Teil durch, Historie und Depot hinken nach. Da lagen am 28.12.2026 die meisten Fehler."""
+    r = random.Random(seed)
+    sz = {"seed": seed, "start": r.choice(["2027-01-12", "2027-03-11", "2027-06-16", "2026-12-28"]), "sperrfrist": r.choice([0, 0, 3]),
+          "order": "limit", "b_kurs": "neutral", "ev": []}
+    if r.random() < 0.7:
+        sz["ev"].append([r.choice([30, 60, 75]), "hand_kauf", A, r.choice([0.8, 2.0, 5.0, 15.0, 40.0]), r.choice([None, 0, 0, 0, 30])])
+    bauen = {
+        "kurs": (18, lambda: (A, r.choice(["stop", "stop", "stop", "stop", "gap", "soft", "trigger", "trigger", "hoch1", "hoch3"]))),
+        "stopp_und_zurueck": (6, lambda: (A,)),
+        "fehler": (20, lambda: r.choice([
+            ("POST", "MARKET SELL", r.choice(["timeout", "weg", "408", "504"]), r.choice([1, 1, 2])),
+            ("POST", "MARKET SELL", r.choice(["timeout", "weg", "connect", "429"]), 1),
+            ("GET", "/history/orders", r.choice(["timeout", "502", "429"]), r.randint(1, 8)),
+            ("GET", r.choice(["/portfolio", "/equity/orders"]), r.choice(["timeout", "502", "429"]), r.randint(1, 5)),
+            ("DELETE", "STOP", r.choice(["timeout_an", "zu_spaet", "zu_spaet", "timeout", "502"]), r.randint(1, 3))])),
+        "plan": (12, lambda: (r.choice(["langsam", "sehr_langsam", "teil", "teil_spaet", "teil_nie", "nie", "verworfen", "teil_verworfen", "teil_verworfen"]),)),
+        "historie": (12, lambda: (r.choice([5, 10, 25, 60, 120, 200]), r.choice([60, 200, 600]))),
+        "depot": (6, lambda: (r.choice([3, 10, 25, 60]), r.choice([60, 200]))),
+        "hand_kauf": (7, lambda: (A, r.choice([0.8, 2.0, 5.0, 15.0, 40.0]), r.choice([None, 0, 0, 30, 200]))),
+        "hand_verkauf": (8, lambda: (A, r.choice(["eigene", "eigene_teil", "bot", "bot_teil"]), r.random() < 0.7)),
+        "kill": (5, lambda: (r.randint(0, 60), False)),
+        "start": (5, lambda: (r.randint(0, 20),)),
+        "absturz": (5, lambda: (r.choice([1, 2, 3, 5, 8, 13, 21, 34, 55]) + r.randint(0, 4), r.choice([5, 30, 300]))),
+        "journal": (2, lambda: (r.choice([10, 60, 200]), r.choice(["schreiben", "alles"]))),
+        "freigabe": (4, lambda: ()),
+    }
+    namen, gewichte = list(bauen), [bauen[k][0] for k in bauen]
+    for _ in range(r.randint(4, 12)):
+        name = r.choices(namen, gewichte)[0]
+        sz["ev"].append([r.choice([0, 0, 1, 1, 3, 10, 30, 60, 75]), name, *bauen[name][1]()])
+    return sz
+
+
 def erzeugen(seed):
+    if seed >= 1_000_000:
+        return gedraenge(seed)
     r = random.Random(seed)
     sz = {"seed": seed, "start": r.choice(["2027-01-12", "2027-01-15", "2027-03-11", "2027-03-25", "2027-06-16", "2027-11-23", "2026-12-28", "2027-10-28"]),
           "sperrfrist": r.choice([0, 0, 3]), "order": r.choice(["limit"] * 5 + ["market"]), "b_kurs": r.choice(["trigger", "neutral"]), "ev": []}
@@ -729,7 +788,8 @@ def lebendig():
         return
     S.settings["swing_reentry_cooldown_days"] = 0
     for t in TITEL:                                             # alte Positionen durch einen Kursfall beenden, sonst kein Kaufsignal
-        b.kurs_setzen(t, stop_von(t) * 0.99 if b.besitz[t]["bot"] > 1e-4 else (n.KURS[t] + n.SETUP[SYM[t]].stop) / 2)
+        ruhig = (n.KURS[t] + n.SETUP[SYM[t]].stop) / 2           # unter der Einstiegsmarke, sonst kauft er gleich wieder
+        b.kurs_setzen(t, min(stop_von(t) * 0.99, ruhig) if b.besitz[t]["bot"] > 1e-4 else ruhig)
     WELT.schlafen(400)
     nacht()
     if json.loads((S.ordner / "equity_guard.json").read_text()).get("halted") or S.e.state.status.name == "DAILY_LIMIT":
@@ -775,7 +835,8 @@ def lauf(sz, mit_spur=False):
     S = SimpleNamespace(b=None, e=None, ordner=pathlib.Path(tempfile.mkdtemp(prefix="zufall_")), verstoesse={}, meldungen=[], spur=[] if mit_spur else None,
                         event=-1, journal_bis=0.0, journal_art="", gestoert_bis=0.0, yahoo_bis=0.0, kerzen_alt=0, kerzen_alt_bis=0.0, bruch={},
                         nackt={t: None for t in TITEL}, nackt_max=0.0, ende=False, start_fehler=0, kills=[], gekillt=None, alles_erlaubt=False,
-                        bestaetigt={}, max_pos=0, neustart_um=0.0,
+                        bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL},
+                        hand_gekauft={t: -1e9 for t in TITEL},
                         zaehler={"absturz": 0, "kill": 0, "freigabe": 0, "not_aus": 0, "lebendig": 0, "kein_titel_frei": 0},
                         settings={**n.SET, "swing_reentry_cooldown_days": sz["sperrfrist"], "entry_order_type": sz["order"], "poll_interval_seconds": 60})
     be.notify, be.fetch_candles, be.fetch_next_earnings = melden, kerzen, lambda s, timeout_seconds=20: None
@@ -806,6 +867,10 @@ def lauf(sz, mit_spur=False):
         ruhe()
         nacht()
         WELT.schlafen(420)
+        if any(gemeldet(t) for t in TITEL):                     # er macht, was in den Meldungen steht. Danach muss alles stimmen
+            freigabe()
+            eigene_schreiben()
+            WELT.schlafen(900)
         pruefen()
         S.event = 102
         lebendig()

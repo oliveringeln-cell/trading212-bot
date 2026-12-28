@@ -596,6 +596,9 @@ class Trading212Client:
         return self._request("GET", "/equity/history/orders", params=params) or {}
 
 
+HISTORIE_ANZAHL = 50      # mehr gibt Trading 212 je Abfrage nicht her
+
+
 def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[str] = None, menge: float = 0.0,
                   seit: float = 0.0, bis: float = float("inf"), nur_ausgefuehrt: bool = False,
                   ohne: Collection[str] = (), limit: Optional[float] = None) -> Optional[OrderAusgang]:
@@ -623,22 +626,25 @@ def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[st
     return None
 
 
-def orders_laut_historie(client, ticker: str, seit: float, ohne: Collection[str] = ()) -> list[tuple[OrderAusgang, float, float]]:
+def orders_laut_historie(client, ticker: str, seit: float,
+                         ohne: Collection[str] = ()) -> tuple[list[tuple[OrderAusgang, float, float]], bool]:
     """Alle ausgefuehrten Orders eines Titels, neueste zuerst, egal wer sie gesendet hat (Bot, App, Webseite):
     [(Ausgang, bestellte Menge, angelegt um)], Verkaeufe mit Minuszeichen. ohne: Order-IDs, die nicht zaehlen (schon gebucht).
-    Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
-    gefunden = []
+    Dazu: Reicht die Historie bis `seit` zurueck? Sonst fehlen evtl. die aeltesten davon.
+    Wirft, wenn sie nicht abrufbar oder nicht lesbar ist."""
+    gefunden, anzahl, zuletzt = [], 0, None
     for item, order, stueck in _historie(client):
+        anzahl, zuletzt = anzahl + 1, _angelegt(order)
         bestellt = zahl(order.get("quantity", order.get("orderedQuantity"))) or stueck
         verkauf = str(order.get("side") or "").upper() == "SELL" or bestellt < 0
         if order.get("ticker") == ticker and stueck and str(order.get("id")) not in ohne and (_angelegt(order) or 0.0) >= seit:
             gefunden.append((OrderAusgang(str(order.get("id")), abs(stueck), item), -abs(bestellt) if verkauf else abs(bestellt), _angelegt(order) or 0.0))
-    return gefunden
+    return gefunden, anzahl < HISTORIE_ANZAHL or (zuletzt is not None and zuletzt < seit)
 
 
 def _historie(client) -> Iterator[tuple[dict, dict, float]]:
-    """Die letzten 50 erledigten Orders, neueste zuerst: (Rohdaten, Order, ausgefuehrte Stueck mit dem Vorzeichen des Brokers)."""
-    history = client.get_order_history(limit=50)
+    """Die letzten erledigten Orders, neueste zuerst: (Rohdaten, Order, ausgefuehrte Stueck mit dem Vorzeichen des Brokers)."""
+    history = client.get_order_history(limit=HISTORIE_ANZAHL)
     items = history.get("items", history.get("data")) if isinstance(history, dict) else history
     if not isinstance(items, list):
         raise Trading212ApiError(f"Order-Historie in unbekanntem Format: {str(history)[:200]}")
