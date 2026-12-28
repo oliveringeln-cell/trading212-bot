@@ -267,6 +267,8 @@ class ZBroker(n.T212MitBuch):
         was = self._zieh("DELETE", o["type"] if o else "?", ("timeout", "502", "408", "timeout_an"))
         if was:
             S.gestoert_bis = Uhr.mono + 60
+        if was == "zu_spaet" and o not in self.offen():         # laengst ausgefuehrt: Dann antwortet Trading 212 mit 404
+            return None
         if was == "zu_spaet":                                   # angenommen. Loest er in den naechsten Sekunden nicht aus, ist er weg
             Uhr.wecker.append((Uhr.mono + 10, lambda: self._verwerfen(o, "CANCELLED")))
         if was == "timeout_an":                                 # das Storno kam an, nur die Antwort fehlt
