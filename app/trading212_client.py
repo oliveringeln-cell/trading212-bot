@@ -128,6 +128,7 @@ class Trading212Client:
         # Gelernte Nachkommastellen je Titel (siehe erlaubte_stellen). Die Datei setzt BotEngine: data/stueckelung.json.
         self.stueckelung_datei: Optional[Path] = None      # None = nur im Speicher
         self._stellen: Optional[dict[str, int]] = None
+        self._vergeben: set[str] = set()      # IDs aller Orders, die dieser Client gesendet hat (siehe _find_sent_order)
 
     # Wie lange nach einer verlorenen Order-Antwort gewartet wird, bevor wir beim Broker nachsehen.
     # Grund: Eine gerade angelegte Order taucht evtl. erst nach ein, zwei Sekunden in den Listen auf.
@@ -467,6 +468,7 @@ class Trading212Client:
             try:
                 data = self._request("POST", path, json_body=body, is_order=True) or {}
                 if isinstance(data, dict) and data.get("id") is not None:
+                    self._vergeben.add(str(data["id"]))
                     return self._order_result(data, body["quantity"])
                 raise _AntwortUnklar("Antwort ohne Order-ID")
             except Trading212ApiError as exc:
@@ -492,6 +494,7 @@ class Trading212Client:
         if verdict == "found":
             logger.warning("Order %s ist trotz fehlender Antwort beim Broker angekommen (Order %s).", name, found.order_id)
             found.menge = body["quantity"]
+            self._vergeben.add(str(found.order_id))
             return found
         lage = "beim Broker nicht gefunden" if verdict == "missing" else "beim Broker nicht pruefbar"
         msg = (f"Order {name}: unklar, ob sie bei Trading 212 angekommen ist ({lage}). "
@@ -508,7 +511,9 @@ class Trading212Client:
         """Sucht beim Broker nach der Order, deren Antwort verloren ging.
         Rueckgabe: ("found", Order) | ("missing", None) | ("unclear", None).
         "missing" gibt es nur, wenn BEIDE Listen (offene Orders und Historie) abrufbar waren
-        und darin nichts Passendes steht. Bei jedem Zweifel lautet das Ergebnis "unclear"."""
+        und darin nichts Passendes steht. Bei jedem Zweifel lautet das Ergebnis "unclear".
+        Eine Order, die der Bot schon kennt, ist es nicht: Er verkauft die Haelfte, und gleich darauf verkauft der Kill-Switch
+        genauso viele Stuecke. Kommt die zweite Order nie an, stuende hier sonst noch einmal die erste."""
         time.sleep(self.ORDER_CHECK_WAIT_S)
         not_before = sent_at - self.ORDER_MATCH_WINDOW_S
         unclear = False
@@ -522,6 +527,8 @@ class Trading212Client:
         if not isinstance(open_orders, list):
             return "unclear", None
         for item in open_orders:
+            if isinstance(item, dict) and str(item.get("id")) in self._vergeben:
+                continue
             match = self._order_matches(item, order_type, body, not_before)
             if match == "yes":
                 return "found", self._order_result(item)
@@ -543,6 +550,8 @@ class Trading212Client:
         for item in items:
             # Die Historie liefert je nach API-Version die Order direkt oder verpackt unter "order".
             order = item.get("order") if isinstance(item, dict) and isinstance(item.get("order"), dict) else item
+            if isinstance(order, dict) and str(order.get("id")) in self._vergeben:
+                continue
             match = self._order_matches(order, order_type, body, not_before)
             if match == "yes":
                 return "found", self._order_result(order)
