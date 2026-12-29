@@ -131,7 +131,12 @@ class FakeBroker:
         self.stoerung = False            # Portfolio kommt leer zurueck
         self.nr, self.hand, self.hand_sichtbar = 0, 0, True
 
+    server = "demo.trading212.com"
+
     # --- lesen
+    def get_account_info(self):
+        return {"id": 1, "currencyCode": "EUR"}
+
     def get_account_cash(self):
         wert = sum(q * Boerse.kurs for q, _ in self.pos.values())
         return AccountCash(free=self.bar, total=self.bar + wert, invested=wert, ppl=0.0, result=0.0, raw={})

@@ -16,6 +16,8 @@ def iso(ts=None):
 
 
 class FakeBroker:
+    server = "demo.trading212.com"
+
     def __init__(self, waehrung="USD", bar=1000.0):
         self.waehrung = waehrung      # Waehrung der Aktien, das Konto ist immer EUR
         self.bar = bar                # freies Geld in EUR
@@ -142,6 +144,9 @@ class FakeBroker:
     def get_position(self, ticker):
         self._pruefe_fehler("get_position")
         return next((p for p in self.get_portfolio() if p.ticker == ticker), None)
+
+    def get_account_info(self):
+        return {"id": 1, "currencyCode": "EUR"}
 
     def get_account_cash(self):
         self._pruefe_fehler("get_account_cash")

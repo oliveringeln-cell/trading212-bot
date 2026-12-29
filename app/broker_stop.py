@@ -197,25 +197,32 @@ class BrokerStopGuard:
             logger.warning("Broker-Stop fuer %s fehlgeschlagen - Software-Stop bleibt aktiv.", ticker, exc_info=True)
             return "error"
 
+    def _reichen_seine(self, ticker: str, qty: float) -> bool:
+        """Haelt der Mensch neben den qty Stuecken des Bots noch mindestens qty eigene? Ist der Titel im Depot nicht zu sehen: im Zweifel ja."""
+        position = self.client.get_position(ticker)
+        return position is None or position.quantity - qty >= qty - 1e-6
+
     def _adopt_open_stop(self, ticker: str, qty: float, mensch: bool = False) -> bool:
         """Liegt bei Trading 212 schon eine offene Verkaufs-Stop-Order fuer diesen Ticker mit dieser Menge, wird sie
         uebernommen statt eine zweite zu setzen. True = uebernommen.
         mensch: Im selben Titel liegen auch Stuecke eines Menschen. Dann gehoert ein Stop, den er selbst gesetzt hat, zu seinen, auch wenn
-        die Menge zufaellig passt: Der Bot liesse ihn sonst spaeter verschwinden. Ohne eigene Stuecke liegt er auf denen des Bots. Dann
-        wird er uebernommen, denn ein zweiter passt nicht daneben, und beim Verkaufen stuende er im Weg.
+        die Menge zufaellig passt: Der Bot liesse ihn sonst spaeter verschwinden. Hat er weniger eigene, als der Stop verkaufen wuerde,
+        liegt der auf denen des Bots. Dann wird er uebernommen, denn ein zweiter passt nicht daneben, und beim Verkaufen stuende er im Weg.
         Wirft bei Abruffehlern weiter (sync faengt das ab und meldet "error", ohne einen Stop zu setzen)."""
         for o in self.client.get_open_orders() or []:
             if not isinstance(o, dict) or o.get("ticker") != ticker:
                 continue
             if str(o.get("type") or "STOP").upper() != "STOP" or str(o.get("side") or "SELL").upper() != "SELL":
                 continue
-            if str(o.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED") or (mensch and von_mensch(o)):
+            if str(o.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED"):
                 continue
             try:
                 if abs(abs(float(o.get("quantity"))) - qty) > 1e-6:
                     continue
                 stop_price = float(o.get("stopPrice"))
             except (TypeError, ValueError):
+                continue
+            if mensch and von_mensch(o) and self._reichen_seine(ticker, qty):
                 continue
             self.orders[ticker] = {"id": str(o.get("id")), "price": stop_price, "qty": qty, "ts": time.time()}
             self.verschwunden.pop(ticker, None)

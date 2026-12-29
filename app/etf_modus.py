@@ -72,6 +72,7 @@ MAX_SIGNALSPRUNG = 0.20         # dasselbe fuer die Schlusskurse des Index (groe
 MAX_LUECKE = 5                  # so viele Handelstage duerfen unter den Schlusskursen fehlen (ausserordentliche Schliessungen)
 LUECKE_BIS_UHR = 12              # fehlt einer der letzten 21 Schlusskurse, wird bis mittags neu versucht (siehe _schlusskurse)
 MINDESTWERT = 1.0               # kleinste Order bei Trading 212 in Euro (gemessen 2026-12-27)
+GENAU = 1e-5                    # weniger Stueck lassen sich nicht handeln: Bis hierhin sind zwei Bestaende gleich
 MAX_KURSALTER_MIN = 45          # Yahoo liefert Xetra rund 15 Minuten verzoegert
 MAX_VERSUCHE = 3                # so oft darf derselbe Schritt am Tag scheitern
 NOTVERKAUF = "Kill-Switch: Notfall-Liquidation"
@@ -109,6 +110,7 @@ class EtfModus:
         self._naechster_datenversuch = 0.0
         self._gemeldet: dict[str, str] = {}      # Meldungstyp -> Tag, damit jede Meldung nur einmal am Tag kommt
         self._fehlt_seit: dict[str, tuple[int, float]] = {}      # Ticker -> (Durchlaeufe in Folge mit derselben Fehlmenge, Fehlmenge)
+        self._geduldet: dict[str, float] = {}    # Ticker -> winzige Fehlmenge, zu der nirgends ein Verkauf zu finden war (siehe _fehlbestand)
         self._geprueft: dict[str, str] = {}      # Ticker -> Tag der letzten erfolgreichen Pruefung (ISIN, Waehrung)
         self._vergeblich: dict[tuple[float, str], tuple[int, float]] = {}      # (Sendezeit der Order, was) -> (Blicke, letzter), siehe _blicke
         self._im_fenster = ""                    # Tag, an dem der Bot zuletzt im Handelsfenster lief (siehe _feierabend)
@@ -205,9 +207,8 @@ class EtfModus:
             if versuch:
                 be.time.sleep(3.0)
             try:
-                pos = {p.ticker: p for p in self.e.client.get_portfolio()}
-                for a in self._offene():
-                    self._absicht_klaeren(a, pos, settings, not_aus=True)
+                while self._offene_klaeren({p.ticker: p for p in self.e.client.get_portfolio()}, settings, not_aus=True):
+                    pass
             except Exception:
                 logger.warning("ETF-Modus: Kill-Switch, eine ETF-Order ist noch ungeklaert", exc_info=True)
 
@@ -338,8 +339,7 @@ class EtfModus:
 
         # 1) Offene Orders klaeren, bevor irgendetwas Neues passiert
         if self._offene():
-            for a in self._offene():
-                self._absicht_klaeren(a, pos, settings)
+            self._offene_klaeren(pos, settings)
             return
 
         # 2) Bestand pruefen
@@ -386,8 +386,7 @@ class EtfModus:
         Journal uebernehmen. Sonst staenden verkaufte Stuecke dort fuer immer."""
         pos = {p.ticker: p for p in positions}
         if self._offene():
-            for a in self._offene():
-                self._absicht_klaeren(a, pos, settings)
+            self._offene_klaeren(pos, settings)
         else:
             self._bestand_pruefen(pos, settings, aktiv=False)
         self._merken()
@@ -501,7 +500,9 @@ class EtfModus:
                              f"Aus {journal:g} wurden {broker:g} Stück bei gleichem Einsatz. Das Journal ist angepasst.", settings)
                 continue
 
-            if broker > journal or _voll(broker, journal):
+            fehlt = journal - broker
+            if fehlt < GENAU or (_voll(broker, journal) and (fehlt * self._letzter_kurs(tk) < MINDESTWERT
+                                                             or _voll(fehlt, self._geduldet.get(tk, 0.0)))):
                 self._fehlt_seit.pop(tk, None)
                 self._frage_zurueckziehen(tk)
                 continue
@@ -513,7 +514,7 @@ class EtfModus:
         """Beim Broker liegt WENIGER als im Journal. Erst nach 3 Durchlaeufen ernst nehmen (Aussetzer oder spaete Anzeige), dann:
         Steht ein Verkauf in der Order-Historie, der nicht vom Bot ist, wird er gebucht. Findet sich keiner, wird nichts geraten:
         Der Bot fragt nach FRAGE_NACH Durchlaeufen den Menschen, bei neuen Zahlen noch einmal. Loescht der die Sperrdatei, gilt
-        der Bestand im Depot."""
+        der Bestand im Depot. Fehlen hoechstens 0,2 %, haelt der Bot deshalb nicht an, sondern macht ohne Rueckfrage weiter."""
         fehlt = journal - max(depot - eigene, 0.0)
         n, zuletzt = self._fehlt_seit.get(tk, (0, fehlt))
         n = n + 1 if _voll(fehlt, zuletzt) else 1          # der Bestand aendert sich noch: von vorn zaehlen
@@ -544,6 +545,10 @@ class EtfModus:
                 self._sperren(tk, f"{text} Der Bot kauft erst nach Freigabe wieder. Freigabe: data/order_unklar.json löschen.")
                 text += " Der Bot kauft erst nach Freigabe wieder. Freigabe: data/order_unklar.json löschen."
             self._melden(f"hand-{tk}", f"ETF-Modus: {tk} von Hand verkauft", f"{text} Das Journal ist angepasst.", settings)
+        elif n >= FRAGE_NACH and _voll(journal - fehlt, journal):
+            self._geduldet[tk] = fehlt
+            logger.warning("ETF-Modus: In %s fehlen %g von %g Stueck, ein Verkauf dazu ist nicht zu finden. Es geht trotzdem weiter.",
+                           tk, fehlt, journal)
         elif n >= FRAGE_NACH:
             if eigene:
                 text = (f"Im Depot liegen {depot:g} Stück {tk}. Davon sind laut eigene_bestaende.json {eigene:g} deine, dazu müssten {journal:g} vom "
@@ -842,14 +847,14 @@ class EtfModus:
         """Zeigt schon der Bestand, dass die Order ganz ausgefuehrt ist? Laufen mehrere im selben Titel (Kill-Switch neben einem
         Teilverkauf), laesst sich die Bewegung keiner zuordnen. Dann zaehlt nur die Historie. Ebenso, wenn nach einem Verkauf noch mehr
         daliegt, als uebrig bleiben darf: Dann zeigt das Depot vielleicht gerade erst den Verkauf davor. lange_weg: siehe _absicht_klaeren."""
-        if sum(x["ticker"] == a["ticker"] for x in self._offene()) != 1 or not _voll(self._bewegt(a, p), a["stueck"]):
-            return False
+        if sum(x["ticker"] == a["ticker"] for x in self._offene()) != 1 or abs(self._bewegt(a, p) - a["stueck"]) >= GENAU:
+            return False                       # auch knapp daneben: Dann hat noch jemand gehandelt, und die Historie weiss es genau
         if a["art"] == "KAUF":
             return True
         if p is None:
             return self._wirklich_weg(a, lange_weg)
         bleibt = self.e._eigene_bestaende(settings).get(a["ticker"], 0.0) + a["journal_vorher"] - a["stueck"]
-        return float(p.quantity) <= bleibt + max(1e-6, 0.002 * a["stueck"])
+        return float(p.quantity) < bleibt + GENAU
 
     def _wirklich_weg(self, a: dict, lange_weg: bool) -> bool:
         """Der Bot wollte alles verkaufen, und der Titel steht nicht mehr im Depot. Ist er verkauft, oder kam das Depot nur leer an? Das
@@ -876,6 +881,17 @@ class EtfModus:
         return kurs, quelle
 
     # ------------------------------------------------------------------ Ausgang einer Order klaeren
+    def _offene_klaeren(self, pos: dict, settings: dict, not_aus: bool = False) -> bool:
+        """Klaert die gesendeten Orders der Reihe nach. Steht der Ausgang von einer fest, ist fuer die uebrigen das Depot von eben zu alt:
+        Zeigt es den gerade gebuchten Kauf noch nicht, saehe ein Verkauf aehnlicher Groesse wie ausgefuehrt aus. True = es sind noch welche
+        uebrig, bitte mit einem frischen Depot noch einmal."""
+        offen = self._offene()
+        for a in offen:
+            self._absicht_klaeren(a, pos, settings, not_aus)
+            if len(self._offene()) != len(offen):
+                return bool(self._offene())
+        return False
+
     @be._einzeln
     def _absicht_klaeren(self, a: dict, pos: dict, settings: dict, not_aus: bool = False) -> None:
         """Eine Order wurde gesendet (oder sollte gerade gesendet werden), ist aber noch nicht gebucht. Grund: Absturz,

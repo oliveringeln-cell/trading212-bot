@@ -2,11 +2,13 @@
 Entstanden bei der Pruefung des ETF-Modus am 27.12.2026. Selbst kein Test: benutzt von test_zufall.py und test_etf_befunde.py.
 
 Kein Netz, kein Konto, kein Schluessel. Uhr, Yahoo und Trading 212 sind nachgebaut, die Uhr ist virtuell.
-Baut auf nachbau_t212.py auf (virtuelle Uhr, Fehlerformat, Absturz).
+Baut auf nachbau_t212.py auf (virtuelle Uhr, Fehlerformat, Absturz) und auf nachbau_faeden.py: Der Kill-Switch laeuft in einem eigenen
+Thread, aber immer nur einer von beiden, gewechselt wird nach der virtuellen Zeit. So ist jeder Lauf aus seinem Startwert wiederholbar.
 
     python tests/nachbau_etf.py                                        200 Laeufe je Profil, 4 Prozesse
     python tests/nachbau_etf.py --profil alles --laeufe 300 --prozesse 6
     python tests/nachbau_etf.py --profil netz --saat 17 --laut         einen Lauf genau ansehen
+    python tests/nachbau_etf.py --profil alles --laut                  dazu den ganzen Ablauf jedes Laufs mit Verstoss
 
 Der Nachbau fuehrt Buch, wem jedes Stueck gehoert (Bot oder Mensch). Daraus folgen Regeln, die IMMER gelten muessen:
   R1  hoechstens eine Kauf-Order je Titel und Tag, die beim Broker etwas gekauft hat
@@ -22,18 +24,23 @@ Der Nachbau fuehrt Buch, wem jedes Stueck gehoert (Bot oder Mensch). Daraus folg
   R11 liegt der Anteil drei Tage in Folge weiter als die Schwelle neben dem Ziel, dann gab es dazu eine Meldung"""
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
+if __name__ == "__main__" and os.environ.get("PYTHONHASHSEED") != "0":      # sonst ist die Reihenfolge von Mengen nicht wiederholbar
+    sys.exit(subprocess.run([sys.executable, "-W", "ignore", *sys.argv], env={**os.environ, "PYTHONHASHSEED": "0"}).returncode)
+
 import argparse
 import bisect
 import json
 import math
-import os
 import pathlib
 import random
 import shutil
 import sqlite3
 import ssl
 import statistics
-import sys
 import tempfile
 import threading
 import traceback
@@ -45,6 +52,7 @@ from zoneinfo import ZoneInfo
 WURZEL = pathlib.Path(os.environ.get("BOT_WURZEL") or pathlib.Path(__file__).resolve().parents[1])      # anderer Stand des Bots zum Vergleich
 sys.path[:0] = [str(WURZEL), str(WURZEL / "tests")]
 
+import nachbau_faeden as faeden
 import nachbau_t212 as nb                                   # ersetzt time.time, time.sleep und time.monotonic durch die virtuelle Uhr
 from nachbau_t212 import Absturz, Uhr, be, fehler, nachkommastellen
 
@@ -75,6 +83,10 @@ class Datum(datetime):
 
 
 be.datetime = jm.datetime = rm.datetime = Datum
+TAKT = faeden.Welt(Uhr)                                     # wer gerade laeuft: der Lauf selbst (mit dem Bot) oder der Kill-Switch
+Uhr.vor = classmethod(lambda cls, s=0.0: TAKT.schlafen(s))
+be.threading = faeden.threading_ersatz(lambda: TAKT)        # Threads, Sperren und Ereignisse des Bots nach der virtuellen Uhr
+state_file.SCHLOSS = be.threading.Lock()
 
 
 def _schnell(self):                                         # SQLite ohne fsync, sonst dauert ein Lauf auf Windows ewig
@@ -112,8 +124,13 @@ class Rechner:
 
     @classmethod
     def anfang(cls, zeit: datetime):
+        global TAKT
+        TAKT.prozess_toeten()                               # vom letzten Lauf soll nichts mehr laufen
+        TAKT.schlafen(0)
+        TAKT = faeden.Welt(Uhr)
         Uhr.wecker.clear()
         cls.versatz = 0.0
+        Uhr.mono = 1000.0
         Uhr.basis = zeit.timestamp() - Uhr.mono
 
 
@@ -260,7 +277,6 @@ class T212:
         self.aufgefuellt = 0.0                              # so viele davon hat er wieder nachgekauft, siehe pruefe_bestand
         self.bewegt = []                                    # (Zeit, Betrag): So hat der Mensch das Bargeld veraendert, siehe eben_bewegt
         self.bei_post = lambda o: None                      # Pruefung jeder Order, die beim Broker ankommt (Regeln R2, R3)
-        self.sperre = threading.RLock()
         self.protokoll = []
         self.reservierung = True
         self.historie_art, self.historie_laufend = "", False      # siehe historie_zeilen in nachbau_t212.py
@@ -413,23 +429,17 @@ class T212:
         return c
 
     def handler(self, req):
-        with self.sperre:
-            pfad, m = req.url.path.replace("/api/v0", ""), req.method
-            self.haken("vor", m, pfad)
-            Uhr.vor(0.15)
-            try:
-                if m == "GET":
-                    antwort = self._get(req, pfad)
-                elif m == "POST":
-                    antwort = self._post(req, pfad)
-                else:
-                    antwort = self._delete(req, pfad)
-            except httpx.HTTPError:
-                self.haken("nach", m, pfad)
-                raise
+        pfad, m = req.url.path.replace("/api/v0", ""), req.method
+        self.haken("vor", m, pfad)
+        Uhr.vor(0.15)                                       # hier kann der andere Thread dazwischenkommen, auch mit einer eigenen Anfrage
+        try:
+            antwort = self._get(req, pfad) if m == "GET" else self._post(req, pfad) if m == "POST" else self._delete(req, pfad)
+        except httpx.HTTPError:
             self.haken("nach", m, pfad)
-            antwort.headers["Date"] = formatdate(Rechner.wahr() + self.uhr, usegmt=True)      # wie beim echten Broker (gemessen 2026-12-28)
-            return antwort
+            raise
+        self.haken("nach", m, pfad)
+        antwort.headers["Date"] = formatdate(Rechner.wahr() + self.uhr, usegmt=True)      # wie beim echten Broker (gemessen 2026-12-28)
+        return antwort
 
     def _wuerfeln(self, namen):
         w = self.z.random()
@@ -633,15 +643,20 @@ class Welt:
 
     def kill_im_anderen_thread(self, alles=False):
         """Der Knopf im Dashboard: eigener Thread. Rueckgabe: der Thread, das Ergebnis landet in self.kills."""
+        e = self.e
+
         def druecken():
             try:
-                self.kills.append((Rechner.wahr(), self.e.kill(liquidate_all=alles)))
+                self.kills.append((Rechner.wahr(), e.kill(liquidate_all=alles)))
+            except faeden.Absturz:                          # das ganze Programm ist weg, also auch dieser Thread
+                self.b.notiz("BOT weg, der Kill-Switch kam nicht zu Ende")
+                raise
             except BaseException as exc:
                 self.kills.append((Rechner.wahr(), {"closed_positions": [], "errors": [f"KILL ABGEBROCHEN: {type(exc).__name__}: {exc}"], "abbruch": exc}))
-        t = threading.Thread(target=druecken, daemon=True)
+        t = be.threading.Thread(target=druecken, daemon=True)
         self.b.notiz("MENSCH drueckt den Kill-Switch")
         t.start()
-        self.e._stop_event.wait(10)
+        e._stop_event.wait(10)
         return t
 
 
@@ -791,6 +806,7 @@ class Lauf:
         self.schritt(f"{wann} {m} {pfad}")
 
     def schritt(self, wo):
+        TAKT.schlafen(0)                                    # hier darf der andere Thread dazwischen
         if threading.current_thread() is not threading.main_thread():
             return                                          # Kill-Switch-Thread: hier nichts einstreuen
         if self.kill_in is not None and self.kill_thread is None:
@@ -813,6 +829,10 @@ class Lauf:
                 self.w.tick()
                 self.w.b.genommen = min(self.w.b.genommen, max(self.w.b.journal() - self.w.b.bot, 0.0))      # ausgetragen: Schuld erledigt
             except Absturz:
+                if self.kill_thread is not None and self.kill_thread.is_alive():      # das Programm stirbt im Ganzen, auch der Notverkauf
+                    TAKT.prozess_toeten()
+                    self.kill_thread = None
+                    self.statistik["absturz mitten im Kill"] += 1
                 Uhr.vor(self.z.choice([5, 30, 200, 900]))
                 self.absturz_in = None
                 self.w.neustart()
@@ -821,11 +841,12 @@ class Lauf:
 
     # ---- Kill
     def nach_kill(self):
-        self.kill_thread.join(60)
+        self.kill_thread.join(7200)
         if self.kill_thread.is_alive():
             self.bruch("R6", "Kill-Switch haengt")
         self.kill_thread = None
         w, b = self.w, self.w.b
+        self.nachgekauft_umbuchen(b.bot - w.journal)        # vor dem Kill galten sie als Stuecke des Menschen, der Kill laesst sie liegen
         if w.e._kill_nachholen:                             # wie am Ende von _run_loop
             w.kills.append((Rechner.wahr(), w.e.kill(nachgeholt=True)))
         self.statistik["kills"] += 1
@@ -834,7 +855,7 @@ class Lauf:
         gemeldet = [f for r in res for f in r["errors"]]
         Uhr.vor(400)                                        # laeuft noch etwas beim Broker?
         rest = b.bot * b.kurs
-        if any("abbruch" in r for r in res):
+        if any("abbruch" in r for r in res) or "Notverkauf ist abgebrochen" in str(gemeldet):
             self.bruch("R6", f"Kill-Switch abgebrochen: {gemeldet}")
         if rest > self.rest_eur and not gemeldet:
             self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, gemeldet wurde nichts: {res}")
@@ -878,9 +899,13 @@ class Lauf:
 
     def mensch_gibt_frei(self, sofort=False):
         """Der Mensch macht, was in den Meldungen steht: in der App nachsehen, die Zahl seiner eigenen Stuecke in eigene_bestaende.json
-        berichtigen, dann die Sperrdatei loeschen."""
+        berichtigen, dann die Sperrdatei loeschen. Geht es nur um ein paar Euro, rechnet er nicht nach, sondern uebernimmt die Zeile, die
+        der Bot vorschlaegt. Dann gehoeren ihm eben diese Stuecke."""
         w = self.w
         if w.sperre.exists() and (sofort or self.z.random() < 0.3):
+            unbekannt = w.b.bot - w.journal
+            if self.rest_eur > 1 and 1e-6 < unbekannt <= self.rest_eur / w.b.kurs and not self.unterwegs():
+                w.b.bot, w.b.mensch = round(w.b.bot - unbekannt, 9), round(w.b.mensch + unbekannt, 9)
             eigene, zahl = w.ordner / "eigene_bestaende.json", {TK: round(w.b.mensch, 6)} if w.b.mensch > 1e-6 else {}
             if state_file.lesen(eigene)[1] != zahl:
                 self.eigene_speichern(zahl)
@@ -926,7 +951,7 @@ class Lauf:
                 self.absturz_in = z.randrange(1, 90)
             if z.random() < pr.get("kill", 0):
                 self.kill_in = z.randrange(1, 90)
-                w.e._KILL_WARTEZEIT_S = z.choice([20.0, 20.0, 20.0, 0.01])
+                w.e._KILL_WARTEZEIT_S = z.choice([90.0, 90.0, 90.0, 0.01])      # 90 ist der echte Wert
             if z.random() < pr.get("pause", 0):
                 (w.e.resume if w.e._pause_event.is_set() else w.e.pause)()
             if z.random() < (pr.get("modus", 0) if w.s["strategy_mode"] == "etf" else 0.3):
@@ -985,11 +1010,21 @@ class Lauf:
         return bool(z.get("absicht") or z.get("notverkauf") or self.w.b.offen())
 
     def abweichung(self):
-        """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Fehlt weniger als 1 Euro, traegt
-        der Bot es ohne Rueckfrage aus. Handelt ein Mensch oft winzige Mengen, summiert sich das auf ein paar Euro."""
+        """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Weniger als 0,00001 Stueck laesst
+        sich nicht handeln, so ein Rest bleibt liegen. Fehlt weniger als 1 Euro, traegt der Bot es ohne Rueckfrage aus. Handelt ein
+        Mensch oft winzige Mengen, summiert sich das auf ein paar Euro."""
         diff = self.w.b.bot - self.w.journal
-        spielraum = max(1.5e-6, 0.002 * max(self.w.journal, 0), self.rest_eur / self.w.b.kurs if self.rest_eur > 1 else 0.0)
+        spielraum = max(1e-5, 0.002 * max(self.w.journal, 0), self.rest_eur / self.w.b.kurs if self.rest_eur > 1 else 0.0)
         return diff if abs(diff) > spielraum else 0.0
+
+    def nachgekauft_umbuchen(self, diff):
+        """Ein Mensch hat Stuecke des Bots verkauft und danach gekauft. Der Bot traegt den Verkauf aus und haelt die neuen fuer die des
+        Menschen. Auch das ist richtig, Stuecke haben keinen Namen. diff: so viele Stuecke des Bots kennt das Journal nicht."""
+        b = self.w.b
+        if 0 < diff <= b.aufgefuellt + 1e-6:
+            b.bot, b.mensch = round(b.bot - diff, 9), round(b.mensch + diff, 9)
+            return True
+        return False
 
     def pruefe_bestand(self):
         """R4 und R9: Journal gegen wahren Bestand des Bots."""
@@ -998,10 +1033,8 @@ class Lauf:
             self.statistik["tage mit offener Order/anderem Modus"] += 1
             return
         diff = self.abweichung()
-        if 0 < diff <= b.aufgefuellt + 1e-6:
-            # Er hat Stuecke des Bots verkauft und danach gekauft. Der Bot traegt den Verkauf aus und haelt die neuen fuer die des Menschen.
-            # Auch das ist richtig, Stuecke haben keinen Namen.
-            b.bot, b.mensch, diff = round(b.bot - diff, 9), round(b.mensch + diff, 9), 0.0
+        if self.nachgekauft_umbuchen(diff):
+            diff = 0.0
         if not w.journal:
             b.aufgefuellt = 0.0                             # bis dahin kann der Bot den alten Verkauf noch bemerken
         if diff:
@@ -1104,17 +1137,18 @@ class Lauf:
 
 
 def ein_lauf(auftrag):
+    """(Saat, Profil, Verstoesse, Statistik, Fehler im Durchlauf, Ablauf). Der Ablauf kommt nur bei einem Verstoss mit."""
     saat, profil, tage = auftrag
     nb.logging.disable(nb.logging.CRITICAL)
     l = None
     try:
         l = Lauf(saat, profil, tage)
         v = l.laufe()
-        return saat, profil, v, dict(l.statistik), dict(l.w.fehler)
+        return saat, profil, v, dict(l.statistik), dict(l.w.fehler), l.w.b.protokoll if v else []
     except BaseException as exc:
         if l:
             l.aushaken()
-        return saat, profil, [f"PRUEFSTAND: {''.join(traceback.format_exception(exc)[-4:])}"], {}, {}
+        return saat, profil, [f"PRUEFSTAND: {''.join(traceback.format_exception(exc)[-4:])}"], {}, {}, l.w.b.protokoll if l else []
 
 
 def leise():
@@ -1147,12 +1181,14 @@ if __name__ == "__main__":
     with mp.Pool(a.prozesse, initializer=leise) as pool:
         for profil in ([a.profil] if a.profil else list(PROFILE)):
             gesamt, fehlerarten, bruch = Counter(), Counter(), []
-            for saat, _, v, st, f in pool.imap_unordered(ein_lauf, [(s, profil, a.tage) for s in range(a.ab, a.ab + a.laeufe)]):
+            for saat, _, v, st, f, ablauf in pool.imap_unordered(ein_lauf, [(s, profil, a.tage) for s in range(a.ab, a.ab + a.laeufe)]):
                 gesamt.update(st); fehlerarten.update(f)
                 if v:
-                    bruch.append((saat, v))
+                    bruch.append((saat, v, ablauf))
             schlecht += len(bruch)
             print(f"== {profil}: {a.laeufe} Laeufe zu {a.tage} Tagen, {len(bruch)} mit Verstoss | {dict(gesamt)} | Fehler im Durchlauf {dict(fehlerarten)}", flush=True)
-            for saat, v in sorted(bruch)[:a.zeigen]:
+            for saat, v, ablauf in sorted(bruch)[:a.zeigen]:
                 print(f"   Saat {saat}: {v[0][:600]}", flush=True)
+                if a.laut:
+                    print(f"---- Ablauf {profil} {saat}", *ablauf, f"---- Ende {profil} {saat}", sep="\n", flush=True)
     sys.exit(bool(schlecht))
