@@ -7,7 +7,8 @@ Start:  python tests/test_bot_luecken.py   (aus dem Projektordner, venv aktiv)""
 import json
 
 import httpx
-from bot_hilfen import MELDUNGEN, S, UHR, Broker, alle, bot, fehler, frisch, gemeldet, geschlossen, kaufe, kaufsignal, trade
+from bot_hilfen import (MELDUNGEN, S, UHR, Broker, alle, bot, fehler, frisch, gemeldet, geschlossen, kaufe, kaufsignal, ohne_abfragepausen,
+                        trade)
 
 from app.trading212_client import Trading212ApiError
 
@@ -441,6 +442,30 @@ def test_28_kill_stop_von_hand_storniert():
         b.stoere("GET", "/history/orders", 500, mal=ausfall)
         r = e.kill()
         assert verkauft(b) == [1.0] and b.menge(AAA) == 2.0 and r["closed_positions"] == [AAA], (ausfall, verkauft(b), r)
+
+
+def test_29_kaufauftrag_ueber_einen_betrag():
+    """In der App wartet ein Kauf des Menschen ueber 100 Dollar, die Liste nennt dazu keine Stueckzahl. Das ist kein Verkauf: Faellt die Aktie unter den
+    Stop, verkauft der Bot sie trotzdem"""
+    b, e = position()
+    b.orders.append({"id": 900, "ticker": AAA, "type": "MARKET", "side": "BUY", "status": "NEW", "quantity": 1.0, "createdAt": "2026-03-10T15:01:00Z"})
+    b._zeige = lambda o: {**Broker._zeige(o), **({"quantity": None, "value": 100.0} if o["id"] == 900 else {})}
+    b.titel[AAA]["kurs"] = 94.9
+    e._tick(S)
+    assert verkauft(b) == [1.0] and trade(e, AAA) is None, (verkauft(b), MELDUNGEN)
+
+
+def test_30_kill_auch_das_depot_hinkt_nach():
+    """Kill-Switch genau in dem Moment, in dem der Stop im Markt verkauft, und auch das Depot zeigt das erst nach acht Sekunden. So lange wartet der
+    Kill-Switch. Sonst verkaufte er eine Aktie des Menschen"""
+    b, e = position(eigene=2.0)
+    ohne_abfragepausen(e)
+    beginn, alt = UHR.jetzt, b._bearbeite("GET", DEPOT, None, {}).json()
+    b.historie_nach_s = 8.0
+    b.kurs(AAA, 94.5)
+    b.stoere("GET", DEPOT, lambda: httpx.Response(200, json=alt) if UHR.jetzt - beginn < 8 else b._bearbeite("GET", DEPOT, None, {}), mal=99)
+    r = e.kill()
+    assert not verkauft(b) and b.menge(AAA) == 2.0 and r == {"closed_positions": [AAA], "errors": []}, (verkauft(b), r)
 
 
 if __name__ == "__main__":
