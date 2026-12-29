@@ -905,17 +905,13 @@ class Lauf:
         if self.pr.get("klein") and self.z2.random() < 0.7:         # fuer 1,20 Euro bis 0,5 % vom Bestand des Bots
             menge = round(self.z2.uniform(1.2, max(2.5, 0.005 * b.bot * b.kurs)) / b.kurs, 5)
             if self.z2.random() < 0.65 and b.bar > 300:
-                b.mensch_handelt(menge)
+                self.mensch_kauft(menge)
             elif b.menge > menge and not b.offen():
                 b.mensch_handelt(-menge)
             return
         was = z.choice(["kauft", "kauft", "verkauft eigene", "verkauft vom Bot", "verkauft vom Bot", "zahlt ein", "hebt ab", "bestaetigt"])
         if was == "kauft" and b.bar > 200:
-            b.mensch_handelt(round(z.uniform(0.05, 0.4) * b.bar / b.kurs, 5))
-            if self.w.zustand.get("frage"):
-                # Der Bot vermisst Stuecke und hat danach gefragt. Kauft der Mensch jetzt welche, ohne sie einzutragen, haelt der Bot sie fuer
-                # die vermissten (bekannt, siehe gemeinsam/wissen/fallen.md). Hier traegt er sie ein, wie es in der Meldung steht.
-                self.eigene_speichern({TK: round(b.mensch, 6)})
+            self.mensch_kauft(round(z.uniform(0.05, 0.4) * b.bar / b.kurs, 5))
         elif was == "verkauft eigene" and b.mensch > 0:
             b.mensch_handelt(-round(b.mensch * z.choice([1.0, 1.0, 0.5]), 5) if b.mensch > 1e-4 else -b.mensch)
         elif was == "verkauft vom Bot" and b.bot * b.kurs > 20 and not b.offen():
@@ -926,6 +922,13 @@ class Lauf:
             b.einzahlen(-round(z.uniform(0.05, 0.5) * b.bar, 2))
         elif was == "bestaetigt" and b.mensch > 0:
             self.eigene_speichern({TK: round(b.mensch, 6)})
+
+    def mensch_kauft(self, menge):
+        self.w.b.mensch_handelt(menge)
+        if self.w.zustand.get("frage"):
+            # Der Bot vermisst Stuecke und hat danach gefragt. Kauft der Mensch jetzt welche, ohne sie einzutragen, haelt der Bot sie fuer
+            # die vermissten (bekannt, siehe gemeinsam/wissen/fallen.md). Hier traegt er sie ein, wie es in der Meldung steht.
+            self.eigene_speichern({TK: round(self.w.b.mensch, 6)})
 
     def eigene_speichern(self, zahl):
         """Hat er keine eigenen Stuecke mehr, loescht er die Datei oft, statt {} zu speichern. Beides muss dasselbe bedeuten."""
@@ -1183,6 +1186,9 @@ class Lauf:
                 self.mensch_gibt_frei(sofort=True)
             self.tick(20)
             letzter, tag = tag, naechster_handelstag(tag)
+        if w.sperre.exists():                               # erst am letzten Tag gefragt: Auch darauf antwortet er noch
+            self.mensch_gibt_frei(sofort=True)
+            self.tick(20)
         self.pruefe_bestand()
         if self.verstoesse:
             return
