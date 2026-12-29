@@ -24,7 +24,7 @@ Bot-Kapital = freies Bargeld + ETF-Stücke aus dem Journal des Bots. Es gibt kei
 
 Not-Aus bei 10 % unter dem Hoch, Tagesgrenze und Pause gelten wie sonst: Dann verkauft der Bot noch, kauft aber nicht. Achtung: Auch eine Auszahlung zählt wie ein Verlust und kann den Not-Aus auslösen (`betrieb.md`).
 
-Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade beim Broker wartet, storniert er. Geht nur ein Teil durch oder wird abgelehnt, versucht er es bis zu dreimal. War der letzte Kauf noch nirgends zu sehen, sucht er ihn bis zu 40 Sekunden lang, seine Antwort dauert dann entsprechend. Ist `journal.db` unlesbar, verkauft er höchstens, was er sich in `data/etf_modus.json` gemerkt hat. Ist die Börse zu, liegt der Verkauf bis zum nächsten Morgen beim Broker. Dann nichts zusätzlich in der App verkaufen. Seine Antwort sagt, was offen ist, der nächste Start bucht es nach.
+Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade beim Broker wartet, storniert er. Geht nur ein Teil durch oder wird abgelehnt, versucht er es bis zu dreimal. War der letzte Kauf noch nirgends oder nur in der Historie zu sehen, wartet er bis zu 40 Sekunden, bis die Stücke im Depot stehen, und verkauft sie mit. Seine Antwort dauert dann entsprechend. Tauchen sie nicht auf, nennt er die Stückzahl, und sie bleiben im Journal. Zeigt das Depot weniger als das Journal, verkauft er nur, was sicher dem Bot gehört, und nichts zweimal. Ist `journal.db` unlesbar, verkauft er höchstens, was er sich in `data/etf_modus.json` gemerkt hat. Ist die Börse zu, liegt der Verkauf bis zum nächsten Morgen beim Broker. Dann nichts zusätzlich in der App verkaufen. Seine Antwort sagt, was offen ist, der nächste Start bucht es nach.
 
 ## Meldungen und was zu tun ist
 | Meldung | Heißt | Tun |
@@ -51,10 +51,10 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 ## Nie doppelt senden: wie der Bot das sicherstellt
 - Vor jeder Order schreibt er seine Absicht in `data/etf_modus.json`. Nach einem Absturz oder einer verlorenen Antwort zählt nur, was der Broker zeigt: Bestand, offene Orders, Order-Historie.
 - „Nirgends zu finden“ heißt für ihn nicht „nichts passiert“. Hat der Broker die Order angenommen, entscheidet der Bestand erst am nächsten Tag. Hat er sie nie bestätigt, nach 10 Minuten und fünf vergeblichen Blicken. Hat sich im Depot erst ein Teil bewegt, wartet der Bot immer bis zum nächsten Tag.
-- Ein Titel, der plötzlich nicht mehr im Depot steht, gilt erst als verkauft, wenn die Historie es zeigt oder ein zweiter Blick drei Sekunden später dasselbe sieht. Einmal leer kommt das Depot auch bei einer Störung an.
+- Ein Titel, der plötzlich nicht mehr im Depot steht, gilt erst als verkauft, wenn die Historie es zeigt oder er fünfmal nacheinander fehlt, mit mindestens 30 Sekunden Abstand. Der Kill-Switch kann nicht Minuten warten, ihm reichen drei Blicke in rund 6 Sekunden. Bei einer Störung kommt das Depot auch mehrmals leer an.
 - Bucht er eine Order nach dem Bestand, kennt er ihre Nummer nicht. Er sucht sie noch drei Tage in der Historie, damit sie nicht als Order eines Menschen gilt.
 - Geht die Uhr des Rechners mehr als 100 Sekunden falsch, handelt er nicht: Er fände seine eigenen Orders nicht wieder.
-- Was ein Mensch in der App kauft oder verkauft, erkennt der Bot am Feld `initiatedFrom` der Order und hält es nie für seine eigene.
+- Was ein Mensch in der App kauft oder verkauft, erkennt der Bot am Feld `initiatedFrom` der Order und hält es nie für seine eigene. Handelt der Mensch in derselben Minute wie der Bot, ist offen, was das Depot beim Senden schon zeigte. Dann rechnet der Bot beides durch.
 - Ein anderer Verkauf oder der Kill-Switch läuft nie gleichzeitig (gemeinsame Sperre mit dem Rest des Bots).
 
 ## Grenzen

@@ -197,6 +197,9 @@ class Yahoo:
             alt = 15 if z.random() >= p.get("alt", 0) else z.choice([44, 46, 90, 600])
             t = wahr - timedelta(minutes=alt)
             k = self.m.etf(t)
+            if t.hour < 9:                                  # vor der Eroeffnung ist die letzte Kerze die vom Schluss davor
+                x = self.m.x[bisect.bisect_left(self.m.x, t.date()) - 1]
+                t = datetime(x.year, x.month, x.day, 17, 25, tzinfo=BERLIN)
             return self._rahmen([pd.Timestamp(t)], [k])
         if symbol == NDX:
             ny = wahr.astimezone(NEW_YORK)
@@ -688,6 +691,7 @@ TOLERANZ_EUR = 3.0          # Runden, Cent und die Bewegung zwischen Rechnen und
 class Lauf:
     def __init__(self, saat: int, profil: str, tage: int):
         self.saat, self.profil, self.pr = saat, profil, PROFILE[profil]
+        self.rest_eur = 3.0 if self.pr.get("klein") else 1.0          # so viel darf ohne Meldung liegen bleiben, siehe abweichung
         self.z = random.Random(f"{profil}-{saat}")
         self.z2 = random.Random(f"spaeter dazu-{profil}-{saat}")      # fuer neue Lagen, damit die alten Saaten ihren Ablauf behalten
         z = self.z
@@ -744,10 +748,11 @@ class Lauf:
             kill = threading.current_thread() is not threading.main_thread() or w.e._stop_event.is_set()
             if not kill and w.zustand.get("tag"):
                 soll = w.m.soll(date.fromisoformat(w.zustand["tag"]), w.einsatz, w.s["etf_taktik"] == "h1_bremse")
-                kapital, wert = b.bar + b.bot * k - b.eben_bewegt(1), (b.bot - offen + q) * k
+                bekannt = b.bot + b.genommen                # Stuecke des Bots, die ein Mensch eben verkauft hat, kennt nur das Journal noch
+                kapital, wert = b.bar + bekannt * k - b.eben_bewegt(1), (bekannt - offen + q) * k
                 if soll > 0 and wert < soll * kapital - 0.01 * kapital - TOLERANZ_EUR:
                     self.bruch("R2", f"Verkauf {-q:g} zu {k}: danach {wert:.2f} € im ETF, Ziel {soll:.1%} von {kapital:.2f} = {soll * kapital:.2f}")
-            if -q > b.bot - offen + 1e-6:
+            if -q > b.bot - offen + max(1e-6, 0.01 / k):    # um weniger als einen Cent darf er sich verrunden
                 self.bruch("R3", f"Verkauf {-q:g}, dem Bot gehoeren {b.bot:g}, davon schon im Verkauf {offen:g}, dem Menschen {b.mensch:g}")
 
     def bruch(self, regel, text):
@@ -831,9 +836,9 @@ class Lauf:
         rest = b.bot * b.kurs
         if any("abbruch" in r for r in res):
             self.bruch("R6", f"Kill-Switch abgebrochen: {gemeldet}")
-        if rest > 1.0 and not gemeldet:
+        if rest > self.rest_eur and not gemeldet:
             self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, gemeldet wurde nichts: {res}")
-        elif rest > 1.0:
+        elif rest > self.rest_eur:
             self.statistik["kill: Rest gemeldet"] += 1
             unterwegs = sum(abs(o["quantity"]) - o["filled"] for o in b.offen() if o["quantity"] < 0)
             if b.bot - unterwegs > 0.01 * max(b.bot, 1e-9) and (b.bot - unterwegs) * b.kurs > 5:
@@ -983,7 +988,7 @@ class Lauf:
         """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Fehlt weniger als 1 Euro, traegt
         der Bot es ohne Rueckfrage aus. Handelt ein Mensch oft winzige Mengen, summiert sich das auf ein paar Euro."""
         diff = self.w.b.bot - self.w.journal
-        spielraum = max(1.5e-6, 0.002 * max(self.w.journal, 0), 3.0 / self.w.b.kurs if self.pr.get("klein") else 0.0)
+        spielraum = max(1.5e-6, 0.002 * max(self.w.journal, 0), self.rest_eur / self.w.b.kurs if self.rest_eur > 1 else 0.0)
         return diff if abs(diff) > spielraum else 0.0
 
     def pruefe_bestand(self):

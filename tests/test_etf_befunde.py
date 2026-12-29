@@ -1348,6 +1348,200 @@ def kill_kauf_nicht_im_journal():
     return urteil(schlimm, f"{len(schlimm)} von 4: {schlimm}")
 
 
+# ------------------------------------------------------------------------------------------------ Grosse Zufallsrunden vom 29.12.2026
+def gleich_nach_der_order(w):
+    """Der Kill-Switch wird in dem Moment gedrueckt, in dem die Order des Bots rausgeht: Der Bot-Thread wartet nicht weiter."""
+    def druecken(wann, methode, pfad):
+        if wann == "nach" and methode == "POST":
+            w.e._stop_event.set()
+    w.b.haken = druecken
+    w.tick(1, pause=0)
+    w.b.haken = lambda *a: None
+
+
+@fall
+def kill_depot_spaeter_als_historie():
+    """Kill-Switch gleich nach einem Kauf. Die Historie zeigt ihn schon, das Depot erst Sekunden spaeter. Der Kill-Switch verkauft zuerst, was
+    das Depot zeigt, und den Rest, sobald der dort auftaucht. Taucht er nicht rechtzeitig auf, sagt er es. Im Journal bleibt er stehen."""
+    schlimm = []
+    for mensch in (0.0, 2.0):
+        for spaet in (0, 5, 15, 30, 300):
+            w, d = welt((1, 3)), folge(2)
+            if mensch:
+                w.b.mensch, w.b.einstand = mensch, 1500.0; w.b._stand()
+                w.uhr(d[0], 550); eigene_eintragen(w, mensch)
+            tag(w, d[0])
+            hatte = w.b.bot
+            w.uhr(d[1], 560)
+            w.b.verzug.update(pos=spaet)
+            gleich_nach_der_order(w)
+            t0 = Uhr.mono
+            r = w.e.kill()
+            dauer = Uhr.mono - t0
+            Uhr.vor(600)
+            name = f"Mensch {mensch:g}, Depot {spaet} s spaeter"
+            sag(f"   {name}: {r}, Bot besitzt danach {w.b.bot:g}, Mensch {w.b.mensch:g}, Journal {w.journal:g}, {dauer:.0f} s")
+            liegt = w.b.bot * w.b.kurs > 1
+            if (hatte < 1 or (liegt and (spaet < 300 or "NICHT verkauft" not in str(r["errors"]))) or w.b.mensch != mensch or not passt(w)
+                    or dauer > 150):
+                schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g}, {dauer:.0f} s, {r}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 10: {schlimm}")
+
+
+@fall
+def kill_verkauft_nichts_zweimal():
+    """Ein Mensch haelt eigene Stuecke im selben ETF (eingetragen) und hat aus Versehen welche des Bots verkauft. Der Kill-Switch darf nur
+    verkaufen, was ueber die eigenen hinausgeht, und das nur einmal. Auch wenn das Depot seinen Verkauf erst spaeter zeigt, die Order
+    noch wartet oder die Antwort fehlt. Dass dem Bot etwas fehlt, sagt er."""
+    schlimm = []
+    for weg in (0.3, 0.5, 0.7):                             # so viel vom Bestand des Bots hat der Mensch verkauft
+        for spaet in (0, 8, 25, 200):
+            for wie in ("sofort", "wartet", "halb", "verloren", "ohne Antwort", "erst abgelehnt"):
+                w, d = welt((3, 3)), folge(2)
+                w.b.mensch, w.b.einstand = 4.0, 1500.0; w.b._stand()
+                w.uhr(d[0], 550); eigene_eintragen(w, 4.0)
+                tag(w, d[0])
+                hatte = w.b.bot
+                w.uhr(d[1], 540)
+                w.b._buche(-round(hatte * weg, 5), 1500.0, "bot")
+                Uhr.vor(300)
+                w.b.verzug.update(pos=spaet)
+                w.b.naechste = [{"wartet": [(90, 1, None)], "halb": [(0.6, 0.5, "CANCELLED")]}.get(wie, "sofort")]
+                w.b.antwort = {"verloren": ["post_timeout_weg"], "ohne Antwort": ["post_504_da"], "erst abgelehnt": ["post_abgelehnt"]}.get(wie, [])
+                r = w.e.kill()
+                Uhr.vor(600)
+                name = f"{weg:.0%} fehlen, Order {wie}, Depot {spaet} s spaeter"
+                sag(f"   {name}: {r}, Bot besitzt danach {w.b.bot:g}, Mensch {w.b.mensch:g}, Journal {w.journal:g}")
+                if hatte < 3 or w.b.mensch != 4.0 or "NICHT verkauft" not in str(r["errors"]) or (wie in ("sofort", "erst abgelehnt") and w.b.bot > 1e-6):
+                    schlimm.append(f"{name}: Bot {w.b.bot:g}, Mensch {w.b.mensch:g} (soll 4), {r['errors']}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 72: {schlimm[:4]}")
+
+
+@fall
+def depot_mehrmals_leer():
+    """Ein Verkauf kommt nie beim Broker an, die Antwort fehlt. Danach zeigt Trading 212 das Depot ein paar Minuten lang leer, nicht nur einmal.
+    Auch das belegt keinen Verkauf: Der Bot muss ihn neu senden."""
+    schlimm = []
+    for art, stufen in (("alles", (3, 0, 0)), ("einen Teil", (3, 1, 1))):
+        for ab in (60, 420, 610):                           # so viele Sekunden nach der Order beginnt die Stoerung
+            for minuten in (2, 3, 4):
+                w, d = welt(stufen), folge(3)
+                tag(w, d[0])
+                hatte = w.b.bot
+                w.uhr(d[1], 560)
+                w.b.antwort = ["post_504_weg"]
+                w.tick(1)
+                a = w.zustand["absicht"]
+
+                def stoer(pfad):
+                    if pfad in ("/equity/portfolio", "/equity/positions") and ab <= time.time() - a["zeit"] < ab + 60 * minuten:
+                        return httpx.Response(200, json=[])
+                w.b.get_antwort = stoer
+                w.tick(30)
+                name = f"verkauft {art}, Depot ab {ab} s fuer {minuten} min leer"
+                lage(w, name)
+                verkauft = [o["filled"] for o in w.b.orders if o["quantity"] < 0]
+                if hatte < 3 or not passt(w) or len(verkauft) != 1 or abs(verkauft[0] - a["stueck"]) > 0.01:
+                    schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, Verkaeufe {verkauft}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 18: {schlimm}")
+
+
+@fall
+def mensch_kauft_waehrend_order_wartet():
+    """Der Kauf des Bots wartet 20 Minuten beim Broker. In der Zeit kauft ein Mensch denselben ETF. Spaeter verkauft er seine Stuecke wieder
+    und dazu die Haelfte derer des Bots: Der Bot darf nur die Haelfte austragen."""
+    schlimm = []
+    for nach in (60, 900):                                  # so viele Sekunden nach der Order des Bots kauft der Mensch
+        w, d = welt((0, 3, 3, 3)), folge(4)
+        tag(w, d[0])
+        w.uhr(d[1], 560)
+        w.b.naechste = [[(1200, 1, None)]]
+        w.tick(1)
+        Uhr.vor(max(0.0, nach - 60))
+        w.b.mensch_handelt(1.5)
+        w.tick(30); lage(w, "Tag 2, beide haben gekauft")
+        w.uhr(d[2], 560); w.tick(3)
+        w.b.mensch_handelt(-1.5)
+        w.tick(3)
+        w.b.mensch_handelt(-round(w.b.bot / 2, 5))
+        w.tick(12); lage(w, f"Tag 3, Mensch kaufte {nach} s nach der Order")
+        if w.b.bot < 1 or not passt(w):
+            schlimm.append(f"Mensch kaufte nach {nach} s: Bot {w.b.bot:g}, Journal {w.journal:g}")
+        w.zu()
+    return urteil(schlimm, f"{schlimm}")
+
+
+@fall
+def mensch_kauft_kurz_vor_verlorener_order():
+    """Ein Mensch kauft oder verkauft denselben ETF kurz vor einer Order des Bots, die nie ankommt. Das Depot zeigte seine Order da schon, oder
+    noch nicht. Beides darf der Bot nicht fuer die Ausfuehrung seiner eigenen halten."""
+    schlimm = []
+    for wie in ("Verkauf", "Kill-Switch"):
+        for seine in (0.4, -0.4):
+            for davor, spaet in ((90, 0), (20, 0), (20, 60)):      # Sekunden vor der Order, so viel spaeter zeigt sie das Depot
+                w, d = welt((3, 1, 1)), folge(3)
+                w.b.mensch, w.b.einstand = 2.0, 1500.0; w.b._stand()
+                w.uhr(d[0], 550); eigene_eintragen(w, 2.0)
+                tag(w, d[0])
+                w.uhr(d[1], 540); w.tick(1)
+                w.uhr(d[1], 560)
+                Uhr.vor(-davor % 60)
+                w.b.verzug.update(pos=spaet)
+                w.b.antwort = ["post_504_weg"]
+                w.b.mensch_handelt(seine)
+                Uhr.vor(davor)
+                if wie == "Verkauf":
+                    w.tick(1)
+                else:
+                    r = w.e.kill()
+                    sag("   Kill-Switch meldet:", r)
+                a = w.zustand.get("absicht") or (w.zustand.get("notverkauf") or [None])[0]
+                w.b.verzug.update(pos=0)
+                if wie == "Kill-Switch":
+                    w.neustart()
+                w.e._pause_event.set()                      # nur klaeren, danach keine Kaeufe
+                w.tick(14)
+                tag(w, d[2], n=12)
+                name = f"{wie}, Mensch {seine:+g} Stueck {davor} s davor, im Depot {spaet} s spaeter"
+                lage(w, name)
+                if not a and spaet == 0 and seine > 0 or not passt(w):
+                    schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, Order {'da' if a else 'fehlt'}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 12: {schlimm}")
+
+
+@fall
+def kill_neben_halbem_kauf():
+    """Ein Kauf ist erst zum Teil ausgefuehrt, das Depot zeigt den Teil schon, die Historie noch nicht. Der Kill-Switch storniert den Rest und
+    verkauft, seine Order kommt nie an. Am naechsten Tag ist geklaert, was gekauft wurde: Verkauft ist deshalb noch nichts."""
+    schlimm = []
+    for spaet in (0, 60):                                   # zeigt das Depot den Teilkauf vor oder nach der Order des Kill-Switch?
+        w, d = welt((1, 3, 3)), folge(3)
+        tag(w, d[0])
+        hatte = w.b.bot
+        w.uhr(d[1], 560)
+        w.b.verzug.update(pos=spaet, hist=600)
+        w.b.naechste = [[(0.6, 0.3, None)]]
+        gleich_nach_der_order(w)
+        Uhr.vor(5)
+        w.b.antwort = ["post_504_weg"]
+        r = w.e.kill()
+        sag("   Kill-Switch meldet:", r)
+        w.b.verzug.update(pos=0, hist=0)
+        verkaeufe = [q for _, q, _ in w.b.posts if q < 0]
+        w.neustart()
+        w.e._pause_event.set()
+        tag(w, d[2], n=12)
+        lage(w, f"Depot {spaet} s spaeter")
+        if hatte < 1 or w.b.bot <= hatte or len(verkaeufe) != 1 or not r["errors"] or not passt(w):
+            schlimm.append(f"Depot {spaet} s spaeter: Bot {w.b.bot:g} (vorher {hatte:g}), Journal {w.journal:g}, Verkaeufe {verkaeufe}, {r}")
+        w.zu()
+    return urteil(schlimm, f"{schlimm}")
+
+
 # ------------------------------------------------------------------------------------------------ kleine Konten
 @fall
 def kleine_konten():
