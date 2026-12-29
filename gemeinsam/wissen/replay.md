@@ -1,15 +1,15 @@
 # Replay: der echte Bot auf alten Kursen
 
-Stand: 2026-12-28 · Auftrag Oliver · Code `sim/replay/`, Test `tests/test_replay.py` · Nur Simulation: kein Konto, keine Schlüssel, kein Netz.
+Stand: 2026-12-29 · Auftrag Oliver · Code `sim/replay/`, Test `tests/test_replay.py` · Nur Simulation: kein Konto, keine Schlüssel, kein Netz.
 
 ## Kurz
 - **Was es ist:** Der unveränderte Bot-Code aus `app/` läuft über alte Kurse. Ersetzt sind nur Uhr, Trading 212, Kursabruf und Meldungen. Ein Prüfer kontrolliert nach jedem Durchlauf, ob der Bot seine Regeln einhält.
-- **Was gelaufen ist:** zehn Läufe über je zehn Jahre (2017 bis 2026-12-24) und je 380 kurze Läufe mit Störungen auf dem Bot von heute, mit PR #8 und mit der Bot-Härtung.
+- **Was gelaufen ist:** zehn Läufe über je zehn Jahre (2017 bis 2026-12-24) und je 380 kurze Läufe mit Störungen auf dem Bot von heute, mit PR #8, mit der Bot-Härtung und mit PR #30.
 - **Taktik:** Der echte Bot verdient damit nichts: im Mittel −1,7 % in zehn Jahren (je nach Tagesverlauf −4,9 bis +2,3 %, PF 0,97). Der Tages-Backtest zeigt für dieselbe Zeit +18 % (PF 1,38). Knapp die Hälfte des Abstands (10 von 24 R) kommt von schlechteren Kursen: Der Backtest kauft genau am Ausbruch, der Bot wartet nach der Eröffnung 30 Minuten und zahlt dann rund 0,5 % mehr. Der Rest sind andere Trades, das ist großteils Zufall.
 - **Code ohne Störungen:** In zehn Läufen über je zehn Jahre kein schwerer Regelbruch. Nur das Journal ist zu schön: Es zeigt im Mittel 7 € Gewinn, das Konto hat 17 € verloren.
-- **Code mit Störungen** (Netz weg, Neustart, Antwort verloren …): In 140 von 380 Läufen verletzt der Bot von heute eine wichtige Regel, mit PR #8 in 84, mit der Bot-Härtung (PR #19) in 45. Ohne Meldung an den Menschen bleiben davon 127, 73 und 11. Die 11 haben alle dieselbe Ursache: Nach einem Neustart hat der Bot vergessen, dass ihn jemand pausiert hat. Die Ursachen stehen in der Fehlerliste: 12 schwere, 8 mittlere, 3 niedrige.
-- **Empfehlung (nicht entschieden):** 1. PR #8 und PR #19 mergen, vorher in PR #19 noch die vergessene Pause beheben (Fehler 11). 2. Vor jedem Neustart mit neuem Bot-Code Störungsläufe rechnen. 3. Mit der Swing-Taktik kein echtes Geld. Das entscheidet Dilara.
-- **Offen:** der große Störungslauf auf dem gehärteten Bot und der ETF-Modus, siehe „Offen“.
+- **Code mit Störungen** (Netz weg, Neustart, Antwort verloren …), gemessen am 2026-12-29: Der Bot auf `main` verletzt in **135 von 380** Läufen eine wichtige Regel, in 123 davon sagt er nichts. Mit PR #30 sind es **7**, alle bei einem Netzausfall mitten im Kauf, und er meldet jeden selbst. Zahlen je Störungsart unten, die Ursachen stehen in der Fehlerliste.
+- **Empfehlung (nicht entschieden):** 1. PR #30 mergen, er enthält alle Behebungen. 2. Vor jedem Neustart mit neuem Bot-Code Störungsläufe rechnen. 3. Mit der Swing-Taktik kein echtes Geld. Das entscheidet Dilara.
+- **Offen:** der ETF-Modus und ein Nachtlauf mit mehreren Tausend Störungen, siehe „Offen“.
 
 ## Starten
 | Was | Befehl | Dauer |
@@ -96,9 +96,9 @@ Ob ein früherer Kauf besser wäre, könnte der Replay messen. Das wäre eine ne
 - Das nachgebaute Trading 212 folgt den am Übungskonto gemessenen Antworten und der API-Doku (`architektur.md`). Ausgeführte Orders sind dort noch nicht gemessen, und die Ablehnung `price-too-far` ist nicht nachgebaut. Der erste echte Trade bleibt der erste echte Test.
 
 ## Offen
-1. **Großer Störungslauf auf dem gehärteten Bot.** Gerechnet sind 380 Läufe (20 je Störungsart, Starttage 2017 bis 2026). Seltene Fehler finden erst mehrere Tausend. In der Nacht auf den 2026-12-28 ist das nicht mehr gelaufen. Nachholen, möglichst über Nacht, mit dem Ordner des Branches `oliver/bot-haertung`:
-   `python -m sim.replay stoerung --von 2004-06-01 --laeufe 7600 --prozesse 20 --app "<Ordner>" --name nacht_haertung`
-   Das sind 400 Läufe je Störungsart. Ohne `--bruchteile`, damit die Antworten wie in der echten API aussehen.
+1. **Nachtlauf mit Störungen auf dem gehärteten Bot.** Gerechnet sind 380 Läufe je Stand (20 je Störungsart, Starttage 2017 bis 2026), zuletzt am 2026-12-29. Seltene Fehler finden erst mehrere Tausend:
+   `python -m sim.replay stoerung --von 2004-06-01 --laeufe 7600 --prozesse 5 --app "<Ordner>" --name nacht`
+   Das sind 400 Läufe je Störungsart, mit 5 Prozessen rund 6 Stunden. Ohne `--bruchteile`, damit die Antworten wie in der echten API aussehen.
 2. **ETF-Modus.** Was dem Replay dafür fehlt, steht unten.
 3. **Ausgeführte Orders** am Übungskonto messen und mit dem nachgebauten Trading 212 vergleichen (Felder, Kurse, Zeitpunkt).
 
@@ -143,8 +143,32 @@ Nachstellen: `python -m sim.replay stoerung --bruchteile --laeufe 1 --zeige --ar
 | 22 | **Ersatz-Verkaufskurs mischt Währungen.** Der Weg über den Kontostand vergleicht Euro mit Dollar und greift nur, wenn beide fast gleich viel wert sind. Nur gelesen, nicht nachgestellt | `app/bot_engine.py:748-753` | – | offen | behoben mit PR #26 |
 | 23 | **Leere Konto-Antwort am Tagesbeginn.** Meldet Trading 212 als ersten Wert des Tages 0 €, ist das Tageslimit für diesen Tag aus. Nur gelesen, nicht nachgestellt | `app/bot_engine.py:235`, `app/risk_manager.py:48-60` | – | offen | behoben |
 
-## Störungsläufe: main, PR #8 und Bot-Härtung
-Je Störungsart 20 kurze Läufe, für alle drei Stände dieselben. Gezählt sind Läufe mit mindestens einem schweren Verstoß, in Klammern: davon ohne Meldung an den Menschen.
+## Störungsläufe: main gegen PR #30 (2026-12-29)
+Je Störungsart 20 kurze Läufe, für beide Stände dieselben. Gezählt sind Läufe mit mindestens einem schweren Verstoß, in Klammern: davon ohne Meldung an den Menschen. Bot-Code: `main` (`5164263`) und PR #30 (`0a9da30`).
+
+| Störungsart | main | PR #30 |
+|---|---|---|
+| `aktiensplit` | 19 (18) | 0 |
+| `antwort_verloren` | 16 (14) | 0 |
+| `serverfehler` | 15 (13) | 0 |
+| `gemischt` | 15 (13) | 0 |
+| `datei_kaputt` | 14 (12) | 0 |
+| `not_aus` | 11 (11) | 0 |
+| `pause` | 11 (11) | 0 |
+| `neustart` | 9 (9) | 0 |
+| `hand_verkauf` | 9 (7) | 0 |
+| `netz_weg` | 8 (7) | 7 (0) |
+| `kill_switch` | 6 (6) | 0 |
+| `spaet_sichtbar` | 2 (2) | 0 |
+| die übrigen sieben | 0 | 0 |
+| **zusammen (380 Läufe)** | **135 (123)** | **7 (0)** |
+
+- **Die sieben:** Das Netz fällt mitten im Kauf aus. So lange (8 bis 19 Minuten) fehlen Journal-Eintrag und Stop, das lässt sich nicht verhindern. Der Bot meldet es und trägt den Kauf nach, sobald das Netz wieder da ist.
+- **Der Prüfstand selbst hatte zwei Fehler** (behoben im Branch `oliver/replay-start`): Nach einem Absturz drückte er auf „Start“ und hob damit eine Pause auf. Und nach einem Aktiensplit galt jeder neue Stop als gesunken. Mit dem alten Prüfstand hatte PR #30 deshalb 35 statt 7 Läufe mit Verstoß.
+- **Was ein Mensch nebenbei in der App tut,** prüft der Replay nur grob (`hand_verkauf`). Genauer tun das die Zufallstests aus PR #30 (`tests/nachbau_swing.py`, `tests/nachbau_etf.py`).
+
+## Ältere Messung: main, PR #8 und Bot-Härtung
+Gemessen in der Nacht auf den 2026-12-28 mit dem alten Prüfstand, deshalb nicht genau mit der Tabelle darüber vergleichbar. Je Störungsart 20 kurze Läufe, für alle drei Stände dieselben. Gezählt sind Läufe mit mindestens einem schweren Verstoß, in Klammern: davon ohne Meldung an den Menschen.
 
 | Störungsart | main | PR #8 | Härtung |
 |---|---|---|---|
