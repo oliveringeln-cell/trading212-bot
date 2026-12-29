@@ -301,10 +301,10 @@ def test_05_einsatz_null_oder_negativ():
 # ================================================================ Mengen und Schritte
 def test_06_order_unter_einem_euro():
     """Trading 212 nimmt keine Order unter 1 Euro an. Auch wenn swing_min_order_value auf 0 steht, sendet der Bot sie nicht."""
-    for bar, erwartet in ((1.8, []), (3.2, [0.0158])):                    # die Haelfte davon, 1 % bleibt als Reserve
+    for bar, erwartet in ((1.8, []), (3.2, [0.016])):                     # Er soll die Haelfte anlegen: 0,90 Euro und 1,60 Euro
         w = Welt(bar=bar, swing_min_order_value=0.0); w.b.erlaubt = w.b.gelernt = 4
         Boerse.lage = "hoch"; w.tick(3)
-        assert len(w.orders) == len(erwartet) and meldung("Order zu klein") == (not erwartet), (bar, w.orders, MELDUNGEN)
+        assert w.orders == erwartet and meldung("Order zu klein") == (not erwartet), (bar, w.orders, MELDUNGEN)
         assert w.zustand["erledigt"]
     print("OK 06: keine Order unter 1 Euro, auch nicht mit der Einstellung 0")
 
