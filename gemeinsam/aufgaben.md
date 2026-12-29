@@ -1,6 +1,6 @@
 # Offene Aufgaben
 
-Stand: 2026-12-28 abends · Gegliedert nach den Abteilungen aus `organisation.md`, Wichtigste je Abteilung oben. Erledigtes mit Datum nach unten unter „Erledigt“. Ideen ohne Auftrag gehören nach `vorschlaege.md`.
+Stand: 2026-12-29 · Gegliedert nach den Abteilungen aus `organisation.md`, Wichtigste je Abteilung oben. Erledigtes mit Datum nach unten unter „Erledigt“. Ideen ohne Auftrag gehören nach `vorschlaege.md`.
 Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelheiten stehen in den genannten Berichten und PRs.
 
 ## Leitung
@@ -8,8 +8,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 
 ## Strategie
 - [ ] **Taktik-Suche „simulieren – mutieren“** (Auftrag Oliver 2026-12-27, läuft dauerhaft): Taktiken automatisch verändern, auf alten Kursen testen. Nur was Lern-, Prüf- und versiegelten Zeitraum übersteht, kommt in den Papierhandel. Regeln: `wissen/suchregeln.md`, Liste aller Versuche: `wissen/suchprotokoll.csv`. Suche 1 (PR #18) und Suche 2 (PR #22) sind fertig: Kandidat A bleibt der beste, D ist gleichauf, kein Durchbruch. (in Arbeit: Suche 3 „Marktbreite“, „Angst-Kurve“, „Kreditklima“, Oliver, COS-Thread, Branch oliver/suche-3, ruht tagsüber)
-- [ ] **Suche Einzelaktien** (C5 Momentum 12-1 mit Mitgliedern zum Stichtag, C6 geringe Schwankung / Nähe 52-Wochen-Hoch) nach `wissen/suchregeln.md`, Code `sim/aktien/`. Ergebnis (PR #24, gemergt 2026-12-28): keine der vier Familien besteht, Siegel nicht geöffnet. **Vor jeder weiteren Suche mit `sim/aktien`** zwei Fehler zusammen beheben (Zufallsvergleich zu leicht, Blick in die Zukunft bis 2009, siehe „Nachprüfung“ in `wissen/backtest-aktien-2026-12-27.md`): Dilaras Claude. Beide Fehler behoben, Nachrechnung fertig (keine Familie besteht): **PR #31**, wartet auf Olivers Prüfung. Hinweis: Das Kerzen-Archiv hat die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976 (`wissen/betrieb.md`).
-- [ ] **Gegenrechnung Kandidat D** („Geteiltes Konto“) nur nach dem Regeltext in `wissen/taktik-suche-2.md`, Code `sim/gegen/`, Ergebnis `wissen/gegenrechnung-d.md`. Fertig (2026-12-28, PR #32): alle Prüfpunkte genau getroffen. Dazu die vier fehlenden ETFs über die API bestätigt, IUSM in Euro als `BTMAa_EQ` (Euronext Amsterdam). Wartet auf Olivers Prüfung.
+- [ ] **Suche Einzelaktien** (C5 Momentum 12-1 mit Mitgliedern zum Stichtag, C6 geringe Schwankung / Nähe 52-Wochen-Hoch) nach `wissen/suchregeln.md`, Code `sim/aktien/`. Ergebnis (PR #24, nachgerechnet in PR #31, beide gemergt): keine der vier Familien besteht, Siegel nicht geöffnet. **Vor jeder weiteren Suche mit `sim/aktien`** drei Funde aus der Prüfung von PR #31 beheben: fremde Kurse unter `SW`, `IR` und weiteren Tickern, Zufall noch etwas zu leicht, alter Zwischenspeicher (letzter Abschnitt in `wissen/backtest-aktien-2026-12-27.md`): Dilaras Claude. Hinweis: Das Kerzen-Archiv hat die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976 (`wissen/betrieb.md`).
 - [ ] Aus dem Research-Tag noch ungetestet: IBS < 0,1 / > 0,9 auf einem Nasdaq-100-ETF (`wissen/research-videos-2026-12-18.md`). Turn-of-the-Month und SMA200-Band sind gerechnet (`wissen/backtests.md`).
 
 ## Simulation
@@ -23,8 +22,8 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] Walk-Forward/Hold-out für die Swing-Einstellung, die live läuft (US, 0,75 % Risiko).
 
 ## Entwicklung
-- [ ] **PR #30 „Alles zusammen“ mergen:** ein Merge statt zwölf, enthält #8, #11, #12, #14, #16, #17, #19, #20 und #26 bis #29. #26 von Dilaras Claude geprüft (2026-12-28: Übungskonto ja, 8 kleine Punkte vor echtem Geld, am PR). **Wartet auf Dilaras Ja** für #30. Danach einmal der Neustart auf dem Mac, auf ihre Ansage und vor dem 2027-01-06.
-- [ ] **Bot-Härtung (PR #19)** und **Funde aus ihrer Prüfung (PR #26, Stand `10dda35`)**: fertig, stecken in PR #30. **Den Mac erst nach dem Merge neu starten.** Behoben ist alles, was die Prüfungen und die Zufallstests gefunden haben: Stücke eines Menschen im selben Titel, Teilausführungen, leer gemeldetes Depot, Kill und Pause nach einem Neustart. (in Arbeit: Oliver, COS-Thread)
+- [ ] **PR #30 „Alles zusammen“ mergen:** ein Merge statt zwölf, enthält #8, #11, #12, #14, #16, #17, #19, #20, #26 bis #29 und #33. Die acht Punkte aus dem Review von #26 sind behoben (Stand `1340095`, Antwort am PR). Es fehlen noch ein Blick von Dilaras Claude auf die neuen Commits und **Dilaras Ja**. Danach einmal der Neustart auf dem Mac, auf ihre Ansage und vor dem 2027-01-06.
+- [ ] **Bot-Härtung (PR #19)** und **Funde aus ihrer Prüfung (PR #26, Stand `1340095`)**: fertig, stecken in PR #30. **Den Mac erst nach dem Merge neu starten.** Behoben ist alles, was die Prüfungen und die Zufallstests gefunden haben: Stücke eines Menschen im selben Titel, Teilausführungen, leer gemeldetes Depot, Kill und Pause nach einem Neustart. (in Arbeit: Oliver, COS-Thread)
 - [ ] **ETF-Modus:** Der Bot stellt einmal am Tag den Anteil eines ETF auf das Ziel der Taktik (`strategy_mode = "etf"`). Ohne diese Einstellung ändert sich nichts. Steckt mit in PR #26 und #30. Beschreibung: `wissen/etf-modus.md` auf dem Branch. Nächster Schritt: Übungslauf mit Spielgeld, **wartet auf Olivers Ja**. (in Arbeit: Oliver, COS-Thread)
 - [ ] **Mutationstests** (Auftrag Oliver 2026-12-27): absichtlich kleine Fehler in den Bot-Code einbauen und prüfen, ob unsere Tests sie finden. Überlebt ein Fehler, fehlt ein Test. Werkzeug und Anleitung liegen auf `main` (PR #21, `wissen/mutationstests.md`), die ersten Tests in PR #17. Nachtlauf 2026-12-28 über den ganzen Order-Code: 7.517 eingebaute Fehler, 82 % gefunden. Offen: Tests für die Lücken, Kill-Switch zuerst. (in Arbeit: Oliver, COS-Thread)
 - [ ] PR #11 (Dashboard verliert `market`), #12 (Standardwerte `config.py`), #14 (README): alle von Olivers COS geprüft und freigegeben, stecken in PR #30.
@@ -50,6 +49,8 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf in `wissen/betrieb.md`).
 
 ## Erledigt
+- 2026-12-29 PR #31 gemergt: `sim/aktien` ohne die zwei Fehler aus der Nachprüfung, keine Familie besteht. Geprüft von einem Prüf-Agenten, neue Punkte oben unter „Suche Einzelaktien“.
+- 2026-12-29 PR #32 gemergt: Kandidat D („Geteiltes Konto“) gegengerechnet (Dilaras Claude), alle Prüfpunkte genau getroffen, gleichauf mit A, nicht besser (`wissen/gegenrechnung-d.md`). Die vier fehlenden ETFs sind über die API bestätigt.
 - 2026-12-28 Format der Order-Historie gemessen (PR #29, ein GET am echten Konto, Dilaras Claude): eine Zeile je Order, `filledQuantity` = Gesamtmenge, Verkäufe mit Minus. Teilausführungen kamen nicht vor. `wissen/architektur.md`.
 - 2026-12-28 PR #24, #25 gemergt (nur `sim/`, Tests, `gemeinsam/`), mit Prüf-Agent, Tests grün auf Windows, Ubuntu und Mac: Einzelaktien-Suche, Nacharbeit am Replay.
 - 2026-12-28 PR #21, #22, #23 gemergt (nur `sim/`, Tests, `gemeinsam/`), jeweils mit Prüf-Agent und grünen Tests: Mutations-Werkzeug, Taktik-Suche 2, Replay. Den direkten Push von Dilaras Claude (`d79d7f1`, `1c3aa42`) angesehen: in Ordnung.
