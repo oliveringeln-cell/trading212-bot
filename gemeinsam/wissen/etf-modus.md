@@ -37,7 +37,7 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 | „heute nicht gehandelt“ | Das Handelsfenster ist zu, der Plan nicht erledigt. Der Grund steht dabei | Nichts. Kommt es mehrere Tage hintereinander: nachsehen |
 | „… von Hand verkauft“ | Jemand hat in der App Stücke des Bots verkauft. Sie sind ausgetragen, Käufe ruhen | War das gewollt? Zum Weiterhandeln `data/order_unklar.json` löschen |
 | „Verkauf von … nachgetragen“ | Bei Trading 212 steht ein Verkauf des Bots, den er nach einem Neustart nicht mehr kannte, vermutlich vom Kill-Switch bei voller Platte | Platz auf der Platte prüfen, sonst nichts |
-| „Bestand in … unklar“ | Es liegen weniger Stücke da als erwartet, und kein Verkauf ist zu finden | In der App nachsehen. Der Text sagt, welche Datei zu berichtigen oder zu löschen ist |
+| „Bestand in … unklar“ | Es liegen weniger Stücke da als erwartet, und kein Verkauf ist zu finden | In der App nachsehen. Der Text sagt, welche Datei zu berichtigen oder zu löschen ist. Handelst du danach noch einmal, bevor er sich gemeldet hat, fragt er neu |
 | „unbekannte Stücke …“ | Im Konto liegen mehr Stücke des ETF, als der Bot gekauft hat | Der Bot fasst sie nicht an, kauft aber nichts. Gehören sie dir: die Zeile aus der Meldung in `data/eigene_bestaende.json` speichern |
 | „Aktiensplit …“ | Andere Stückzahl, gleicher Wert. Das Journal ist angepasst | Nichts |
 | „Zustandsdatei unlesbar“ | `data/etf_modus.json` ist kaputt. Käufe ruhen | Bestand in der App mit dem Journal vergleichen, dann `data/order_unklar.json` löschen |
