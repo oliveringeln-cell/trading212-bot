@@ -94,7 +94,7 @@ def verschobene_regel(gruppe: str, taktik: dict, R: dict, n: int = 1000) -> dict
 
 def alle_verschoben(f, R: dict, n: int = 1000) -> dict:
     """Nachträglich ergänzt, entscheidet nichts: Wie oft schlägt A irgendeine Variante der Familie, wenn der Warner zur falschen Zeit warnt?
-    Je Verschiebung (dieselbe Ziehung wie in der Verschiebe-Probe) werden alle Varianten in beiden Zeiträumen aus „besser als A“ gerechnet.
+    Je Verschiebung (gezogen wie in der Verschiebe-Probe, aber mit anderem Startwert) werden alle Varianten in beiden Zeiträumen aus „besser als A“ gerechnet.
     Gemessen wird der Calmar geteilt durch den von A, für „beide“ zählt der schlechtere der zwei Zeiträume. So ist die Auswahl aus allen
     Varianten eingerechnet, und verglichen wird genau das, worum es geht. Die amtliche Probe vergleicht dagegen Werte über neun Märkte."""
     V = warner.Verschoben(f.name, R, "verschiebung")
