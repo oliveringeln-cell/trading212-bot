@@ -9,18 +9,21 @@ Alles hier ist Beschreibung. Auswahl, Gates und Zufallsproben laufen über diese
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
-from sim.suche import daten, protokoll, pruefung, rechner, siegel, vergleich, warner
+from sim.suche import breite, daten, protokoll, pruefung, rechner, siegel, vergleich, warner
 from sim.suche.bausteine import _warnung, aus_json, gewichte, kurz, schwelle
 from sim.suche.bericht import GATE_NAMEN, z
 from sim.suche.daten import datum, tag
 from sim.suche.mutation import raster
-from sim.suche.suche import SAAT
+from sim.suche.suche import SAAT, durchlauf
 from sim.suche.vergleich import A
 
 ECHT = "2013–2020, SXRV.DE"
 KRISEN = [("März 2000–März 2003", "2000-03-01", "2003-03-31"), ("Okt. 2007–März 2009", "2007-10-01", "2009-03-31"), ("Feb.–April 2020", "2020-02-01", "2020-04-30")]
+PAUSE, NACHLAUF = 20, 6         # weniger als 20 Handelstage ohne Warnung: dieselbe Warnzeit. Sie zählt bis 6 Handelstage nach der letzten Warnung
 ART = {"zufall": "4-Wochen-Stücke", "zusatzprobe": "12-Wochen-Stücke", "verschiebung": "Warner verschoben", "vertauschung": "Warner in Stücken vertauscht (nur Info)"}
 
 
@@ -89,6 +92,42 @@ def verschobene_regel(gruppe: str, taktik: dict, R: dict, n: int = 1000) -> dict
     return dict(echt=float(c[0]), mitte=float(np.median(c[1:])), so_gut=float((c[1:] >= c[0]).mean()), schlaegt_a=float((c[1:] > a).mean()), a=a, n=n)
 
 
+def alle_verschoben(f, R: dict, n: int = 1000) -> dict:
+    """Nachträglich ergänzt, entscheidet nichts: Wie oft schlägt A irgendeine Variante der Familie, wenn der Warner zur falschen Zeit warnt?
+    Je Verschiebung (dieselbe Ziehung wie in der Verschiebe-Probe) werden alle Varianten in beiden Zeiträumen aus „besser als A“ gerechnet.
+    Gemessen wird der Calmar geteilt durch den von A, für „beide“ zählt der schlechtere der zwei Zeiträume. So ist die Auswahl aus allen
+    Varianten eingerechnet, und verglichen wird genau das, worum es geht. Die amtliche Probe vergleicht dagegen Werte über neun Märkte."""
+    V = warner.Verschoben(f.name, R, "verschiebung")
+    taktiken, orte = [t for r in f.raeume for t in raster(r)], []
+    for k, von, bis in list(zeiten(f.name, R).values())[:2]:
+        w, s = k.welt, rechner.zeitraum(k.welt.tage, von, bis)
+        if any(len(x) != V.ab + V.n for x, _ in w.warner.values()):
+            raise ValueError("Warner-Reihen verschieden lang")
+        orte.append((k, s, dict(w.warner), pruefung._calmar(konto(A, k, von, bis)), (w.tage[s.stop - 1] - w.tage[s.start]) / 365.25))
+    h = np.array([schwelle(t) for t in taktiken])
+
+    def verhaeltnis(ordnung=None):                                             # ohne Ordnung: die echten Reihen
+        out = []
+        for k, s, echt, a, jahre in orte:
+            w = k.welt
+            for name, (x, karte) in echt.items():
+                w.warner[name] = x if ordnung is None else np.concatenate([np.full(V.ab, np.nan), x[V.ab:][ordnung]]), karte
+                w.cache.pop(("warner", name), None)
+            W = np.stack([gewichte(t, k)[s, k.kern] for t in taktiken], 1)[:, None, :, None]
+            e = np.concatenate([np.ones((1, len(taktiken))), rechner.lauf(w.on[s][:, None, [k.kern]], w.idt[s][:, None, [k.kern]], W, h)[0][:, 0]])
+            c = (e[-1] ** (1 / jahre) - 1) / np.maximum((1 - e / np.maximum.accumulate(e, 0)).max(0), 1e-9)
+            out.append(1 + (c - a) / abs(a))                                   # für a > 0 genau c / a
+        return np.stack(out, 1)                                                # (Varianten, 2)
+
+    def kurzfassung(q):
+        return np.array([*q.max(0), q.min(1).max(), (q > 1).all(1).sum()])     # beste je Zeitraum, beste in beiden, Zahl der Varianten über A in beiden
+
+    z = np.stack([kurzfassung(verhaeltnis(V.ordnung(np.random.default_rng([SAAT, i, 4])))) for i in range(n)])
+    echt = kurzfassung(verhaeltnis())
+    p = [(1 + int((z[:, j] >= echt[j]).sum())) / (1 + n) for j in range(4)]
+    return dict(n=n, echt=echt.tolist(), p=p, mitte=np.median(z, 0).tolist(), mindestens_eine=float((z[:, 3] > 0).mean()))
+
+
 def startmonate(gruppe: str, taktik: dict, R: dict) -> dict:
     """Start in jedem Monat von Januar 2011 bis Januar 2018, Ende immer Dezember 2020: gegen Halten (das Gate) und gegen A."""
     k = warner.handel(gruppe, R)
@@ -99,10 +138,13 @@ def startmonate(gruppe: str, taktik: dict, R: dict) -> dict:
 
 
 def vorwarnung(gruppe: str, taktik: dict, R: dict) -> list[dict]:
-    """Was hat der Warner am Hoch des Nasdaq vor den großen Abstürzen gesagt, und wann kam die erste Warnung danach?"""
+    """Was hat der Warner am Hoch des Nasdaq vor den großen Abstürzen gesagt, wann hat er im Jahr davor zuletzt gewarnt, und wann kam die
+    erste Warnung danach? „Am Hoch“ = die Entscheidung am Handelstag danach, erst da ist der Schluss des Hoch-Tags bekannt.
+    vorher, nachher: (Stand des Warners im Mittel, Bewegung des Nasdaq in %) im halben Jahr vor und im Jahr nach dem Hoch, höchstens bis Ende 2020."""
     k = warner.maerkte(gruppe, R)[1]                                           # Nasdaq in Dollar, eigener Kalender
     w, p, out = k.welt, _warner_teil(taktik)[1], []
     warnt, c = _warnung(p, k)[0], w.sig[0][0]
+    werte, karte = w.warner[p["art"] + str(p.get("laenge", ""))]
     for name, von, bis in KRISEN:
         a, b = (int(np.searchsorted(w.tage, tag(x))) for x in (von, bis))
         if a < w.start:
@@ -113,15 +155,79 @@ def vorwarnung(gruppe: str, taktik: dict, R: dict) -> list[dict]:
         seit = i + 1
         while an and seit > 0 and warnt[seit - 1]:
             seit -= 1
+        davor, e = np.flatnonzero(warnt[i - 252:i + 1]), min(i + 252, w.T - 1)
         out.append(dict(name=name, hoch=str(datum(w.tage[i]).date()), schon=str(datum(w.tage[seit]).date()) if an else None,
+                        davor=str(datum(w.tage[i - 252 + davor[-1]]).date()) if len(davor) else None,
                         erste=None if j is None else str(datum(w.tage[j]).date()), verlust=None if j is None else 100 * float(c[j - 1] / c[i] - 1),
-                        anteil=100 * float(warnt[i + 1:b].mean())))
+                        anteil=100 * float(warnt[i + 1:b].mean()), vorher=(float(werte[karte[i - 125:i + 1]].mean()), 100 * float(c[i] / c[i - 126] - 1)),
+                        nachher=(float(werte[karte[i + 1:e + 1]].mean()), 100 * float(c[e] / c[i] - 1))))
+    return out
+
+
+def warntage(gruppe: str, taktik: dict, R: dict) -> dict:
+    """Nachträglich ergänzt, entscheidet nichts: Was war an Warntagen los? Je Zeitraum aus „besser als A“ (nur die ersten zwei):
+      anteil      Warntage in %
+      a_draussen  an so viel % der Warntage war das Soll von A ohnehin 0
+      danach      {20: (nach Warntagen, nach den übrigen), 120: ...}  Bewegung des Nasdaq in den nächsten Handelstagen, Mittel in %
+      warnzeiten  [(erster Tag, letzter Tag, Warntage, Abstand zu A in %)]  so viel mehr oder weniger als A wurde in dieser Zeit aus dem Konto
+      uebrige, gesamt   derselbe Abstand außerhalb aller Warnzeiten und insgesamt"""
+    out, p = {}, _warner_teil(taktik)[1]
+    for name, (k, von, bis) in list(zeiten(gruppe, R).items())[:2]:
+        w, s = k.welt, rechner.zeitraum(k.welt.tage, von, bis)
+        warnt, (c, karte) = _warnung(p, k)[0][s], w.sig[k.kern]
+        x, danach = c[karte[s.start:]], {}                                     # Schlusskurse, die am jeweiligen Handelstag bekannt waren
+        for n in (20, 120):
+            y = 100 * (x[n:] / x[:-n] - 1)
+            m = warnt[:len(y)]
+            y = y[:len(m)]
+            danach[n] = float(y[m].mean()) if m.any() else float("nan"), float(y[~m].mean())
+        b, a = (konto(q, k, von, bis)["_konto"] for q in (taktik, A))
+        stand = np.concatenate([[1.0], b / a])                                 # stand[i] = Konto der Regel geteilt durch das von A am Abend VOR Tag i
+        zz = []
+        for i in np.flatnonzero(warnt):
+            if zz and i - zz[-1][1] - 1 < PAUSE:
+                zz[-1][1] = i
+            else:
+                zz.append([i, i])
+        wz = [(i, j, float(stand[min(j + NACHLAUF + 1, len(warnt))] / stand[i])) for i, j in zz]
+        d = lambda i: str(datum(w.tage[s][i]).date())
+        out[name] = dict(anteil=100 * float(warnt.mean()), a_draussen=100 * float((gewichte(A, k)[s, k.kern][warnt] == 0).mean()) if warnt.any() else float("nan"), danach=danach,
+                         warnzeiten=[(d(i), d(j), int(warnt[i:j + 1].sum()), 100 * (q - 1)) for i, j, q in wz],
+                         uebrige=100 * float(stand[-1] / np.prod([q for *_, q in wz]) - 1), gesamt=100 * float(stand[-1] - 1))
+    return out
+
+
+def andere_listen(f, taktik: dict, R: dict) -> list[dict]:
+    """Nachträglich ergänzt, nur für die Marktbreite, entscheidet nichts: dieselbe Suche auf echten Daten mit absichtlich anderen Mitgliederlisten.
+    Die Liste ist vor 2007 lückenhaft (breite.py). Hinge das Urteil an diesen Lücken, sähe man es hier."""
+    echt, zu, out = breite.lade(R["sp500"].tage), protokoll.lade(f.name, "zufall") or {}, []
+    ze = breite.mitgliedszeiten(*breite.mitgliederliste())
+    nur = lambda x: breite.maske(ze[x], echt.tage, echt.symbole)
+    ohne_tag = ze["start"].isna() & ze["ende"].notna()
+    listen = {"wie gerechnet": echt.mitglied, "ohne die Firmen, deren Aufnahmetag fehlt": echt.mitglied & ~nur(ohne_tag), "nur heutige Mitglieder, ab ihrer Aufnahme": nur(ze["ende"].isna()),
+              "alle Firmen mit Kursen, immer": np.ones_like(echt.mitglied)}
+    ab = echt.tage >= tag(breite.AB)
+    vorher, normal = breite._CACHE["titel"], breite.kennzahlen(echt.bewegung, echt.da, echt.mitglied)["breite200"][ab]
+    try:
+        for name, m in listen.items():
+            breite._CACHE["titel"] = replace(echt, mitglied=m)
+            wert, ba = durchlauf(f, R, None)["statistik"], list(besser_als_a(f.name, taktik, R).values())[:2]
+            b = breite.kennzahlen(echt.bewegung, echt.da, m)["breite200"][ab]
+            out.append(dict(name=name, titel=float((m & echt.da)[ab].sum(1).mean()), anders=float(np.nanmean(np.abs(b - normal))), wert=wert,
+                            so_gut={n: float(np.mean([y["statistik"] >= wert for y in x["laeufe"]])) for n, x in zu.items() if n in ART}, calmar=[(x[0], x[1]) for x in ba],
+                            beide=sum(all(v["besser"]) for v in alle_varianten(f, R))))
+    finally:
+        breite._CACHE["titel"] = vorher
     return out
 
 
 # ---------------------------------------------------------------------------
 def _k(k: dict) -> str:
     return f"{z(k['monat'])} % / {z(k['dd'], 1)} % / {z(k['calmar'])}"
+
+
+def _zeile(*felder) -> str:
+    return "| " + " | ".join(str(x) for x in felder) + " |"
 
 
 def text(f, R=None, platz: int | None = None) -> str:
@@ -160,14 +266,36 @@ def text(f, R=None, platz: int | None = None) -> str:
     v = {"gewählte Regel": konto(taktik, k, von, bis), "A": konto(A, k, von, bis), "Halten": halten(k, von, bis)}
     t += ["\n**Große Abstürze** (Nachbau, Ergebnis / größter Rücksetzer im Zeitraum)\n", "| | " + " | ".join(v) + " |", "|---|" + "---|" * len(v)]
     t += [f"| {n} | " + " | ".join("{} / {} %".format(*(z(y, 1) for y in vergleich.im_abschnitt(q, a, c))) for q in v.values()) + " |" for n, a, c in KRISEN]
-    t += ["\n**Was sagte der Warner am Hoch?** (Nasdaq in Dollar)\n", "| Absturz | Hoch | Warnung schon am Hoch? | erste Warnung danach | Nasdaq da schon | Warnung an so viel % der Tage bis zum Ende |", "|---|---|---|---|---|---|"]
-    t += [f"| {y['name']} | {y['hoch']} | {'ja, seit ' + y['schon'] if y['schon'] else 'nein'} | {y['erste'] or '–'} | {z(y['verlust'], 1)} % | {z(y['anteil'], 0)} % |" for y in vorwarnung(f.name, taktik, R)]
+    t += ["\n**Was sagte der Warner am Hoch?** (Nasdaq in Dollar)\n",
+          _zeile("Absturz", "Hoch", "Warnung schon am Hoch?", "zuletzt im Jahr davor", "erste Warnung danach", "Nasdaq da schon", "Warnung an so viel % der Tage bis zum Ende",
+                 "halbes Jahr davor: Warner im Mittel, Nasdaq", "Jahr danach: Warner im Mittel, Nasdaq"), "|" + "---|" * 9]
+    t += [_zeile(y["name"], y["hoch"], "ja, seit " + y["schon"] if y["schon"] else "nein", y["davor"] or "nie", y["erste"] or "–", f"{z(y['verlust'], 1)} %", f"{z(y['anteil'], 0)} %",
+                 *(f"{z(y[n][0], 1)}, {z(y[n][1], 0)} %" for n in ("vorher", "nachher"))) for y in vorwarnung(f.name, taktik, R)]
     t.append(f"\nWarntage: {z(warner.anteil_warnung(f.name, R, p['art'], p['grenze'], p.get('laenge', ''), bis='2012-12-31'), 0)} % bis 2012, "
              f"{z(warner.anteil_warnung(f.name, R, p['art'], p['grenze'], p.get('laenge', ''), von='2013-01-01'), 0)} % 2013–2020.")
+    y = warntage(f.name, taktik, R)
+    q = list(y.values())
+    t += ["\n**Was war an Warntagen los?** (nachträglich ergänzt, entscheidet nichts)\n", _zeile("", *y), "|" + "---|" * (len(y) + 1),
+          _zeile("Warntage", *(f"{z(v['anteil'], 0)} %" for v in q)),
+          _zeile("Soll von A war da ohnehin 0", *(f"an {z(v['a_draussen'], 0)} % der Warntage" for v in q)),
+          *(_zeile(f"Nasdaq in den {n} Handelstagen nach einem Warntag (nach den übrigen Tagen)", *(f"{z(v['danach'][n][0], 1)} % ({z(v['danach'][n][1], 1)} %)" for v in q)) for n in (20, 120)),
+          _zeile("Warnzeiten, davon besser / schlechter als A", *(f"{len(v)}, {sum(w[3] > 0.05 for w in v)} / {sum(w[3] < -0.05 for w in v)}" for v in (x_["warnzeiten"] for x_ in q))), ""]
+    t += [f"Größter Abstand zu A, {n}: " + ", ".join(f"{w[0]} bis {w[1]} {z(w[3], 1)} %" for w in sorted(v["warnzeiten"], key=lambda w: -abs(w[3]))[:8])
+          + f". Außerhalb der Warnzeiten {z(v['uebrige'], 1)} %, insgesamt {z(v['gesamt'], 1)} %." for n, v in y.items()]
+    if f.name == "marktbreite" and not platz:
+        t += ["\n**Hängt das Ergebnis an der Mitgliederliste?** Dieselbe Suche mit absichtlich anderen Listen (nachträglich ergänzt, entscheidet nichts)\n",
+              _zeile("Liste", "Firmen im Mittel", "Anteil über dem 200-Tage-Durchschnitt anders um", "Zufallssuchen, die mindestens so gut sind wie die beste Variante",
+                     *(f"gewählte Regel gegen A, {n}" for n in list(zz)[:2]), "Varianten besser als A in beiden"), "|" + "---|" * 7]
+        t += [_zeile(v["name"], z(v["titel"], 0), f"{z(v['anders'], 1)} Punkte", ", ".join(f"{ART[n].split(' (')[0]} {z(100 * w, 0)} %" for n, w in v["so_gut"].items()),
+                     *(f"{z(w[0])} / {z(w[1])}" for w in v["calmar"]), v["beide"]) for v in andere_listen(f, taktik, R)] + [""]
     # Pflichtangaben
     y = verschobene_regel(f.name, taktik, R)
     t.append(f"Dieselbe Regel mit {y['n']} Verschiebungen des Warners ({list(zz)[1]}): Calmar in der Mitte {z(y['mitte'])}, mindestens so gut wie echt ({z(y['echt'])}) in {z(100 * y['so_gut'], 1)} %, "
              f"besser als A ({z(y['a'])}) in {z(100 * y['schlaegt_a'], 1)} % der Fälle.")
+    y = alle_verschoben(f, R)
+    t.append(f"Nachträglich ergänzt, entscheidet nichts: Von allen Varianten schlagen {z(y['echt'][3], 0)} A in beiden Zeiträumen. Mit {y['n']} Verschiebungen des Warners schafft das mindestens eine in "
+             f"{z(100 * y['mindestens_eine'], 0)} % der Fälle. Bester Calmar einer Variante geteilt durch den von A: " + ", ".join(
+                 f"{n} {z(y['echt'][j])} (zur falschen Zeit mindestens so gut in {z(100 * y['p'][j], 1)} %)" for j, n in enumerate((*list(zz)[:2], "in beiden zugleich"))) + ".")
     s = startmonate(f.name, taktik, R)
     t.append(f"Startmonate 2011-01 bis 2018-01, Ende 2020: Calmar besser als Halten in {s['gate']} von {s['zahl']} (doppelte Kosten {s['gate_doppelte_kosten']}, A {s['gate_a']}), besser als A in {s['gegen_a']}.")
     kh = warner.handel(f.name, R)

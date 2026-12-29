@@ -165,7 +165,7 @@ assert T.da[v1:v1 + 4, j1].all() and T.bewegung[v1, j1] == 0 and not T.da[v2 + 5
 assert np.isnan(breite.kennzahlen(T.bewegung[:, :90], T.da[:, :90], T.mitglied[:, :90])["breite200"]).all()              # unter 100 Titeln keine Aussage
 x = np.random.default_rng(4).normal(size=(700, 3))
 assert np.array_equal(breite._groesster(x, 252)[251:], np.lib.stride_tricks.sliding_window_view(x, 252, axis=0).max(-1))
-breite._CACHE["titel"] = T
+breite._CACHE["titel"], breite.mitgliederliste = T, lambda db=None: (wechsel, HEUTE)
 ab = breite.abdeckung(T, ZEITEN)
 assert ab.loc[2005, "liste"] == N - 4 and abs(ab.loc[2015, "anteil"] - 100 * (N - 4) / 500) < 0.01
 print("OK 2: Marktbreite gleich der Nachrechnung Titel für Titel, kurze Lücken überbrückt, lange nicht, Ausschüttungen zählen mit")
@@ -444,6 +444,55 @@ def ohne_prozesse(familie, n, art, prozesse, ab=0, melde=None, sichern=None):
     return [zufall._ein_lauf((familie, i, art)) for i in range(ab, ab + n)]
 
 
+def vorwarnung_von_hand(f, t):
+    """Tag für Tag nachgesehen: Hoch, seit wann dort schon gewarnt wird, letzte Warnung im Jahr davor, erste danach, Verlust bis dahin."""
+    p = t.get("warner") or t["warner_bremse"]
+    r, x, out = warner.dazu(f.name, R)[warner.VOR + p["art"] + str(p.get("laenge", ""))], R[warner.MAERKTE[1][0]], []
+    T, C, warnt = x.tage.tolist(), dict(zip(x.tage.tolist(), x.close)), {}
+    for d in T:
+        v = r.close[r.tage < d]                                                                                      # nur, was vor diesem Tag bekannt war
+        warnt[d] = bool(len(v)) and bool(v[-1] > p["grenze"] if bs.WARNT_WENN[p["art"]] == "über" else v[-1] < p["grenze"])
+    for _, von, bis in runde3.KRISEN:
+        a = next(i for i, d in enumerate(T) if d >= tag(von))
+        i = T.index(max((d for d in T[a - 20:] if d < tag(bis)), key=C.get))
+        davor, danach, seit = [d for d in T[i - 252:i + 1] if warnt[d]], [d for d in T[i + 1:] if warnt[d]], i + 1
+        while warnt[T[seit]] and warnt[T[seit - 1]]:
+            seit -= 1
+        name = lambda d: str(datum(d).date())
+        out.append((name(T[i]), name(T[seit]) if warnt[T[i + 1]] else None, name(davor[-1]) if davor else None, name(danach[0]) if danach else None,
+                    round(100 * (C[T[T.index(danach[0]) - 1]] / C[T[i]] - 1), 6) if danach else None))
+        jahr = T[i + 1:i + 253]
+        out[-1] += tuple(round(float(x), 6) for x in (np.mean([r.close[r.tage < d][-1] for d in T[i - 125:i + 1]]), 100 * (C[T[i]] / C[T[i - 126]] - 1),
+                                                      np.mean([r.close[r.tage < d][-1] for d in jahr]), 100 * (C[jahr[-1]] / C[T[i]] - 1)))
+    return out
+
+
+def warntage_von_hand(f, t):
+    """runde3.warntage mit Schleifen über die Handelstage: Warnung ja oder nein, Nasdaq danach, Warnzeiten, Stand gegen A."""
+    p, out = t.get("warner") or t["warner_bremse"], {}
+    r = warner.dazu(f.name, R)[warner.VOR + p["art"] + str(p.get("laenge", ""))]
+    bekannt = lambda x, d: x.close[x.tage < d][-1]                                                                   # letzter Wert vor dem Handelstag d
+    for name, (k, von, bis) in list(runde3.zeiten(f.name, R).items())[:2]:
+        T, soll_a = k.welt.tage.tolist(), bs.gewichte(A, k)[:, k.kern]
+        drin = [i for i, d in enumerate(T) if tag(von) <= d <= tag(bis)]
+        warnt = [bekannt(r, T[i]) > p["grenze"] if bs.WARNT_WENN[p["art"]] == "über" else bekannt(r, T[i]) < p["grenze"] for i in drin]
+        danach = {n: tuple(np.mean([100 * (bekannt(R["nasdaq"], T[i + n]) / bekannt(R["nasdaq"], T[i]) - 1) for i, x in zip(drin, warnt) if x == ja and i + n < len(T)]) for ja in (True, False))
+                  for n in (20, 120)}
+        kt, ka = (pruefung.konto(bs.gewichte(q, k), k, von, bis, 0.10)["_konto"] for q in (t, A))
+        stand, wz, ruhig = lambda j: 1.0 if j < 0 else kt[j] / ka[j], [], 99                                         # am Abend des Tages j
+        for j, x in enumerate(warnt):
+            if x and ruhig >= 20:
+                wz.append([j, j, 0])
+            if x:
+                wz[-1][1:], ruhig = [j, wz[-1][2] + 1], 0
+            else:
+                ruhig += 1
+        tagname = lambda j: str(datum(T[drin[j]]).date())
+        out[name] = (100 * np.mean(warnt), 100 * np.mean([soll_a[i] == 0 for i, x in zip(drin, warnt) if x]), danach, 100 * (stand(len(drin) - 1) - 1),
+                     [(tagname(u), tagname(v), n, 100 * (stand(min(v + 6, len(drin) - 1)) / stand(u - 1) - 1)) for u, v, n in wz])
+    return out
+
+
 zufall.laeufe = ohne_prozesse
 for f in (F, H, V):
     assert befehle.main(["suche", f.name]) == 0 and befehle.main(["pruefen", f.name]) == 0 and protokoll.zaehle(f.name) == len(ALLE[f.name])
@@ -462,6 +511,24 @@ for f in (F, H, V):
     lang = list(ba.values())[1]
     assert abs(y["echt"] - lang[0]) < 1e-9 and abs(y["a"] - lang[1]) < 1e-12 and 0 <= y["so_gut"] <= 1            # gleiche Zahl auf zwei Wegen
     assert (f"Vorab-Regel: {'JA' if ba[runde3.ECHT][2] and lang[2] else 'NEIN'}") in text
+    q, a13 = np.array([x["calmar"] for x in runde3.alle_varianten(f, R)]), np.array([ba[runde3.ECHT][1], lang[1]])    # alle Varianten gegen A, einzeln gerechnet
+    q = 1 + (q - a13) / abs(a13)
+    y = runde3.alle_verschoben(f, R, n=9)
+    assert np.allclose(y["echt"], [*q.max(0), q.min(1).max(), (q > 1).all(1).sum()], rtol=1e-9) and all(0.1 <= x <= 1 for x in y["p"])
+    hand = warntage_von_hand(f, t)
+    for n, y in runde3.warntage(f.name, t, R).items():
+        anteil, draussen, danach, gesamt, wz = hand[n]
+        assert np.allclose([y["anteil"], y["a_draussen"], *y["danach"][20], *y["danach"][120], y["gesamt"]], [anteil, draussen, *danach[20], *danach[120], gesamt], atol=1e-9)
+        assert [x[:3] for x in y["warnzeiten"]] == [x[:3] for x in wz] and len(wz) > 0 and np.allclose([x[3] for x in y["warnzeiten"]], [x[3] for x in wz], atol=1e-9)
+        assert abs((1 + y["uebrige"] / 100) * np.prod([1 + x[3] / 100 for x in y["warnzeiten"]]) - 1 - gesamt / 100) < 1e-9     # Warnzeiten und Rest ergeben zusammen alles
+    if f is F:
+        y = runde3.andere_listen(f, t, R)
+        assert breite._CACHE["titel"] is T and len(y) == 4 and y[0]["wert"] == suche.durchlauf(f, R, None)["statistik"] and y[0]["anders"] == 0 and y[0]["calmar"][1][0] == lang[0]
+        assert abs(y[3]["titel"] - T.da[T.tage >= tag(breite.AB)].sum(1).mean()) < 1e-9 and y[1]["titel"] < y[0]["titel"] < y[3]["titel"] and all(x["anders"] > 0 for x in y[1:])
+        assert y[2]["so_gut"]["zufall"] == np.mean([x["statistik"] >= y[2]["wert"] for x in zu["zufall"]["laeufe"]])
+    for t in (t, ALLE[f.name][0], ALLE[f.name][-1]):
+        y = [(x["hoch"], x["schon"], x["davor"], x["erste"], x["erste"] and round(x["verlust"], 6), *(round(q, 6) for q in (*x["vorher"], *x["nachher"]))) for x in runde3.vorwarnung(f.name, t, R)]
+        assert len(y) == 3 and y == vorwarnung_von_hand(f, t)
     assert befehle.main(["siegel", "festschreiben", f.name]) == 2 and siegel.lies(f.name) is None                 # 3 Suchen reichen nie
 puffer = io.StringIO()
 with contextlib.redirect_stdout(puffer):
@@ -483,6 +550,21 @@ assert quellen.titel_holen(["AAA", "WEG"]) == dict(da=["AAA"], fehlt=["WEG"]) an
 x = quellen.lies_titel("AAA")
 assert list(x["close"]) == [1, 2, 4, 5] and x["dividende"].sum() == 0.5 and quellen.lies_titel("WEG") is None and quellen.lies_titel("BBB")["dividende"].isna().all()
 print("OK 10: Frühere Mitglieder werden nur bis Ende 2020 geholt, fehlende gemerkt")
+
+# ------------------------------------------------------------------ 11 Eichung: Der erfundene Warner weiß genau so viel, wie er soll
+from sim.suche import eichung
+spaeter = Reihe("x", SP.tage, SP.handel, SP.close * np.where(kalender(SP.tage) > "2010-06-01", 0.5, 1.0), SP.div)
+null, eins, fremd, anders = (eichung.erfunden(X, nr, stufe, roh)("FRED_BAA10Y")["close"] for X, nr, stufe in ((R, 3, 0.0), (R, 3, 1.0), (R, 4, 0.0), ({**R, "sp500": spaeter}, 3, 0.0)))
+y = pd.Series(np.log(SP.close), index=kalender(SP.tage))
+kommt = (y.shift(-40) - y).fillna(0.0).reindex(null.index, method="ffill").fillna(0.0)
+assert np.allclose(np.log(eins / null), -kommt, atol=1e-12) and null.equals(anders) and not np.allclose(null, fremd) and null.index[-1] <= pd.Timestamp("2020-12-31")
+assert eichung.erfunden(R, 3, 1.0, roh)("^VIX").equals(roh("^VIX"))
+x = eichung.ein_fall((0, 4.0, 2))
+assert quellen.lies_forschung is roh and set(x["p"]) == set(eichung.GRENZE) and all(1 / 3 <= y <= 1 for y in x["p"].values()) and len(x["besser"]) == 2
+x = dict(stufe=2.0, gates=1, p=dict(zufall=1 / 60, zusatzprobe=0.05, verschiebung=0.06), besser=[True, True], p_zusatz=0.04, calmar=[1.2, 1.4])
+x = eichung.tabelle([x, {**x, "p": {**x["p"], "verschiebung": 0.05}}, {**x, "stufe": 0.0, "gates": 0, "besser": [True, False]}]).split("\n")
+assert x[2].startswith("| 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 1 |") and x[3].startswith("| 2 | 2 | 2 | 2 | 2 | 1 | 1 | 2 | 1 | 2 | 1.20 / 1.40 |")
+print("OK 11: Erfundene Warner für die Eichung: Stufe 0 weiß nichts von der Zukunft, Stufe 1 genau den Verlust der nächsten 40 Tage")
 
 assert "app.trading212_client" not in sys.modules
 print(f"\nALLE TESTS DER DRITTEN RUNDE BESTANDEN ({time.time() - T0:.0f} s)")
