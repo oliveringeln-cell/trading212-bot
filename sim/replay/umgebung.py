@@ -227,17 +227,17 @@ def code_stand(app_ordner: Optional[str] = None) -> str:
         return s + (" mit lokalen Änderungen" if s and git(wo, "status", "--porcelain", "--", *pfade) else "")
 
     def ausgepackt() -> str:
-        """Ein mit `git archive` ausgepackter Ordner weiß nichts mehr von Git. Dann werden seine Dateien mit den Branches
-        dieses Repos verglichen. Zurück: der Commit, wenn alles übereinstimmt."""
+        """Ein mit `git archive` ausgepackter Ordner weiß nichts mehr von Git. Dann werden seine Dateien mit den letzten Ständen
+        dieses Repos verglichen, über alle Branches. Zurück: der Commit, wenn alles übereinstimmt."""
         def blob(p: Path) -> str:
             daten = p.read_bytes().replace(bytes([13, 10]), bytes([10]))      # auf Windows packt git andere Zeilenenden aus
             return hashlib.sha1(f"blob {len(daten)}".encode() + bytes(1) + daten).hexdigest()
         da = {p.relative_to(ordner).as_posix(): blob(p) for p in [*(ordner / "app").rglob("*.*"), *(ordner / n for n in bot[1:])]
               if p.is_file() and "__pycache__" not in p.parts}
-        for zweig in git(EIGENER_ORDNER, "for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes").split():
-            zeilen = [z.split(None, 3) for z in git(EIGENER_ORDNER, "ls-tree", "-r", zweig, "--", *bot).splitlines()]
+        for commit in git(EIGENER_ORDNER, "log", "--all", "-100", "--format=%h vom %cs", "--", *bot).splitlines():
+            zeilen = [z.split(None, 3) for z in git(EIGENER_ORDNER, "ls-tree", "-r", commit.split()[0], "--", *bot).splitlines()]
             if zeilen and {z[3]: z[2] for z in zeilen} == da:
-                return git(EIGENER_ORDNER, "log", "-1", "--format=%h vom %cs", zweig, "--", *bot)
+                return commit
         return ""
     try:
         app, replay, zweig = stand(ordner, *bot), stand(EIGENER_ORDNER, "sim/replay"), git(ordner, "rev-parse", "--abbrev-ref", "HEAD")
