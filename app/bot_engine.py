@@ -1844,14 +1844,21 @@ class BotEngine:
         minus eigene Stuecke (siehe _verkaufen). Sind keine eigenen eingetragen, reicht eine Minute. So lange kann das Depot nachhinken,
         danach zeigt es, ob der Stop verkauft hat.
         "verkauft" = ausgefuehrt, mit Ergebnis (evtl. nur ein Teil). "frei" = kein Verkauf unterwegs, es darf verkauft werden.
+        Ist nur die Liste der offenen Orders nicht abrufbar, gilt trotzdem, was die Historie zeigt.
         notfall: Kill-Switch. Er verkauft auch, wenn der Stop noch im Markt liegt, und sagt dann, dass der weg muss."""
         frueher, eigene = self._verkauf_unklar.get(t212_ticker), t212_ticker in self._eigene_bestaende(settings)
         mensch = eigene or (not notfall and self._mensch_dabei(t212_ticker, settings))
         stop = self.broker_stops.record(t212_ticker) if mensch else None      # noch gemerkt: Storno gescheitert, er liegt vermutlich noch da
         stop_id, seit = (str(stop["id"]), time.time()) if stop else self.broker_stops.verschwunden.get(t212_ticker, ("", 0.0))
         warten = bool(stop_id) and time.time() - seit < (self.broker_stops.UNGEKLAERT_S if eigene else 60.0)
+        ohne_liste: Optional[Exception] = None
         try:
-            offen = [o for o in self.client.get_open_orders() or [] if isinstance(o, dict)]
+            try:
+                offen = [o for o in self.client.get_open_orders() or [] if isinstance(o, dict)]
+            except Exception as exc:
+                if not stop_id and not frueher:
+                    raise                                      # nichts deutet auf einen frueheren Verkauf hin: nicht noch mehr abfragen
+                offen, ohne_liste = [], exc
             for o in offen:                                    # der Bot verkauft nur per Marktorder. Stops zaehlen hier nicht.
                 if (o.get("ticker") == t212_ticker and str(o.get("type") or "").upper() == "MARKET"
                         and (str(o.get("side") or "").upper() == "SELL" or (zahl(o.get("quantity")) or 0.0) < 0)):
@@ -1867,6 +1874,9 @@ class BotEngine:
             ausgang = self._verkauf_in_historie(trade, t212_ticker, stop_ausgang)
             if stop_ausgang is not None:                       # ausgeloest (dann ist es dieser Ausgang) oder storniert
                 self.broker_stops.geklaert(t212_ticker)
+                warten = False
+            if ausgang is None and ohne_liste is not None:
+                raise ohne_liste                               # verkauft ist nichts, aber vielleicht liegt noch ein Verkauf offen da
         except Exception:
             # Ohne Hinweis auf einen frueheren Verkauf trotzdem verkaufen: Ein Stop-Loss darf nicht an einer Abfrage scheitern. Nur kurz
             # nach einem Neustart neben eigenen Stuecken eines Menschen nicht: Ein Verkauf des vorigen Prozesses kann noch offen sein.
@@ -1885,10 +1895,15 @@ class BotEngine:
         self.broker_stops.unklar_merken(t212_ticker, self.broker_stops.verschwunden[t212_ticker][0], 0.0)      # Wartezeit vorbei
         return self._verkauf_lage(trade, t212_ticker, settings, notfall=True)
 
-    def _stop_hat_verkauft(self, t212_ticker: str, uebrig: float, menge: float) -> bool:
-        """Kill-Switch: Der Stop im Markt ist verschwunden, und von `menge` Stueck des Bots liegen hoechstens noch `uebrig` im Depot. Hat er
-        ausgeloest? Ja, wenn gar nichts mehr da ist, oder wenn die Historie antwortet und ihn nicht kennt: Ein Storno stuende dort sofort."""
-        if t212_ticker not in self.broker_stops.verschwunden or uebrig > menge * 0.999:
+    def _stop_hat_verkauft(self, t212_ticker: str, da: Optional[float], eigene: float, menge: float, settings: dict) -> bool:
+        """Kill-Switch: Der Stop im Markt ist verschwunden. Hat er die `menge` Stueck des Bots schon verkauft? Ja, wenn von ihnen nichts mehr im
+        Depot liegt, oder wenn die Historie antwortet und ihn nicht kennt: Ein Storno stuende dort sofort. Zeigt das Depot genau die Stuecke
+        des Bots und keine eines Menschen, wird nicht gefragt, sondern verkauft: Sind sie doch schon weg, lehnt der Broker ab.
+        da: Stueck im Depot, None = nicht abrufbar. eigene: So viele davon gehoeren einem Menschen."""
+        if t212_ticker not in self.broker_stops.verschwunden:
+            return False
+        uebrig = menge if da is None else da - eigene
+        if uebrig > menge * 0.999 and (da or 0.0) <= menge * 1.001 and not self._mensch_dabei(t212_ticker, settings):
             return False
         try:
             return uebrig <= 1e-4 or order_ausgang(self.client, order_id=self.broker_stops.verschwunden[t212_ticker][0]) is None
@@ -2475,7 +2490,7 @@ class BotEngine:
                     orders = [(ausgang.order_id, schon_weg, None)] if schon_weg else []
                     eigene = self._eigene_bestaende(settings).get(ticker, 0.0)
                     da = (bestand[ticker].quantity if ticker in bestand else 0.0) if abgerufen else None
-                    if da is not None and self._stop_hat_verkauft(ticker, da - eigene, menge - schon_weg):
+                    if self._stop_hat_verkauft(ticker, da, eigene, menge - schon_weg, settings):
                         # Der Trade bleibt offen, nach dem naechsten Start bucht ihn der Abgleich mit dem echten Kurs.
                         errors.append(f"{ticker}: Der Stop im Markt hat wohl gerade verkauft, die Order-Historie zeigt es noch nicht. Der "
                                       f"Kill-Switch hat hier nichts mehr gesendet. Bitte in der App prüfen.")
