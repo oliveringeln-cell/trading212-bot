@@ -2,13 +2,13 @@
 
 Stand: 2026-12-29 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md`, `taktik-suche-2.md`
 
-**Zwischenstand 29.12.2026, abends.** Marktbreite ist fertig, Kreditklima und Angst-Kurve werden gerade gerechnet.
+**Zwischenstand 29.12.2026, 21:20 Uhr.** Alle drei Familien sind gerechnet, alle drei sind gescheitert, alle Siegel bleiben zu. Der ausführliche Teil zu H und G folgt.
 
 | Familie | Varianten | Zufall 4 Wochen (erlaubt 1 %) | Zufall 12 Wochen (erlaubt 5 %) | Warner verschoben (erlaubt 5 %) | Gates 2013–2020 | besser als A | Siegel | Urteil |
 |---|---|---|---|---|---|---|---|---|
 | F Marktbreite | 33 | 70 %, nein | 70 %, nein | 87 %, nein | 2 von 20 bestehen | nein | bleibt zu | **gescheitert** |
-| H Kreditklima | 39 | läuft | läuft | läuft | | | zu | |
-| G Angst-Kurve | 36 | | | | | | zu | |
+| H Kreditklima | 39 | 91 %, nein | 98 %, nein | 96 %, nein | 1 von 20 besteht | nein | bleibt zu | **gescheitert** |
+| G Angst-Kurve | 36 | 96 %, nein | 98 %, nein | 94 %, nein | 8 von 20 bestehen | nein | bleibt zu | **gescheitert** |
 
 ## Familie F, Marktbreite: gescheitert
 
