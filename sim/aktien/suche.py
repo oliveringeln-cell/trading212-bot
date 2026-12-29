@@ -53,12 +53,13 @@ class Rahmen:
         self.m, self.art = m, art
         self.s = r.signaltage(m.tage)
         roh = np.where(m.gueltig, m.close, np.nan)
-        self.punkte, self.ok = {}, {}
+        self.punkte, self.ok, self.werte, self.ok_merkmal = {}, {}, {}, {}
         for w in GITTER["W"]:
-            wert, ok = r.merkmale(roh, art, w)
-            ok = ok & m.mitglied
+            wert, ok_m = r.merkmale(roh, art, w)
+            ok = ok_m & m.mitglied
             ws = wert[:, self.s] if wert.ndim == 3 else wert[self.s]
             self.ok[w] = ok[self.s]
+            self.werte[w], self.ok_merkmal[w] = ws, ok_m[self.s]
             self.punkte[w] = r.punkte(ws, self.ok[w])
         self.trend = {f: r.trend(m.index, f)[self.s] for f in GITTER["F"]}
         # Vergleich: alle Stichtag-Mitglieder mit einem Jahr Verlauf
@@ -125,46 +126,25 @@ def umschlag(wahl: list) -> float:
     return float(np.mean(teile)) if teile else 0.0
 
 
-def zufall_punkte(shape, q: float, rng) -> np.ndarray:
-    """Zufallspunkte je Signaltag und Titel. Jeden Monat wird ein Anteil q neu gezogen, der Rest bleibt.
-    q = 1: jeden Monat alles neu (so war es bis 2026-12-28, das tauschte 96 % der Titel und war zu leicht)."""
-    u = rng.random(shape)
-    neu = rng.random(shape) < q
-    for t in range(1, shape[0]):
-        u[t] = np.where(neu[t], u[t], u[t - 1])
-    return u
-
-
-def umschlag_eichen(rahmen, v: dict, ziel: float, seed: int, proben: int = 3, schritte: int = 10) -> float:
-    """q so waehlen, dass der Zufall mit Variante v im Pruefen etwa so viel tauscht wie die Strategie (ziel).
-    Sonst zahlt der Zufall mehr Kosten als die Strategie und der Vergleich wird zu leicht (Nachpruefung PR #24)."""
-    shape = rahmen.punkte[GITTER["W"][0]].shape
-
-    def mess(q):
-        out = []
-        for i in range(proben):
-            rng = np.random.default_rng([seed, 10_000 + i])
-            p = np.where(rahmen.ok[v["W"]], zufall_punkte(shape, q, rng), np.nan)
-            out.append(umschlag(rahmen.wahl(v, "pruefen", punkte=p)))
-        return float(np.mean(out))
-
-    lo, hi = 0.0, 1.0
-    for _ in range(schritte):
-        mid = (lo + hi) / 2
-        if mess(mid) < ziel:
-            lo = mid
-        else:
-            hi = mid
-    return (lo + hi) / 2
+def tausch_punkte(rahmen, w: int, perm: np.ndarray) -> np.ndarray:
+    """Zufallsvergleich (Nachpruefung PR #31, 2026-12-29): Titel j bekommt den ganzen Signalverlauf von Titel
+    perm[j]. Waehlbar bleibt j nur, wenn j Mitglied ist und der fremde Verlauf an dem Tag einen Wert hat.
+    So hat der Zufall denselben Umschlag und dieselbe Abhaengigkeit zwischen den Fenstern W wie die Taktik,
+    nur ohne Bezug zu den Kursen von j. Vorher (bis 2026-12-29) nutzten alle W dieselben Zufallszahlen,
+    das waren real rund 20 statt 60 Varianten und zu leicht."""
+    ws = rahmen.werte[w]
+    ok = rahmen.ok[w] & rahmen.ok_merkmal[w][:, perm]
+    return r.punkte(ws[..., perm], ok)
 
 
 def _zufall_lauf(args):
-    rahmen, run, seed, q = args
+    rahmen, run, seed = args
     rng = np.random.default_rng([seed, run])
-    u = zufall_punkte(rahmen.punkte[GITTER["W"][0]].shape, q, rng)
+    perm = rng.permutation(len(rahmen.m.titel))
+    pkt = {w: tausch_punkte(rahmen, w, perm) for w in GITTER["W"]}
     lern, pruef = {}, {}
     for v in varianten():
-        p = np.where(rahmen.ok[v["W"]], u, np.nan)
+        p = pkt[v["W"]]
         lern[key(v)] = _calmar(rahmen.lauf(v, "lernen", "usd", punkte=p))
         pruef[key(v)] = _calmar(rahmen.lauf(v, "pruefen", "eur", punkte=p))
     k, _ = waehlen(lern, pruef)
@@ -180,8 +160,8 @@ def _init(rahmen):
 
 
 def _zufall_worker(args):
-    run, seed, q = args
-    return _zufall_lauf((_RAHMEN, run, seed, q))
+    run, seed = args
+    return _zufall_lauf((_RAHMEN, run, seed))
 
 
 def suchen(m: Markt, fam: str, laeufe: int = 200, kerne: int = 1, seed: int = 20261227) -> dict:
@@ -208,20 +188,22 @@ def suchen(m: Markt, fam: str, laeufe: int = 200, kerne: int = 1, seed: int = 20
         "doppelte_kosten": k2["calmar"] > ver["calmar"],
         "trades_100": kp["trades"] >= 100,
     }
-    # Zufallsvergleich mit gleich viel Umschlag wie die gewaehlte Variante
+    # Zufallsvergleich: Signalverlauf eines anderen Titels (tausch_punkte), Umschlag zur Kontrolle
     ziel = umschlag(R.wahl(v, "pruefen"))
-    q = umschlag_eichen(R, v, ziel, seed)
+    g0 = np.random.default_rng([seed, 0])
+    umschlag_zufall = umschlag(R.wahl(v, "pruefen", punkte=tausch_punkte(R, v["W"], g0.permutation(len(m.titel)))))
     if kerne > 1:
         import multiprocessing as mp
         with mp.get_context("fork").Pool(kerne, initializer=_init, initargs=(R,)) as pool:
-            null = pool.map(_zufall_worker, [(i, seed, q) for i in range(laeufe)])
+            null = pool.map(_zufall_worker, [(i, seed) for i in range(laeufe)])
     else:
-        null = [_zufall_lauf((R, i, seed, q)) for i in range(laeufe)]
+        null = [_zufall_lauf((R, i, seed)) for i in range(laeufe)]
     null = np.array(null)
     p = float((1 + np.sum(null >= kp["calmar"])) / (1 + len(null)))
     out = dict(familie=fam, name=name, gewaehlt=v, region_median=med, pruefen=kp, doppelte_kosten=k2,
                vergleich_pruefen=ver, vergleich_lernen=ver_l, nachbarn=nb, gates=gates,
-               gates_bestanden=all(gates.values()), zufall=dict(laeufe=laeufe, p=p, q=q, umschlag_strategie=ziel,
+               gates_bestanden=all(gates.values()), zufall=dict(laeufe=laeufe, p=p, art="tausch", umschlag_strategie=ziel,
+                                                                umschlag_zufall=umschlag_zufall,
                                                                 q95=float(np.quantile(null, 0.95)),
                                                                 median=float(np.median(null))),
                zufall_bestanden=p < 0.05,

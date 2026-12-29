@@ -17,6 +17,8 @@ import numpy as np
 from sim.suche.daten import datum, kalender
 
 KOSTEN = 0.1                     # % je Rundreise (EUR-ETF an Xetra)
+REST = 1e-9                      # Bleibt vom Bargeld ein Rechenrest von 1e-17 übrig, wird er „gekauft“ und später „verkauft“. Das ist kein
+#                                  Verkauf, und wie oft es passiert, hängt vom Prozessor ab. Gezählt wird erst ab diesem Anteil vom Konto.
 
 
 # ---------------------------------------------------------------------------
@@ -78,7 +80,7 @@ def lauf(on, idt, W, schwelle, kosten: float = KOSTEN):
                 H += zu
                 bar -= bedarf * f
                 umsatz += (zu.sum(-1) - ab.sum(-1)) / G
-                verk += (ab < 0).sum(-1)
+                verk += (ab < -REST * G[..., None]).sum(-1)
             H *= idt[t][:, None, :]
             E[t] = bar + H.sum(-1)
     return E, umsatz, verk
@@ -107,7 +109,7 @@ def _lauf1(on, idt, W, h, c2):
                 H += zu
                 bar -= zu * (1 + c2)
                 umsatz += (zu - ab) / G
-                verk += ab < 0
+                verk += ab < -REST * G
             H *= idt[t][:, None]
             np.add(bar, H, out=E[t])
     return E, umsatz, verk
@@ -150,7 +152,7 @@ def einfach(on, idt, W, schwelle: float, kosten: float = KOSTEN, notbremse: tupl
                     bar += -d * (1 - c2)
                     H[k] += d
                     umsatz += -d / G
-                    verk += 1
+                    verk += int(-d > REST * G)
                     auftraege.append((t, k, d / G))
                 elif d > 0:
                     kauf[k] = d

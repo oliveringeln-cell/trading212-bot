@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 import sqlite3
 from collections import defaultdict
@@ -76,6 +77,7 @@ class Pruefer:
         self.not_aus_gedrueckt = False                       # setzt die Störung „Not-Aus“
         self._freigabe: Optional[float] = None
         self._stop_hoch: dict[str, float] = {}
+        self._splits: list[tuple[str, float, float]] = []    # (Titel, Zeitpunkt, Verhältnis) jedes Aktiensplits
         self._zu_gross: set = set()
         self._pos_seit: dict[str, float] = {}
         self._kapital_bei_kauf: dict[int, float] = {}
@@ -83,6 +85,7 @@ class Pruefer:
         self._filter: dict[int, bool] = {}
         self.broker.bei_order.append(self.bei_order)
         self.broker.bei_fill.append(self.bei_fill)
+        self.broker.bei_split.append(self.bei_split)
         tag = self.uhr.datum().date()
         while True:                                          # Tagesstart-Kontostand um Mitternacht (Zone des Bots)
             tag += dt.timedelta(days=1)
@@ -171,6 +174,16 @@ class Pruefer:
             if o.stop < alt - 0.011:
                 self._neu("stop_gesunken", tk, f"neuer Stop {o.stop:.2f} unter dem alten {alt:.2f}")
             self._stop_hoch[tk] = max(alt, o.stop)
+
+    def bei_split(self, tk: str, verhaeltnis: float) -> None:
+        """Aktiensplit: Aus 59,14 werden bei 1:10 5,91. Der alte Stop zählt ab jetzt in neuen Kursen, sonst sähe jeder neue nach „gesunken“ aus."""
+        self._splits.append((tk, self.uhr.jetzt, verhaeltnis))
+        if tk in self._stop_hoch:
+            self._stop_hoch[tk] /= verhaeltnis
+
+    def _split_seit(self, tk: str, ab: float, bis: float = math.inf) -> float:
+        """So viele Stücke wurden zwischen diesen Zeitpunkten durch Aktiensplits aus einem."""
+        return math.prod(v for t, ts, v in self._splits if t == tk and ab < ts <= bis)
 
     def _pruefe_kauf(self, o: Order, fehler: Optional[str], t: float) -> None:
         tk, s = o.ticker, self.s

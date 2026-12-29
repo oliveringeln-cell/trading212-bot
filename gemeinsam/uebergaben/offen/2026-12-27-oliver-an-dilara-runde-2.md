@@ -94,3 +94,15 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#27:** Beide Kleinigkeiten sind drin (Stand `6209db9`).
 - **#31 und #32 gemergt.** Zu #31 gibt es drei Punkte für die nächste Suche, am wichtigsten Kurse einer anderen Firma unter `SW` und `IR` (Kommentar am PR). Vorher bitte keine neue Suche mit `sim/aktien`.
 - **#33** ist neu und klein (nur `sim/suche/rechner.py`): `tests/test_suche.py` war auf dem Mac rot. Steckt mit in #30.
+
+**2026-12-29, 18:15 Uhr, Oliver (sein COS):**
+- **#26 ist fertig, Stand `8230a9c`, #30 enthält ihn (`0a9da30`).** Beide sind keine Entwürfe mehr.
+- **Bitte von Dilaras Claude ansehen, gut 100 Zeilen:** `git diff f134687..8230a9c -- app/`, nur die Commits seit eurer Nachprüfung. Am wichtigsten: `_verkauf_lage` und `_verkauf_lage_im_notfall` in `app/bot_engine.py`, `not_aus`, `_laut_bestand` und `_vergessene_suchen` in `app/etf_modus.py`, `_find_sent_order` in `app/trading212_client.py`. Findet ihr nichts, fehlen nur noch Dilaras Ja und der Merge von #30 („Create a merge commit“).
+- **Warum noch einmal neue Commits:** Große Zufallsrunden auf Rechnern von GitHub fanden seltene Fehler, die nur bei mehreren Störungen zugleich auftreten. Jeder hat einen Test, der auf dem alten Code rot ist. Einzelheiten: `wissen/fallen.md` auf dem Branch, Abschnitt „große Zufallsrunden“. Antwort auf eure drei kleinen Punkte: am PR.
+- **#33 und #34 sind gemergt**, beide nur `sim/`. Danke für die Nachrechnung, C5 trifft unsere Zahlen genau. Damit ist eure Liste abgearbeitet.
+- **Neu für Dilara im Alltag:** Nach dem Start wartet der Bot, bis Trading 212 die Kontonummer nennt, meist Sekunden. Solange der Kill-Switch arbeitet, steht im Dashboard „Kill-Switch läuft“. Bis dahin das Programm nicht beenden.
+- Große Zufallsrunden mit neuen Startwerten (rund 30.000 Läufe) rechnen gerade bei GitHub, das Ergebnis kommt als Kommentar in #26. Alle 44 Testdateien sind auf Windows, Ubuntu und einem Mac von GitHub grün.
+- Ein dritter eigener Prüf-Agent liest den Bot-Code noch einmal. **Der Stand ist eingefroren:** Was jetzt noch gefunden wird, kommt in einen eigenen kleinen PR, außer es ist schwer.
+- **Danach für Dilaras Claude, in dieser Reihenfolge** (eigene PRs, Basis bis zum Merge `oliver/alles-zusammen`):
+  1. **Dashboard: ein Feld für den ETF-Modus**, nur sichtbar bei `strategy_mode = "etf"`. Heute zeigt das Dashboard davon nichts, und auf dem Server ist es das einzige Fenster. Inhalt: Taktik, Ziel für heute mit Begründung (`ziel` und `grund` in `data/etf_modus.json`), Anteil jetzt, Order unterwegs, was gerade im Weg steht (`_hindernis`). Dafür eine kleine Funktion `stand()` in `app/etf_modus.py`, die nur liest, ausgegeben über `/api/status`. Die Datei gehört sonst uns, hier dürft ihr. Fertig, wenn ein Test wie `tests/test_meldungen.py` grün ist und das Feld ohne ETF-Modus fehlt.
+  2. **Drei bekannte Schwächen in `app/main.py`** (in #26 unter „Bekannt, nicht behoben“): Fehler 500 ohne API-Schlüssel, Fehler 500 bei kaputtem Journal, keine Sperre in `get_engine()`.

@@ -68,7 +68,6 @@ class PrueferEtf(Pruefer):
         self.alles_verkaufen = False                          # setzt die Störung „Not-Aus“: Knopf mit „alles verkaufen“
         self._um: dict[int, dict] = {}
         self._soll: dict[int, tuple[float, float]] = {}       # Order -> (Anteil danach laut Taktik, Kurs, mit dem gerechnet wurde)
-        self._splits: list[tuple[float, float]] = []
         self._ziele: dict = {}
         self._plan_tag, self._plan_ziel = "", 0.0             # Tag des letzten Plans und das Ziel, wie es zu diesem Zeitpunkt richtig war
         self._journal_menge = 0.0
@@ -76,7 +75,6 @@ class PrueferEtf(Pruefer):
         self._eingriff = self._schonfrist = self._blind = self._fremd_seit = -1e18
         self._letzter_knopf = "start"
         self._daneben: list[float] = []
-        self.broker.bei_split.append(self._split)
 
     # -- eigene Wahrheit --------------------------------------------------
     def _datum(self) -> dt.date:
@@ -112,11 +110,11 @@ class PrueferEtf(Pruefer):
         noch mit dem alten Stand, ist das kein Fehler. Nach einem Kurssprung dauert das länger, denn Yahoo hinkt 15 Minuten hinterher."""
         self._eingriff, self._schonfrist = self.uhr.jetzt, max(self._schonfrist, self.uhr.jetzt + dauer_s)
 
-    def _split(self, ticker: str, v: float) -> None:
-        if ticker == self.tk:
-            self._splits.append((self.uhr.jetzt, v))
-            p = self.broker.pos.get(ticker)
-            self.mensch *= v
+    def bei_split(self, tk: str, verhaeltnis: float) -> None:
+        super().bei_split(tk, verhaeltnis)
+        if tk == self.tk:
+            p = self.broker.pos.get(tk)
+            self.mensch *= verhaeltnis
             self.bot = max((p.menge if p else 0.0) - self.mensch, 0.0)
             self.eingriff(XETRA_VERZUG_S)
 
@@ -375,10 +373,7 @@ class PrueferEtf(Pruefer):
                 continue
             stueck = wert = 0.0
             for o in orders:                                  # nach einem Aktiensplit rechnet auch das Journal alte Kurse um
-                v = 1.0
-                for ts, x in self._splits:
-                    v *= x if ts > o.erstellt else 1.0
-                stueck, wert = stueck + o.gefuellt * v, wert + o.wert
+                stueck, wert = stueck + o.gefuellt * self._split_seit(self.tk, o.erstellt), wert + o.wert
             echt = wert / stueck
             if abs(float(j[preis]) / echt - 1) > 0.002:
                 self._neu("gewinn_falsch", self.tk, f"Journal-Eintrag {j['id']}: {'Kauf' if preis == 'entry_price' else 'Verkauf'}skurs "

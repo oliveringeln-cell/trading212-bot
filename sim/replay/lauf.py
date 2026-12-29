@@ -320,12 +320,11 @@ class Replay:
 
     # -- Lauf ---------------------------------------------------------------
     def _starte(self, knopf: bool) -> bool:
-        """Programmstart (auto_start in app/main.py) oder Startknopf im Dashboard. Neuere Bot-Stände unterscheiden beides: Nach dem
-        Kill-Switch bleibt der Bot beim Programmstart aus. Zurück: läuft er? Der Swing-Modus startet wie immer über den Knopf."""
-        if self.etf and not knopf and "auto" in inspect.signature(self.engine.start).parameters:
-            self.engine.start(auto=True)
-        else:
-            self.engine.start()
+        """Startet den Bot so wie app/main.py. knopf: Ein Mensch drückt im Dashboard auf Start, das hebt auch eine Pause auf. Sonst ist das
+        Programm von selbst da (erster Start oder nach einem Absturz), und main.py ruft start(auto=True) auf: Dann gilt weiter, was zuletzt
+        gedrückt war. Ältere Bot-Stände kennen `auto` nicht. Zurück: läuft er? Nach dem Notfall-Knopf bleibt er beim Programmstart aus."""
+        von_selbst = not knopf and "auto" in inspect.signature(self.engine.start).parameters
+        self.engine.start(**({"auto": True} if von_selbst else {}))
         return self.engine._thread is not None
 
     def laufe(self) -> dict:
