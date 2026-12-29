@@ -64,14 +64,16 @@ def intervalle(iv: pd.DataFrame | None = None, ch: pd.DataFrame | None = None) -
     grund = {(r.ticker, r.date): (r.reason, r.related) for r in rm.itertuples()}
     iv["grund"] = [grund.get((t, e), (None, None))[0] if pd.notna(e) else None
                    for t, e in zip(iv["ticker"], iv["ende"])]
-    # Nachfolger bei Umbenennung (oder Sitzwechsel): Intervall des neuen Tickers, das am selben Tag beginnt
+    # Nachfolger nur bei Umbenennung: Intervall des neuen Tickers, das am selben Tag beginnt. Bei "domicile"
+    # (Sitz ins Ausland) nennt "related" die Firma, die den Platz im Index bekam, nicht einen Nachfolger.
+    # Als Kette gezaehlt, waeren diese Titel Jahre zu frueh waehlbar (Nachpruefung PR #24, 2026-12-28).
     beginn = {(t, s): i for i, (t, s) in enumerate(zip(iv["ticker"], iv["start"]))}
     nach = {}
     for i, (t, e) in enumerate(zip(iv["ticker"], iv["ende"])):
         if pd.isna(e):
             continue
         g, rel = grund.get((t, e), (None, None))
-        if g in ("rename", "domicile") and isinstance(rel, str):
+        if g == "rename" and isinstance(rel, str):
             j = beginn.get((rel, e))
             if j is not None and j != i:
                 nach[i] = j

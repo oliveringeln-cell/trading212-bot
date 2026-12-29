@@ -75,13 +75,16 @@ class Rahmen:
         ende = int(np.searchsorted(t, b, side="right") - 1)
         return js, ende
 
-    def lauf(self, v: dict, zeit: str, waehrung: str, kosten=KOSTEN_SEITE, punkte=None) -> dict:
-        js, ende = self.fenster(zeit)
+    def wahl(self, v: dict, zeit: str, punkte=None) -> list:
+        js, _ = self.fenster(zeit)
         p = self.punkte[v["W"]] if punkte is None else punkte
         tr = self.trend[v["F"]]
         wahl = r.auswahl(p[js], v["N"])
-        wahl = [w if tr[j] else np.zeros(0, int) for w, j in zip(wahl, js)]
-        return self._sim(js, ende, wahl, waehrung, kosten)
+        return [w if tr[j] else np.zeros(0, int) for w, j in zip(wahl, js)]
+
+    def lauf(self, v: dict, zeit: str, waehrung: str, kosten=KOSTEN_SEITE, punkte=None) -> dict:
+        js, ende = self.fenster(zeit)
+        return self._sim(js, ende, self.wahl(v, zeit, punkte), waehrung, kosten)
 
     def vergleich(self, zeit: str, waehrung: str, kosten=KOSTEN_SEITE) -> dict:
         js, ende = self.fenster(zeit)
@@ -116,10 +119,49 @@ def waehlen(lern: dict, pruef: dict):
     return best, bestmed
 
 
+def umschlag(wahl: list) -> float:
+    """Mittlerer Anteil neuer Titel je Monat, nur zwischen zwei investierten Monaten."""
+    teile = [len(set(b) - set(a)) / len(b) for a, b in zip(wahl, wahl[1:]) if len(a) and len(b)]
+    return float(np.mean(teile)) if teile else 0.0
+
+
+def zufall_punkte(shape, q: float, rng) -> np.ndarray:
+    """Zufallspunkte je Signaltag und Titel. Jeden Monat wird ein Anteil q neu gezogen, der Rest bleibt.
+    q = 1: jeden Monat alles neu (so war es bis 2026-12-28, das tauschte 96 % der Titel und war zu leicht)."""
+    u = rng.random(shape)
+    neu = rng.random(shape) < q
+    for t in range(1, shape[0]):
+        u[t] = np.where(neu[t], u[t], u[t - 1])
+    return u
+
+
+def umschlag_eichen(rahmen, v: dict, ziel: float, seed: int, proben: int = 3, schritte: int = 10) -> float:
+    """q so waehlen, dass der Zufall mit Variante v im Pruefen etwa so viel tauscht wie die Strategie (ziel).
+    Sonst zahlt der Zufall mehr Kosten als die Strategie und der Vergleich wird zu leicht (Nachpruefung PR #24)."""
+    shape = rahmen.punkte[GITTER["W"][0]].shape
+
+    def mess(q):
+        out = []
+        for i in range(proben):
+            rng = np.random.default_rng([seed, 10_000 + i])
+            p = np.where(rahmen.ok[v["W"]], zufall_punkte(shape, q, rng), np.nan)
+            out.append(umschlag(rahmen.wahl(v, "pruefen", punkte=p)))
+        return float(np.mean(out))
+
+    lo, hi = 0.0, 1.0
+    for _ in range(schritte):
+        mid = (lo + hi) / 2
+        if mess(mid) < ziel:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
 def _zufall_lauf(args):
-    rahmen, run, seed = args
+    rahmen, run, seed, q = args
     rng = np.random.default_rng([seed, run])
-    u = rng.random(rahmen.punkte[GITTER["W"][0]].shape)
+    u = zufall_punkte(rahmen.punkte[GITTER["W"][0]].shape, q, rng)
     lern, pruef = {}, {}
     for v in varianten():
         p = np.where(rahmen.ok[v["W"]], u, np.nan)
@@ -138,8 +180,8 @@ def _init(rahmen):
 
 
 def _zufall_worker(args):
-    run, seed = args
-    return _zufall_lauf((_RAHMEN, run, seed))
+    run, seed, q = args
+    return _zufall_lauf((_RAHMEN, run, seed, q))
 
 
 def suchen(m: Markt, fam: str, laeufe: int = 200, kerne: int = 1, seed: int = 20261227) -> dict:
@@ -166,18 +208,20 @@ def suchen(m: Markt, fam: str, laeufe: int = 200, kerne: int = 1, seed: int = 20
         "doppelte_kosten": k2["calmar"] > ver["calmar"],
         "trades_100": kp["trades"] >= 100,
     }
-    # Zufallsvergleich
+    # Zufallsvergleich mit gleich viel Umschlag wie die gewaehlte Variante
+    ziel = umschlag(R.wahl(v, "pruefen"))
+    q = umschlag_eichen(R, v, ziel, seed)
     if kerne > 1:
         import multiprocessing as mp
         with mp.get_context("fork").Pool(kerne, initializer=_init, initargs=(R,)) as pool:
-            null = pool.map(_zufall_worker, [(i, seed) for i in range(laeufe)])
+            null = pool.map(_zufall_worker, [(i, seed, q) for i in range(laeufe)])
     else:
-        null = [_zufall_lauf((R, i, seed)) for i in range(laeufe)]
+        null = [_zufall_lauf((R, i, seed, q)) for i in range(laeufe)]
     null = np.array(null)
     p = float((1 + np.sum(null >= kp["calmar"])) / (1 + len(null)))
     out = dict(familie=fam, name=name, gewaehlt=v, region_median=med, pruefen=kp, doppelte_kosten=k2,
                vergleich_pruefen=ver, vergleich_lernen=ver_l, nachbarn=nb, gates=gates,
-               gates_bestanden=all(gates.values()), zufall=dict(laeufe=laeufe, p=p,
+               gates_bestanden=all(gates.values()), zufall=dict(laeufe=laeufe, p=p, q=q, umschlag_strategie=ziel,
                                                                 q95=float(np.quantile(null, 0.95)),
                                                                 median=float(np.median(null))),
                zufall_bestanden=p < 0.05,
