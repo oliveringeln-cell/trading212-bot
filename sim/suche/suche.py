@@ -43,6 +43,7 @@ class Familie:
     kosten: float = rechner.KOSTEN  # % je Rundreise
     min_trades: int = 30            # 100 bei Einzelaktien
     weitere: dict = field(default_factory=dict)   # Name -> Funktion Reihen -> Korb, nur für den Bericht
+    quelle: object = None           # Funktion (Reihen, Art) -> Quelle der Zufallsmärkte, leer = zufall.Quelle (nur F, G, H, siehe warner.py)
 
     def raum_von(self, taktik: dict) -> dict:
         """Der Raum, aus dem die Taktik stammt (für ihre Nachbarn)."""

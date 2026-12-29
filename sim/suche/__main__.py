@@ -4,6 +4,7 @@
   python -m sim.suche suche <familie>               Varianten auf „Lernen“ rechnen, Zukunftsblick-Test
   python -m sim.suche pruefen <familie>             Gates auf „Prüfen“, Kandidat wählen
   python -m sim.suche zufall <familie> [--n 500] [--zusatzprobe] [--prozesse 10]   dieselbe Suche auf Zufallsmärkten, p-Wert
+                                                    F, G, H zusätzlich --verschiebung (zählt mit) und --vertauschung (nur zur Information)
   python -m sim.suche siegel                        Stand aller Siegel
   python -m sim.suche siegel festschreiben <familie>
   python -m sim.suche siegel öffnen <familie>       einmal je Familie, erst nach Commit des Kandidaten
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sim.suche import bericht, daten, protokoll, pruefung, rechner, siegel, suche, vergleich, zufall, zukunft
+from sim.suche import bericht, daten, protokoll, pruefung, rechner, runde3, siegel, suche, vergleich, warner, zufall, zukunft
 from sim.suche.bausteine import aus_json, kurz
 
 H1_SOLL = [("^NDX", "2012-01-01", "2020-12-31", 0.96, -19.1), ("^NDX", "2021-01-01", "2026-12-24", 0.98, -14.7),
@@ -104,12 +105,14 @@ def _pruefen(a):
 
 
 def _zufall(a):
-    f = suche.lade_familie(a.familie)
+    f, name = suche.lade_familie(a.familie), a.art
+    if name in ("verschiebung", "vertauschung") and f.name not in zufall.MIT_WARNER:
+        print(f"{f.titel} hat keinen Frühwarner, den man verschieben könnte.")
+        return 1
     pr = protokoll.lade(f.name, "pruefen")
     if pr is None:
         print(f"Erst prüfen: python -m sim.suche pruefen {f.name}")
         return 1
-    name = "zusatzprobe" if a.zusatzprobe else "zufall"
     # Zwischenstand in eigener Datei: Nach einem Abbruch geht es dort weiter, ein halber Vergleich sieht aber nie fertig aus
     teil = protokoll.lade(f.name, "zufall_teil") or {}
     da = max((protokoll.lade(f.name, "zufall") or {}).get(name, {}).get("laeufe", []), teil.get(name, []), key=len)
@@ -170,11 +173,14 @@ def _siegel(a):
         r = pr["gates"]["ergebnis"]
         beleg = dict(varianten=protokoll.zaehle(f.name), gates_bestanden=pr["bestanden"], p=p, p_grenze=regel["zufall"]["p"], zufalls_suchen=zu.get("zufall", {}).get("n", 0),
                      p_zusatzprobe=zu.get("zusatzprobe", {}).get("p"), zusatzprobe_suchen=zu.get("zusatzprobe", {}).get("n", 0),
+                     **({"p_verschiebung": zu.get("verschiebung", {}).get("p"), "verschiebung_suchen": zu.get("verschiebung", {}).get("n", 0)} if "verschiebung" in regel else {}),
                      zufall_bestanden=all(zufall.urteil(f.name, zu).values()), zufall_regel=regel, glatt_lernen=pr["glatt_lernen"], glatt_gesamt=pr["glatt_gesamt"],
                      pruefen=dict(monat=r["monat"], dd=r["dd"], calmar=r["calmar"], massstab={n: x["calmar"] for n, x in pr["gates"]["massstab"].items()}))
         ort = siegel.festschreiben(f.name, aus_json(pr["gewaehlt"]), beleg)
         print(f"Festgeschrieben: {ort}\nJetzt committen, dann: python -m sim.suche siegel öffnen {f.name}")
         return 0
+    if f.name in zufall.MIT_WARNER:
+        warner.bereit(f.name)
     d = siegel.oeffnen(f.name, oeffne(f))
     v = d["ergebnis"]
     r = v["gates"]["ergebnis"]
@@ -191,7 +197,7 @@ def _bericht(a):
         print(bericht.grenze_text(liste))
         return 0
     for n in [a.familie] if a.familie else familien():
-        print(bericht.text(suche.lade_familie(n), platz=a.platz) + "\n")
+        print((runde3 if n in zufall.MIT_WARNER else bericht).text(suche.lade_familie(n), platz=a.platz) + "\n")
     return 0
 
 
@@ -208,7 +214,10 @@ def main(argv=None) -> int:
     x = u.add_parser("zufall")
     x.add_argument("familie", choices=familien())
     x.add_argument("--n", type=int, default=500)
-    x.add_argument("--zusatzprobe", action="store_true", help="12-Wochen-Stücke, lässt kurze Trends stehen (entscheidet mit ab Familie D)")
+    for art, hilfe in (("zusatzprobe", "12-Wochen-Stücke, lässt kurze Trends stehen (entscheidet mit ab Familie D)"),
+                       ("verschiebung", "Kurse echt, Frühwarner um Jahre verschoben (nur F, G, H, entscheidet mit)"),
+                       ("vertauschung", "Kurse echt, Frühwarner in Zweijahres-Stücken vertauscht (nur F, G, H, nur zur Information)")):
+        x.add_argument("--" + art, dest="art", action="store_const", const=art, default="zufall", help=hilfe)
     x.add_argument("--prozesse", type=int, default=10)
     x = u.add_parser("siegel")
     x.add_argument("schritt", nargs="?", choices=["festschreiben", "öffnen", "oeffnen"])

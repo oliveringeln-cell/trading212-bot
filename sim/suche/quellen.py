@@ -7,6 +7,8 @@ Quellen
      Dollarkurs in Euro seit 1999. FRED/OECD: deutscher Geldmarktzins (3 Monate) seit 1960, monatlich.
      Grund: Yahoo kennt den Dollarkurs erst ab 2003-12 und Gold erst ab 2000-08. Ohne c) gäbe es keine Rechnung
      aus Sicht eines deutschen Anlegers vor 2003 und Gold nur aus seinen besten Jahren.
+  d) seit Suche 3 die Frühwarner: FRED BAA10Y (Risikoaufschlag von Firmenanleihen) und T10Y3M (Zinskurve), Yahoo ^VIX3M,
+     dazu Tageskurse früherer S&P-500-Mitglieder von Yahoo, weil im Kerzen-Archiv nur die heutigen liegen (`titel_holen`)
 
 Ablage von b) und c): Umgebungsvariable FORSCHUNG_DIR, sonst ~/trading212-daten/forschung/
 Je Reihe eine Datei <Name>.csv.gz, dazu bestand.json (Quelle, Abruf, Zeitraum). Ein neuer Abruf löscht nichts:
@@ -33,7 +35,7 @@ YAHOO = [
     # Aktienindizes (Kursindizes ohne Dividende, außer ^GDAXI und ^SP500TR)
     "^GSPC", "^SP500TR", "^NDX", "^IXIC", "^GDAXI", "^FTSE", "^N225", "^HSI", "^FCHI", "^SSMI", "^AEX",
     # Zinsen und Schwankung
-    "^IRX", "^FVX", "^TNX", "^TYX", "^VIX",
+    "^IRX", "^FVX", "^TNX", "^TYX", "^VIX", "^VIX3M",
     # US-Anleihen, Gold, Währung, US-ETFs zum Abgleich
     "VUSTX", "VFITX", "TLT", "IEF", "GC=F", "GLD", "EURUSD=X", "QQQ", "SPY",
     # ETFs in Euro an Xetra
@@ -46,7 +48,12 @@ BUNDESBANK = {
     "BBK_EURUSD": "D.USD.EUR.BB.AC.000",      # 1 EUR = ... USD, EZB-Referenzkurs, ab 1999-01-04
     "BBK_GOLDDEM": "D.XAU.DEM.EA.AC.C01",     # 1 kg Gold = ... DM, Frankfurter Fixing, 1968-06 bis 1998-12
 }
-FRED = {"FRED_GELDMARKT_DE": "IR3TIB01DEM156N"}   # 3-Monats-Zins Deutschland (ab 1999 Euribor), Monatsmittel in %
+FRED = {
+    "FRED_GELDMARKT_DE": "IR3TIB01DEM156N",   # 3-Monats-Zins Deutschland (ab 1999 Euribor), Monatsmittel in %
+    "FRED_BAA10Y": "BAA10Y",                  # Rendite von Firmenanleihen (Moody's Baa) minus 10-jährige US-Staatsanleihe, täglich ab 1986
+    "FRED_T10Y3M": "T10Y3M",                  # US-Zinskurve: 10 Jahre minus 3 Monate, täglich ab 1982
+}
+TITEL_BIS = "2021-01-01"         # Kurse früherer Mitglieder nur bis hier: Was nicht auf der Platte liegt, kann vor dem Siegel niemand ansehen
 
 
 def kerzen_db() -> Path:
@@ -157,6 +164,40 @@ def holen(neu: bool = False) -> dict:
     for f in fehler:
         print("  FEHLER", f, flush=True)
     return b
+
+
+def titel_holen(symbole: list[str]) -> dict:
+    """Tageskurse und Ausschüttungen einzelner Aktien bis Ende 2020 holen, nur was noch nie versucht wurde. Titel, die Yahoo nicht mehr
+    liefert, stehen danach in titel/fehlt.json. Gibt {"da": [...], "fehlt": [...]} zurück."""
+    import logging
+    import yfinance as yf
+    logging.getLogger("yfinance").setLevel(logging.CRITICAL)
+    o = ordner() / "titel"
+    o.mkdir(parents=True, exist_ok=True)
+    liste = o / "fehlt.json"
+    fehlt = json.loads(liste.read_text(encoding="utf-8")) if liste.exists() else {}
+    offen = [s for s in symbole if s not in fehlt and not (o / dateiname(s)).exists()]
+    for i in range(0, len(offen), 25):
+        teil = offen[i:i + 25]
+        time.sleep(2.0 if i else 0.0)
+        raw = yf.download(teil, start="1990-01-01", end=TITEL_BIS, interval="1d", auto_adjust=False, actions=True, group_by="ticker", progress=False, threads=4)
+        for s in teil:
+            d = raw[s] if s in raw.columns.get_level_values(0) else pd.DataFrame(columns=["Close", "Dividends"])
+            d = d.reindex(columns=["Close", "Dividends"]).dropna(subset=["Close"]).rename(columns={"Close": "close", "Dividends": "dividende"})
+            if len(d):
+                d.index = pd.to_datetime(d.index).tz_localize(None).normalize()
+                d.to_csv(o / dateiname(s), index_label="datum", compression="gzip")
+            else:
+                fehlt[s] = datetime.now().strftime("%Y-%m-%d")
+        liste.write_text(json.dumps(fehlt, indent=0), encoding="utf-8")
+        print(f"  frühere Mitglieder {i + len(teil)}/{len(offen)}", flush=True)
+    return dict(da=[s for s in symbole if s not in fehlt], fehlt=[s for s in symbole if s in fehlt])
+
+
+def lies_titel(symbol: str) -> pd.DataFrame | None:
+    """Kurse eines früheren Mitglieds (Spalten close, dividende) oder None, wenn Yahoo nichts mehr hat."""
+    p = ordner() / "titel" / dateiname(symbol)
+    return pd.read_csv(p, index_col="datum", parse_dates=["datum"], compression="gzip").astype(float) if p.exists() else None
 
 
 def bestand() -> dict:

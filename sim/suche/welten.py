@@ -7,6 +7,7 @@ Eine `Welt` hat einen gemeinsamen Kalender (Tage, an denen alle ihre Märkte off
   sig   Kursreihe für Trend und Schwankung auf ihrem EIGENEN Kalender, dazu für jeden Handelstag die Nummer des letzten
         Schlusses, der STRENG davor liegt. So kann nie ein Kurs vom selben Tag in die Entscheidung rutschen, und ein
         US-Schluss (22 Uhr) wirkt erst an der nächsten Xetra-Eröffnung.
+  warner  seit Suche 3: Name -> (Werte, Karte wie bei sig) eines Frühwarners. Leer, außer warner.py hat etwas angeheftet.
 Ein `Korb` ist eine Welt, in der einzelne Anlagen gesperrt sind (z. B. „ohne Gold“).
 """
 from __future__ import annotations
@@ -27,6 +28,7 @@ class Welt:
         self.da = np.isfinite(wert)
         self.start = min(VORLAUF, len(tage) - 1) if start is None else start
         self.cache: dict = {}
+        self.warner: dict = {}
 
     @property
     def T(self):
