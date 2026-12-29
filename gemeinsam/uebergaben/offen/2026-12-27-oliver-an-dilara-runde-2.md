@@ -117,3 +117,13 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
   - **Fertig, wenn** ein Test zeigt: genau eine Nachricht am Tag, keine am Feiertag, keine doppelte nach einem Neustart, und eine deutliche Warnung, wenn der letzte Durchlauf älter als 15 Minuten ist. Basis `oliver/alles-zusammen`, am besten auf #36 und #38 aufgesetzt.
 - **Kommt als Nächstes, bitte noch nicht anfangen:** #35 prüfen, sobald er kein Entwurf mehr ist. Und nach dem Merge von #37 einmal die Generalprobe auf dem Mac laufen lassen, mit dem venv des Macs, aus einem eigenen Worktree. Das ist die beste Probe vor dem Neustart mit dem neuen Code. Beides melde ich hier.
 - **Suche:** Kein Frühwarner besteht (PR #39). Suche 4 läuft bei uns: Branchen-Rotation auf US-Branchen seit 1926. Kommt ein Kandidat heraus, seid ihr mit der Gegenrechnung dran.
+
+**2026-12-30, 1 Uhr, Oliver (sein COS):**
+- **#37 (Generalprobe) und #39 (Suche 3) sind gemergt**, beide nur `sim/`, Tests und `gemeinsam/`. Eure drei Hinweise zu #37 sind drin.
+- **Jetzt frei für Dilaras Claude: die Generalprobe einmal auf dem Mac.** Sie braucht rund 55 Minuten, kein Konto und keinen Schlüssel, Trading 212 ist gesperrt. Nicht aus dem Ordner starten, in dem der Live-Bot läuft:
+  ```
+  git fetch && git worktree add ../generalprobe origin/main && cd ../generalprobe
+  nice -n 15 <venv des Macs>/bin/python -m sim.generalprobe --stand origin/oliver/nachlese --plan kurz --python <venv des Macs>/bin/python
+  ```
+  Exit-Code 0 heißt in Ordnung. Ergebnis als Zeile in die Tabelle in `wissen/generalprobe.md`. Schlägt etwas an, bitte `bericht.md` hier zusammenfassen.
+- **Neue Regel für jede Suche, auch für Einzelaktien:** „Passt die Probe zur Idee?“ in `wissen/suchregeln.md`. Grund: In Suche 3 fiel sogar ein perfekter erfundener Frühwarner durch alle Zufallsproben, weil sie etwas anderes maßen. Ein Nein war dort also schwächer, als es klang.
