@@ -48,7 +48,7 @@ class FakeDatetime(datetime):
 
 
 be.datetime = journal.datetime = risk_manager.datetime = FakeDatetime
-be.time.time = lambda: Uhr.jetzt.timestamp()
+be.time.time = be.time.monotonic = lambda: Uhr.jetzt.timestamp()
 be.time.sleep = Uhr.weiter
 
 
@@ -59,11 +59,14 @@ class Boerse:
     schluss = None          # letzter ETF-Schluss (None = wie Kurs)
     datenstand = None       # letzter Tag in den Nasdaq-Daten (None = aktuell)
     kursalter = 15          # Minuten
+    kerzen = None           # die letzten 5-Minuten-Kurse, neueste zuletzt (None = nur eine Kerze mit `kurs`)
+    etf_stand = None        # letzter Tag in den Tageskursen des ETF (None = aktuell)
     abrufe = 0
 
     @classmethod
     def zurueck(cls):
         cls.lage, cls.kurs, cls.schluss, cls.datenstand, cls.kursalter, cls.abrufe = "mitte", 100.0, None, None, 15, 0
+        cls.kerzen = cls.etf_stand = None
 
 
 @functools.lru_cache(maxsize=None)
@@ -81,8 +84,8 @@ def fake_candles(symbol, timeframe, period=None, timeout_seconds=20):
     Boerse.abrufe += 1
     heute = Uhr.jetzt.date()
     if timeframe == "5m":
-        idx = pd.DatetimeIndex([pd.Timestamp(Uhr.jetzt) - pd.Timedelta(minutes=Boerse.kursalter)])
-        werte = [Boerse.kurs]
+        werte = Boerse.kerzen or [Boerse.kurs]
+        idx = pd.DatetimeIndex([pd.Timestamp(Uhr.jetzt) - pd.Timedelta(minutes=Boerse.kursalter + 5 * i) for i in range(len(werte))][::-1])
     elif symbol == NDX:
         tage = us_tage(Boerse.datenstand or heute)          # enthaelt auch die laufende Kerze von heute
         idx = pd.DatetimeIndex(tage).tz_localize("America/New_York")
@@ -93,7 +96,7 @@ def fake_candles(symbol, timeframe, period=None, timeout_seconds=20):
                  "tief": [500.0 - i for i in range(n)]}[Boerse.lage]
         werte = werte + [werte[-1] * 10 if Boerse.lage == "tief" else 1.0] * (len(tage) - n)   # laufende Kerze: wuerde das Signal kippen
     else:
-        tage = [t for t in (heute - timedelta(days=i) for i in range(30, -1, -1)) if xetra_offen(t)]
+        tage = [t for t in (heute - timedelta(days=i) for i in range(30, -1, -1)) if xetra_offen(t) and t <= (Boerse.etf_stand or t)]
         idx = pd.DatetimeIndex([pd.Timestamp(t, tz="Europe/Berlin") for t in tage])
         werte = [Boerse.schluss or Boerse.kurs] * len(tage)
     return pd.DataFrame({k: werte for k in ("open", "high", "low", "close")} | {"volume": [1.0] * len(werte)}, index=idx)
@@ -1071,14 +1074,16 @@ def test_44_kleiner_rest_wird_verkauft():
 
 
 def test_45_rundung_zwischen_journal_und_broker():
-    for broker in (1.659, 1.661):                             # z. B. nach einem Split anders gerundet
+    """Liegt ein Hauch weniger da als im Journal, verkauft der Bot, was da ist. Liegt mehr da, bleibt der Rest liegen: Verkauft wird nie
+    mehr, als im Journal steht. Unter 1 Euro fragt er auch niemanden danach."""
+    for broker, bleibt in ((1.659, 0.0), (1.661, 0.001)):     # z. B. nach einem Split anders gerundet
         w = Welt(); w.b.erlaubt = w.b.gelernt = 3; w.tick()
         assert w.journal == 1.666
         w.e.journal.update_quantity(w.lose[0]["id"], 1.66, 100.0)
         w.b.pos[TK] = (broker, 100.0)
         Boerse.lage = "tief"; w.am("2027-01-13 10:00", 3)
-        assert w.broker == 0 and not w.lose and w.b.nr == 2, (broker, w.broker, w.journal)
-    print("OK 45: Journal und Broker weichen in der dritten Stelle ab -> trotzdem alles verkauft und geschlossen")
+        assert abs(w.broker - bleibt) < 1e-9 and not w.lose and w.b.nr == 2 and not w.sperre.exists(), (broker, w.broker, w.journal)
+    print("OK 45: Journal und Broker weichen in der dritten Stelle ab -> verkauft und geschlossen, nie mehr als im Journal")
 
 
 def test_46_mensch_verkauft_vor_dem_bot():
@@ -1241,19 +1246,41 @@ def test_55_gleiche_regel_wie_im_papierhandel():
 
 
 def test_56_not_aus_mit_kaputtem_journal():
-    """journal.db ist beschaedigt. Vorher brach der Kill-Switch mit einem Fehler ab und verkaufte gar nichts."""
-    for mode, uebrig in (("etf", 1.5), ("swing", 3.16)):      # Swing-Modus: Ob die ETF-Stuecke vom Bot sind, ist nicht sicher
-        w = Welt(); w.tick()
-        w.b.mensch(TK, 1.5)
-        (w.ordner / "eigene_bestaende.json").write_text(json.dumps({TK: 1.5}), encoding="utf-8")
-        (w.ordner / "journal.db").write_bytes(b"kein Journal mehr " * 500)
-        w.s["strategy_mode"] = mode
-        res = w.e.kill()
-        assert abs(w.broker - uebrig) < 1e-6, (mode, w.broker, res)
-        assert len(res["errors"]) == 1 and "Journal nicht lesbar" in res["errors"][0], res
-        text = f"gehört: {TK}. " if mode == "etf" else f"gehört: nichts. Im Depot liegen noch {uebrig - 1.5:g} Stück {TK}."
-        assert text in res["errors"][0] and res["closed_positions"] == ([TK] if mode == "etf" else []), res
-    print("OK 56: Not-Aus mit kaputtem Journal verkauft den ETF-Bestand ohne die bestaetigten eigenen Stuecke")
+    """journal.db ist beschaedigt. Vorher brach der Kill-Switch mit einem Fehler ab und verkaufte gar nichts. Jetzt gilt, was sich der
+    ETF-Modus gemerkt hat, in jedem Modus. Ist auch das weg, verkauft er nichts und nennt, was da liegt."""
+    for mode in ("etf", "swing"):
+        for gemerkt in (True, False):
+            w = Welt(); w.tick()
+            w.b.mensch(TK, 1.5)
+            w.eigene(1.5)
+            assert w.zustand["bestand"] == {TK: 1.66}, w.zustand
+            if not gemerkt:
+                (w.ordner / "etf_modus.json").unlink(); w.neustart()
+            (w.ordner / "journal.db").write_bytes(b"kein Journal mehr " * 500)
+            w.s["strategy_mode"] = mode
+            res = w.e.kill()
+            assert abs(w.broker - (1.5 if gemerkt else 3.16)) < 1e-6, (mode, gemerkt, w.broker, res)
+            assert len(res["errors"]) == 1 and "Journal nicht lesbar" in res["errors"][0], res
+            text = f"gehört: {TK}. " if gemerkt else f"gehört: nichts. Im Depot liegen noch 1.66 Stück {TK}."
+            assert text in res["errors"][0] and res["closed_positions"] == ([TK] if gemerkt else []), res
+    print("OK 56: Not-Aus mit kaputtem Journal verkauft den gemerkten ETF-Bestand, ohne ihn nichts")
+
+
+def test_56b_gemerkter_bestand():
+    """Der Bestand in etf_modus.json folgt dem Journal: nach Kauf, Verkauf, Verkauf von Hand und in einem anderen Modus."""
+    merkt = lambda w: {tk: round(q, 9) for tk, q in w.zustand["bestand"].items()}
+    w = Welt(); Boerse.lage = "hoch"; w.tick()
+    assert merkt(w) == {TK: 5.0}
+    Boerse.lage = "mitte"; w.am("2027-01-13 10:00", 2)
+    assert merkt(w) == {TK: w.journal} and 0 < w.journal < 2
+    w.b.mensch(TK, -1.0); w.tick(5)
+    assert merkt(w) == {TK: w.journal} and abs(w.journal - 0.67) < 0.02, (merkt(w), w.journal)
+    w.s["strategy_mode"] = "swing"; w.b.mensch(TK, -w.broker); w.tick(5)
+    assert merkt(w) == {} and not w.lose, "auch im anderen Modus"
+    w = Welt(); w.tick(); nr = w.lose[0]["id"]            # mehrere Eintraege, einer davon wird ausserhalb geaendert
+    w.e.journal.update_quantity(nr, 1.5, 100.0); w.b.pos[TK] = (1.5, 100.0); w.tick()
+    assert merkt(w) == {TK: 1.5}
+    print("OK 56b: der gemerkte Bestand folgt dem Journal")
 
 
 # ================================================================ Befunde der Pruefung vom 2026-12-27
@@ -1623,6 +1650,47 @@ def test_78_anzeige_nennt_den_grund():
     w.tick(4)
     assert not w.orders and "Käufe ruhen" in grund(w) and "3 Stück AAPL_US_EQ" in grund(w), grund(w)
     print("OK 78: ruhen die Kaeufe, nennt die Anzeige den Grund")
+
+
+def test_79_erster_kauf_nur_zu_einem_glaubhaften_kurs():
+    """Haelt der Bot noch nichts, folgt die Stueckzahl aus dem Kurs von Yahoo. Vorher reichte es, wenn er hoechstens 15 % neben dem letzten
+    Schluss lag, egal von wann der war: Ein falscher Kurs machte den Kauf um so viel zu gross oder zu klein."""
+    faelle = {"alter Schluss": dict(etf_stand=date(2027, 1, 8)), "8 % ueber dem Schluss": dict(kurs=108.0, schluss=100.0),
+              "8 % darunter": dict(kurs=92.0, schluss=100.0), "Ausreisser nach unten": dict(kerzen=[100.0, 100.1, 99.9, 100.0, 97.0]),
+              "Ausreisser nach oben": dict(kerzen=[100.0, 100.1, 99.9, 100.0, 103.0]), "nicht lesbar": dict(kerzen=[100.0, float("nan")])}
+    for name, stoerung in faelle.items():
+        w = Welt()
+        for feld, wert in stoerung.items():
+            setattr(Boerse, feld, wert)
+        w.tick(3)
+        assert not w.orders and not w.zustand.get("absicht") and not w.zustand.get("erledigt"), (name, w.orders)
+        Boerse.zurueck(); w.tick()
+        assert w.orders == [1.66], (name, "ist der Kurs wieder glaubhaft, kauft er gleich", w.orders)
+    for name, gut in {"5 % ueber dem Schluss": dict(kurs=105.0, schluss=100.0), "Bewegung in den letzten Kerzen": dict(kerzen=[99.0, 99.5, 100.0, 100.5, 101.0]),
+                      "erst zwei Kerzen": dict(kerzen=[100.0, 100.5])}.items():
+        w = Welt()
+        for feld, wert in gut.items():
+            setattr(Boerse, feld, wert)
+        w.tick()
+        assert len(w.orders) == 1, name
+    w = Welt(); w.tick()                                      # er haelt etwas: Es gilt der Kurs des Brokers, zu dem wird auch gehandelt
+    Boerse.lage, Boerse.kurs, Boerse.schluss, Boerse.etf_stand = "hoch", 110.0, 100.0, date(2027, 1, 8); w.am("2027-01-13 10:00")
+    assert len(w.orders) == 2 and w.orders[1] > 2, w.orders
+    w = Welt(); w.am("2027-01-04 10:00")                       # nach Neujahr ist der letzte Schluss vom 30.12.
+    assert w.orders == [1.66], w.orders
+    print("OK 79: erster Kauf nur mit frischem Schluss, hoechstens 7 % daneben, ohne Ausreisser")
+
+
+def test_80_isin_fehlt():
+    """Nennt Trading 212 keine ISIN, laesst sich nicht pruefen, ob der Ticker der gemeinte ETF ist: nichts Neues kaufen. Haelt der Bot
+    ihn schon, war er es ja: Dann handelt er weiter, vor allem verkaufen muss gehen."""
+    w = Welt(); w.b.meta[TK].pop("isin"); w.tick(3)
+    assert not w.orders and meldung("nicht prüfbar") and len([t for t, _ in MELDUNGEN if "nicht prüfbar" in t]) == 1, (w.orders, MELDUNGEN)
+    w.b.meta[TK]["isin"] = "IE00B53SZB19"; w.tick()
+    assert w.orders == [1.66]
+    w.b.meta[TK].pop("isin"); Boerse.lage = "tief"; w.neustart(); w.am("2027-01-13 10:00", 2)
+    assert w.orders == [1.66, -1.66] and w.broker == 0, w.orders
+    print("OK 80: ISIN fehlt -> kein erster Kauf, ein gehaltener ETF wird weiter gehandelt")
 
 
 def test_53_order_nur_mit_sperre():

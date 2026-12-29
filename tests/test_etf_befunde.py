@@ -23,6 +23,7 @@ import httpx
 
 import nachbau_etf as p
 from nachbau_etf import ETF, NDX, TK, Absturz, Markt, Rechner, Uhr, Welt, be, berlin, naechster_handelstag
+from app.etf_modus import HISTORIE_FRIST_S
 from app.kalender import us_offen, xetra_offen
 
 LAUT = False                                    # Ablauf mitdrucken
@@ -1124,7 +1125,8 @@ def anderes_konto():
 
 @fall
 def formen_der_historie():
-    """Die Order-Historie zeigt eine Zeile je Teilausfuehrung oder auch Orders, die noch laufen. Beides ist nicht gemessen."""
+    """Die Order-Historie zeigt eine Zeile je Teilausfuehrung oder auch Orders, die noch laufen. In der Messung vom 28.12.2026 (50 Orders)
+    kam beides nicht vor, ausgeschlossen ist es damit nicht."""
     schlimm = []
     for art in ("", "je Teil", "Teil allein", "ohne Summe"):
         for laufend in (False, True):
@@ -1150,6 +1152,200 @@ def formen_der_historie():
                     schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g}, {orders} Orders")
                 w.zu()
     return urteil(schlimm, f"{len(schlimm)} Faelle, der erste: {schlimm[:1]}")
+
+
+@fall
+def verlorener_verkauf_und_leeres_depot():
+    """Ein Teilverkauf kommt nie beim Broker an, die Antwort fehlt. Nach zehn Minuten entscheidet der Bestand, und genau dann kommt das
+    Depot einmal leer an. Das belegt keinen Verkauf: Der Bot muss ihn neu senden, der Kill-Switch darf nichts vergessen."""
+    schlimm = []
+    for wie, blicke in (("Bot", range(6)), ("Kill-Switch", range(1))):
+        for blick in blicke:                                # der wievielte Abruf nach Ablauf der Frist kommt leer an
+            w, d = welt((3, 2, 2)), folge(3)
+            tag(w, d[0])
+            w.uhr(d[1], 560)
+            w.b.p = {"post_timeout_weg": 1.0}
+            w.tick(1)
+            w.b.p = {}
+            a, noch = w.zustand["absicht"], [blick + 1]
+
+            def stoer(pfad):
+                if pfad in ("/equity/portfolio", "/equity/positions") and noch and time.time() - a["zeit"] >= HISTORIE_FRIST_S:
+                    noch[0] -= 1
+                    if not noch[0]:
+                        noch.clear()
+                        return httpx.Response(200, json=[])
+            w.b.get_antwort = stoer
+            if wie == "Bot":
+                w.tick(30)
+            else:
+                Uhr.vor(700)
+                r = w.e.kill()
+                sag("   Kill-Switch meldet:", r)
+            name = f"{wie}, Abruf {blick + 1} leer"
+            lage(w, name)
+            verkauft = [o for o in w.b.orders if o["wer"] == "bot" and o["quantity"] < 0 and o["filled"] > 0]
+            if noch or a["art"] != "VERKAUF" or not passt(w) or not verkauft or (wie == "Kill-Switch" and w.b.bot > 1e-6 and not r["errors"]):
+                schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, {len(verkauft)} Verkaeufe, leerer Abruf benutzt {not noch}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} Faelle: {schlimm}")
+
+
+@fall
+def kleines_stueck_eines_menschen():
+    """Ein Mensch haelt winzige 0,005 Stueck desselben ETF (7,50 Euro, weniger als 0,2 % vom Bestand des Bots). Der Bot verkauft alles,
+    auch per Kill-Switch: Sie bleiben liegen, eingetragen oder nicht. Kennt er sie nicht, fragt er danach."""
+    schlimm = []
+    for wie in ("Ziel 0", "Kill-Switch"):
+        for eingetragen in (True, False):
+            w, d = welt((3, 3, 0)), folge(3)
+            tag(w, d[0])
+            hatte = w.b.bot
+            w.b.mensch_handelt(0.005)
+            if eingetragen:
+                eigene_eintragen(w, 0.005)
+            tag(w, d[1])
+            gefragt = w.sperre.exists()
+            if wie == "Ziel 0":
+                tag(w, d[2], n=12)
+            else:
+                w.e.kill()
+            name = f"{wie}, eingetragen {eingetragen}"
+            lage(w, name)
+            if hatte < 3 or w.b.bot > 1e-6 or w.journal > 1e-6 or abs(w.b.mensch - 0.005) > 1e-9 or gefragt == eingetragen:
+                schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll 0.005), gefragt {gefragt}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 4: {schlimm}")
+
+
+@fall
+def winzig_weniger_im_depot():
+    """Im Depot liegt ein Hauch weniger, als im Journal steht (0,005 Stueck, unter 0,2 %). Verkauft der Bot alles, dann genau das, was
+    da ist: Mehr lehnt der Broker ab. Danach steht nichts mehr im Journal, und eingetragene Stuecke eines Menschen bleiben liegen."""
+    schlimm = []
+    for mensch in (0.0, 2.0):
+        w, d = welt((3, 0, 0)), folge(3)
+        if mensch:
+            w.b.mensch, w.b.einstand = mensch, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, mensch)
+        tag(w, d[0])
+        hatte = w.b.bot
+        w.b._buche(-0.005, 1500.0, "bot"); w.b._stand()
+        tag(w, d[1], n=12); lage(w, f"Mensch {mensch:g}")
+        verkaeufe = [q for _, q, _ in w.b.posts if q < 0]
+        if hatte < 2 or w.b.bot > 1e-6 or abs(w.b.mensch - mensch) > 1e-9 or len(verkaeufe) != 1 or (w.journal > 1e-6 and not mensch):
+            schlimm.append(f"Mensch {mensch:g}: Bot {w.b.bot:g}, Journal {w.journal:g}, Mensch danach {w.b.mensch:g}, Verkaeufe {verkaeufe}")
+        w.zu()
+    return urteil(schlimm, f"{schlimm}")
+
+
+# ------------------------------------------------------------------------------------------------ Review von PR #26, 29.12.2026
+@fall
+def kill_gleich_nach_kauf():
+    """Kill-Switch direkt nach einem Kauf, den Depot und Historie erst Sekunden spaeter zeigen. Danach laeuft kein Bot mehr, der ihn
+    verkauft: Was in der naechsten halben Minute auftaucht, geht noch mit weg. Taucht nichts auf, sagt es der Kill-Switch."""
+    schlimm = []
+    for stufe in (0, 1):                                    # haelt der Bot vorher nichts oder schon einen Teil?
+        for spaet in (0, 8, 15, 25, 200):
+            w, d = welt((stufe, 3)), folge(2)
+            w.b.mensch, w.b.einstand = 2.0, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, 2.0)
+            tag(w, d[0])
+            w.uhr(d[1], 560)
+            w.b.verzug.update(pos=spaet, hist=spaet, bar=spaet)
+
+            def druecken(wann, methode, pfad):
+                if wann == "nach" and methode == "POST":
+                    w.e._stop_event.set()                    # gerade gedrueckt: Der Bot-Thread wartet nicht weiter
+            w.b.haken = druecken
+            w.tick(1, pause=0)
+            w.b.haken = lambda *a: None
+            gekauft = [q for _, q, _ in w.b.posts if q > 0][-1]
+            t0 = Uhr.mono
+            r = w.e.kill()
+            dauer = Uhr.mono - t0
+            Uhr.vor(600)
+            name = f"vorher Stufe {stufe}, Kauf nach {spaet} s zu sehen"
+            sag(f"   {name}: {r}, Bot besitzt danach {w.b.bot:g}, Mensch {w.b.mensch:g}, {dauer:.0f} s")
+            if (abs(w.b.bot - (gekauft if spaet == 200 else 0.0)) > 1e-6 or w.b.mensch != 2.0 or (spaet == 200) != ("Der letzte Kauf" in str(r["errors"]))
+                    or dauer > 90):
+                schlimm.append(f"{name}: Bot {w.b.bot:g}, Mensch {w.b.mensch:g}, {dauer:.0f} s, {r['errors']}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 10: {schlimm}")
+
+
+@fall
+def kill_ohne_journal():
+    """journal.db ist unlesbar, der Kill-Switch kommt. Im selben ETF haelt ein Mensch zwei Stueck, eingetragen oder nicht. Verkauft wird
+    hoechstens, was sich der Bot gemerkt hat. Weiss er auch das nicht mehr, verkauft er nichts und sagt, was da liegt."""
+    schlimm = []
+    for eingetragen in (True, False):
+        for gemerkt in (True, False):
+            w, d = welt((3, 3)), folge(2)
+            tag(w, d[0])
+            w.b.mensch_handelt(2.0)
+            if eingetragen:
+                eigene_eintragen(w, 2.0)
+            tag(w, d[1], n=4)
+            hatte = w.b.bot
+            if not gemerkt:
+                (w.ordner / "etf_modus.json").unlink()
+            w.neustart()
+            (w.ordner / "journal.db").write_bytes(b"kein Journal mehr " * 500)
+            r = w.e.kill()
+            Uhr.vor(60)
+            name = f"eingetragen {eingetragen}, gemerkt {gemerkt}"
+            sag(f"   {name}: {r}, Bot besitzt danach {w.b.bot:g}, Mensch {w.b.mensch:g}")
+            if (hatte < 2 or abs(w.b.bot - (0.0 if gemerkt else hatte)) > 1e-6 or w.b.mensch != 2.0 or r["closed_positions"] != ([TK] if gemerkt else [])
+                    or "Journal nicht lesbar" not in str(r["errors"]) or (not gemerkt and TK not in str(r["errors"]))):
+                schlimm.append(f"{name}: Bot {w.b.bot:g} von {hatte:g}, Mensch {w.b.mensch:g} (soll 2), {r}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 4: {schlimm}")
+
+
+@fall
+def kill_kauf_nicht_im_journal():
+    """Ein Kauf ist ausgefuehrt, liess sich aber nicht ins Journal eintragen (gesperrt, danach evtl. unlesbar). Der Mensch sieht die Meldung
+    und drueckt den Kill-Switch. Auch dieser Kauf muss weg. Ist das Journal repariert, stimmt es nach dem naechsten Start."""
+    schlimm = []
+    for stufe in (0, 1):
+        for wie in ("gesperrt", "unlesbar"):
+            w, d = welt((stufe, 3, 3)), folge(3)
+            w.b.mensch, w.b.einstand = 2.0, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, 2.0)
+            tag(w, d[0])
+            vorher, datei = w.b.bot, w.ordner / "journal.db"
+            fremd = sqlite3.connect(datei, isolation_level=None)
+
+            def sperren(wann, m, pfad):
+                if wann == "nach" and m == "POST" and not fremd.in_transaction:
+                    fremd.execute("BEGIN IMMEDIATE")
+            w.b.haken = sperren
+            w.uhr(d[1], 560); w.tick(2)
+            w.b.haken = lambda *a: None
+            hatte, offen = w.b.bot, w.zustand["absicht"]
+            if wie == "unlesbar":
+                fremd.execute("ROLLBACK"); fremd.close()
+                heil = datei.read_bytes()
+                datei.write_bytes(b"kein Journal mehr " * 500)
+            r = w.e.kill()
+            Uhr.vor(60)
+            danach = (round(w.b.bot, 6), w.b.mensch)
+            if wie == "unlesbar":
+                datei.write_bytes(heil)
+            else:
+                fremd.execute("ROLLBACK"); fremd.close()
+            w.neustart()
+            w.e._pause_event.set()                          # nur nachtragen, nichts Neues kaufen
+            tag(w, d[2], n=6)
+            zu = [t for t in w.e.journal.get_trades(limit=50) if t["status"] == "closed"]
+            name = f"vorher Stufe {stufe}, Journal {wie}"
+            sag(f"   {name}: {r}, danach (Bot, Mensch) {danach}, im Journal geschlossen {[(t['quantity'], t['exit_reason']) for t in zu]}")
+            if (not offen or not offen.get("ausgefuehrt") or hatte <= vorher or danach != (0.0, 2.0) or w.journal > 1e-6 or w.zustand["absicht"]
+                    or w.zustand["notverkauf"] or abs(sum(t["quantity"] for t in zu) - hatte) > 1e-6 or "sind NICHT verkauft" in str(r["errors"])):
+                schlimm.append(f"{name}: danach (Bot, Mensch) {danach}, Journal {w.journal:g}, geschlossen {sum(t['quantity'] for t in zu):g} von {hatte:g}, {r}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 4: {schlimm}")
 
 
 # ------------------------------------------------------------------------------------------------ kleine Konten
