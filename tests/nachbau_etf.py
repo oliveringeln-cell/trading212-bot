@@ -674,12 +674,14 @@ PROFILE = {
     "leer_orders_verzug": {"p": {**ORDER, **LEER}, "verzug": True},
     "leer_orders_kill": {"p": {**ORDER, **LEER}, "kill": .12, "pause": .1},
     "leer_alles": {"p": {**NETZ, **ORDER, **LEER, "get_leer": .01}, "absturz": .1, "kill": .03, "pause": .05, "verzug": True},
-    # Die Order-Historie zeigt eine Zeile je Teilausfuehrung oder auch Orders, die noch laufen (nicht gemessen, siehe historie_zeilen)
+    # Die Order-Historie zeigt eine Zeile je Teilausfuehrung oder auch Orders, die noch laufen (siehe historie_zeilen)
     "historie": {"p": {**NETZ, **ORDER, "teil_dann_rest": .25}, "absturz": .1, "mensch": .06, "kill": .05, "verzug": True, "historie": True},
+    # Ein Mensch handelt winzige Mengen desselben ETF, oft weniger als 0,2 % vom Bestand des Bots (Fund der Zufallsrunden vom 2026-12-28)
+    "mensch_klein": {"p": ORDER, "mensch": .3, "klein": True, "kill": .04},
 }
 # Die Nummer des Profils steckt in der Saat. Neue Profile immer hinten anhaengen, sonst laufen alle alten Startwerte anders ab.
 NUMMER = {name: nr for nr, name in enumerate(["absturz", "alles", "journal", "kill", "leer", "mensch", "modus", "netz", "orders", "platte", "sauber", "uhr", "yahoo",
-                                              "leer_orders", "leer_orders_verzug", "leer_orders_kill", "leer_alles", "historie"])}
+                                              "leer_orders", "leer_orders_verzug", "leer_orders_kill", "leer_alles", "historie", "mensch_klein"])}
 TOLERANZ_EUR = 3.0          # Runden, Cent und die Bewegung zwischen Rechnen und Senden (dazu 1 % des Kapitals, siehe R2)
 
 
@@ -755,7 +757,7 @@ class Lauf:
 
     # ---- Stoerungen an beliebiger Stelle
     def _einhaken(self):
-        self._echt = (state_file.schreiben, jm.Journal.log_entry, jm.Journal.log_exit, jm.Journal.split_trade)
+        self._echt = (state_file.schreiben, jm.Journal.log_entry, jm.Journal.log_exit)
         lauf = self
 
         def datei(path, data, mit_sicherung=True):
@@ -775,10 +777,10 @@ class Lauf:
                 return r
             return f
         state_file.schreiben = datei
-        jm.Journal.log_entry, jm.Journal.log_exit, jm.Journal.split_trade = (journal(f) for f in self._echt[1:])
+        jm.Journal.log_entry, jm.Journal.log_exit = (journal(f) for f in self._echt[1:])
 
     def aushaken(self):
-        state_file.schreiben, jm.Journal.log_entry, jm.Journal.log_exit, jm.Journal.split_trade = self._echt
+        state_file.schreiben, jm.Journal.log_entry, jm.Journal.log_exit = self._echt
 
     def haken(self, wann, m, pfad):
         self.schritt(f"{wann} {m} {pfad}")
@@ -843,6 +845,13 @@ class Lauf:
     # ---- Mensch
     def mensch(self):
         z, b = self.z, self.w.b
+        if self.pr.get("klein") and self.z2.random() < 0.7:         # fuer 1,20 Euro bis 0,5 % vom Bestand des Bots
+            menge = round(self.z2.uniform(1.2, max(2.5, 0.005 * b.bot * b.kurs)) / b.kurs, 5)
+            if self.z2.random() < 0.65 and b.bar > 300:
+                b.mensch_handelt(menge)
+            elif b.menge > menge and not b.offen():
+                b.mensch_handelt(-menge)
+            return
         was = z.choice(["kauft", "kauft", "verkauft eigene", "verkauft vom Bot", "verkauft vom Bot", "zahlt ein", "hebt ab", "bestaetigt"])
         if was == "kauft" and b.bar > 200:
             b.mensch_handelt(round(z.uniform(0.05, 0.4) * b.bar / b.kurs, 5))
@@ -971,9 +980,11 @@ class Lauf:
         return bool(z.get("absicht") or z.get("notverkauf") or self.w.b.offen())
 
     def abweichung(self):
-        """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit."""
+        """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Fehlt weniger als 1 Euro, traegt
+        der Bot es ohne Rueckfrage aus. Handelt ein Mensch oft winzige Mengen, summiert sich das auf ein paar Euro."""
         diff = self.w.b.bot - self.w.journal
-        return diff if abs(diff) > max(1.5e-6, 0.002 * max(self.w.journal, 0)) else 0.0
+        spielraum = max(1.5e-6, 0.002 * max(self.w.journal, 0), 3.0 / self.w.b.kurs if self.pr.get("klein") else 0.0)
+        return diff if abs(diff) > spielraum else 0.0
 
     def pruefe_bestand(self):
         """R4 und R9: Journal gegen wahren Bestand des Bots."""

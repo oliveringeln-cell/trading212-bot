@@ -1,6 +1,6 @@
 # ETF-Modus
 
-Stand: 2026-12-28 · Oliver · Code: `app/etf_modus.py`, `app/strategy/etf_ziel.py`, `app/kalender.py` · Tests: `tests/test_etf_modus.py`, `tests/test_etf_befunde.py`, `tests/test_zufall.py` · Regel und Zahlen der Taktik: `taktik-suche-1.md`
+Stand: 2026-12-29 · Oliver · Code: `app/etf_modus.py`, `app/strategy/etf_ziel.py`, `app/kalender.py` · Tests: `tests/test_etf_modus.py`, `tests/test_etf_befunde.py`, `tests/test_zufall.py` · Regel und Zahlen der Taktik: `taktik-suche-1.md`
 
 **Kurz:** Mit `strategy_mode = "etf"` handelt der Bot keine Aktien mehr, sondern stellt einmal am Tag den Anteil eines Nasdaq-100-ETF auf das Ziel der Taktik. Ohne diese Einstellung ändert sich am Bot nichts. Erlaubt ist der Modus bisher nur im Übungskonto (Dilara, 2026-12-27). Mit echtem Geld handelt er nur, wenn zusätzlich `etf_echtgeld` auf `true` steht. Das entscheidet nur Dilara.
 
@@ -24,7 +24,7 @@ Bot-Kapital = freies Bargeld + ETF-Stücke aus dem Journal des Bots. Es gibt kei
 
 Not-Aus bei 10 % unter dem Hoch, Tagesgrenze und Pause gelten wie sonst: Dann verkauft der Bot noch, kauft aber nicht. Achtung: Auch eine Auszahlung zählt wie ein Verlust und kann den Not-Aus auslösen (`betrieb.md`).
 
-Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade beim Broker wartet, storniert er. Geht nur ein Teil durch oder wird abgelehnt, versucht er es bis zu dreimal. Ist die Börse zu, liegt der Verkauf bis zum nächsten Morgen beim Broker. Dann nichts zusätzlich in der App verkaufen. Seine Antwort sagt, was offen ist, der nächste Start bucht es nach.
+Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade beim Broker wartet, storniert er. Geht nur ein Teil durch oder wird abgelehnt, versucht er es bis zu dreimal. War der letzte Kauf noch nirgends zu sehen, sucht er ihn bis zu 40 Sekunden lang, seine Antwort dauert dann entsprechend. Ist `journal.db` unlesbar, verkauft er höchstens, was er sich in `data/etf_modus.json` gemerkt hat. Ist die Börse zu, liegt der Verkauf bis zum nächsten Morgen beim Broker. Dann nichts zusätzlich in der App verkaufen. Seine Antwort sagt, was offen ist, der nächste Start bucht es nach.
 
 ## Meldungen und was zu tun ist
 | Meldung | Heißt | Tun |
@@ -42,6 +42,7 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 | „… klappt nicht“ | Trading 212 hat dieselbe Order dreimal abgelehnt, storniert oder nur zum Teil ausgeführt | Grund lesen. Am nächsten Tag plant der Bot neu |
 | „Journal nicht beschreibbar“ | Die Order ist ausgeführt, `data/journal.db` aber gerade gesperrt | Anderes Programm schließen. Der Bot trägt es nach |
 | „kein Handel mit echtem Geld“ | Der Bot läuft mit echten Schlüsseln, `etf_echtgeld` steht nicht auf `true` | Nichts, so ist es gewollt |
+| „nicht prüfbar“ | Trading 212 nennt keine ISIN zu dem ETF. Der Bot kauft ihn nicht neu, einen gehaltenen handelt er weiter | Nichts. Bleibt es dabei: `python check_tickers.py` |
 | „falsches Papier“, „handelt in …“, „Ticker … unbekannt“, „Einstellung falsch“ | `etf_ticker` oder eine andere Einstellung passt nicht | `python check_tickers.py`, Einstellung berichtigen |
 | „anderes Konto als bisher“ | Die Schlüssel gehören zu einem anderen Konto als der Ordner `data/`. Der Bot handelt nicht | `betrieb.md`, Abschnitt „Neues Konto“ |
 | „Uhr des Rechners geht falsch“ | Mehr als 100 Sekunden Abstand zur Uhr bei Trading 212 | Uhr automatisch stellen lassen |
@@ -58,7 +59,7 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 
 ## Grenzen
 - Fehlen Stücke im Wert von weniger als 1 Euro, trägt der Bot sie ohne Rückfrage aus. So kleine Reste entstehen beim Runden.
-- Kurse kommen von Yahoo (rund 15 Minuten alt), nach dem ersten Kauf vom Broker. Weicht der Kurs mehr als 15 % vom letzten Schluss ab, handelt der Bot nicht.
+- Kurse kommen von Yahoo (rund 15 Minuten alt), nach dem ersten Kauf vom Broker. Weicht der Kurs mehr als 15 % vom letzten Schluss ab, handelt der Bot nicht. Für den ersten Kauf gilt es strenger, weil seine Stückzahl aus dem Kurs von Yahoo folgt: Der Schluss muss vom letzten Handelstag sein, der Kurs höchstens 7 % davon weg und höchstens 2 % neben der Mitte der letzten fünf 5-Minuten-Kerzen. Sonst versucht er es jede Minute neu.
 - Außerordentliche US-Feiertage kennt der Kalender nicht. Dann wartet der Bot vergeblich auf Kurse und handelt an dem Tag nicht.
 - Gerechnet ist die Taktik mit dem Eröffnungskurs. Der Bot handelt gegen 09:15, der Unterschied wird im Übungskonto gemessen.
-- Wie eine wirklich ausgeführte Order in der Historie aussieht, ist noch nie gemessen worden. Der Bot kommt mit allen acht Formen zurecht, die wir uns denken konnten (`formen_der_historie`). Nachmessen ist trotzdem die erste Aufgabe des Übungslaufs, davor kein echtes Geld.
+- So steht eine ausgeführte Order in der Historie (gemessen am 2026-12-28 an 50 Orders des echten Kontos): eine Zeile je Order, Verkäufe mit Minuszeichen. Eine in mehreren Teilen ausgeführte war nicht dabei. Der Bot kommt mit allen acht Formen zurecht, die wir uns denken konnten (`formen_der_historie`). Offen für den Übungslauf: Nach wie vielen Sekunden zeigen Depot und Historie eine Ausführung?
