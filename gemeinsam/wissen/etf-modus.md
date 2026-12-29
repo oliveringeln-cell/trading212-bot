@@ -35,6 +35,7 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 | „… noch ungeklärt“ | Trading 212 zeigt die Order oder die Historie gerade nicht | Nichts. Kommt es am nächsten Tag wieder: in der App nachsehen |
 | „heute nicht gehandelt“ | Das Handelsfenster ist zu, der Plan nicht erledigt. Der Grund steht dabei | Nichts. Kommt es mehrere Tage hintereinander: nachsehen |
 | „… von Hand verkauft“ | Jemand hat in der App Stücke des Bots verkauft. Sie sind ausgetragen, Käufe ruhen | War das gewollt? Zum Weiterhandeln `data/order_unklar.json` löschen |
+| „Verkauf von … nachgetragen“ | Bei Trading 212 steht ein Verkauf des Bots, den er nach einem Neustart nicht mehr kannte, vermutlich vom Kill-Switch bei voller Platte | Platz auf der Platte prüfen, sonst nichts |
 | „Bestand in … unklar“ | Es liegen weniger Stücke da als erwartet, und kein Verkauf ist zu finden | In der App nachsehen. Der Text sagt, welche Datei zu berichtigen oder zu löschen ist |
 | „unbekannte Stücke …“ | Im Konto liegen mehr Stücke des ETF, als der Bot gekauft hat | Der Bot fasst sie nicht an, kauft aber nichts. Gehören sie dir: die Zeile aus der Meldung in `data/eigene_bestaende.json` speichern |
 | „Aktiensplit …“ | Andere Stückzahl, gleicher Wert. Das Journal ist angepasst | Nichts |
@@ -52,6 +53,8 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 ## Nie doppelt senden: wie der Bot das sicherstellt
 - Vor jeder Order schreibt er seine Absicht in `data/etf_modus.json`. Nach einem Absturz oder einer verlorenen Antwort zählt nur, was der Broker zeigt: Bestand, offene Orders, Order-Historie.
 - „Nirgends zu finden“ heißt für ihn nicht „nichts passiert“. Hat der Broker die Order angenommen, entscheidet der Bestand erst am nächsten Tag. Hat er sie nie bestätigt, nach 10 Minuten und fünf vergeblichen Blicken. Hat sich im Depot erst ein Teil bewegt, wartet der Bot immer bis zum nächsten Tag.
+- Einmal nach jedem Programmstart vergleicht er die Order-Historie mit seinem Journal. Hat er mehr verkauft, als dort steht, trägt er den Verkauf nach. So etwas bleibt übrig, wenn der Kill-Switch bei voller Platte verkauft und das Programm danach endet. Ist die Historie nicht abrufbar, handelt er so lange nicht.
+- Jede Order beim Broker zählt höchstens einmal, auch wenn er kurz nacheinander zweimal gleich viel verkauft (Teilverkauf und Kill-Switch).
 - Ein Titel, der plötzlich nicht mehr im Depot steht, gilt erst als verkauft, wenn die Historie es zeigt oder er fünfmal nacheinander fehlt, mit mindestens 30 Sekunden Abstand. Der Kill-Switch kann nicht Minuten warten, ihm reichen drei Blicke in rund 6 Sekunden. Bei einer Störung kommt das Depot auch mehrmals leer an.
 - Bucht er eine Order nach dem Bestand, kennt er ihre Nummer nicht. Er sucht sie noch drei Tage in der Historie. Auch danach hält er sie nicht für den Verkauf eines Menschen, denn sie kam über die API.
 - Geht die Uhr des Rechners mehr als 100 Sekunden falsch, handelt er nicht: Er fände seine eigenen Orders nicht wieder.

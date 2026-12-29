@@ -1010,16 +1010,19 @@ def test_a34_kill_gleich_nach_dem_stop():
 
 
 def test_a35_zweiter_verkauf_wird_storniert():
-    """Der Kill-Switch verkauft, weil Depot und Historie den Verkauf durch den Stop noch nicht zeigen. Der Handel ist ausgesetzt, seine Order
-    wartet beim Broker. Zeigt die Historie dann den Stop, muss sie weg: Sonst trifft sie spaeter Stuecke eines Menschen (Zufallstest 1043507)."""
+    """Der Kill-Switch verkauft, weil die Historie nicht antwortet und das Depot den Verkauf durch den Stop noch nicht zeigt. Der Handel ist
+    ausgesetzt, seine Order wartet beim Broker. Zeigt die Historie dann den Stop, muss sie weg: Sonst trifft sie spaeter Stuecke eines
+    Menschen (Zufallstest 1043507)."""
     b, e, o = gekauft()
     b.von_hand_kaufen(A, 40.0)
     tick(e)
     b.hist_verzug = b.verzug = 60.0
+    b.bei_get = nur_historie(lambda: "502")
     stop_faellt(b)
     b.fuellplan = lambda x: [(1200.0, abs(x["quantity"]))]
     r = e.kill()
     assert "1.53 Stück zu viel" in r["errors"][0] and len(b.offen()) == 1, (r, b.offen())
+    b.bei_get = lambda pfad, n: None
     eigene(o, {A: 40.0})
     e = bot(b, o, wl=NUR_A)[0]
     Uhr.vor(60)
