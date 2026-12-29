@@ -82,3 +82,9 @@ Behoben: (1) Sitzwechsel („domicile“) zählt nicht mehr als Umbenennung, die
 - C6a bestätigt die Nachprüfung: Mit gleichem Umschlag ist die Auswahl nicht besser als Zufall mit demselben Trendfilter (p 0,72, Oliver schätzte rund 0,6). Der Vorteil kommt aus dem Filter.
 - Offen bleiben die kleinen Punkte (14 Rückkehrer, Gleichstand nach Alphabet in C6b, `--kerne` unter Windows, Siegel-Sperre ohne Hürden-Prüfung). Sie ändern das Urteil nicht.
 
+## Nachprüfung der Nachrechnung (Olivers Prüf-Agent, 2026-12-29, PR #31)
+Beide Korrekturen stimmen, das Urteil hält auch auf bereinigten Daten. **Vor der nächsten Suche mit `sim/aktien` noch beheben** (Einzelheiten am PR):
+1. **Kurse einer anderen Firma:** Yahoo führt unter `SW` vor dem 2024-07-08 Smurfit Kappa, die Liste meint dort WestRock. `IR` zeigt ab 2017 Gardner Denver. Bis 2009 betrifft es auch `CPWR`, `EP`, `GAP` und `GIC`. Ohne diese Kurse gewinnt bei C5 (15, 189, 200) mit Calmar 0,70 und 23,4 % Rücksetzer.
+2. **Zufall eher noch zu leicht:** Alle drei Fenster W nutzen dieselben Zufallszahlen. Bekommt jeder Titel den Signalverlauf eines anderen, steigt p bei C5 auf 0,17. C6a bleibt bei 0,60 bis 0,82.
+3. **Alter Zwischenspeicher:** Nach einer Änderung an der Liste immer `python -m sim.aktien daten --neu`, sonst rechnet die Suche still mit der alten `markt.pkl`.
+
