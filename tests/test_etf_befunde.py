@@ -1628,6 +1628,158 @@ def kill_verkauf_so_gross_wie_der_kauf():
 
 
 @fall
+def kill_neben_gleich_grossem_teilverkauf():
+    """Der Bot will die Haelfte verkaufen, die Antwort fehlt, und jemand drueckt den Kill-Switch. Der verkauft den Rest, fast genauso viele Stuecke
+    oder genau gleich viele, und auch darauf kommt keine Antwort. Nur eine der beiden Orders kam an. Verwechselt der Bot sie, bucht er beide,
+    und die Haelfte der Stuecke liegt da, ohne dass sich jemand um sie kuemmert."""
+    schlimm, laeufe = [], 0
+    for art, bar, stellen in (("fast gleich", 10000.0, 5), ("genau gleich", 7777.0, 3), ("Kill-Switch in zwei Teilen", 9900.0, 2)):
+        for erste, zweite in (("post_504_weg", "post_504_da"), ("post_504_da", "post_504_weg")):
+            for dauer, hist in ((0.6, 0), (0.6, 90000), (720, 0), (720, 90000)):      # Sekunden bis zur Ausfuehrung und bis zur Historie
+                for umweg in (False, True) if not hist and stellen == 5 else (False,):      # der Kill-Switch braucht drei Versuche und sieht oefter nach
+                    for neu in (False, True):               # startet das Programm danach neu?
+                        laeufe += 1
+                        w, d = welt((2, 1, 1), bar=bar), folge(3)
+                        w.b.stellen = stellen
+                        tag(w, d[0])
+                        hatte, davor = w.b.bot, len(w.b.posts)
+                        w.uhr(d[1], 560)
+                        w.b.verzug.update(hist=hist)
+                        w.b.antwort = [erste, *(["post_abgelehnt", "normal"] if umweg else []), zweite]
+                        w.b.naechste = [[(25, 0, "CANCELLED")]] if umweg else []
+                        w.b.naechste.insert(0 if "da" in erste else len(w.b.naechste), [(dauer, 1, None)])
+                        gleich_nach_der_order(w)
+                        r = w.e.kill()
+                        a, b = -w.b.posts[davor][1], -w.b.posts[-1][1]
+                        Uhr.vor(3600)
+                        w.neustart() if neu else w.e._stop_event.clear()
+                        w.s["strategy_mode"] = "swing"      # nur klaeren, nichts Neues kaufen oder verkaufen
+                        w.tick(12); lage(w, "eine Stunde spaeter")
+                        w.b.verzug.update(hist=min(hist, 3600))
+                        tag(w, d[2], n=12); lage(w, "am naechsten Tag")
+                        name = (f"{art}: Orders {a:g} ({erste}) und {b:g} ({zweite}) von {hatte:g}, ausgefuehrt nach {dauer:g} s, Historie {hist} s spaeter, "
+                                f"Umweg {umweg}, Neustart {neu}")
+                        sag(f"   {name}: {r}, Bot besitzt {w.b.bot:g}, Journal {w.journal:g}")
+                        passt = {"fast gleich": a != b and abs(a - b) < 0.002 * a, "genau gleich": a == b}.get(art, True)
+                        if not passt or not 0.4 * hatte < w.b.bot < 0.6 * hatte or not r["errors"] or abs(w.b.bot - w.journal) > 1e-5:
+                            schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, {r}")
+                        w.zu()
+    # Das Depot zeigt den ersten Verkauf erst in dem Moment, in dem der Kill-Switch seine Menge ausrechnet. Der zweite kam nie an.
+    for blick in (4, 5, 6):
+        laeufe += 1
+        w, d, n = welt((2, 1, 1), bar=7777.0), folge(3), [0]
+        w.b.stellen = 3
+        tag(w, d[0])
+        w.uhr(d[1], 560)
+        w.b.verzug.update(hist=90000, pos=600)
+        w.b.antwort, w.b.naechste = ["post_504_da", "post_504_weg"], [[(0.6, 1, None)]]
+        gleich_nach_der_order(w)
+
+        def zeigen(wann, methode, pfad):
+            n[0] += (wann, methode, pfad) == ("vor", "GET", "/equity/portfolio")
+            if n[0] >= blick:
+                w.b.verzug["pos"] = 0
+        w.b.haken = zeigen
+        w.e.kill()
+        w.b.haken = lambda *a: None
+        Uhr.vor(3600)
+        w.e._stop_event.clear()
+        w.s["strategy_mode"] = "swing"
+        w.tick(12); lage(w, f"Depot aktuell ab Blick {blick}")
+        if abs(w.b.bot - w.journal) > 1e-5 or not w.b.bot:
+            schlimm.append(f"Depot aktuell ab Blick {blick}: Bot {w.b.bot:g}, Journal {w.journal:g}")
+        w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {laeufe}: {schlimm[:4]}")
+
+
+@fall
+def kill_bei_voller_platte_vergessen():
+    """Der Kill-Switch verkauft, waehrend die Platte voll ist, und danach endet das Programm: Der Verkauf steht nirgends. Haelt ein Mensch denselben
+    ETF, darf der Bot dessen Stuecke danach nicht verkaufen, weder nach der Taktik noch mit einem zweiten Kill-Switch."""
+    schlimm, laeufe, voll, echt = [], 0, [False], (p.state_file.schreiben, p.jm.Journal.log_exit)
+    vor_dem_start = "Kill-Switch vor dem ersten Durchlauf"  # sicherheitshalber noch einmal gedrueckt
+    faelle = [(mensch, dauer, danach, True) for mensch in ("vorher", "nachher", "nie")      # wann kauft er drei Stueck?
+              for dauer in (0.6, 1800, 7200)                # Ausfuehrung: sofort, nach dem Kill-Switch, erst nach dem Neustart
+              for danach in ("Taktik verkauft", "Kill-Switch", vor_dem_start)]
+    # Nennt die Liste der offenen Orders keine Herkunft (initiatedFrom), muss der Bot warten, bis der Verkauf in der Historie steht
+    faelle += [(mensch, 7200, "Taktik verkauft", False) for mensch in ("vorher", "nachher", "nie")]
+
+    def schreiben(*a, **k):
+        if voll[0]:
+            raise OSError(28, "No space left on device")
+        return echt[0](*a, **k)
+
+    def schliessen(*a, **k):
+        if voll[0]:
+            raise p.sqlite3.OperationalError("database or disk is full")
+        return echt[1](*a, **k)
+    p.state_file.schreiben, p.jm.Journal.log_exit = schreiben, schliessen
+    try:
+        for mensch, dauer, danach, herkunft in faelle:
+            laeufe += 1
+            w, d = welt((2, 2, 0)), folge(3)
+            if not herkunft:
+                w.b.get_antwort = lambda pfad, b=w.b: p.httpx.Response(200, json=[
+                    {k: v for k, v in b._json(o).items() if k != "initiatedFrom"} for o in b.offen()]) if pfad == "/equity/orders" else None
+            tag(w, d[0])
+            w.uhr(d[1], 560)
+            if mensch == "vorher":
+                w.b.mensch_handelt(3.0)
+            w.b.antwort, w.b.naechste, voll[0] = ["normal"], [[(dauer, 1, None)]], True
+            w.e.kill()
+            voll[0] = False
+            Uhr.vor(3600)
+            w.neustart()
+            if danach == vor_dem_start:
+                if mensch == "nachher":
+                    w.b.mensch_handelt(3.0)
+                w.e.kill()
+                w.e._stop_event.clear()
+            w.tick(12); lage(w, "nach dem Neustart")
+            if mensch == "nachher" and danach != vor_dem_start:
+                w.b.mensch_handelt(3.0)
+            if danach == "Kill-Switch":
+                w.tick(3); w.e.kill()
+                w.e._stop_event.clear()
+            tag(w, d[2], n=12); lage(w, "am naechsten Tag")
+            if abs(w.b.mensch - (0.0 if mensch == "nie" else 3.0)) > 1e-6 or w.b.bot > 1e-5 or w.journal > 1e-5:
+                schlimm.append(f"Mensch kauft {mensch}, Ausfuehrung nach {dauer:g} s, dann {danach}{'' if herkunft else ', ohne Herkunft'}: "
+                               f"Mensch {w.b.mensch:g}, Bot {w.b.bot:g}, Journal {w.journal:g}")
+            w.zu()
+    finally:
+        p.state_file.schreiben, p.jm.Journal.log_exit = echt
+    return urteil(schlimm, f"{len(schlimm)} von {laeufe}: {schlimm[:4]}")
+
+
+@fall
+def verkauf_ohne_nummer_nicht_nachgetragen():
+    """Die Antwort auf einen Teilverkauf fehlte, der Bot buchte ihn nach dem Bestand und kennt seine Nummer nicht. Tage spaeter startet er neu und
+    sucht nach vergessenen Verkaeufen. Diesen darf er nicht ein zweites Mal buchen."""
+    schlimm = []
+    for hist in (0, 90000):                                 # zeigt die Historie den Verkauf erst nach der Buchung?
+        for pause in (1, 4):                                # Handelstage bis zum Neustart. Nach drei Tagen sucht der Bot die Nummer nicht mehr
+            for zustand_weg in (False, True):
+                w, d = welt((2, 1)), folge(3 + pause)
+                tag(w, d[0])
+                w.b.verzug.update(hist=hist)
+                w.b.antwort, w.b.naechste = ["post_504_da"], [[(0.6, 1, None)]]
+                tag(w, d[1], n=20)
+                tag(w, d[2], n=12)
+                hatte = (w.b.bot, w.journal)
+                w.b.verzug.update(hist=0)
+                Uhr.vor(pause * 86400)
+                if zustand_weg:
+                    (w.ordner / "etf_modus.json").unlink(missing_ok=True)
+                w.neustart()
+                tag(w, d[2 + pause], n=12); lage(w, "nach dem Neustart")
+                if abs(w.b.bot - w.journal) > 1e-5 or abs(hatte[0] - w.b.bot) > 1e-6 or abs(hatte[0] - hatte[1]) > 1e-5:
+                    schlimm.append(f"Historie {hist} s spaeter, {pause} Tage, Zustand weg {zustand_weg}: Bot {hatte[0]:g} -> {w.b.bot:g}, "
+                                   f"Journal {hatte[1]:g} -> {w.journal:g}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 8: {schlimm[:4]}")
+
+
+@fall
 def programm_endet_im_kill_switch():
     """Der Kill-Switch sucht noch nach dem Kauf von eben, da endet das Programm. Nach dem Neustart bleibt der Bot aus, und im Journal steht der Kauf
     nicht. Die Meldung muss ihn nennen, sonst weiss niemand von den Stuecken. Waehrend des Notverkaufs steht im Dashboard, dass er laeuft."""

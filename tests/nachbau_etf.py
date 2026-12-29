@@ -696,17 +696,24 @@ PROFILE = {
     "historie": {"p": {**NETZ, **ORDER, "teil_dann_rest": .25}, "absturz": .1, "mensch": .06, "kill": .05, "verzug": True, "historie": True},
     # Ein Mensch handelt winzige Mengen desselben ETF, oft weniger als 0,2 % vom Bestand des Bots (Fund der Zufallsrunden vom 2026-12-28)
     "mensch_klein": {"p": ORDER, "mensch": .3, "klein": True, "kill": .04},
+    # Eine oder mehrere Auskuenfte antworten Minuten bis Stunden lang gar nicht, waehrend Orders weiter durchgehen (siehe Lauf.ausfall)
+    "ausfall": {"p": ORDER, "ausfall": .4, "kill": .08, "verzug": True},
+    "ausfall_netz": {"p": {**NETZ, **ORDER}, "ausfall": .3, "kill": .05, "absturz": .08, "verzug": True},
+    "ausfall_mensch": {"p": ORDER, "ausfall": .3, "kill": .05, "mensch": .15, "verzug": True},
 }
+AUSKUENFTE = {"offene Orders": "/equity/orders", "Historie": "/equity/history/orders", "Depot": "/equity/portfolio", "Kontostand": "/equity/account/cash"}
 # Die Nummer des Profils steckt in der Saat. Neue Profile immer hinten anhaengen, sonst laufen alle alten Startwerte anders ab.
 NUMMER = {name: nr for nr, name in enumerate(["absturz", "alles", "journal", "kill", "leer", "mensch", "modus", "netz", "orders", "platte", "sauber", "uhr", "yahoo",
-                                              "leer_orders", "leer_orders_verzug", "leer_orders_kill", "leer_alles", "historie", "mensch_klein"])}
+                                              "leer_orders", "leer_orders_verzug", "leer_orders_kill", "leer_alles", "historie", "mensch_klein",
+                                              "ausfall", "ausfall_netz", "ausfall_mensch"])}
 TOLERANZ_EUR = 3.0          # Runden, Cent und die Bewegung zwischen Rechnen und Senden (dazu 1 % des Kapitals, siehe R2)
 
 
 class Lauf:
     def __init__(self, saat: int, profil: str, tage: int):
         self.saat, self.profil, self.pr = saat, profil, PROFILE[profil]
-        self.rest_eur = 3.0 if self.pr.get("klein") else 1.0          # so viel darf ohne Meldung liegen bleiben, siehe abweichung
+        self.klein, self.hoechst = bool(self.pr.get("klein")), 0.0   # hoechst: groesster Bestand laut Journal
+        self.rest_eur = 3.0 if self.klein else 1.0          # so viel darf ohne Meldung liegen bleiben, siehe abweichung
         self.z = random.Random(f"{profil}-{saat}")
         self.z2 = random.Random(f"spaeter dazu-{profil}-{saat}")      # fuer neue Lagen, damit die alten Saaten ihren Ablauf behalten
         z = self.z
@@ -767,7 +774,10 @@ class Lauf:
                 kapital, wert = b.bar + bekannt * k - b.eben_bewegt(1), (bekannt - offen + q) * k
                 if soll > 0 and wert < soll * kapital - 0.01 * kapital - TOLERANZ_EUR:
                     self.bruch("R2", f"Verkauf {-q:g} zu {k}: danach {wert:.2f} € im ETF, Ziel {soll:.1%} von {kapital:.2f} = {soll * kapital:.2f}")
-            if -q > b.bot - offen + max(1e-6, 0.01 / k):    # um weniger als einen Cent darf er sich verrunden
+            # Um weniger als einen Cent darf er sich verrunden. Handelt ein Mensch winzige Mengen, duldet der Bot bis zu 0,2 % Fehlbestand
+            # ohne Rueckfrage (siehe EtfModus._fehlbestand). So viel kann er spaeter zu viel verkaufen.
+            self.hoechst = max(self.hoechst, w.journal)
+            if -q > b.bot - offen + max(1e-6, 0.01 / k, 0.002 * self.hoechst if self.klein else 0.0):
                 self.bruch("R3", f"Verkauf {-q:g}, dem Bot gehoeren {b.bot:g}, davon schon im Verkauf {offen:g}, dem Menschen {b.mensch:g}")
 
     def bruch(self, regel, text):
@@ -804,6 +814,16 @@ class Lauf:
 
     def haken(self, wann, m, pfad):
         self.schritt(f"{wann} {m} {pfad}")
+
+    def ausfall(self):
+        """Ab jetzt antworten eine oder mehrere Auskuenfte nicht mehr, fuer 20 Sekunden bis eine Stunde."""
+        z, b = self.z2, self.w.b
+        tot = z.sample(sorted(AUSKUENFTE), z.choice([1, 1, 1, 2, 2, 3, 4]))
+        bis, art = Uhr.mono + z.choice([20, 45, 90, 300, 900, 3600]), z.choice(["get_502", "get_502", "get_timeout"])
+        pfade = {AUSKUENFTE[name] for name in tot}
+        b.get_antwort = lambda pfad: art if pfad in pfade and Uhr.mono < bis else None
+        b.notiz(f"AUSFALL {', '.join(tot)} fuer {bis - Uhr.mono:.0f} s ({art})")
+        self.statistik["Ausfaelle"] += 1
 
     def schritt(self, wo):
         TAKT.schlafen(0)                                    # hier darf der andere Thread dazwischen
@@ -848,7 +868,14 @@ class Lauf:
         w, b = self.w, self.w.b
         self.nachgekauft_umbuchen(b.bot - w.journal)        # vor dem Kill galten sie als Stuecke des Menschen, der Kill laesst sie liegen
         if w.e._kill_nachholen:                             # wie am Ende von _run_loop
-            w.kills.append((Rechner.wahr(), w.e.kill(nachgeholt=True)))
+            try:
+                w.kills.append((Rechner.wahr(), w.e.kill(nachgeholt=True)))
+            except Absturz:                                 # das Programm stirbt dabei, niemand liest mehr eine Antwort
+                self.statistik["absturz mitten im Kill"] += 1
+                w.kills = []
+                Uhr.vor(self.z.choice([5, 30, 200, 900]))
+                w.neustart()
+                return
         self.statistik["kills"] += 1
         res = [r for _, r in w.kills]
         w.kills = []
@@ -903,6 +930,8 @@ class Lauf:
         der Bot vorschlaegt. Dann gehoeren ihm eben diese Stuecke."""
         w = self.w
         if w.sperre.exists() and (sofort or self.z.random() < 0.3):
+            if not self.unterwegs():
+                self.nachgekauft_umbuchen(self.abweichung())
             unbekannt = w.b.bot - w.journal
             if self.rest_eur > 1 and 1e-6 < unbekannt <= self.rest_eur / w.b.kurs and not self.unterwegs():
                 w.b.bot, w.b.mensch = round(w.b.bot - unbekannt, 9), round(w.b.mensch + unbekannt, 9)
@@ -961,6 +990,8 @@ class Lauf:
             self.journal_zu = z.random() < pr.get("journal", 0)
             if self.platte_voll or self.journal_zu:
                 b.notiz("Platte voll" if self.platte_voll else "Journal gesperrt")
+            if pr.get("ausfall") and self.z2.random() < pr["ausfall"]:
+                self.ausfall()
             self.tick(z.randrange(1, 7))
             if z.random() < pr.get("mensch", 0):
                 self.mensch()
@@ -969,6 +1000,7 @@ class Lauf:
             self.platte_voll = self.journal_zu = False
             Uhr.vor(z.choice([0, 60, 600, 1800]))
         self.absturz_in = self.kill_in = None
+        b.get_antwort = lambda pfad: None                   # am Ende des Tages antwortet alles wieder
         w.e._pause_event.clear() if z.random() < 0.5 else None
         w.uhr(tag, 560)                                     # auch wer frueh anfing, sieht noch das Handelsfenster ab 09:15
         self.tick(4)
@@ -982,6 +1014,8 @@ class Lauf:
             self.tick(12)                                   # fehlen Stuecke ohne Erklaerung, fragt der Bot erst nach 10 Durchlaeufen
         w.uhr(tag, 1032)                                    # nach 17:00 meldet der Bot, wenn der Plan nicht erledigt ist
         self.tick(2)
+        if self.abweichung():
+            self.tick(12)                                   # wie oben: Vielleicht hat er eine Order eben erst gebucht
         self.pruefe_tag(tag, vorher)
         self.mensch_gibt_frei()
 
@@ -1011,10 +1045,11 @@ class Lauf:
 
     def abweichung(self):
         """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Weniger als 0,00001 Stueck laesst
-        sich nicht handeln, so ein Rest bleibt liegen. Fehlt weniger als 1 Euro, traegt der Bot es ohne Rueckfrage aus. Handelt ein
-        Mensch oft winzige Mengen, summiert sich das auf ein paar Euro."""
+        sich nicht handeln, so ein Rest bleibt liegen. Hat der Bot alles verkauft, auch einer unter 1 Euro: Den nimmt der Broker nicht an.
+        Fehlt weniger als 1 Euro, traegt der Bot es ohne Rueckfrage aus. Handelt ein Mensch oft winzige Mengen, summiert sich das auf ein
+        paar Euro."""
         diff = self.w.b.bot - self.w.journal
-        spielraum = max(1e-5, 0.002 * max(self.w.journal, 0), self.rest_eur / self.w.b.kurs if self.rest_eur > 1 else 0.0)
+        spielraum = max(1e-5, 0.002 * max(self.w.journal, 0), self.rest_eur / self.w.b.kurs if self.rest_eur > 1 or not self.w.journal else 0.0)
         return diff if abs(diff) > spielraum else 0.0
 
     def nachgekauft_umbuchen(self, diff):
@@ -1031,6 +1066,8 @@ class Lauf:
         w, b = self.w, self.w.b
         if self.unterwegs() or w.e._stop_event.is_set() or w.s["strategy_mode"] != "etf":
             self.statistik["tage mit offener Order/anderem Modus"] += 1
+            if self.abweichung() and self.unbekannt_seit is None:      # gemeldet hat er es vielleicht schon heute, geprueft wird es spaeter
+                self.unbekannt_seit = Rechner.wahr() - 17 * 3600
             return
         diff = self.abweichung()
         if self.nachgekauft_umbuchen(diff):
