@@ -80,7 +80,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Verlauf:** Jede Zeile steckt in `{"order": {...}}`. `createdAt` ist dort auf volle Sekunden gekürzt und in UTC, in der Order-Antwort stehen Millisekunden und eine Zeitzone. Stornierte Orders erscheinen sofort als `CANCELLED`.
 - **Grenzen für Aufrufe:** Limit- und Stop-Order 1 je 2 s, Liste offener Orders 1 je 5 s, Börsenzeiten 1 je 30 s, Verlauf 20 je Minute.
 - **Herkunft:** Jede Order trägt `initiatedFrom`, auch im Verlauf. Bei Orders über die Schnittstelle steht dort `API` (gemessen 2026-12-28 im Übungskonto, 10 von 10), laut Doku sonst `IOS`, `ANDROID`, `WEB`, `SYSTEM` oder `AUTOINVEST`. Der Bot hält deshalb nie eine Order aus der App für seine eigene, auch nicht bei gleicher Stückzahl.
-- Offen: Antwort einer ausgeführten Order (Kurs, Gebühr). Vor allem: eine Zeile je Order oder je Teilausführung, und stehen Orders, die noch laufen, schon im Verlauf? Messen: `sim/lab/historie_format.py` (PR #29, liest nur).
+- Offen: Wie sieht eine Order im Verlauf aus, die in mehreren Teilen ausgeführt wurde, und stehen Orders, die noch laufen, schon darin? Der Bot rechnet mit beidem. Messen: `sim/lab/historie_format.py` (PR #29, liest nur).
 
 ## Trading-212-API: Order-Historie (gemessen 2026-12-28, Live-Konto, ein GET mit `sim/lab/historie_format.py` aus PR #29)
 `GET /equity/history/orders?limit=50`, die letzten 50 Orders, alle vom Bot (`initiatedFrom` API), Kauf und Verkauf, Limit und Markt:
