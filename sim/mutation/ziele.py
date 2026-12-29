@@ -33,8 +33,11 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (ORDER, "Trading212Client.get_order_history"),
         (ORDER, "_parse_time"),
         (ORDER, "order_ausgang"),          # [Haertung]
+        (ORDER, "orders_laut_historie"),
+        (ORDER, "_historie"),
         (ORDER, "_angelegt"),              # [Haertung]
         (ORDER, "zahl"),                   # [Haertung]
+        (ORDER, "Trading212Client.*"),
         (ORDER, "Trading212Client.ORDER_CHECK_WAIT_S"),
         (ORDER, "Trading212Client.ORDER_MATCH_WINDOW_S"),
     ],
@@ -60,6 +63,7 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (JOURNAL, "Journal.get_all_open_trades"),
         (JOURNAL, "Journal.get_last_exit_time"),
         (JOURNAL, "Journal.get_today_realized_pnl"),
+        (JOURNAL, "Journal.scale_trade"),
         (REST, "Journal.*"),
     ],
     "app/strategy/swing_pullback.py": [
@@ -77,7 +81,25 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (NOTAUS, "BotEngine._equity_kill_halt"),
         (NOTAUS, "BotEngine._equity_guard_lesen"),         # [Haertung]
         (NOTAUS, "BotEngine._tick"),
+        (STOP, "BotEngine._tick_ohne_kontostand"),
+        (STOP, "BotEngine._swing_offene_verwalten"),
         (NOTAUS, "BotEngine.kill"),
+        (NOTAUS, "BotEngine._kill_*"),
+        (NOTAUS, "BotEngine._bot_stuecke_ohne_journal"),
+        (NOTAUS, "BotEngine.herunterfahren"),
+        (NOTAUS, "BotEngine._konto_passt"),
+        (NOTAUS, "BotEngine._uhr_falsch"),
+        (NOTAUS, "BotEngine.start"),
+        (NOTAUS, "BotEngine.pause"),
+        (NOTAUS, "BotEngine.resume"),
+        (NOTAUS, "BotEngine.is_running"),
+        (NOTAUS, "BotEngine._schalter_*"),
+        (NOTAUS, "BotEngine._letzter_schalter"),
+        (NOTAUS, "BotEngine._run_loop"),
+        (NOTAUS, "BotEngine._einstellungen"),
+        (NOTAUS, "BotEngine._watchlist_lesen"),
+        (ORDER, "BotEngine._etf_*"),
+        (REST, "BotEngine._notify_selten"),
         (NOTAUS, "BotEngine._liquidate_positions"),
         (ORDER, "BotEngine._buy*"),
         (ORDER, "BotEngine._order_*"),
@@ -86,7 +108,16 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (ORDER, "BotEngine._depot_frei"),
         (ORDER, "BotEngine._bestand_pruefen"),
         (ORDER, "BotEngine._unbekannter_bestand"),
-        (ORDER, "BotEngine._eigene_bestaende"),
+        (ORDER, "BotEngine._eigene_*"),
+        (ORDER, "BotEngine._ausgang_unklar"),
+        (ORDER, "BotEngine._mensch_dabei"),
+        (ORDER, "BotEngine._vermerk_erledigt"),
+        (ORDER, "BotEngine._wartet_noch"),
+        (ORDER, "BotEngine._abwarten"),
+        (ORDER, "BotEngine._offene_verkaeufe"),
+        (ORDER, "BotEngine._nur_ein_teil"),
+        (ORDER, "BotEngine._ausgefuehrt"),
+        (ORDER, "BotEngine._teil_*"),
         (ORDER, "BotEngine._noch_im_depot"),
         (ORDER, "BotEngine._fill_price"),
         (ORDER, "BotEngine._exit_position"),
@@ -95,13 +126,19 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (STOP, "BotEngine._manage_swing_trade"),
         (STOP, "BotEngine._broker_stop_*"),
         (STOP, "BotEngine._verwaiste_stops_stornieren"),   # [Haertung]
+        (STOP, "BotEngine._stop_*"),
         (GROESSE, "BotEngine._enter_swing"),
         (GROESSE, "BotEngine._fx_to_account"),
         (GROESSE, "BotEngine._round_trip_fee_pct"),
+        (GROESSE, "BotEngine._rebase_target"),
         (JOURNAL, "BotEngine._close_in_journal"),
+        (JOURNAL, "BotEngine._nur_teil"),
         (JOURNAL, "BotEngine._reconcile_journal"),
         (JOURNAL, "BotEngine._abgleich*"),                 # [Haertung]
         (JOURNAL, "BotEngine._journal_fx"),
+        (JOURNAL, "BotEngine._handverkauf*"),
+        (JOURNAL, "BotEngine._beleg_handverkauf"),
+        (JOURNAL, "BotEngine._split_buchen"),
         (EINSTIEG, "BotEngine._tick_swing"),
         (EINSTIEG, "BotEngine._swing_*"),
         (EINSTIEG, "BotEngine._session_minutes"),
@@ -113,6 +150,27 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (EINSTIEG, "_TZ_CLOSE_MINUTES"),
         (REST, "BotEngine._refresh_account_state"),
         (AUS, "*"),        # Start/Pause/Schleife und alter Intraday-Modus
+    ],
+    "app/etf_modus.py": [
+        (ORDER, "*"),
+    ],
+    "app/strategy/etf_ziel.py": [
+        (EINSTIEG, "*"),
+    ],
+    "app/kalender.py": [
+        (EINSTIEG, "*"),
+    ],
+    "app/state_file.py": [
+        (JOURNAL, "*"),
+    ],
+    "app/market_data.py": [
+        (EINSTIEG, "*"),
+    ],
+    "sim/etf_papier.py": [
+        (SIMULATION, "*"),
+    ],
+    "sim/zielgewichte.py": [
+        (SIMULATION, "*"),
     ],
     "sim/engine.py": [
         (SIMULATION, "*"),
