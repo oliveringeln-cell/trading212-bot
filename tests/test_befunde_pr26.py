@@ -1,6 +1,7 @@
 """Funde aus dem Review von PR #26 (2026-12-29, Dilaras Claude) und aus der Nachpruefung am selben Tag, jeder als kleiner Ablauf: Journal-Fehler
 mitten im Teilverkauf, ein Stop, den ein Mensch selbst gesetzt hat, ein fehlender Kontostand, eine unlesbare Konto-Datei, eine fehlende
-Kontonummer, ein Programmende mitten im Kill-Switch. Die Funde zum ETF-Modus stehen in test_etf_befunde.py.
+Kontonummer, ein Programmende mitten im Kill-Switch, eine fehlende Liste der offenen Orders. Die Funde zum ETF-Modus stehen in
+test_etf_befunde.py.
 Echter Client, echte Engine, nur Trading 212 ist nachgebaut (tests/nachbau_t212.py). Kein Netz, kein Konto.
 Start:  python tests/test_befunde_pr26.py             alle Tests
         python tests/test_befunde_pr26.py test_h1     nur Tests, deren Name so beginnt"""
@@ -17,7 +18,7 @@ from nachbau_t212 import (A, KURS, MELDUNGEN, SET, Absturz, T212MitBuch, Uhr, be
                           tick)
 from app import state_file
 from test_ablaeufe import NUR_A, eigene, schleife, verkaufs_posts
-from test_befunde_pr19 import EIGEN, gekauft, meldung, starten
+from test_befunde_pr19 import EIGEN, gekauft, meldung, starten, stop_faellt
 
 
 def alle_trades(e):
@@ -387,6 +388,70 @@ def test_h8_zwei_threads_schreiben_dieselbe_datei():
     assert not fehler, f"{len(fehler)} von 300 Mal gescheitert, z. B. {fehler[0]}"
     assert state_file.lesen(datei)[0] == state_file.OK and state_file.lesen(state_file.sicherung(datei))[0] == state_file.OK
     print("OK H8: zwei Threads schreiben dieselbe Datei -> keiner nimmt dem anderen die Zwischendatei weg")
+
+
+# ================================================================ H9) Nur die Liste der offenen Orders faellt aus
+def test_h9_liste_der_offenen_orders_faellt_aus():
+    """Der Stop im Markt hat verkauft, und die Historie zeigt es, nur die Liste der offenen Orders ist gestoert. Vorher sah der Bot dann gar
+    nicht erst in die Historie. Haelt ein Mensch Stuecke desselben Titels, verkaufte er die gleiche Menge noch einmal, auf dessen Kosten: der
+    Kill-Switch nach 15 Sekunden, der Software-Stop nach zehn Minuten (Zufallstest 3000858)."""
+    def ohne_liste(pfad, n):
+        return "502" if pfad == "/equity/orders" else None
+    for wer in ("Kill-Switch", "Software-Stop"):
+        for bestaetigt in (True, False):
+            b, e, o = gekauft(40.0, bestaetigt)
+            kurs = round(b.stops()[0]["stopPrice"] - 0.05, 2)
+            b.bei_get = ohne_liste
+            stop_faellt(b)
+            if wer == "Kill-Switch":
+                assert e.kill() == {"closed_positions": [A], "errors": []}, (bestaetigt, MELDUNGEN)
+            else:
+                for _ in range(14):
+                    tick(e)
+            z = letzter_trade(e)
+            assert b.bestand(A) == 40.0 and not verkaufs_posts(b), f"{wer}, bestaetigt {bestaetigt}: {40.0 - b.bestand(A):g} Stueck des Menschen verkauft"
+            assert not journal(e) and (z["exit_price"], z["exit_price_source"]) == (kurs, "broker"), f"{wer}, bestaetigt {bestaetigt}: {z}"
+
+    b, e, o = gekauft(40.0, False)                    # der Stop ist nur geloescht, nicht ausgeloest: Dann wird sofort verkauft, ohne zu warten
+    b.auto_stop = False
+    b.stops()[0].update(status="CANCELLED", _fertig=Uhr.mono)
+    b.bei_get = ohne_liste
+    b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.01, 2))
+    tick(e)
+    assert b.gehoert("bot") == 0 and b.bestand(A) == 40.0 and len(verkaufs_posts(b)) == 1 and not journal(e), (b.bestand(A), MELDUNGEN)
+
+    b, e, o = gekauft()                               # gar kein Hinweis auf einen Verkauf: Der Notverkauf fragt nicht noch mehr ab
+    gefragt = []
+    b.bei_get = lambda pfad, n: gefragt.append((pfad, len(verkaufs_posts(b)))) or ohne_liste(pfad, n)
+    r = e.kill()
+    assert b.bestand(A) == 0 and len(verkaufs_posts(b)) == 1 and A in r["closed_positions"] and not r["errors"], r
+    assert ("/equity/history/orders", 0) not in gefragt, f"vor dem Verkauf: {[pfad for pfad, verkauft in gefragt if not verkauft]}"
+    print("OK H9: Liste der offenen Orders faellt aus -> die Historie zaehlt trotzdem, kein zweiter Verkauf")
+
+
+def test_h9b_kill_gleich_nach_dem_stop_neben_einem_menschen():
+    """Der Kurs faellt, der Stop loest aus, und jemand drueckt den Kill-Switch. Ein Mensch haelt eigene Stuecke im selben Titel. Die Historie
+    antwortet, zeigt den Stop aber noch nicht, das Depot evtl. auch nicht. Vorher verkaufte der Kill-Switch nach 15 Sekunden die gleiche
+    Menge noch einmal, auf Kosten des Menschen, und schrieb nur dazu, dass es zu viel sein kann."""
+    for bestaetigt in (True, False):
+        for depot_spaet in (0.0, 40.0):
+            for depot_tot in (False, True):
+                b, e, o = gekauft(40.0, bestaetigt)
+                b.hist_verzug, b.verzug = 200.0, depot_spaet
+                stop_faellt(b)
+                kurs, wo = b.kurs[A], f"bestaetigt {bestaetigt}, Depot {depot_spaet:g} s spaeter, tot {depot_tot}"
+                b.bei_get = lambda pfad, n: "502" if depot_tot and pfad in ("/equity/portfolio", "/equity/positions") else None
+                r = e.kill()
+                assert b.bestand(A) == 40.0 and not verkaufs_posts(b), f"{wo}: {40.0 - b.bestand(A):g} Stueck des Menschen verkauft, {r}"
+                assert "Der Stop im Markt hat wohl gerade verkauft" in r["errors"][0] and not r["closed_positions"], (wo, r)
+                b.bei_get = lambda pfad, n: None
+                Uhr.vor(200)
+                e._stop_event.clear()                  # wieder gestartet: Jetzt zeigt die Historie den Verkauf
+                for _ in range(3):
+                    tick(e)
+                z = letzter_trade(e)
+                assert not journal(e) and (z["exit_price"], z["exit_price_source"]) == (kurs, "broker") and b.bestand(A) == 40.0, (wo, z)
+    print("OK H9b: Kill-Switch gleich nach dem Stop, ein Mensch haelt denselben Titel -> kein zweiter Verkauf")
 
 
 if __name__ == "__main__":
