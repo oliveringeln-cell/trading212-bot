@@ -85,6 +85,9 @@ u, k, b = klein([(500, 510, 495, 505), (505, 520, 500, 515), (515, 515, 505, 510
 # Yahoo hinkt bei Xetra 15 Minuten hinterher, beim Nasdaq nicht
 x = k.fetch_candles(NASDAQ_ETF, "5m", "1d")
 assert abs(x["close"].iloc[-1] - k.kurs(NASDAQ_ETF, u.jetzt - 900)) < 1e-9 and x.index[-1].hour == 9 and str(x.index.tz) == "Europe/Berlin"
+k.schief[NASDAQ_ETF] = 0.9                                                        # Störung: Yahoo zeigt den Kurs von heute 10 % zu tief
+assert abs(k.fetch_candles(NASDAQ_ETF, "5m", "1d")["close"].iloc[-1] - 0.9 * k.kurs(NASDAQ_ETF, u.jetzt - 900)) < 1e-9
+k.schief.clear()
 u.stelle(berlin("2025-03-03", 17, 40))
 assert k.fetch_candles(NASDAQ_ETF, "1d", "1mo")["high"].iloc[-1] <= 510                      # 17:40 Uhr: Yahoo zeigt erst den Stand von 17:25 Uhr
 k.fehlt[NASDAQ] = {dt.date(2025, 3, 3)}                                           # Störung: Dieser Schluss fehlt bei Yahoo
@@ -420,7 +423,7 @@ assert gefunden == set(REGELN_ETF), gefunden ^ set(REGELN_ETF)                  
 print(f"OK 7: Für jede der {len(gefunden)} Regeln findet der Prüfer einen eingebauten Fehler, vom falschen Ziel bis zum Neustart trotz Notfall-Knopf")
 
 # ------------------------------------------------------------------ 8 Störungen
-BOT_FEHLER = ("depot_leer", "historie_je_teil")                                   # hier kann der Bot wirklich scheitern, siehe replay.md
+BOT_FEHLER = ("depot_leer", "historie_je_teil", "kurs_falsch")                    # hier kann der Bot wirklich scheitern, siehe replay.md
 for art in ("antwort_verloren", "gemischt", "platte_voll", "uhr_falsch", "yahoo_unsinn", "hand_kauf", "not_aus", *BOT_FEHLER):
     st = dict(stoerung={"art": art, "startwert": 3, "zweite": "2025-02-10"}, bis="2025-02-14")
     (ra, a), (rb, b2) = replay(**st), replay(**st)

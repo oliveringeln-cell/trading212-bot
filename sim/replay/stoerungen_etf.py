@@ -35,6 +35,7 @@ ARTEN = {
     "schluss_spaet": "Der Nasdaq-Schluss von gestern steht erst im Lauf des Tages bei Yahoo",
     "schluss_fehlt": "Einer der letzten 21 Nasdaq-Schlusskurse fehlt tagelang",
     "yahoo_unsinn": "Ein Schlusskurs ist leer, null, zehnfach oder der vom Vortag",
+    "kurs_falsch": "Yahoo zeigt für den ETF heute einen Kurs, der 2 bis 20 % daneben liegt",
     "neustart": "Neustart an beliebiger Stelle, auch direkt nach einer Order",
     "kurz_vor_schluss": "Rechner aus, erst kurz vor Ende des Handelsfensters wieder an",
     "spaet_sichtbar": "Ausführungen erscheinen Sekunden bis Stunden später in Depot und Historie",
@@ -227,6 +228,21 @@ class StoererEtf(Stoerer):
             self._melde("yahoo_unsinn", f"Yahoo zeigt als Schluss von {sym} am {tag} bis {self.r.protokoll.uhr_text(bis)}: {art}")
         self.uhr.wecker(max(von, self.uhr.jetzt), an)
         self.uhr.wecker(max(bis, self.uhr.jetzt), lambda: tage.pop(tag, None))
+
+    def _plane_kurs_falsch(self) -> None:
+        """Den Kurs von Yahoo nimmt der Bot nur, solange er keinen ETF hält, also vor allem beim ersten Kauf. Danach nennt ihn der Broker."""
+        K = self.r.kalender
+        for t in K.tage:
+            if self.uhr.jetzt <= K.auf[t] <= self.r.ende and (t == self._tag(-10 ** 6) or self.rng.random() < 0.5):
+                faktor = 1 + self.rng.uniform(0.02, 0.2) * (-1 if self.rng.random() < 0.6 else 1)
+                self._schief(faktor, K.auf[t], K.auf[t] + self.rng.uniform(0.3, 9) * 3600)
+
+    def _schief(self, faktor: float, von: float, bis: float) -> None:
+        def an():
+            self.kurse.schief[self.sym] = faktor
+            self._melde("kurs_falsch", f"Yahoo zeigt den ETF bis {self.r.protokoll.uhr_text(bis)} um {(faktor - 1) * 100:+.1f} % falsch", self.tk)
+        self.uhr.wecker(max(von, self.uhr.jetzt), an)
+        self.uhr.wecker(max(bis, self.uhr.jetzt), lambda: self.kurse.schief.pop(self.sym, None))
 
     def _plane_boerse_zu(self) -> None:
         tag = self._tag() if self.rng.random() < 0.7 else self._tag(self.rng.choice([-1, 1]))

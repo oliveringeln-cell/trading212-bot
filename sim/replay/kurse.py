@@ -403,6 +403,7 @@ class Kurse:
         self.geliefert: dict[str, tuple[float, dt.date]] = {}      # Titel -> (wann, Datum der letzten Tageskerze), für den Prüfer
         self.fehlt: dict[str, set[dt.date]] = {}                   # Störung: Tage, die der Kursabruf bei diesem Titel gerade auslässt
         self.unsinn: dict[str, dict[dt.date, str]] = {}            # Störung: Tage mit falschem Schlusskurs und was dort steht, siehe UNSINN
+        self.schief: dict[str, float] = {}                         # Störung: Um diesen Faktor sind die 5-Minuten-Kerzen falsch
 
     # -- Aufbau -----------------------------------------------------------
     @classmethod
@@ -735,6 +736,8 @@ class Kurse:
             self.geliefert[symbol] = (self.uhr.jetzt, letzter.date())
         elif timeframe == "5m":
             df = self.minutenkerzen(symbol, lookback_period or "1d")
+            if symbol in self.schief:
+                df[SPALTEN[:4]] *= self.schief[symbol]
         else:
             raise self.Fehler(f"Nicht unterstützter Timeframe im Replay: {timeframe}")
         if df.index[-1].timestamp() > self.uhr.jetzt:
