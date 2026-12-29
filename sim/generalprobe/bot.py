@@ -3,14 +3,35 @@
 Am Code des Bots wird nichts geändert. Anders ist nur:
   1. die Adresse von Trading 212: der Server auf diesem Rechner (PROBE_BROKER)
   2. jede Verbindung zu einem Rechner mit „trading212“ im Namen ist gesperrt, als zweite Sicherung
+     (nur in diesem Prozess: Der Kursabruf läuft in eigenen, die fragen aber nur Yahoo und kennen die Adresse von Trading 212 nicht)
   3. auf Wunsch geht die Uhr des Bots anders (PROBE_VERSATZ in Sekunden), damit die Probe auch abends einen Handelstag spielen kann
+  4. keine Popups auf dem Mac, sie sähen aus wie die des echten Bots
+  5. endet die Regie, endet auch der Bot (PROBE_LEITUNG)
 Der Ordner des Bots ist das aktuelle Verzeichnis."""
 import datetime as _dt
 import os
 import runpy
 import socket
 import sys
+import threading
 import time as _zeit
+import types
+
+
+def ende_mit_der_regie(port: int) -> None:
+    """Hält eine Verbindung zur Regie offen. Endet die Regie, auch hart (Taskmanager, abgelaufenes Zeitlimit), schließt das Betriebssystem sie.
+    Dann hört auch dieses Programm auf. Sonst liefe der Bot allein weiter und hielte den Port besetzt."""
+    leitung = socket.create_connection(("127.0.0.1", port), timeout=10)
+    leitung.settimeout(None)
+
+    def warte():
+        try:
+            leitung.recv(1)                                   # Die Regie schickt nie etwas: Es geht erst weiter, wenn sie weg ist
+        except OSError:
+            pass
+        os._exit(3)
+
+    threading.Thread(target=warte, name="regie", daemon=True).start()
 
 
 def sperre_trading212() -> None:
@@ -22,6 +43,12 @@ def sperre_trading212() -> None:
         return echt(host, *a, **k)
 
     socket.getaddrinfo = ohne_broker
+
+
+def keine_popups() -> None:
+    import app.notifications
+
+    app.notifications.platform = types.SimpleNamespace(system=lambda: "Generalprobe")
 
 
 def verstelle_uhr(versatz: float) -> None:
@@ -50,6 +77,7 @@ def verstelle_uhr(versatz: float) -> None:
 
 
 if __name__ == "__main__":      # Der Kursabruf startet eigene Prozesse, die diese Datei noch einmal laden: Dort soll nichts davon laufen
+    ende_mit_der_regie(int(os.environ["PROBE_LEITUNG"]))
     sys.path.insert(0, os.getcwd())
     sperre_trading212()
     import app.config
@@ -59,6 +87,7 @@ if __name__ == "__main__":      # Der Kursabruf startet eigene Prozesse, die die
     app.config.EnvSettings.t212_base_url = property(lambda self: adresse)
     import app.main             # noqa: F401  Vorher laden, damit die Uhr in allen Teilen ersetzt wird
 
+    keine_popups()
     versatz = float(os.environ.get("PROBE_VERSATZ") or 0.0)
     if versatz:
         verstelle_uhr(versatz)

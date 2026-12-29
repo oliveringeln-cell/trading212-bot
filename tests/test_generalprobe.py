@@ -1,4 +1,5 @@
 """Tests für das nachgebaute Trading 212 der Generalprobe (sim/generalprobe/broker.py). Kein Netz, kein Konto, nur 127.0.0.1.
+Die Regie hat eigene Tests: tests/test_generalprobe_regie.py
 Start:  python tests/test_generalprobe.py   (aus dem Projektordner, rund 15 Sekunden)
 
 Die Probe selbst braucht Kurse von Yahoo und läuft lange: python -m sim.generalprobe --plan kurz"""
@@ -110,7 +111,10 @@ def test_stoerungen():
     assert bis(lambda: k.bot[T] == 1.0 and not k._gestoert() and frage(a, "GET", "/equity/portfolio")[1])
     k.stoere("leer", 1.0)
     assert frage(a, "GET", "/equity/portfolio")[1] == []
-    print("OK 5: Störungen: Serverfehler, Abriss, verlorene Antwort (die Order kommt an), leeres Depot")
+    k.stoere("antwort_spaet", 1.0)
+    assert frage(a, "POST", "/equity/orders/market", {"ticker": T, "quantity": 1.0}, warten=1)[0] == 0 and len(k.orders) == 2
+    assert k.aufrufe["POST /equity/orders/market"] == 3, "Gezählt wird jede abgeschickte Order, auch wenn sie nicht ankam"
+    print("OK 5: Störungen: Serverfehler, Abriss, verlorene und späte Antwort (die Order kommt an), leeres Depot")
 
 
 def test_grenzen():

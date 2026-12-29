@@ -53,7 +53,7 @@ class Konto:
     # ---- was die Regie benutzt
     def stoere(self, art: str, sekunden: float) -> None:
         """art: 502 | haengt (keine Antwort, bis der Bot aufgibt) | abriss (Verbindung bricht ab) | leer (Depot kommt leer an) |
-        antwort_weg (Orders kommen an, die Antwort geht verloren)"""
+        antwort_weg (Orders kommen an, die Antwort geht verloren) | antwort_spaet (Orders kommen an, die Antwort dauert 10 Sekunden)"""
         self.stoerung, self.stoerung_bis = art, time.monotonic() + sekunden
 
     def _gestoert(self) -> str:
@@ -225,7 +225,8 @@ class _Anfrage(BaseHTTPRequestHandler):
         laenge = int(self.headers.get("Content-Length") or 0)
         rumpf = self.rfile.read(laenge) if laenge else b""
         schluessel = f"{self.command} {'/equity/orders' if self.command == 'DELETE' else pfad}"
-        k.aufrufe[schluessel] += 1
+        with k.schloss:                                                       # Die Regie zählt damit, wie oft der Bot bestellt hat
+            k.aufrufe[schluessel] += 1
         art = k._gestoert()
         if art == "haengt":
             time.sleep(20)                                                    # der Bot gibt nach 15 Sekunden auf
@@ -259,6 +260,8 @@ class _Anfrage(BaseHTTPRequestHandler):
             self.close_connection = True
             self.connection.shutdown(socket.SHUT_RDWR)
             return
+        if art == "antwort_spaet" and self.command == "POST":
+            time.sleep(10)                                                    # Zeit für die Regie, das Programm mitten in der Order abzuwürgen
         self._antworte(*antwort)
         k.laengste = max(k.laengste, time.monotonic() - beginn)
 
