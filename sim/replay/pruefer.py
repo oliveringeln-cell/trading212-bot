@@ -168,6 +168,11 @@ class Pruefer:
                 self._neu("stop_gesunken", tk, f"neuer Stop {o.stop:.2f} unter dem alten {alt:.2f}")
             self._stop_hoch[tk] = max(alt, o.stop)
 
+    def bei_split(self, tk: str, verhaeltnis: float) -> None:
+        """Aktiensplit: Aus 59,14 werden bei 1:10 5,91. Der alte Stop zählt ab jetzt in neuen Kursen, sonst sähe jeder neue nach „gesunken“ aus."""
+        if tk in self._stop_hoch:
+            self._stop_hoch[tk] /= verhaeltnis
+
     def _pruefe_kauf(self, o: Order, fehler: Optional[str], t: float) -> None:
         tk, s = o.ticker, self.s
         self._kapital_bei_kauf[o.id] = self.broker.eigenkapital()

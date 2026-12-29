@@ -1,6 +1,7 @@
 """Tests für den Replay (sim/replay/). Künstliche Kurse, keine Datenbank, kein Netz, kein Broker.
 Start:  python tests/test_replay.py   (aus dem Projektordner, rund 20 Sekunden)"""
 import datetime as dt
+import inspect
 import os
 import pathlib
 import shutil
@@ -23,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from sim.replay import __main__ as cli, stoerungen, umgebung
-from sim.replay.broker import BASIS_URL, Abgelehnt, Broker
+from sim.replay.broker import BASIS_URL, Abgelehnt, Broker, Order
 from sim.replay.eichung import form
 from sim.replay.kurse import NY, Kalender, Kurse, Tagesverlauf, erzeuge_verlauf
 from sim.replay.lauf import Plan, Replay
@@ -409,6 +410,30 @@ def neustart_mit_position(r, datei_kaputt=False):
 r9, e9 = replay(vorher=neustart_mit_position)
 assert r9.neustarts == 1 and not schwere(e9), e9["verstoesse"]                    # Journal und Stop überleben den Neustart
 assert [t["titel"] for t in e9["trades"]][:1] == [t["titel"] for t in kurz["trades"]][:1]
+starts = []
+
+
+def merkt_start(echt):
+    """Ein Bot, der wie in app/main.py zwischen Programmstart (auto) und Knopf unterscheidet"""
+    def f(self, auto=False):
+        starts.append(auto)
+        return echt(self, auto=auto) if "auto" in inspect.signature(echt).parameters else echt(self)
+    return f
+
+
+def notaus_mit_position(r):
+    neustart_mit_position(r)
+    r.uhr.wecker(kurz["trades"][0]["ts_ein"] + 10800, lambda: r.engine.kill(liquidate_all=False))
+
+
+mit_fehler(Engine, "start", merkt_start, vorher=notaus_mit_position)
+assert starts == [True, True, False], starts                   # Programmstart, nach dem Absturz von selbst, nach dem Notfall-Knopf von Hand
+p9, gesunken = r9.pruefer, lambda: sum(v["regel"] == "stop_gesunken" for v in r9.pruefer.verstoesse)
+for stop, split, soll in ((59.14, None, 0), (5.92, 10, 0), (5.92, None, 0), (5.80, None, 1)):      # Nach 1:10 ist 5,92 kein tieferer Stop, 5,80 schon
+    if split:
+        p9.bei_split("T9_US_EQ", split)
+    p9.bei_order(Order(id=1, ticker="T9_US_EQ", sym="T9", art="STOP", menge=-1.0, erstellt=0.0, wirksam=0.0, stop=stop), None)
+    assert gesunken() == soll, (stop, gesunken())
 rk, _ = replay(vorher=lambda r: neustart_mit_position(r, True), bis="2025-02-14")
 assert any("broker_stops.json" in x["text"] for x in rk.protokoll.letzte), "Die kaputte Datei kam nicht beim Bot an"
 for art in ("antwort_verloren", "gemischt"):

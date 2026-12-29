@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import hashlib
+import inspect
 import json
 import logging
 import multiprocessing as mp
@@ -275,6 +276,14 @@ class Replay:
         self.pruefer.kill_freigegeben()
 
     # -- Lauf ---------------------------------------------------------------
+    def _starte_bot(self, von_hand: bool) -> bool:
+        """Startet den Bot so wie app/main.py. Ist das Programm nach einem Absturz von selbst wieder da (von_hand=False), ruft main.py
+        start(auto=True) auf: Dann gilt weiter, was ein Mensch zuletzt gedrückt hat. Ein Druck auf „Start“ hebt dagegen die Pause auf.
+        Ältere Bot-Stände kennen `auto` nicht. Rückgabe False: Der Bot bleibt aus, zuletzt war der Notfall-Knopf gedrückt."""
+        kennt_auto = "auto" in inspect.signature(self.engine.start).parameters
+        self.engine.start(**({"auto": True} if kennt_auto and not von_hand else {}))
+        return self.engine._thread is not None
+
     def laufe(self) -> dict:
         t0 = echte_zeit.time()
         abbruch = None
@@ -282,15 +291,15 @@ class Replay:
         with umgebung.log_umleiten(faenger), \
                 umgebung.bot_umgebung(self.m, self.uhr, self.kurse, self.broker, self.melder, self.daten,
                                       self.plan.twelvedata, self.plan.gedaechtnis) as db:
-            self.db = db
+            self.db, von_hand = db, False                    # von_hand: Der nächste Start kommt von einem Menschen
             while self.uhr.jetzt < self.ende:
                 try:
                     self.engine = self._baue_bot()
                     self.pruefer.bot_gestartet(self.engine)
-                    self.engine.start()                      # der echte Start, siehe app/main.py (auto_start)
-                    self.laeuft = True
-                    self.engine._thread.lauf()               # hier läuft BotEngine._run_loop
-                    self.laeuft = False
+                    if self._starte_bot(von_hand):
+                        self.laeuft = True
+                        self.engine._thread.lauf()           # hier läuft BotEngine._run_loop
+                        self.laeuft = False
                     if self.uhr.jetzt >= self.ende:
                         break
                     # Der Bot wurde gestoppt (Notfall-Knopf): ein Mensch startet ihn später wieder
@@ -299,8 +308,9 @@ class Replay:
                     pause = self.stoerer.pause_nach_stopp() if self.stoerer else 3600.0
                     self.protokoll("Mensch", "start", "", "startet den gestoppten Bot wieder")
                     self.uhr.stelle(min(self.uhr.jetzt + pause, self.ende))
+                    von_hand = True
                 except Neustart as n:
-                    self.laeuft = False
+                    self.laeuft = von_hand = False
                     self.neustarts += 1
                     db.alle_zu()
                     self.broker.bis(self.uhr.jetzt)

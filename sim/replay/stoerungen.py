@@ -355,6 +355,7 @@ class Stoerer:
         if tk in self.broker.pos and not self.kurse.offen(self.broker.pos[tk].sym, self.uhr.jetzt):
             self.zaehler["aktiensplit"] += 1
             self.broker.aktiensplit(tk, v)
+            self.r.pruefer.bei_split(tk, v)
 
     def _nach_kill(self) -> None:
         """Der Kill-Switch hat ausgelöst: Datei kaputt, Freigabe durch einen Menschen oder nur ein Neustart."""
