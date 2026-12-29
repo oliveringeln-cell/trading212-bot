@@ -64,3 +64,27 @@ Ergebnis nachgerechnet, es kommt genau so heraus. Das Urteil bleibt: Keine Famil
 Klein: 14 Rückkehrer in den Index fehlen (`daten.py:92`), bei Gleichstand entscheidet in C6b das Alphabet (`rechnen.py:84`), `--kerne` über 1 bricht unter Windows ab, die Siegel-Sperre prüft weder Hürden noch Zufall.
 
 Nachrechnen: `python -m sim.aktien daten`, dann `nice -n 15 python -m sim.aktien suche <c5|c6a|c6b|c6c> --laeufe 200 --kerne 5` (je rund 35 Minuten auf dem Mac).
+
+## Nachrechnung mit beiden Fehlern behoben (Dilaras Claude, 2026-12-28, Branch `dilara/aktien-fehler`)
+
+Behoben: (1) Sitzwechsel („domicile“) zählt nicht mehr als Umbenennung, die Ersatz-Firmen (z. B. MA, ROP, FTI) sind erst ab ihrem eigenen Eintritt wählbar (`daten.py`). (2) Der Zufall tauscht so viel wie die gewählte Variante: Die Zufallspunkte haben ein Gedächtnis, jeden Monat wird nur ein Anteil q neu gezogen, q wird vorher so geeicht, dass der Umschlag im Prüfen dem der Strategie entspricht (`suche.py`, Tests 11 und 12). Sonst unverändert: Plan, Gitter, Gates, 200 Zufallsläufe, venv numpy 2.5.5 / pandas 3.1.2, `nice -n 15`, 5 Kerne.
+
+**Urteil unverändert: Keine Familie besteht. Siegel nicht geöffnet.** Vergleich „Stichtag-Mitglieder halten“ wie vorher: Calmar 0,39.
+
+| Familie | gewählt (N, W, F) | Prüfen %/Monat | DD | Calmar | Gates | Umschlag Strategie / q | Zufall p (vorher) | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| C5 Momentum | 20, 189, 200 | +1,23 | 21,2 % | 0,75 | DD > 20 %, Nachbar (20, 252, 200) nur 0,38 | 34 % / 0,30 | **0,085** (0,020) | verworfen |
+| C6a Geringe Schwankung | 10, 315, 250 | +0,75 | 18,4 % | 0,51 | alle bestanden | 13 % / 0,09 | **0,716** (0,124) | verworfen (Zufall) |
+| C6b 52-Wochen-Hoch | 15, 315, 200 | +0,45 | 27,6 % | 0,20 | Calmar unter Vergleich, DD, Nachbarn, Kosten | 89 % / 0,92 | 0,910 (0,945) | verworfen |
+| C6c Kombination | 15, 252, 200 | +0,54 | 17,9 % | 0,37 | Calmar unter Vergleich, Kosten | 60 % / 0,59 | 0,716 (0,448) | verworfen |
+
+- Die Datenkorrektur ändert die gewählte Variante bei C5, C6a und C6b. C5 sieht dadurch etwas besser aus (Calmar 0,75), scheitert aber weiter am Rücksetzer und an einem schwachen Nachbarn, und schlägt den fairen Zufall nicht (p 0,085).
+- C6a bestätigt die Nachprüfung: Mit gleichem Umschlag ist die Auswahl nicht besser als Zufall mit demselben Trendfilter (p 0,72, Oliver schätzte rund 0,6). Der Vorteil kommt aus dem Filter.
+- Offen bleiben die kleinen Punkte (14 Rückkehrer, Gleichstand nach Alphabet in C6b, `--kerne` unter Windows, Siegel-Sperre ohne Hürden-Prüfung). Sie ändern das Urteil nicht.
+
+## Nachprüfung der Nachrechnung (Olivers Prüf-Agent, 2026-12-29, PR #31)
+Beide Korrekturen stimmen, das Urteil hält auch auf bereinigten Daten. **Vor der nächsten Suche mit `sim/aktien` noch beheben** (Einzelheiten am PR):
+1. **Kurse einer anderen Firma:** Yahoo führt unter `SW` vor dem 2024-07-08 Smurfit Kappa, die Liste meint dort WestRock. `IR` zeigt ab 2017 Gardner Denver. Bis 2009 betrifft es auch `CPWR`, `EP`, `GAP` und `GIC`. Ohne diese Kurse gewinnt bei C5 (15, 189, 200) mit Calmar 0,70 und 23,4 % Rücksetzer.
+2. **Zufall eher noch zu leicht:** Alle drei Fenster W nutzen dieselben Zufallszahlen. Bekommt jeder Titel den Signalverlauf eines anderen, steigt p bei C5 auf 0,17. C6a bleibt bei 0,60 bis 0,82.
+3. **Alter Zwischenspeicher:** Nach einer Änderung an der Liste immer `python -m sim.aktien daten --neu`, sonst rechnet die Suche still mit der alten `markt.pkl`.
+
