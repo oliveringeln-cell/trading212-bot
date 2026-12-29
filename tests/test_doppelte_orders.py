@@ -240,6 +240,7 @@ def test_11_broker_stop_uebernimmt_statt_doppelt():
 # ================================================================ Engine
 class FakeClient:
     """Broker fuer die Engine: `limit` = was beim Senden der Limit-Order passiert, `fuellt` = Order wird ausgefuehrt."""
+    server = "demo.trading212.com"
     def __init__(self, limit=None, fuellt=True):
         self.limit, self.fuellt = limit, fuellt
         self.gesendet, self.markt, self.storno = [], 0, 0
@@ -268,6 +269,8 @@ class FakeClient:
             self.pos_fehler -= 1
             raise Trading212ApiError("Netz weg")
         return next((p for p in self.get_portfolio() if p.ticker == ticker), None)
+    def get_account_info(self):
+        return {"id": 1, "currencyCode": "EUR"}
     def get_account_cash(self):
         return AccountCash(free=1000.0, total=1000.0, invested=0.0, ppl=0.0, result=0.0, raw={})
     def get_open_orders(self):

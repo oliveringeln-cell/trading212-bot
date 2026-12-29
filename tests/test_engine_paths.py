@@ -18,7 +18,9 @@ SETTINGS = {"fx_fee_pct": 0.15, "fee_safety_multiplier": 3.0, "structure_stop_en
             "structure_target_rr": 2.0, "desktop_notifications_enabled": False}
 
 class FakeClient:
+    server = "demo.trading212.com"
     def __init__(self): self.owned = {}; self.fx = False
+    def get_account_info(self): return {"id": 1, "currencyCode": "EUR"}
     def is_fx_trade(self, t): return self.fx
     def get_min_trade_quantity(self, t): return 1.0
     def get_portfolio(self): return [Position(ticker=k, quantity=v, average_price=1, current_price=1, ppl=0) for k, v in self.owned.items()] if False else self._pos()

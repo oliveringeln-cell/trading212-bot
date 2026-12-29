@@ -3,7 +3,7 @@ genau einer. Gewechselt wird nur an Haltepunkten: time.sleep, HTTP-Anfrage, Schr
 eine Sperre. Dadurch ist jeder Ablauf wiederholbar, und ein Deadlock faellt sofort auf (niemand hat mehr einen Weckzeitpunkt).
 
 Ersetzt im Modul app.bot_engine den Namen `threading` durch die Klassen Schloss, Ereignis und Faden.
-Entstanden bei der Pruefung von PR #19 (2026-12-28). Selbst kein Test: benutzt von nachbau_swing.py."""
+Entstanden bei der Pruefung von PR #19 (2026-12-28). Selbst kein Test: benutzt von nachbau_swing.py und nachbau_etf.py."""
 import threading as echt
 import traceback
 
