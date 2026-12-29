@@ -5,9 +5,11 @@ denen sich solche Fehler zeigen, die vorher kein Test bemerkt hat.
 Echte Engine und echter Client vor einem nachgebauten Broker (tests/bot_hilfen.py). Kein Netz, kein Konto.
 Start:  python tests/test_bot_luecken.py   (aus dem Projektordner, venv aktiv)"""
 import json
+import os
+import threading
 
 import httpx
-from bot_hilfen import (MELDUNGEN, S, UHR, Broker, alle, bot, fehler, frisch, gemeldet, geschlossen, kaufe, kaufsignal, ohne_abfragepausen,
+from bot_hilfen import (MELDUNGEN, S, UHR, Broker, alle, be, bot, fehler, frisch, gemeldet, geschlossen, kaufe, kaufsignal, ohne_abfragepausen,
                         trade)
 
 from app.trading212_client import Trading212ApiError
@@ -35,7 +37,9 @@ def position(menge: float = 1.0, eigene: float = 0.0, **k):
 
 def eintragen(e, eigene: dict) -> None:
     """Der Mensch traegt ein, welche Stuecke ihm gehoeren."""
-    (e.ordner / "eigene_bestaende.json").write_text(json.dumps(eigene), encoding="utf-8")
+    datei = e.ordner / "eigene_bestaende.json"
+    datei.write_text(json.dumps(eigene), encoding="utf-8")
+    os.utime(datei, (UHR.jetzt, UHR.jetzt))                     # gespeichert "jetzt" nach der simulierten Uhr
 
 
 def ohne_kontostand(b, e, einstellungen: dict = S) -> Trading212ApiError:
@@ -104,16 +108,21 @@ def test_05_ohne_kontostand_und_ohne_depot():
 
 
 # ================================================================ Gehoert data/ zu diesem Konto?
-def test_06_kontonummer_fehlt_beim_start():
-    """Nennt Trading 212 die Kontonummer beim ersten Durchlauf nicht, kauft der Bot nichts. Danach geht es ohne Rueckfrage weiter"""
+def test_06_kontonummer_fehlt_nach_neuem_schluessel():
+    """Neuer API-Schluessel, und Trading 212 nennt die Kontonummer beim ersten Durchlauf nicht: Es koennte ein anderes Konto sein, also
+    kauft der Bot nichts. Eine Minute spaeter kennt er die Nummer und macht ohne Rueckfrage weiter"""
     for antwort in (lambda: httpx.Response(200, json={"currencyCode": "EUR"}), (500, "klemmt")):
         frisch()
         x = kaufsignal()
+        x.e._konto_passt()                                      # legt konto.json fuer dieses Konto an
+        datei = x.e.ordner / "konto.json"
+        datei.write_text(json.dumps({"konto": json.loads(datei.read_text(encoding="utf-8"))["konto"]}), encoding="utf-8")
         x.b.stoere("GET", "/equity/account/info", antwort)
-        x.e._tick(x.st)
-        assert not x.b.gesendet and not (x.e.ordner / "konto.json").exists(), "ohne Nummer wird auch nichts gemerkt"
+        e = bot(x.b, kurse=x.k, einstellungen=x.st, watchlist=x.wl, ordner=x.e.ordner)
+        e._tick(x.st)
+        assert not x.b.gesendet, x.b.gesendet
         UHR.vor(minutes=1)
-        x.e._tick(x.st)
+        e._tick(x.st)
         assert x.b.kaeufe() and not gemeldet("Konto"), MELDUNGEN
 
 
@@ -169,8 +178,8 @@ def test_11_vergessener_stop_im_markt():
 
 
 def test_12_stop_des_bots_neben_dem_des_menschen():
-    """broker_stops.json ging verloren. Im Markt liegen zwei gleich grosse Stops, einer vom Menschen fuer seine Aktien, einer vom Bot, und davor
-    steht in der Liste noch einer zu einem anderen Titel: Der Bot findet seinen und setzt keinen zweiten"""
+    """broker_stops.json ging verloren. Im Markt liegen zwei gleich grosse Stops, einer vom Menschen fuer seine Aktien, einer vom Bot, und
+    davor steht in der Liste noch einer zu einem anderen Titel: Der Bot findet seinen und setzt keinen zweiten"""
     b, e = position(eigene=2.0)
     seiner = b.stops(AAA)[0]
     b.orders.insert(0, {**seiner, "id": 4000, "stopPrice": 80.0, "von": "WEB"})
@@ -182,8 +191,8 @@ def test_12_stop_des_bots_neben_dem_des_menschen():
 
 
 def test_13_neuer_stop_ohne_antwort():
-    """Der alte Stop verschwand spurlos. Zum neuen fehlt die Antwort, und auch die Liste der Orders klemmt gerade. Eine Minute spaeter findet
-    der Bot ihn dort. Damit ist die Sache geklaert, der Kill-Switch verkauft ohne Warnung"""
+    """Der alte Stop verschwand spurlos. Zum neuen fehlt die Antwort, und auch die Liste der Orders klemmt gerade. Eine Minute spaeter
+    findet der Bot ihn dort. Damit ist die Sache geklaert, der Kill-Switch verkauft ohne Warnung"""
     b, e = position()
     b.stops(AAA)[0]["status"] = "WEG"                           # weder offen noch in der Historie
     b.titel[AAA]["kurs"] = 106.0                                # bei diesem Kurs zieht der Bot ihn nach
@@ -219,8 +228,8 @@ def test_14_etf_neben_swing():
 
 
 def test_15_eigene_aktien_mit_nachkommastellen():
-    """Der Bot haelt 1,3 Aktien, der Mensch 3,4 eigene: 4,7 minus 1,3 minus 3,4 ist fuer den Rechner nicht genau 0. Das sind keine unbekannten
-    Stuecke, der Bot sperrt nichts"""
+    """Der Bot haelt 1,3 Aktien, der Mensch 3,4 eigene: 4,7 minus 1,3 minus 3,4 ist fuer den Rechner nicht genau 0. Das sind keine
+    unbekannten Stuecke, der Bot sperrt nichts"""
     b, e = position(1.3, eigene=3.4, watchlist=[{"yf_symbol": "AAA", "t212_ticker": AAA, "name": "AAA", "market": "US"}])
     assert 4.7 - 1.3 - 3.4 > 0 and b.menge(AAA) == 4.7
     for _ in range(3):
@@ -293,8 +302,9 @@ def test_18_orderliste_klemmt_nach_unklarem_verkauf():
 
 
 def test_19_verkauf_wartet_schon():
-    """Der Bot hat vor dem Neustart verkauft, die Order wartet noch (Handel ausgesetzt): Er sendet keinen zweiten, egal in welcher Schreibweise
-    die Liste sie zeigt. Der wartende Kauf eines Menschen oder ein Verkauf eines anderen Titels haelt den Stop-Loss nicht auf"""
+    """Der Bot hat vor dem Neustart verkauft, die Order wartet noch (Handel ausgesetzt): Er sendet keinen zweiten, egal in welcher
+    Schreibweise die Liste sie zeigt. Der wartende Kauf eines Menschen oder ein Verkauf eines anderen Titels haelt den Stop-Loss nicht
+    auf"""
     for ohne, anders, wartet in (((), {}, True), (("side",), {}, True), ((), {"quantity": 1.0}, True), (("side",), {"quantity": -0.4}, True),
                                  ((), {"side": "BUY", "quantity": 1.0}, False), (("side",), {"quantity": 0.5}, False),
                                  ((), {"ticker": "BBB_US_EQ"}, False)):
@@ -304,11 +314,13 @@ def test_19_verkauf_wartet_schon():
         b.orders.append({k: v for k, v in {**order, **anders}.items() if k not in ohne})
         b.titel[AAA]["kurs"] = 94.9
         e._tick(S)
-        assert (verkauft(b), bool(trade(e, AAA)), gemeldet("Verkauf AAA_US_EQ wartet")) == (([], True, 1) if wartet else ([1.0], False, 0)), (ohne, anders)
+        ist = verkauft(b), bool(trade(e, AAA)), gemeldet("Verkauf AAA_US_EQ wartet")
+        assert ist == (([], True, 1) if wartet else ([1.0], False, 0)), (ohne, anders, ist)
 
 
 def test_20_angenommener_verkauf_verschwindet():
-    """Trading 212 nimmt den Verkauf an, fuehrt ihn aber nie aus und zeigt ihn nirgends. Zehn Minuten lang wartet der Bot, dann verkauft er neu"""
+    """Trading 212 nimmt den Verkauf an, fuehrt ihn aber nie aus und zeigt ihn nirgends. Zehn Minuten lang wartet der Bot, dann verkauft er
+    neu"""
     b, e = position()
     echt, verloren = b._neue_order, []
 
@@ -328,8 +340,9 @@ def test_20_angenommener_verkauf_verschwindet():
 
 
 def test_21_neustart_neben_eigenen_aktien():
-    """Der Bot ist gerade neu gestartet, und weder offene Orders noch Historie sind abrufbar. Haelt ein Mensch denselben Titel, wartet er zehn
-    Minuten: Vielleicht hat der Bot kurz vor dem Neustart schon verkauft. Sonst verkauft er sofort, ein Stop-Loss scheitert nicht an einer Abfrage"""
+    """Der Bot ist gerade neu gestartet, und weder offene Orders noch Historie sind abrufbar. Haelt ein Mensch denselben Titel, wartet er
+    zehn Minuten: Vielleicht hat der Bot kurz vor dem Neustart schon verkauft. Sonst verkauft er sofort, ein Stop-Loss scheitert nicht an
+    einer Abfrage"""
     for eigene in (2.0, 0.0):
         frisch()
         b, e = position(eigene=eigene)
@@ -345,8 +358,8 @@ def test_21_neustart_neben_eigenen_aktien():
 
 
 def test_22_verkauf_kam_nie_an():
-    """Der Verkauf kam nie an, die Antwort fehlte. Der Bot hat nachgesehen und es noch einmal versucht, der Broker lehnte ab. Klemmen danach alle
-    Listen, haelt ihn das nicht auf: Er weiss ja schon, dass nichts verkauft ist"""
+    """Der Verkauf kam nie an, die Antwort fehlte. Der Bot hat nachgesehen und es noch einmal versucht, der Broker lehnte ab. Klemmen danach
+    alle Listen, haelt ihn das nicht auf: Er weiss ja schon, dass nichts verkauft ist"""
     b, e = position()
     b.titel[AAA]["kurs"] = 94.9
     for stoerung in ("verschluckt", (400, "market closed")):
@@ -362,8 +375,8 @@ def test_22_verkauf_kam_nie_an():
 
 # ================================================================ Kill-Switch, waehrend der Stop im Markt verschwindet
 def test_23_kill_waehrend_der_stop_verkauft():
-    """Kill-Switch genau in dem Moment, in dem der Stop im Markt verkauft. Die Historie zeigt das erst nach einigen Sekunden: So lange wartet der
-    Kill-Switch und verkauft nicht noch einmal, die 2 Aktien des Menschen bleiben"""
+    """Kill-Switch genau in dem Moment, in dem der Stop im Markt verkauft. Die Historie zeigt das erst nach einigen Sekunden: So lange
+    wartet der Kill-Switch und verkauft nicht noch einmal, die 2 Aktien des Menschen bleiben"""
     b, e = position(eigene=2.0)
     b.historie_nach_s = 13.0
     b.kurs(AAA, 94.5)
@@ -373,8 +386,9 @@ def test_23_kill_waehrend_der_stop_verkauft():
 
 
 def test_24_kill_stop_spurlos_weg():
-    """Der Stop im Markt ist weg, und die Historie kennt ihn nicht. Hat er schon verkauft? Liegt genau der Bestand des Bots im Depot, verkauft der
-    Kill-Switch: Ist er doch schon weg, lehnt der Broker ab. Liegt dort auch etwas von einem Menschen, sendet er nichts und sagt es"""
+    """Der Stop im Markt ist weg, und die Historie kennt ihn nicht. Hat er schon verkauft? Liegt genau der Bestand des Bots im Depot,
+    verkauft der Kill-Switch: Ist er doch schon weg, lehnt der Broker ab. Liegt dort auch etwas von einem Menschen, sendet er nichts und
+    sagt es"""
     for im_depot, eigene, soll in ((1.0, 0.0, [1.0]), (3.0, 2.0, []), (1.5, 0.0, []), (2.0, 2.0, []), (0.6, 0.0, [])):
         frisch()
         b, e = position(eigene=eigene)
@@ -387,8 +401,8 @@ def test_24_kill_stop_spurlos_weg():
 
 
 def test_25_kill_ohne_auskunft():
-    """Der Stop im Markt ist weg, und auch die Historie ist nicht abrufbar. Der Notverkauf geht vor: Der Kill-Switch verkauft die Aktie des Bots und
-    warnt, dass es eine zu viel sein kann. Liegen nur noch die des Menschen da, sendet er nichts"""
+    """Der Stop im Markt ist weg, und auch die Historie ist nicht abrufbar. Der Notverkauf geht vor: Der Kill-Switch verkauft die Aktie des
+    Bots und warnt, dass es eine zu viel sein kann. Liegen nur noch die des Menschen da, sendet er nichts"""
     for im_depot, soll in ((3.0, [1.0]), (2.0, [])):
         frisch()
         b, e = position(eigene=2.0)
@@ -401,8 +415,8 @@ def test_25_kill_ohne_auskunft():
 
 
 def test_26_stop_des_menschen_ueber_dieselbe_menge():
-    """Der Mensch hat genau so viele eigene Aktien wie der Bot und einen Stop dafuer. Der Bot laesst ihn in Ruhe und setzt seinen eigenen daneben,
-    auch wenn das Depot die Position gerade nicht zeigt"""
+    """Der Mensch hat genau so viele eigene Aktien wie der Bot und einen Stop dafuer. Der Bot laesst ihn in Ruhe und setzt seinen eigenen
+    daneben, auch wenn das Depot die Position gerade nicht zeigt"""
     for depot_leer in (False, True):
         frisch()
         b, e = position(eigene=1.0)
@@ -417,8 +431,8 @@ def test_26_stop_des_menschen_ueber_dieselbe_menge():
 
 
 def test_27_depot_und_historie_widersprechen_sich():
-    """Zum Verkauf fehlte die Antwort, er ist aber ausgefuehrt. Das Depot zeigt die Aktie noch, und die Liste der offenen Orders klemmt. Nur die Historie
-    weiss es schon, also gilt sie: Der Trade wird gebucht, und es geht kein zweiter Verkauf raus"""
+    """Zum Verkauf fehlte die Antwort, er ist aber ausgefuehrt. Das Depot zeigt die Aktie noch, und die Liste der offenen Orders klemmt. Nur
+    die Historie weiss es schon, also gilt sie: Der Trade wird gebucht, und es geht kein zweiter Verkauf raus"""
     b, e = position(eigene=2.0)
     vorher = b._bearbeite("GET", DEPOT, None, {}).json()
     b.historie_nach_s = 60.0
@@ -434,8 +448,8 @@ def test_27_depot_und_historie_widersprechen_sich():
 
 
 def test_28_kill_stop_von_hand_storniert():
-    """Ein Mensch hat den Stop des Bots in der App storniert. Beim Kill-Switch ist die Historie erst nicht abrufbar, dann zeigt sie das Storno: Verkauft
-    ist also noch nichts. Der Kill-Switch verkauft die Aktie des Bots, die 2 des Menschen bleiben"""
+    """Ein Mensch hat den Stop des Bots in der App storniert. Beim Kill-Switch ist die Historie erst nicht abrufbar, dann zeigt sie das
+    Storno: Verkauft ist also noch nichts. Der Kill-Switch verkauft die Aktie des Bots, die 2 des Menschen bleiben"""
     for ausfall in range(1, 9):
         frisch()
         b, e = position(eigene=2.0)
@@ -446,10 +460,11 @@ def test_28_kill_stop_von_hand_storniert():
 
 
 def test_29_kaufauftrag_ueber_einen_betrag():
-    """In der App wartet ein Kauf des Menschen ueber 100 Dollar, die Liste nennt dazu keine Stueckzahl. Das ist kein Verkauf: Faellt die Aktie unter den
-    Stop, verkauft der Bot sie trotzdem"""
+    """In der App wartet ein Kauf des Menschen ueber 100 Dollar, die Liste nennt dazu keine Stueckzahl. Das ist kein Verkauf: Faellt die
+    Aktie unter den Stop, verkauft der Bot sie trotzdem"""
     b, e = position()
-    b.orders.append({"id": 900, "ticker": AAA, "type": "MARKET", "side": "BUY", "status": "NEW", "quantity": 1.0, "createdAt": "2026-03-10T15:01:00Z"})
+    b.orders.append({"id": 900, "ticker": AAA, "type": "MARKET", "side": "BUY", "status": "NEW", "quantity": 1.0,
+                     "createdAt": "2026-03-10T15:01:00Z"})
     b._zeige = lambda o: {**Broker._zeige(o), **({"quantity": None, "value": 100.0} if o["id"] == 900 else {})}
     b.titel[AAA]["kurs"] = 94.9
     e._tick(S)
@@ -457,8 +472,8 @@ def test_29_kaufauftrag_ueber_einen_betrag():
 
 
 def test_30_kill_auch_das_depot_hinkt_nach():
-    """Kill-Switch genau in dem Moment, in dem der Stop im Markt verkauft, und auch das Depot zeigt das erst nach acht Sekunden. So lange wartet der
-    Kill-Switch. Sonst verkaufte er eine Aktie des Menschen"""
+    """Kill-Switch genau in dem Moment, in dem der Stop im Markt verkauft, und auch das Depot zeigt das erst nach acht Sekunden. So lange
+    wartet der Kill-Switch. Sonst verkaufte er eine Aktie des Menschen"""
     b, e = position(eigene=2.0)
     ohne_abfragepausen(e)
     beginn, alt = UHR.jetzt, b._bearbeite("GET", DEPOT, None, {}).json()
@@ -467,6 +482,192 @@ def test_30_kill_auch_das_depot_hinkt_nach():
     b.stoere("GET", DEPOT, lambda: httpx.Response(200, json=alt) if UHR.jetzt - beginn < 8 else b._bearbeite("GET", DEPOT, None, {}), mal=99)
     r = e.kill()
     assert not verkauft(b) and b.menge(AAA) == 2.0 and r == {"closed_positions": [AAA], "errors": []}, (verkauft(b), r)
+
+
+# ================================================================ Ein Mensch handelt denselben Titel in der App
+def mensch(b, menge: float, von: str = "IOS") -> dict:
+    """Ein Mensch kauft (+) oder verkauft (-) in der App. Sind dafuer nicht genug Aktien frei, storniert er vorher den Stop des Bots.
+    Jede seiner Orders geht einen Dollar teurer durch als die davor, daran sind sie im Journal zu erkennen."""
+    if -menge > b.frei(AAA):
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+    assert b._neue_order("MARKET", {"ticker": AAA, "quantity": menge}).status_code == 200
+    b.orders[-1]["von"] = von
+    b.titel[AAA]["kurs"] += 1.0
+    return b.orders[-1]
+
+
+def beide(waehrend: list, danach: list, haelt: float = 2.0, alte: float = 0.0):
+    """Der Bot kauft `haelt` Aktien. waehrend = was ein Mensch im selben Titel tut, solange dieser Kauf noch laeuft, danach = was er spaeter
+    tut: Eine Zahl ist eine Order in der App, ein dict speichert eigene_bestaende.json, bei ... vergehen fuenf Minuten. alte = so viele
+    Aktien hatte er schon vorher. Rueckgabe: Broker, Bot, die Orders des Menschen."""
+    frisch()
+    b = Broker(geld=5000.0)
+    b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+    b.neu(AAA, 100.0, schritt=0.0001)
+    e, seine = bot(b), []
+    if alte:
+        b.depot[AAA] = [alte, 100.0]
+
+    def tut(schritte):
+        for was in schritte:
+            if was is ...:
+                minuten(e, 5)
+            elif isinstance(was, dict):
+                eintragen(e, was)
+            else:
+                seine.append(mensch(b, was))
+            UHR.vor(seconds=10)
+    tut(waehrend)
+    eigene, kurs = b.menge(AAA), b.titel[AAA]["kurs"]
+    kaufe(e, b, AAA, haelt, 100.0, 95.0, vor_tagen=0)
+    b.titel[AAA]["kurs"] = kurs
+    b.depot[AAA][0] += eigene
+    UHR.vor(minutes=1)
+    minuten(e, 1)
+    tut(danach)
+    return b, e, seine
+
+
+def minuten(e, anzahl: int) -> None:
+    for _ in range(anzahl):
+        e._tick(S)
+        UHR.vor(minutes=1)
+
+
+def test_31_mensch_handelt_denselben_titel():
+    """Ein Mensch kauft und verkauft in der App denselben Titel, waehrend der Bot kauft und danach: Ausgetragen wird genau, was er von den
+    Aktien des Bots verkauft hat, mit Kurs und Nummer dieser Order. Der Stop gilt fuer den Rest, und der Bot selbst verkauft nichts"""
+    for waehrend, danach, vom_bot, k in (             # vom_bot: {die wievielte Order des Menschen: so viele Aktien des Bots waren dabei}
+            ([3.0], [-1.0], {}, {}),                                          # eigene gekauft, eine davon wieder verkauft
+            ([3.0, {AAA: 3.0}], [-4.0], {1: 1.0}, {}),                        # gekauft und eingetragen, dann alle verkauft und eine vom Bot
+            ([-5.0], [-1.0], {1: 1.0}, {"alte": 5.0}),                        # erst seine alten verkauft, spaeter eine vom Bot
+            ([3.0], [-1.0, {AAA: 2.0}, 1.0], {}, {}),                         # eine eigene verkauft, eingetragen, noch eine gekauft
+            ([], [3.0, {AAA: 3.0}, -4.0], {1: 1.0}, {}),
+            ([], [2.0], {}, {}),                                              # so viele gekauft, wie der Bot haelt
+            ([], [3.0, -1.0, {AAA: 2.0}, -3.0], {2: 1.0}, {}),
+            ([], [5.0, -1.0, -0.5, {AAA: 5.0}], {1: 1.0, 2: 0.5}, {"haelt": 4.0}),      # laut Datei hat er noch alle fuenf
+            ([], [-0.5, ..., -0.5], {0: 0.5, 1: 0.5}, {}),                    # zweimal eine halbe vom Bot, zu zwei Kursen
+            ([], [5.0, {AAA: 5.0}, -0.1, {AAA: 5.0}, ..., -0.2], {1: 0.1, 2: 0.2}, {"haelt": 0.3})):      # zuletzt genau den Rest des Bots
+        b, e, seine = beide(waehrend, danach, **k)
+        minuten(e, 7)
+        zu, rest = geschlossen(e), round(k.get("haelt", 2.0) - sum(vom_bot.values()), 6)
+        ist = (round(sum(t["quantity"] for t in zu), 6), round(sum(t["quantity"] * t["exit_price"] for t in zu), 6),
+               {nr for t in zu for nr in t["t212_exit_order_id"].split(",")})
+        soll = (round(sum(vom_bot.values()), 6), round(sum(stueck * seine[i]["fillPrice"] for i, stueck in vom_bot.items()), 6),
+                {str(seine[i]["id"]) for i in vom_bot})
+        assert ist == soll, (waehrend, danach, ist, soll)
+        assert [-o["quantity"] for o in b.stops(AAA)] == ([rest] if rest else []) and not b.verkaeufe(), (waehrend, danach, b.stops(AAA), b.gesendet)
+        assert round((trade(e, AAA) or {"quantity": 0.0})["quantity"], 6) == rest, (waehrend, danach, trade(e, AAA))
+
+
+def test_32_alle_des_bots_verkauft_und_eine_eigene():
+    """Der Mensch verkauft genau die 2 Aktien des Bots und gleich danach eine eigene, die in der Historie noch fehlt. Dass die des Bots weg
+    sind, steht trotzdem fest: Der naechste Durchlauf traegt sie aus und nimmt den Stop weg, sonst laege er auf den Aktien des Menschen"""
+    b, e, seine = beide([], [3.0, {AAA: 3.0}, -2.0, -1.0])
+    seine[-1]["um"] += 600
+    UHR.vor(minutes=1)
+    minuten(e, 1)
+    assert trade(e, AAA) is None and not b.stops(AAA) and b.menge(AAA) == 2.0, (trade(e, AAA), b.stops(AAA))
+    assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 101.0)]
+
+
+def test_33_verkauf_fuer_einen_betrag():
+    """Der Mensch verkauft in der App fuer einen festen Betrag. Die Historie nennt 0,934579 Stueck, das Depot rundet auf vier Stellen: Im
+    Journal steht danach, was im Depot liegt"""
+    b, e, seine = beide([], [-0.9346])
+    seine[0]["quantity"] = seine[0]["filledQuantity"] = -0.934579
+    minuten(e, 2)
+    assert abs(trade(e, AAA)["quantity"] - 1.0654) < 1e-6 and b.menge(AAA) == 1.0654, (trade(e, AAA), b.menge(AAA))
+    assert [o["quantity"] for o in b.stops(AAA)] == [-1.0654], b.stops(AAA)
+
+
+def test_34_anderes_programm_verkauft():
+    """Nicht die App, sondern ein anderes Programm mit demselben API-Schluessel verkauft eine Aktie des Bots: Auch die traegt er aus"""
+    b, e, _ = beide([], [])
+    order = mensch(b, -1.0, von="API")
+    minuten(e, 3)
+    assert trade(e, AAA)["quantity"] == 1.0 and geschlossen(e)[0]["t212_exit_order_id"] == str(order["id"]), (trade(e, AAA), geschlossen(e))
+
+
+def test_35_historie_reicht_nicht_bis_zum_kauf():
+    """Der Mensch traegt 3 eigene ein, kauft noch 10 und handelt dann so viel anderes, dass die Historie diesen Kauf nicht mehr zeigt.
+    Danach verkauft er 4 eigene. Das beweist nichts ueber die Aktien des Bots: Beim Stop-Loss verkauft er alle seine 2"""
+    b, e, _ = beide([], [3.0, {AAA: 3.0}, ..., ..., 10.0, ...])
+    for i in range(60):
+        b._neue_order("MARKET", {"ticker": f"FUELL{i}_US_EQ", "quantity": 1.0})
+        UHR.vor(seconds=5)
+    mensch(b, -4.0)
+    minuten(e, 5)
+    assert trade(e, AAA)["quantity"] == 2.0 and b.menge(AAA) == 11.0, (trade(e, AAA), b.menge(AAA))
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(e, 15)
+    assert verkauft(b) == [2.0] and trade(e, AAA) is None and b.menge(AAA) == 9.0, (verkauft(b), b.menge(AAA))
+
+
+# ================================================================ Was der Mensch zu sehen bekommt, Order ohne Antwort
+def test_36_anzeige_waehrend_des_kill_switch():
+    """Ein Durchlauf haengt, da drueckt jemand den Kill-Switch. Wird der Durchlauf mitten im Notverkauf fertig, steht im Dashboard weiter,
+    dass der Kill-Switch laeuft. Sonst beendet jemand das Programm zu frueh"""
+    b, e = position()
+    haengt, weiter, gezeigt = threading.Event(), threading.Event(), []
+    depot, neue_order = e.client.get_portfolio, b._neue_order
+
+    def depot_haengt():
+        haengt.set()
+        weiter.wait(20)
+        raise Trading212ApiError("keine Antwort", 500)
+
+    def notverkauf(art, body):
+        weiter.set()
+        durchlauf.join(20)
+        gezeigt.append((durchlauf.is_alive(), e.state.last_error))
+        return neue_order(art, body)
+    e.client.get_portfolio = depot_haengt
+    durchlauf = threading.Thread(target=e._run_loop, daemon=True)
+    durchlauf.start()
+    assert haengt.wait(20)
+    e.client.get_portfolio, b._neue_order = depot, notverkauf
+    r = e.kill()
+    assert gezeigt == [(False, be.KILL_LAEUFT)] and r == {"closed_positions": [AAA], "errors": []} and e.state.last_error is None, (gezeigt, r)
+
+
+def test_37_programm_endet_im_kill_switch():
+    """Das Programm endet im Kauf, nachdem jemand den Kill-Switch gedrueckt hat. Nach dem Neustart bleibt der Bot aus, und die Meldung nennt
+    den offenen Kauf, auch wenn der ETF-Modus dazu gerade nichts sagen kann"""
+    class Ende(BaseException):
+        """Das Programm ist weg, an jedem `except Exception` vorbei"""
+
+    def ende():
+        raise Ende
+    x = kaufsignal()
+    x.b.stoere("POST", "/limit", ende)
+    fehler(Ende, x.e._tick, x.st)
+    x.e._schalter_merken("kill")
+    e = bot(x.b, ordner=x.e.ordner)
+    e._etf_modus().offene_order_text = ende_mit_fehler
+    MELDUNGEN.clear()
+    e.start(auto=True)
+    assert not e.is_running() and gemeldet("bleibt nach dem Neustart aus") and gemeldet("AAA_US_EQ: Kauf noch ungeklärt"), MELDUNGEN
+
+
+def ende_mit_fehler():
+    raise RuntimeError("Programmfehler im ETF-Modus")
+
+
+def test_38_stop_ohne_antwort_hinter_einem_bekannten():
+    """Zwei Positionen brauchen einen Stop. Zum zweiten fehlt die Antwort: In der Liste der Orders steht er hinter dem ersten und hinter
+    einem leeren Eintrag. Der Bot findet ihn dort sofort und setzt keinen dritten"""
+    b = Broker()
+    e = bot(b)
+    kaufe(e, b, AAA, 1.0, 100.0, 95.0)
+    kaufe(e, b, "BBB_US_EQ", 1.0, 100.0, 95.0)
+    b.stoere("POST", "/stop", "antwort_weg", erst_nach=1)
+    echt = e.client.get_open_orders
+    e.client.get_open_orders = lambda: [None, *echt()]
+    e._tick({**S, "swing_max_open_positions": 2})
+    assert len(b.stops()) == 2 and {o["ticker"]: str(o["id"]) for o in b.stops()} == {tk: r["id"] for tk, r in e.broker_stops.orders.items()}, (
+        b.stops(), e.broker_stops.orders)
 
 
 if __name__ == "__main__":
