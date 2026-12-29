@@ -24,6 +24,12 @@ Stand: 2026-12-27 · Wo der Bot gerade läuft: `../stand.md`
 ## Nicht im Repo
 `settings.local.json`, `.env`, `data/` (Journal, Kerzen, Broker-Stops), `.venv/`, Backups. Jeder Rechner hat also sein eigenes Journal. Die `.env` nie über Git oder Chat weitergeben.
 
+## Bevor ein neuer Bot-Stand läuft
+Für Übungskonto und Server, vor jedem Neustart mit neuem Code:
+1. Alle Tests in `tests/` grün, mindestens `test_engine_paths.py` und `test_swing.py`.
+2. **Generalprobe:** `python -m sim.generalprobe --stand <Commit> --plan kurz`. Dauert rund 55 Minuten, braucht kein Konto und muss mit „Alles in Ordnung“ enden. Anleitung: `generalprobe.md`.
+3. Nach Änderungen am ETF-Modus dazu die Störungsläufe aus `replay.md` (rund 35 Minuten).
+
 ## Kursdaten für das Taktik-Labor (Alpaca)
 - Für 1-Minuten-Kerzen (`python -m sim.lab daten`) reicht ein **Alpaca-Paper-Schlüssel**. Ein Live- oder Brokerkonto ist nicht nötig. Der kostenlose Datenzugang liefert IEX-Kurse.
 - Variablen: `ALPACA_API_KEY_ID` und `ALPACA_API_SECRET_KEY`, nur in die lokale `.env` (Namen in `.env.example`).
