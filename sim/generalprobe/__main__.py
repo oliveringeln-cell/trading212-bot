@@ -39,10 +39,20 @@ EINSTELLUNGEN = {"strategy_mode": "etf", "etf_taktik": "h1_bremse", "etf_einsatz
 WINDOWS = os.name == "nt"
 TABU = {8000: "dem echten Bot", 8010: "dem Übungsbot"}        # Ports, auf denen ein Bot mit Konto laufen kann
 AUFGERAEUMT = "keine Order unterwegs"                         # das schreibt der Bot ins Log, wenn er sauber endet
+RUECKSCHAU = 15                                               # so viele Handelstage weit sucht der Plan „kurz“ nach Tagen, an denen gekauft wird
 
 
 class NichtSpielbar(Exception):
     """Die Taktik will heute nicht kaufen. Am Bot liegt das nicht, aber ohne Bestand gibt es nichts zu prüfen."""
+
+
+def tagesschluss(symbol: str):
+    """Schlusskurse der letzten zwei Jahre von Yahoo, dieselben, die der Bot bekommt"""
+    import yfinance as yf
+    kurse = yf.Ticker(symbol).history(period="2y", interval="1d")["Close"].dropna()
+    if not len(kurse):
+        raise SystemExit(f"Yahoo liefert keine Schlusskurse für {symbol}, die Probe geht so nicht.")
+    return kurse
 
 
 class Kurs:
@@ -115,6 +125,7 @@ class Probe:
     runde_geduld = 180.0                                      # so lange darf nach einer Störung der nächste Durchlauf dauern (sonst einer je Minute)
     start_sperre = threading.Lock()
     leitung = None                                            # siehe _umgebung
+    ausgelassen: tuple = ()                                   # was diesmal nicht geprüft werden konnte
     soll = 0                                                  # so viele Orders darf der Bot bis jetzt abgeschickt haben, siehe stimmt
     nicht_spielbar = ""
 
@@ -130,11 +141,17 @@ class Probe:
         self.zeilen, self.fehler, self.starts, self.prozess = [], 0, 0, None
         self.soll_laufen = False
         self._auspacken()
-        kal = self._kalender()
+        kal, taktik = self._modul("app/kalender.py"), self._modul("app/strategy/etf_ziel.py").taktik(EINSTELLUNGEN["etf_taktik"])
+        if a.plan == "tag":
+            self._vorschau(taktik)
         self._startzeit(kal)
-        self.spieltage, self.tag = self._spieltage(kal) if a.plan == "kurz" else [], 0
+        self.kurs, self.tag, self.spieltage = Kurs(), 0, []
+        if a.plan == "kurz":
+            tage = self._kauftage(self._letzte_handelstage(kal), kal, taktik, {s: tagesschluss(s) for s in {*taktik.signale, YAHOO}}, self.kurs.wert)
+            self.spieltage = [dt.datetime.combine(tag, dt.time(10, 2), BERLIN) for tag in tage[-3:]]
+            if not tage:
+                self.nicht_spielbar = f"An keinem der letzten {RUECKSCHAU} Handelstage will die Taktik kaufen."
         self.versatz = self.spieltage[0].timestamp() - time.time() if self.spieltage else 0.0
-        self.kurs = Kurs()
         self.konto = broker.Konto(a.bar, self.kurs, self.uhr, lambda t: self._boerse_offen(kal, t))
         self.server, self.adresse = broker.starte(self.konto)
         threading.Thread(target=self._aufpassen, daemon=True).start()
@@ -150,11 +167,20 @@ class Probe:
         if (self.bot_ordner / ".env").exists() or not (self.bot_ordner / "app" / "etf_modus.py").exists():
             raise SystemExit("Der Stand kennt den ETF-Modus nicht, oder eine .env liegt darin. Abgebrochen.")
 
-    def _kalender(self):
-        sys.path.insert(0, str(self.bot_ordner))
-        from app import kalender                             # braucht nichts vom Rest des Bots
-        sys.path.pop(0)
-        return kalender
+    def _modul(self, datei: str):
+        """Lädt eine einzelne Datei des Bots. Nur für solche, die nichts vom Rest des Bots brauchen."""
+        spec = importlib.util.spec_from_file_location("probe_" + pathlib.Path(datei).stem, self.bot_ordner / datei)
+        modul = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modul)
+        return modul
+
+    @staticmethod
+    def _vorschau(taktik) -> None:
+        """Nur ein Hinweis, bevor die Probe vielleicht eine ganze Nacht wartet. Was wirklich gilt, rechnet der Bot am Morgen selbst."""
+        ziel, grund = taktik.ziel({s: tagesschluss(s) for s in taktik.signale})
+        kauft = ziel[YAHOO] > taktik.schwelle
+        print(f"Nach den Schlusskursen von jetzt will die Taktik {'kaufen' if kauft else 'NICHT kaufen, dann endet die Probe gleich nach dem Start'}: "
+              f"Ziel {ziel[YAHOO] * EINSTELLUNGEN['etf_einsatz_pct'] / 100:.1%}, {grund}", flush=True)
 
     def _startzeit(self, kal) -> None:
         """Wartet, bis es losgeht (--ab). Der Plan „tag“ braucht einen Handelstag und muss vor dem ersten Handel anfangen."""
@@ -177,16 +203,29 @@ class Probe:
         return kal.xetra_offen(z.date()) and 540 <= z.hour * 60 + z.minute < kal.xetra_schluss(z.date())
 
     @staticmethod
-    def _spieltage(kal) -> list[dt.datetime]:
-        """Der Bot soll glauben, es sei 10:02 Uhr, nacheinander an den letzten drei Handelstagen. Für alle gibt es schon die Schlusskurse
-        der Tage davor."""
+    def _letzte_handelstage(kal) -> list[dt.date]:
+        """Die letzten Handelstage, älteste zuerst. Heute zählt mit, sobald gehandelt wird."""
         jetzt = dt.datetime.now(BERLIN)
         tag, tage = jetzt.date(), []
-        while len(tage) < 3:
+        while len(tage) < RUECKSCHAU:
             if kal.xetra_offen(tag) and (tag != jetzt.date() or jetzt.hour >= 10):
-                tage.insert(0, dt.datetime.combine(tag, dt.time(10, 2), BERLIN))
+                tage.insert(0, tag)
             tag -= dt.timedelta(days=1)
         return tage
+
+    @staticmethod
+    def _kauftage(tage: list[dt.date], kal, taktik, kurse: dict, kurs: float) -> list[dt.date]:
+        """An welchen dieser Tage kauft der Bot aus dem leeren Depot heraus? Gerechnet mit seiner eigenen Taktik und den Schlusskursen bis zum
+        Tag davor. Der Bot bekommt auch an einem früheren Tag den Kurs von heute. Der darf nicht weit neben dem Schluss davor liegen, sonst
+        hielte er ihn für einen Datenfehler (Grenze 7 %)."""
+        gut = []
+        for tag in tage:
+            davor = {s: k[[z.date() < tag for z in k.index]] for s, k in kurse.items()}
+            schluss = davor[YAHOO]
+            if (taktik.ziel(davor)[0][YAHOO] > taktik.schwelle and schluss.index[-1].date() == kal.letzter_handelstag_vor(tag, YAHOO)
+                    and abs(kurs / float(schluss.iloc[-1]) - 1) < 0.05):
+                gut.append(tag)
+        return gut
 
     def uhr(self) -> float:
         return time.time() + self.versatz
@@ -558,13 +597,17 @@ class Probe:
                 self.warte("Programm ist von selbst wieder da", lambda: self.starts > n and self.status() == "RUNNING", 90)
         time.sleep(sekunden)
         if kauf and not self.will_kaufen():
-            self.sage(f"AUS    An diesem Tag will die Taktik nicht kaufen ({self.zustand().get('grund')}). Der Kauf mit Störung ist nicht geprüft.")
+            self.auslassen(f"der Kauf an diesem Tag, die Taktik wollte nicht ({self.zustand().get('grund')})")
             kauf = False
         self.soll += int(kauf)
         neu = self.bestellt() - vorher
         self.pruefe("genau ein Kauf" if kauf else "kein Kauf", neu == int(kauf),
                     f"{neu} Orders, für heute {'fertig' if self.zustand().get('erledigt') else 'nicht fertig'}")
         self.stimmt("Journal danach")
+
+    def auslassen(self, was: str) -> None:
+        self.ausgelassen += (was,)
+        self.sage(f"AUS    nicht geprüft: {was}")
 
     def feierabend(self) -> None:
         self.dashboard()
@@ -573,6 +616,7 @@ class Probe:
 
     # ---- Pläne
     def plan_kurz(self) -> None:
+        """Bis zu drei Handelstage. Am ersten kommen die Störungen, an den anderen geht beim Kauf etwas schief."""
         self.starten()
         self.erster_kauf(600)
         self.absturz(150)
@@ -586,14 +630,18 @@ class Probe:
         self.mensch_verkauft(0.01)
         self.mensch_kauft(0.05)
         self.mensch_verkauft(0.01)
-        self.kill()
-        self.sauber_beenden_und_neu("STOPPED", naechster_tag=True)
-        self.wieder_an(180, kauf=True, absturz=True)
-        self.kill()
-        self.sauber_beenden_und_neu("STOPPED", naechster_tag=True)
-        self.wieder_an(300, kauf=True, antwort_weg=True)
+        for stoerung, was in (("absturz", "Programm mitten im Kauf abgewürgt"), ("antwort_weg", "Antwort auf den Kauf geht verloren")):
+            if self.tag + 1 >= len(self.spieltage):
+                self.auslassen(f"{was} (dafür fehlt ein Handelstag, an dem die Taktik kaufen will)")
+                continue
+            self.kill()
+            self.sauber_beenden_und_neu("STOPPED", naechster_tag=True)
+            self.wieder_an(240, kauf=True, **{stoerung: True})
         self.sauber_beenden_und_neu("RUNNING")
-        self.kein_handel(150, "nach dem letzten Neustart läuft er normal weiter")
+        self.kein_handel(150, "nach dem Neustart läuft er normal weiter")
+        self.kill()
+        self.sauber_beenden_und_neu("STOPPED")
+        self.wieder_an(150, kauf=False)
         self.feierabend()
 
     def plan_tag(self) -> None:
@@ -638,6 +686,7 @@ class Probe:
         ausnahmen = log.count("Traceback (most recent call last)")
         spanne = max(time.monotonic() - self.beginn, 1.0) / 60
         urteil = f"{self.fehler} Prüfungen mit Fehler" if self.fehler else f"Heute nicht spielbar: {self.nicht_spielbar}" if self.nicht_spielbar else "Alles in Ordnung"
+        urteil += f". Nicht geprüft: {'; '.join(self.ausgelassen)}" if self.ausgelassen else ""
         z = [f"# Generalprobe, Plan {self.a.plan}", "", f"Bot-Stand `{self.stand}`, {self.starts} Programmstarts, {spanne:.0f} Minuten, "
              f"Uhr des Bots {self.versatz / 3600:+.1f} h, Startgeld {self.a.bar:.0f} € (nachgebaut), Kurs von {YAHOO} {self.kurs.wert:.2f} €.", "",
              f"**{urteil}**", "", "| Zeit | Ereignis |", "|---|---|"]
@@ -665,6 +714,8 @@ def main() -> int:
     p.beginn = time.monotonic()
     p.sage(f"Generalprobe {p.stand}, Plan {p.a.plan}, Uhr des Bots {p.versatz / 3600:+.1f} h, Kurs {p.kurs.wert:.2f}")
     try:
+        if p.nicht_spielbar:
+            raise NichtSpielbar(p.nicht_spielbar)
         getattr(p, f"plan_{p.a.plan}")()
     except NichtSpielbar as exc:
         p.nicht_spielbar = str(exc)

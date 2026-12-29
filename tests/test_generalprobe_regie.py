@@ -340,6 +340,43 @@ def test_startzeit():
     print("OK 11: Der Plan „tag“ fängt nur an einem Handelstag und vor dem ersten Handel an, --ab wartet bis zum nächsten Morgen")
 
 
+def test_spieltage():
+    import pandas as pd
+    tage = [gp.dt.date(2026, 12, n) for n in (14, 15, 16, 17, 18, 21, 22, 23, 28, 29)]
+    kal = types.SimpleNamespace(letzter_handelstag_vor=lambda tag, s: max(t for t in tage if t < tag), xetra_offen=lambda tag: tag in tage)
+    taktik = types.SimpleNamespace(schwelle=0.10, ziel=lambda schluss: ({gp.YAHOO: float(schluss["X"].iloc[-1])}, ""))      # Ziel = letzter Schluss davor
+
+    def reihe(werte):
+        return pd.Series(werte, index=pd.DatetimeIndex([pd.Timestamp(t, tz="Europe/Berlin") for t in tage]))
+
+    ziel = reihe([0.3, 0.3, 0.3, 0.0, 0.3, 0.1, 0.3, 0.3, 0.3, 0.3])
+    etf = reihe([90.0, 100, 100, 100, 100, 100, 100, 100, 100, 100])
+    # Der 15. scheidet aus, weil der Kurs von heute zu weit neben dem Schluss davor liegt, der 18. und der 22., weil die Taktik nicht will
+    erwartet = [16, 17, 21, 23, 28, 29]
+    assert [t.day for t in gp.Probe._kauftage(tage[1:], kal, taktik, {"X": ziel, gp.YAHOO: etf}, 100.0)] == erwartet
+    # Fehlt bei Yahoo der Schluss vom 22., geht der 23. nicht
+    ohne = etf[[t.day != 22 for t in etf.index]]
+    assert [t.day for t in gp.Probe._kauftage(tage[1:], kal, taktik, {"X": ziel, gp.YAHOO: ohne}, 100.0)] == [n for n in erwartet if n != 23]
+    p = Regie()
+    p.spieltage, p.tag, getan = [1], 0, []                    # nur ein Handelstag taugt: Die beiden gestörten Käufe fallen aus und stehen im Bericht
+    for name in ("starten", "erster_kauf", "absturz", "einstellungen_speichern", "pause_ueberlebt_absturz", "schlaf", "ausfall", "mensch_kauft",
+                 "mensch_verkauft", "kill", "sauber_beenden_und_neu", "wieder_an", "kein_handel", "feierabend"):
+        setattr(p, name, lambda *a, _name=name, **k: getan.append((_name, k)))
+    p.plan_kurz()
+    assert len(p.ausgelassen) == 2 and [n for n, _ in getan].count("kill") == 1, getan
+    assert p.abschluss() == 0 and "Nicht geprüft: Programm mitten im Kauf" in (p.ordner / "bericht.md").read_text(encoding="utf-8")
+    p.spieltage, p.ausgelassen, getan[:] = [1, 2, 3], (), []
+
+    def neu(*a, naechster_tag=False, **k):
+        p.tag += naechster_tag
+
+    p.sauber_beenden_und_neu = neu
+    p.plan_kurz()
+    assert not p.ausgelassen and p.tag == 2 and [n for n, _ in getan].count("kill") == 3, getan
+    assert [k for n, k in getan if n == "wieder_an"] == [{"kauf": True, "absturz": True}, {"kauf": True, "antwort_weg": True}, {"kauf": False}], getan
+    print("OK 12: Der Plan „kurz“ nimmt Handelstage, an denen die Taktik kaufen will. Fehlt einer, steht im Bericht, was nicht geprüft ist")
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_") and (len(sys.argv) < 2 or name in sys.argv[1:]):
