@@ -6,6 +6,7 @@ import os
 import pathlib
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -24,10 +25,11 @@ import numpy as np
 import pandas as pd
 
 from sim.replay import __main__ as cli, stoerungen, umgebung
-from sim.replay.broker import BASIS_URL, Abgelehnt, Broker, Order
+from sim.replay.broker import BASIS_URL, Abgelehnt, Broker, Episode, Fill, Order
 from sim.replay.eichung import form
 from sim.replay.kurse import NY, Kalender, Kurse, Tagesverlauf, erzeuge_verlauf
 from sim.replay.lauf import Plan, Replay
+from sim.replay.pruefer import Pruefer
 from sim.replay.uhr import Neustart, Uhr, UhrSperre, Zeitersatz, echte_uhr
 from sim.replay.zukunft import orders_bis
 
@@ -435,6 +437,56 @@ for stop, split, soll in ((59.14, None, 0), (5.92, 10, 0), (5.92, None, 0), (5.8
             haken("T9_US_EQ", split)
     p9.bei_order(Order(id=1, ticker="T9_US_EQ", sym="T9", art="STOP", menge=-1.0, erstellt=0.0, wirksam=0.0, stop=stop), None)
     assert gesunken() == soll, (stop, gesunken())
+# Kill-Switch: Der Bot verlangt, equity_guard.json zu löschen. Setzt ein Mensch nur „halted“ auf false, darf er sich wieder sperren
+for art, soll in (("halted", 0), ("datei", 1)):
+    waechter = r9.daten / "equity_guard.json"
+    waechter.write_text('{"halted": true}')
+    r9.gib_kill_frei(art)
+    waechter.write_text('{"halted": true}')                    # so sieht es aus, wenn sich der Bot gleich wieder sperrt
+    p9._pruefe_freigabe(r9.broker.eigenkapital())
+    assert sum(v["regel"] == "freigabe_wirkungslos" for v in p9.verstoesse) == soll, art
+
+
+def teilverkauf(halten=False, offen=False, fehler=1.0, split=1, nummern=True) -> tuple[list[dict], int]:
+    """Kauf: 1 Stück zu 100 $. Ein Mensch verkauft 0,4 davon zu 101 $, später der Bot den Rest zu 95 $. Der Wechselkurs ist jedes Mal anders.
+    halten: Der Rest ist noch da. offen: Den zweiten Verkauf hat der Bot noch nicht eingetragen. fehler: um so viel ist der zweite Kurs im
+    Journal falsch. split: Aktiensplit zwischen den Verkäufen. Zurück: Verstöße und Anzahl der Einträge, die der Prüfer erledigt hat."""
+    p, t, tk, g = Pruefer(r9), r9.uhr.jetzt, "TEIL_US_EQ", r9.broker.gebuehr
+    fills, zeilen = [], []
+    for ts, nr, menge, preis, fx in ((t - 100, 1, 1.0, 100.0, 1.10), (t - 50, 2, -0.4, 101.0, 1.12), (t + 50, 3, -0.6 * split, 95.0 / split, 1.05)):
+        eur = -menge * preis / fx
+        if nr < 3 or not halten:
+            fills.append(Fill(ts, nr, tk, menge, preis, preis, fx, eur - abs(eur) * g, abs(eur) * g))
+        if nr > 1:                                             # so rechnet der Bot: alles zum Wechselkurs vom Tag des Verkaufs
+            ein, aus = 100.0 if nr == 2 else 100.0 / split, preis if nr == 2 else preis * fehler
+            einsatz = -menge * ein / fx
+            gewinn = -menge * (aus - ein) / fx - 2 * g * einsatz
+            wann = dt.datetime.fromtimestamp(ts + 5, dt.timezone.utc).isoformat()
+            verkauf = (aus, "closed", gewinn, gewinn / einsatz * 100, str(nr) if nummern else None, "broker", wann)
+            zeilen.append((tk, "T1", -menge, "", ein, "1", *(verkauf if nr == 2 or not (halten or offen) else (None, "open", *[None] * 5))))
+    r9.broker.episoden.append(Episode(tk, "T1", t - 100, None if halten else t + 50, fills))
+    if split != 1:
+        p.bei_split(tk, split)
+    pfad = TMP / f"teilverkauf{len(r9.broker.episoden)}.db"
+    m.journal.Journal(pfad)
+    p._con = sqlite3.connect(pfad)
+    p._con.row_factory = sqlite3.Row
+    p._con.executemany("INSERT INTO trades (ticker, yf_symbol, quantity, entry_time, entry_price, t212_entry_order_id, exit_price, status, pnl_abs, pnl_pct, "
+                       "t212_exit_order_id, exit_price_source, exit_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", zeilen)
+    for _ in range(2):                                         # beim zweiten Mal darf nichts mehr dazukommen
+        p._lies_journal()
+    p._con.close()
+    return p.verstoesse, len(p._geprueft)
+
+
+# Zum selben Kauf stehen zwei Einträge im Journal: Sie zählen zusammen, jeder mit dem Wechselkurs seines Verkaufs
+assert teilverkauf(halten=True) == teilverkauf(offen=True) == ([], 0)             # erst wenn alles verkauft und eingetragen ist
+for mehr in ({}, {"split": 10}, {"nummern": False}):
+    (v,), fertig = teilverkauf(**mehr)
+    assert fertig == 2 and v["regel"] == "gewinn_ohne_waehrung" and "Verkaufskurs" not in v["text"] and "Stückzahl" not in v["text"], v
+    assert abs(v["diff_eur"] + 1.9547) < 1e-3 and abs(v["diff_eur"] - v["waehrung_eur"]) < 1e-3 and "2 Einträge" in v["text"], v
+(v,), _ = teilverkauf(fehler=1.03)
+assert v["regel"] == "gewinn_falsch" and abs(v["kurs_eur"] - 0.6 * 95 * 0.03 / 1.05) < 1e-3, v       # ein falscher Kurs fällt weiter auf
 rk, _ = replay(vorher=lambda r: neustart_mit_position(r, True), bis="2025-02-14")
 assert any("broker_stops.json" in x["text"] for x in rk.protokoll.letzte), "Die kaputte Datei kam nicht beim Bot an"
 for art in ("antwort_verloren", "gemischt"):

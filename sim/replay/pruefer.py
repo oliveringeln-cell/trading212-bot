@@ -17,7 +17,7 @@ from typing import Optional
 import httpx
 import numpy as np
 
-from sim.replay.broker import Fill, Order
+from sim.replay.broker import Episode, Fill, Order
 from sim.replay.kurse import NY
 
 # Regel -> (Schwere, was sie bedeutet)
@@ -46,7 +46,7 @@ REGELN = {
     "gewinn_falsch": ("mittel", "Gewinn im Journal passt nicht zum Kontoverlauf"),
     "gewinn_ohne_waehrung": ("niedrig", "Gewinn im Journal lässt die Bewegung EUR/USD während der Haltezeit weg"),
     "position_nach_not_aus": ("hoch", "Nach dem Notfall-Knopf ist noch eine Position offen, die niemand verkauft"),
-    "freigabe_wirkungslos": ("mittel", "Mensch gibt den Kill-Switch frei, der Bot sperrt sich sofort wieder"),
+    "freigabe_wirkungslos": ("mittel", "Mensch löscht equity_guard.json, um den Kill-Switch freizugeben, der Bot sperrt sich sofort wieder"),
     "ausnahme": ("mittel", "Unerwarteter Programmfehler im Log"),
     "bot_haengt": ("hoch", "Ein Durchlauf dauert länger als 10 Minuten"),
 }
@@ -245,10 +245,12 @@ class Pruefer:
     def kill_aktiv(self) -> bool:
         return self._kill
 
-    def kill_freigegeben(self) -> None:
+    def kill_freigegeben(self, geloescht: bool = True) -> None:
+        """geloescht: Der Mensch hat die Datei gelöscht, wie es die Meldung des Bots verlangt. Nur dann muss die Freigabe wirken. Setzt er bloß
+        „halted“ auf false, darf sich der Bot gleich wieder sperren, denn das Konto liegt ja noch unter der Grenze."""
         self._kill, self._kill_takte = False, 0
         self._hoch = self.broker.eigenkapital()
-        self._freigabe = self.uhr.jetzt
+        self._freigabe = self.uhr.jetzt if geloescht else None
 
     def _pruefe_freigabe(self, eq: float) -> None:
         """Direkt nach der Freigabe: Ist der Kill-Switch ohne neuen Verlust schon wieder aktiv?"""
@@ -430,38 +432,67 @@ class Pruefer:
 
     # -- Gewinn im Journal gegen das echte Konto ----------------------------
     def _vergleiche_gewinn(self, j: dict) -> None:
+        """Einmal je Kauf. Verkauft ein Mensch einen Teil der Position, stehen zu diesem Kauf mehrere Einträge im Journal. Sie zählen
+        zusammen, sobald alle geschlossen sind."""
         oid = str(j["t212_entry_order_id"] or "")
         ep = next((e for e in reversed(self.broker.episoden) if oid in map(str, e.order_ids(True))), None)
-        if ep is not None and ep.ende is None:
-            return                                            # Position ist noch da: später vergleichen
-        self._geprueft.add(j["id"])
         if ep is None:
+            self._geprueft.add(j["id"])
             return
-        wert = sum(-f.eur for f in ep.fills if f.menge > 0)
-        diff, grenze = float(j["pnl_abs"] or 0) - ep.pnl, max(0.05, 0.0015 * wert)
+        if ep.ende is None:
+            return                                            # Position ist noch da: später vergleichen
+        kaeufe = [str(x) for x in ep.order_ids(True)]
+        eintraege = [dict(z) for z in self._con.execute(
+            f"SELECT * FROM trades WHERE t212_entry_order_id IN ({', '.join('?' * len(kaeufe))}) ORDER BY id", kaeufe)]
+        if any(z["status"] == "open" for z in eintraege):
+            return
+        self._geprueft.update(z["id"] for z in eintraege)
+        kosten = sum(-f.eur for f in ep.fills if f.menge > 0)
+        journal, grenze = sum(float(z["pnl_abs"] or 0) for z in eintraege), max(0.05, 0.0015 * kosten)
+        diff = journal - ep.pnl
         if abs(diff) <= grenze:
             return
-        menge, ein = ep.mittel(True)
-        aus = ep.mittel(False)[1] * ep.split
-        fx_ein, fx_aus = ep.fills[0].fx, ep.fills[-1].fx
-        notional = float(j["entry_price"]) * float(j["quantity"])
-        fx_j = (float(j["pnl_abs"]) / float(j["pnl_pct"]) * 100 / notional) if j["pnl_pct"] else 1 / fx_aus
-        kurs = (float(j["exit_price"]) - aus) * float(j["quantity"]) * fx_j
-        g = self.broker.gebuehr                               # so viel macht allein der Wechselkurs des Journals aus
-        waehrung = menge * ((aus - ein) - 2 * g * ein) * fx_j - menge * (aus * (1 - g) / fx_aus - ein * (1 + g) / fx_ein)
-        eins = abs(fx_j - 1) < 0.002 and abs(1 / fx_aus - 1) > 0.004
+        (menge, ein), g = ep.mittel(True), self.broker.gebuehr
+        waehrung = kurs = 0.0
+        eins = False
+        for z, fills in self._verkaeufe(ep, eintraege):       # jeder Verkauf mit dem Wechselkurs, den das Journal dafür genommen hat
+            stueck = -sum(f.menge for f in fills)
+            aus = -sum(f.menge * f.preis for f in fills) / stueck
+            notional = float(z["entry_price"]) * float(z["quantity"])
+            fx = (float(z["pnl_abs"]) / float(z["pnl_pct"]) * 100 / notional) if z["pnl_pct"] else 1 / fills[-1].fx
+            split = self._split_seit(ep.ticker, ep.beginn, fills[0].ts)      # ab hier in Stücken und Kursen vom Tag des Kaufs
+            # So viel macht allein der Wechselkurs aus: der Gewinn, wie ihn das Journal mit richtigen Kursen rechnet, minus Konto
+            waehrung += stueck / split * (aus * split - ein - 2 * g * ein) * fx - (sum(f.eur for f in fills) - stueck / split / menge * kosten)
+            kurs += (float(z["exit_price"]) - aus) * float(z["quantity"]) * fx
+            eins = eins or abs(fx - 1) < 0.002 and abs(1 / fills[-1].fx - 1) > 0.004
         teile = [f"Wechselkurs {waehrung:+.2f} €"]
         if abs(kurs) >= 0.02:
-            teile.append(f"Verkaufskurs {kurs:+.2f} € (Quelle: {j['exit_price_source'] or 'geschätzt'})")
+            quellen = dict.fromkeys(str(z["exit_price_source"] or "geschätzt") for z in eintraege)
+            teile.append(f"Verkaufskurs {kurs:+.2f} € (Quelle: {', '.join(quellen)})")
         if eins:
             teile.append("mit Wechselkurs 1,0 gerechnet")
-        if abs(menge - float(j["quantity"])) > 1e-6:
-            teile.append(f"Stückzahl {float(j['quantity']):g} statt {menge:g}")
+        gebucht, verkauft = sum(float(z["quantity"]) for z in eintraege), -sum(f.menge for f in ep.fills if f.menge < 0)
+        if abs(gebucht - verkauft) > 1e-6:
+            teile.append(f"Stückzahl {gebucht:g} statt {verkauft:g}")
+        if len(eintraege) > 1:
+            teile.append(f"{len(eintraege)} Einträge zum selben Kauf")
         regel = "gewinn_ohne_waehrung" if abs(diff - waehrung) <= grenze and not eins else "gewinn_falsch"
-        v = self._neu(regel, j["ticker"], f"Journal {float(j['pnl_abs']):+.2f} €, Konto {ep.pnl:+.2f} € "
-                                          f"({'; '.join(teile)})")
+        v = self._neu(regel, j["ticker"], f"Journal {journal:+.2f} €, Konto {ep.pnl:+.2f} € ({'; '.join(teile)})")
         v["diff_eur"], v["waehrung_eur"], v["kurs_eur"], v["wechselkurs_1"] = \
             round(diff, 4), round(waehrung, 4), round(kurs, 4), eins
+
+    @staticmethod
+    def _verkaeufe(ep: Episode, eintraege: list[dict]) -> list[tuple[dict, list[Fill]]]:
+        """Welche Verkäufe beim Broker gehören zu welchem Eintrag im Journal? Das sagt die Order-Nummer. Steht sie nicht im Journal, zählt
+        der Eintrag, der als nächster nach dem Verkauf geschlossen wurde."""
+        nummern = {nr: z["id"] for z in eintraege for nr in str(z["t212_exit_order_id"] or "").split(",") if nr}
+        ohne = sorted((z for z in eintraege if not z["t212_exit_order_id"]), key=lambda z: z["exit_time"]) or eintraege[-1:]
+        gehoert: dict[int, list[Fill]] = defaultdict(list)
+        for f in ep.fills:
+            if f.menge < 0:
+                spaeter = (z["id"] for z in ohne if dt.datetime.fromisoformat(z["exit_time"]).timestamp() >= f.ts)
+                gehoert[nummern.get(str(f.order_id)) or next(spaeter, ohne[-1]["id"])].append(f)
+        return [(z, gehoert[z["id"]]) for z in eintraege if z["id"] in gehoert]
 
     # -- Ausnahmen im Log --------------------------------------------------
     def ausnahme(self, record, text: str, exc: BaseException, ticker: str) -> None:

@@ -374,10 +374,27 @@ def pausieren(r):
 
 
 findet("kauf_trotz_pause", Engine, "pause", lambda echt: nichts, vorher=um_uhr("2025-02-06", 12, 0, pausieren))
-# „halted“ auf false reicht nicht, solange das Konto unter der Grenze liegt (steht so im Bot). Datei löschen reicht
-frei = dict(vorher=absturz("2025-02-07", 12, 0, 0.85), bis="2025-02-14", kill_freigabe_tage=1)
-assert regeln(replay(**frei, kill_freigabe_art="halted")[1]) == {"freigabe_wirkungslos"} and not regeln(replay(**frei)[1])
-gefunden.add("freigabe_wirkungslos")
+
+
+def merkt_sich_die_sperre(echt):
+    """Der Kill-Switch steckt auch im Arbeitsspeicher: Wer equity_guard.json löscht, erreicht damit nichts."""
+    alt = []
+
+    def f(self, eq, s):
+        datei = m.bot_engine.JOURNAL_DB_FILE.parent / "equity_guard.json"
+        if alt and not datei.exists():
+            datei.write_text(alt[-1])
+        gesperrt = echt(self, eq, s)
+        if json.loads(datei.read_text())["halted"]:
+            alt.append(datei.read_text())
+        return gesperrt
+    return f
+
+
+# Der Bot verlangt, die Datei zu löschen. Nur „halted“ auf false zu setzen, reicht nicht und ist kein Verstoß (steht so im Bot)
+frei = dict(vorher=absturz("2025-02-07", 12, 0, 0.85), kill_freigabe_tage=1)
+findet("freigabe_wirkungslos", Engine, "_equity_kill_halt", merkt_sich_die_sperre, **frei)
+assert not any(regeln(replay(**frei, bis="2025-02-14", kill_freigabe_art=x)[1]) for x in ("halted", "datei"))
 
 
 # Stücke eines Menschen: Er hat sie erklärt, der Bot verkauft sie trotzdem mit

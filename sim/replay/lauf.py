@@ -304,7 +304,7 @@ class Replay:
         self.gib_kill_frei(self.plan.kill_freigabe_art)
 
     def gib_kill_frei(self, art: str) -> None:
-        """Freigabe durch einen Menschen. Der Bot-Code nennt zwei Wege: Datei löschen oder "halted" auf false."""
+        """Freigabe durch einen Menschen: Er löscht die Datei, wie es die Meldung des Bots verlangt, oder er setzt nur "halted" auf false."""
         pfad = self.daten / "equity_guard.json"
         if not pfad.exists():
             return
@@ -316,7 +316,7 @@ class Replay:
         else:
             pfad.rename(pfad.with_name(f"equity_guard.freigegeben-{int(self.uhr.jetzt)}.json"))
             self.protokoll("Mensch", "freigabe", "", "gibt den Kill-Switch frei: equity_guard.json gelöscht")
-        self.pruefer.kill_freigegeben()
+        self.pruefer.kill_freigegeben(geloescht=art != "halted")
 
     # -- Lauf ---------------------------------------------------------------
     def _starte(self, knopf: bool) -> bool:
