@@ -2,9 +2,61 @@
 
 Stand: 2026-12-29 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md`, `taktik-suche-2.md`
 
-**Angemeldet, noch nicht gerechnet.** Alles unter „Vorab festgelegt“ stand vor der ersten Rechnung im Repo.
+**Zwischenstand 29.12.2026, abends.** Marktbreite ist fertig, Kreditklima und Angst-Kurve werden gerade gerechnet.
 
-## Vorab festgelegt (29.12.2026)
+| Familie | Varianten | Zufall 4 Wochen (erlaubt 1 %) | Zufall 12 Wochen (erlaubt 5 %) | Warner verschoben (erlaubt 5 %) | Gates 2013–2020 | besser als A | Siegel | Urteil |
+|---|---|---|---|---|---|---|---|---|
+| F Marktbreite | 33 | 70 %, nein | 70 %, nein | 87 %, nein | 2 von 20 bestehen | nein | bleibt zu | **gescheitert** |
+| H Kreditklima | 39 | läuft | läuft | läuft | | | zu | |
+| G Angst-Kurve | 36 | | | | | | zu | |
+
+## Familie F, Marktbreite: gescheitert
+
+**Ausgewählt hat die Suche:** Kandidat A, aber nur das halbe Soll, solange weniger als 30 % der S&P-500-Firmen über ihrem 50-Tage-Durchschnitt liegen (Mittel aus 10 Tagen).
+
+**2013–2020 sieht das gut aus, es ist aber Zufall.**
+- Alle sechs Gates sind bestanden, der Calmar ist höher als bei A (1,03 gegen 0,88).
+- Alle drei Zufallsproben fallen durch. In 87 von 100 Fällen war derselbe Warner zur **falschen** Zeit sogar besser als zur richtigen.
+- Über 1999–2020 ist die Regel schlechter als A (Calmar 0,21 gegen 0,24), ab 2003 und ab 2008 auch. Von 33 Varianten schlägt keine A in beiden Zeiträumen.
+- Der Vorteil 2013–2020 stammt aus zwei Ereignissen: März 2020 (+2,2 Punkte) und Herbst 2018 (+1,1). Handelt man zum Schluss statt zur Eröffnung oder einen Tag später, ist er weg.
+
+**Warum es nicht klappt**
+1. **Die Warnung kommt nach dem Absturz, nicht davor.** An keinem der drei großen Hochs hat die Regel gewarnt.
+
+   | Hoch des Nasdaq-100 | erste Warnung | Nasdaq da schon |
+   |---|---|---|
+   | 27.3.2000 | 28.3.2001 | −63 % |
+   | 31.10.2007 | 26.11.2007 | −9 % |
+   | 19.2.2020 | 5.3.2020 | −8 % |
+
+2. **Danach ging es meist aufwärts.** In den 20 Tagen nach einem Warntag stieg der Nasdaq 2013–2020 im Schnitt um 4,6 %, sonst um 1,3 %. Schlechte Breite zeigt eher das Ende eines Rückgangs an als den Anfang.
+3. **A ist dann meist schon draußen:** an 73 % der Warntage hatte A ohnehin nichts mehr im Depot.
+4. **Vor 2000 stimmte die Idee, half aber nicht.** Von Oktober 1999 bis zum Hoch im März 2000 lagen im Schnitt nur 35 % der Firmen über ihrem 200-Tage-Durchschnitt. In dieser Zeit hat sich der Nasdaq-100 aber noch fast verdoppelt (+95 %). Als er dann fiel, erholten sich die übrigen Aktien, und die Breite gab Entwarnung: Von April 2000 bis Juni 2001 lagen 62 % darüber, während der Nasdaq-100 58 % verlor.
+
+## Was die Zufallsproben prüfen
+
+| Probe | bleibt echt | wird zerstört | Schwäche |
+|---|---|---|---|
+| 1. Kurse und Warner aus denselben 4-Wochen-Stücken | was innerhalb von 4 Wochen zusammen passiert | lange Trends und jede Vorwarnung, die länger als 4 Wochen reicht | „A mit Bremse“ kann bestehen, nur weil A besteht |
+| 2. dasselbe mit 12-Wochen-Stücken | auch kurze Trends | lange Trends, lange Vorwarnung | wie oben |
+| 3. nur der Warner im Kreis verschoben | Kurse, A, Zahl und Länge der Warnungen | nur der Zeitbezug | Warnungen dauern Monate, deshalb gibt es nur rund 20 bis 40 wirklich verschiedene Verschiebungen. p ist grob |
+
+Probe 3 ist die entscheidende für unsere Frage. Nur sie lässt A genau so gut, wie er war, und fragt: Kommt es darauf an, WANN gewarnt wird?
+
+## Datenlücken
+
+**Marktbreite**
+- **Es fehlen vor allem die Verlierer.** 732 Firmen waren von Mitte 1997 bis 2020 im S&P 500. Für 209 davon hat Yahoo keine Kurse mehr, meist wurden sie gekauft oder gingen pleite. 420 kommen aus dem Kerzen-Archiv, 103 frühere Mitglieder haben wir neu geholt (nur bis Ende 2020).
+- **Die Breite sieht deshalb eher zu gesund aus,** in den ersten Jahren um geschätzt 3 bis 4 Punkte. Das spricht vermutlich eher gegen den Warner als für ihn. Sicher ist das nicht.
+- **19 Kürzel früherer Mitglieder gehören heute einer anderen Firma** (z. B. SUN, GENZ, KG, BEAM). Sie sind gesperrt. Geprüft haben wir dafür alle 132 früheren Mitglieder mit Kursen: Firmenname und erster Handelstag bei Yahoo gegen die Mitgliederliste.
+- **Die Mitgliederliste selbst hat Lücken vor 2007.** Für 1999 nennt sie nur 403 von 500 Firmen.
+- **Das Kerzen-Archiv enthält nur die heutigen Mitglieder** (Tageskerzen für 526 Titel). In `betrieb.md` steht „aller heutigen und früheren S&P-500-Titel“, das stimmt nicht.
+
+**Kreditklima:** FRED veröffentlicht erst am Folgetag. Gerechnet ist mit zwei Handelstagen Verzug. Kein Tag fehlt.
+
+**Angst-Kurve:** VIX3M gibt es erst ab dem 17.7.2006. Vorher steht dort ein Ersatz: 65 + 0,29 × (100 × VIX / 63-Tage-Durchschnitt des VIX), angepasst an 2006 bis 2012 (Gleichlauf 0,79).
+
+## Vorab festgelegt (29.12.2026, Commit `fb9a4ee`)
 
 **Frage:** Alle bisherigen Taktiken sehen nur den Kurs. Kandidat A verliert bei langen Abstürzen wie 2000 bis 2002 viel. Warnt eine andere Informationsquelle früher, und bringt das einen echten Vorteil gegenüber A?
 
