@@ -326,18 +326,27 @@ class EtfModus:
     def stand(self, settings: dict) -> dict:
         """Fuer das Dashboard (/api/status): was der ETF-Modus gerade vorhat. Liest nur den Zustand im Speicher, fragt nicht beim
         Broker und nimmt keine Sperre: Haelt der Kill-Switch sie gerade, soll das Dashboard trotzdem antworten.
-        Anteil jetzt: zuletzt beim Handeln gerechnet (Signal des ETF), sonst None."""
+        Anteil jetzt: Stuecke des Bots (gemerkter Bestand, nie die eines Menschen) mal Kurs aus dem Depot, geteilt durch freies Geld plus
+        diese Werte. Das schreibt der Bot-Thread jede Minute in den Zustand, also stimmt es auch direkt nach einem Kauf und nach einem
+        Neustart. Fehlt Kurs oder Bargeld, None."""
         st = dict(self.st)                          # Kopie: der Bot-Thread kann den Zustand gerade aendern
         ziel = st.get("ziel") if isinstance(st.get("ziel"), dict) else {}
         ticker = settings.get("etf_ticker") if isinstance(settings.get("etf_ticker"), dict) else {}
-        signale = self.e.state.snapshot().get("last_signals") or {}
+        snap = self.e.state.snapshot()
+        kurse = {p.get("ticker"): zahl(p.get("current_price")) for p in snap.get("positions") or [] if isinstance(p, dict)}
+        frei = zahl((snap.get("account_cash") or {}).get("free"))
+        bestand = self.gemerkter_bestand()
+        werte = {tk: q * kurse[tk] for tk, q in bestand.items() if q > 0 and kurse.get(tk)}
+        fehlt_kurs = any(q > 0 and not kurse.get(tk) for tk, q in bestand.items())
+        kapital = (frei or 0.0) + sum(werte.values())
+        rechenbar = frei is not None and kapital > 0 and not fehlt_kurs
         etfs = []
         for s in sorted(set(ziel) | set(ticker)):
             tk = str(ticker.get(s) or "")
-            ist = ((signale.get(tk) or {}).get("indicators") or {}).get("ist_pct") if tk else None
+            ist = round(werte.get(tk, 0.0) / kapital * 100, 1) if tk and rechenbar else None
             etfs.append({"etf": s, "ticker": tk, "ziel_pct": None if zahl(ziel.get(s)) is None else round(float(ziel[s]) * 100, 1),
-                         "ist_pct": zahl(ist), "ist_zeit": (signale.get(tk) or {}).get("time") if ist is not None else None,
-                         "stueck": self.gemerkter_bestand().get(tk, 0.0) if tk else 0.0})
+                         "ist_pct": ist, "ist_zeit": snap.get("last_loop_at") if ist is not None else None,
+                         "stueck": bestand.get(tk, 0.0) if tk else 0.0})
         unterwegs = [{"art": a.get("art"), "ticker": a.get("ticker"), "stueck": zahl(a.get("stueck")), "order_id": a.get("order_id") or None}
                      for a in self._offene()]
         return {"taktik": str(settings.get("etf_taktik", "h1_bremse")), "tag": st.get("tag"), "grund": st.get("grund"),

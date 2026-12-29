@@ -52,7 +52,9 @@ absicht = {"art": "KAUF", "ticker": "SXRVd_EQ", "stueck": 1.5, "kurs": 1000.0, "
            "journal_vorher": 0.0, "ziel": 0.5, "order_id": "777", "unklar": False, "grund": "2/3 über Schnitt"}
 e = engine_mit({"tag": "2027-01-12", "ziel": {"SXRV.DE": 0.3333}, "grund": "2/3 über Schnitt", "erledigt": False,
                 "absicht": absicht, "notverkauf": [], "bestand": {"SXRVd_EQ": 2.0}})
-e.state.set_signal("SXRVd_EQ", "HOLD", "x", 1000.0, {"ziel_pct": 33.3, "ist_pct": 20.4})
+e.state.set_signal("SXRVd_EQ", "HOLD", "x", 1000.0, {"ziel_pct": 33.3, "ist_pct": 99.9})   # alt, zaehlt nicht mehr
+e.state.update(account_cash={"free": 7800.0}, positions=[{"ticker": "SXRVd_EQ", "quantity": 3.0, "current_price": 1000.0}])  # 1 Stueck vom Menschen
+e.state.touch_loop()
 e._etf._hindernis = "Kein Kapital auf dem Konto"
 r = m.etf_stand(SETTINGS, e)
 x = r["etfs"][0]
@@ -61,6 +63,14 @@ assert x["ziel_pct"] == 33.3 and x["ist_pct"] == 20.4 and x["ist_zeit"] and x["s
 assert r["unterwegs"] == [{"art": "KAUF", "ticker": "SXRVd_EQ", "stueck": 1.5, "order_id": "777"}], r
 json.dumps(r)                                     # muss als JSON rausgehen
 print("OK 4: Ziel, Anteil jetzt, Order unterwegs, Hindernis")
+
+# 4b Anteil jetzt nur, wenn Kurs und Bargeld bekannt sind
+e.state.update(positions=[])
+assert m.etf_stand(SETTINGS, e)["etfs"][0]["ist_pct"] is None, "ohne Kurs kein Anteil"
+e.state.update(account_cash={}, positions=[{"ticker": "SXRVd_EQ", "quantity": 2.0, "current_price": 1000.0}])
+assert m.etf_stand(SETTINGS, e)["etfs"][0]["ist_pct"] is None, "ohne Bargeld kein Anteil"
+e.state.update(account_cash={"free": 7800.0})
+print("OK 4b: ohne Kurs oder Bargeld kein Anteil, Stuecke eines Menschen zaehlen nicht")
 
 # 5 Fehler beim Lesen legt das Dashboard nicht lahm
 kaputt = types.SimpleNamespace(_etf_modus=lambda: (_ for _ in ()).throw(RuntimeError("weg")))
