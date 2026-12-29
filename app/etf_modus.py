@@ -17,8 +17,9 @@ ABLAUF je Durchlauf der Engine (jede Minute)
 SICHERHEIT
   - Nie zwei Orders fuer dasselbe: Vor dem Senden wird die Absicht in data/etf_modus.json gespeichert. Nach einem
     Absturz oder einer verlorenen Antwort zaehlt, was beim Broker wirklich liegt (Bestand, offene Orders, Order-Historie),
-    nicht was der Bot glaubt. „Nirgends zu finden“ heisst nicht „nichts passiert“: Hat der Broker die Order angenommen,
-    entscheidet der Bestand erst am naechsten Tag. Ist die Datei unlesbar, kauft der Bot nichts, bis ein Mensch nachgesehen hat.
+    nicht was der Bot glaubt. „Nirgends zu finden“ heisst nicht „nichts passiert“: Dieselbe Order geht am selben Tag nie
+    noch einmal raus, erst am naechsten entscheidet der Bestand. Ist die Datei unlesbar, kauft der Bot nichts, bis ein
+    Mensch nachgesehen hat.
   - Der Bot verwaltet nur Stuecke, die in seinem Journal stehen. Was ein Mensch in data/eigene_bestaende.json als seines
     eingetragen hat, fasst er nie an. Liegt mehr da, als beides erklaert, kauft er nichts (siehe BotEngine._bestand_pruefen).
   - Pause, Tagesverlust-Grenze, Not-Aus oder Kaufsperre aktiv: Es wird nur noch verkauft, nie gekauft.
@@ -34,7 +35,7 @@ Bot-Kapital = freies Bargeld + Wert der ETF-Stuecke im Journal.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from itertools import combinations
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -54,8 +55,9 @@ logger = logging.getLogger("etf_modus")
 BERLIN = ZoneInfo("Europe/Berlin")
 NACHSEHEN = 6                   # so oft wird direkt nach einer Order nach der neuen Position gesehen (rund alle 5 Sekunden)
 ABSICHT_FRIST_S = 120           # danach wird in offenen Orders und Order-Historie nachgesehen
-HISTORIE_FRIST_S = 600          # so lange muss eine Order in Bestand, offenen Orders und Historie fehlen, bevor der Bestand entscheidet
+HISTORIE_FRIST_S = 600          # so lange muss eine Order in Bestand, offenen Orders und Historie fehlen, bis sie als verschwunden gilt
 MIN_BLICKE = 5                  # ... und so oft muss der Bot seit seinem Start vergeblich nach ihr gesucht haben
+VERSCHWUNDEN_S = 12 * 3600      # so lange nach ihrem letzten Lebenszeichen entscheidet fruehestens der Bestand, siehe _noch_abwarten
 UHR_SPIELRAUM_S = 120           # so weit duerfen die Uhren von Rechner und Broker auseinanderliegen
 FRAGE_NACH = 10                 # fehlen Stuecke ohne Erklaerung, fragt der Bot nach so vielen Durchlaeufen den Menschen
 OHNE_ID_TAGE = 3                # so lange wird die ID einer gebuchten Order nachgetragen, deren Antwort verloren ging
@@ -69,6 +71,7 @@ XETRA_AUF = 9 * 60              # vorher geht keine Order raus, egal was in etf_
 MAX_KURSSPRUNG = 0.15           # Kurs weicht mehr vom letzten Schluss ab: Datenfehler vermuten, nicht handeln
 MAX_KURSSPRUNG_YAHOO = 0.07     # dasselbe, wenn der Kurs nur von Yahoo kommt: Ein falscher machte den Kauf entsprechend zu gross
 MAX_AUSREISSER = 0.02           # so weit darf er von der Mitte der letzten fuenf Kerzen weg sein (gemessen: hoechstens 1,5 % in vier Wochen)
+MAX_KURSFEHLER = 0.02           # lief ein Kauf so weit neben dem Kurs, mit dem der Bot gerechnet hat, sagt er Bescheid
 MAX_SIGNALSPRUNG = 0.20         # dasselbe fuer die Schlusskurse des Index (groesster echter Tagessprung seit 1990: 18,8 %)
 MAX_LUECKE = 5                  # so viele Handelstage duerfen unter den Schlusskursen fehlen (ausserordentliche Schliessungen)
 LUECKE_BIS_UHR = 12              # fehlt einer der letzten 21 Schlusskurse, wird bis mittags neu versucht (siehe _schlusskurse)
@@ -724,7 +727,8 @@ class EtfModus:
     def _kurs(self, symbol: str, tk: str, pos: dict, settings: dict) -> float:
         """Aktueller Kurs: vom Broker, wenn der ETF im Depot liegt, sonst von Yahoo (rund 15 Minuten alt). Der letzte Schluss von
         Yahoo prueft beide. Fehlt er, reicht der Kurs vom Broker: Zu dem wird auch gehandelt. Aus dem von Yahoo folgt dagegen die
-        Stueckzahl. Deshalb muss dort der Schluss vom letzten Handelstag sein, und der Kurs darf nicht aus der Reihe tanzen."""
+        Stueckzahl. Deshalb muss dort der Schluss vom letzten Handelstag sein, und der Kurs darf nicht aus der Reihe tanzen. Traegt
+        Yahoo diesen Schluss erst spaeter nach, gilt der letzte 5-Minuten-Kurs von dem Tag."""
         jetzt = self._jetzt()
         kurs, grenze = float(getattr(pos.get(tk), "current_price", 0.0) or 0.0), MAX_KURSSPRUNG
         try:
@@ -738,7 +742,7 @@ class EtfModus:
         if kurs <= 0:
             grenze, soll = MAX_KURSSPRUNG_YAHOO, letzter_handelstag_vor(jetzt.date(), symbol)
             if schluss.index[-1].date() < soll:
-                raise MarketDataError(f"{symbol}: letzter Schluss ist vom {schluss.index[-1].date()}, erwartet {soll}")
+                letzter_schluss = self._schluss_aus_minuten(symbol, soll, letzter_schluss, schluss.index[-1].date(), settings)
             df = be.fetch_candles(symbol, "5m", "1d", timeout_seconds=int(settings.get("market_data_timeout_seconds", 20)))
             zeit = df.index[-1]
             zeit = zeit if zeit.tzinfo else zeit.tz_localize(BERLIN)
@@ -752,8 +756,29 @@ class EtfModus:
             raise MarketDataError(f"{symbol}: Kurs {kurs:.2f} unplausibel (letzter Schluss {letzter_schluss:.2f})")
         return kurs
 
+    @staticmethod
+    def _schluss_aus_minuten(symbol: str, tag: date, davor: float, davor_am: date, settings: dict) -> float:
+        """Ersatz fuer den Schlusskurs von `tag`: der letzte 5-Minuten-Kurs des Tages. Yahoo laesst die Tageskerze manchmal tagelang aus
+        (18., 21. und 28.12.2026), die 5-Minuten-Kerzen waren jedes Mal da. Er muss zum Schluss davor passen (`davor` vom Tag `davor_am`)."""
+        df = be.fetch_candles(symbol, "5m", "5d", timeout_seconds=int(settings.get("market_data_timeout_seconds", 20)))
+        kurse = df["close"].dropna()
+        kurse = kurse[[t.date() == tag for t in kurse.index]]
+        if kurse.empty:
+            raise MarketDataError(f"{symbol}: letzter Schluss ist vom {davor_am}, erwartet {tag}")
+        kurs = float(kurse.iloc[-1])
+        if not (davor > 0 and abs(kurs / davor - 1) <= MAX_KURSSPRUNG):          # so herum gilt auch „nicht rechenbar“ als Fehler
+            raise MarketDataError(f"{symbol}: Schluss vom {tag} fehlt, und der letzte 5-Minuten-Kurs {kurs:.2f} passt nicht zum {davor_am} ({davor:.2f})")
+        logger.info("ETF-Modus: %s, Schluss vom %s fehlt bei Yahoo, es gilt der letzte 5-Minuten-Kurs %.2f", symbol, tag, kurs)
+        return kurs
+
     # ------------------------------------------------------------------ Handeln
     def _handeln(self, ticker: dict[str, str], pos: dict, free_cash: float, nur_verkaufen: bool, settings: dict) -> None:
+        # Nichts zu halten und nichts da: Dafuer braucht der Bot keinen Kurs.
+        if self.st.get("schritte") is None and all(self.st["ziel"][s] == 0.0 and self._stueck(tk) <= 0 for s, tk in ticker.items()):
+            for tk in ticker.values():
+                self.e.state.set_signal(tk, "HOLD", f"{self.st['grund']} | Ziel 0%, heute 0%", self._letzter_kurs(tk), {"ziel_pct": 0.0, "ist_pct": 0.0})
+            self._fertig()
+            return
         # Naechster Schritt ist ein Kauf, Kaeufe ruhen aber: gar nicht erst Kurse laden.
         if self.st.get("schritte") and self.st["schritte"][0]["art"] == "KAUF" and nur_verkaufen:
             s = self.st["schritte"][0]
@@ -892,11 +917,11 @@ class EtfModus:
         except OrderStatusUnknownError as exc:
             a["unklar"] = True
             self._speichern()
-            text = "Die Antwort von Trading 212 fehlte. Der Bot sieht jede Minute nach, was daraus wurde, und handelt so lange nicht."
             if not verkauf:
                 self.e._kaufsperre_setzen(tk, str(exc))              # keine Kaeufe, bis der Ausgang feststeht (siehe _sperre_loesen)
-                text += " Findet er bis morgen nichts, entscheidet der Bestand im Depot."
-            self._melden(f"unklar-{art}", f"ETF-Modus: {art} {tk} unklar", text, settings)
+            self._melden(f"unklar-{art}", f"ETF-Modus: {art} {tk} unklar", "Die Antwort von Trading 212 fehlte. Der Bot sieht jede Minute nach, "
+                         "was daraus wurde, und handelt so lange nicht. Findet er bis zum nächsten Handelstag nichts, entscheidet der Bestand "
+                         "im Depot.", settings)
             return
         except Trading212ApiError as exc:                             # eindeutig abgelehnt: nichts passiert
             self._versuch_gescheitert(f"{art} {tk}", f"Trading 212 lehnt ab: {exc}.", settings)
@@ -1039,7 +1064,7 @@ class EtfModus:
             except Exception as exc:
                 logger.warning("ETF-Modus: Depot oder Order-Historie nicht abrufbar (%s), Klaerung im naechsten Durchlauf", exc)
                 return
-            if self._noch_abwarten(a, was, menge, jetzt, settings):
+            if self._noch_abwarten(a, was, menge, jetzt, settings, not_aus):
                 return
             warum = "Die Order ist bei Trading 212 nicht zu finden, der Bestand ist unverändert."
         if menge > 1e-6:
@@ -1053,7 +1078,7 @@ class EtfModus:
         if a is not self.st.get("absicht"):    # Verkauf des Kill-Switch: Die Stuecke liegen noch da, der Rest des Bots kuemmert sich
             self._notverkauf_erledigt(a)
             return
-        if a["unklar"]:
+        if a["unklar"] or not a["order_id"]:
             self._melden(f"klar-{a['art']}", f"ETF-Modus: {was} geklärt", f"{warum} Der Bot versucht es noch einmal.", settings)
         self._versuch_gescheitert(was, warum, settings)
 
@@ -1104,22 +1129,35 @@ class EtfModus:
                 return a["stueck"]
         return min(max(rechnungen[0], 0.0), a["stueck"])
 
-    def _noch_abwarten(self, a: dict, was: str, menge: float, jetzt: float, settings: dict) -> bool:
-        """Die Order ist seit HISTORIE_FRIST_S nirgends zu finden. Darf jetzt schon der Bestand entscheiden? Ja, wenn der Broker sie nie
-        bestaetigt hat (Absturz beim Senden, Verkauf ohne Antwort, vom Menschen freigegebener Kauf). Hat er sie angenommen, oder
-        ist der Kauf noch gesperrt, erst am naechsten Tag: Dann zeigt der Bestand auch eine Ausfuehrung, die spaet gemeldet wurde.
-        menge: so viel hat sich laut Bestand bewegt. Ist das nur ein Teil, hat er sie angenommen, oder ein Mensch hat gehandelt, und
-        die Historie zeigt es noch nicht."""
-        angenommen = bool(a["order_id"]) or (menge > 1e-6 and not _voll(menge, a["stueck"]))
-        if not angenommen and not (a["art"] == "KAUF" and a["unklar"] and self.e._order_unklar_lesen() is not None):
+    def _noch_abwarten(self, a: dict, was: str, menge: float, jetzt: float, settings: dict, not_aus: bool) -> bool:
+        """Die Order ist seit HISTORIE_FRIST_S nirgends zu finden. Darf jetzt schon der Bestand entscheiden? Erst am naechsten Handelstag, auch
+        wenn Trading 212 sie nie bestaetigt hat (Absturz beim Senden, Antwort verloren): Zeigt es eine Ausfuehrung spaeter als sonst, ginge
+        dieselbe Order ein zweites Mal raus. Kam sie wirklich nie an, kostet das Warten einen Tag, also fast nichts.
+        Gezaehlt wird ab dem letzten Lebenszeichen: Eine Order, die ueber Nacht wartet, wird erst am Morgen ausgefuehrt.
+        Nur der Kill-Switch wartet nicht so lange, er soll ja verkaufen: Einen Verkauf, den Trading 212 nie bestaetigt hat, sendet er neu.
+        menge: so viel hat sich laut Bestand bewegt. Ist das nur ein Teil, hat Trading 212 die Order angenommen, oder ein Mensch hat gehandelt,
+        und die Historie zeigt es noch nicht."""
+        angenommen = bool(a["order_id"] or a.get("zuletzt_offen")) or (menge > 1e-6 and not _voll(menge, a["stueck"]))
+        if not_aus and a["art"] == "VERKAUF" and not angenommen:
             return False
-        gesendet = datetime.fromtimestamp(float(a["zeit"]), BERLIN).date()
-        if self._jetzt().date() > gesendet and jetzt - float(a["zeit"]) > 12 * 3600:
+        lebte = max(float(a["zeit"]), float(a.get("zuletzt_offen") or 0.0))
+        if self._jetzt().date() > self._handelstag_ab(lebte) and jetzt - lebte > VERSCHWUNDEN_S:
             return False
-        if angenommen:
-            self._melden("verschwunden", f"ETF-Modus: {was} noch ungeklärt", "Trading 212 hat die Order angenommen, zeigt sie aber nirgends. "
-                         "Der Bot wartet. Findet er bis morgen nichts, entscheidet der Bestand im Depot.", settings)
+        if angenommen or not a["unklar"]:      # fehlte die Antwort, weiss der Mensch es schon (siehe _order)
+            warum = "Trading 212 hat die Order angenommen, zeigt sie aber nirgends." if angenommen else \
+                "Das Programm endete genau beim Senden, und bei Trading 212 ist die Order nicht zu finden."
+            self._melden("verschwunden", f"ETF-Modus: {was} noch ungeklärt", f"{warum} Der Bot wartet. Findet er bis zum nächsten Handelstag "
+                         "nichts, entscheidet der Bestand im Depot.", settings)
         return True
+
+    @staticmethod
+    def _handelstag_ab(wann: float) -> date:
+        """An diesem Tag wird eine Order spaetestens ausgefuehrt, die es um `wann` noch gab: am selben, nach Boersenschluss am naechsten Handelstag."""
+        t = datetime.fromtimestamp(wann, BERLIN)
+        tag = t.date() + timedelta(days=int(t.hour * 60 + t.minute >= xetra_schluss(t.date())))
+        while not xetra_offen(tag):
+            tag += timedelta(days=1)
+        return tag
 
     @staticmethod
     def _gesendet(a: dict) -> float:
@@ -1216,6 +1254,10 @@ class EtfModus:
         self._sperre_loesen(a)
         be.notify(f"Trading212-Bot: {'Kauf' if kauf else 'Verkauf'} {tk}", f"{stueck:g} Stück zu {preis:.2f} | {grund}",
                   enabled=settings.get("desktop_notifications_enabled", True))
+        if kauf and a["kurs"] > 0 and abs(preis / a["kurs"] - 1) > MAX_KURSFEHLER:
+            self._melden("kurs", f"ETF-Modus: {tk} zu anderem Kurs gekauft", f"Gerechnet hat der Bot mit {a['kurs']:.2f}, bezahlt sind {preis:.2f}. Die "
+                         f"Stückzahl passt deshalb nicht ganz zum Ziel, die nächste Umschichtung gleicht das aus. Vermutlich war der Kurs von "
+                         f"Yahoo falsch.", settings)
         return True
 
     def _verkauf_buchen(self, tk: str, stueck: float, preis: float, grund: str, order_id: Optional[str], quelle: str,

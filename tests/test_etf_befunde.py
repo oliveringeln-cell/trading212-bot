@@ -1274,8 +1274,9 @@ def formen_der_historie():
 
 @fall
 def verlorener_verkauf_und_leeres_depot():
-    """Ein Teilverkauf kommt nie beim Broker an, die Antwort fehlt. Nach zehn Minuten entscheidet der Bestand, und genau dann kommt das
-    Depot einmal leer an. Das belegt keinen Verkauf: Der Bot muss ihn neu senden, der Kill-Switch darf nichts vergessen."""
+    """Ein Teilverkauf kommt nie beim Broker an, die Antwort fehlt. Am naechsten Tag entscheidet der Bestand, beim Kill-Switch schon nach zehn
+    Minuten, und genau dann kommt das Depot einmal leer an. Das belegt keinen Verkauf: Der Bot muss ihn neu senden, der Kill-Switch darf
+    nichts vergessen."""
     schlimm = []
     for wie, blicke in (("Bot", range(6)), ("Kill-Switch", range(1))):
         for blick in blicke:                                # der wievielte Abruf nach Ablauf der Frist kommt leer an
@@ -1285,10 +1286,10 @@ def verlorener_verkauf_und_leeres_depot():
             w.b.p = {"post_timeout_weg": 1.0}
             w.tick(1)
             w.b.p = {}
-            a, noch = w.zustand["absicht"], [blick + 1]
+            a, noch, scharf = w.zustand["absicht"], [blick + 1], [wie == "Kill-Switch"]
 
             def stoer(pfad):
-                if pfad in ("/equity/portfolio", "/equity/positions") and noch and time.time() - a["zeit"] >= HISTORIE_FRIST_S:
+                if pfad in ("/equity/portfolio", "/equity/positions") and noch and scharf[0] and time.time() - a["zeit"] >= HISTORIE_FRIST_S:
                     noch[0] -= 1
                     if not noch[0]:
                         noch.clear()
@@ -1296,15 +1297,20 @@ def verlorener_verkauf_und_leeres_depot():
             w.b.get_antwort = stoer
             if wie == "Bot":
                 w.tick(30)
+                zu_frueh = len(w.b.posts)                   # Kauf und ein Verkauf: am selben Tag nicht noch einer
+                scharf[0] = True
+                tag(w, d[2], n=12)
             else:
+                zu_frueh = 2
                 Uhr.vor(700)
                 r = w.e.kill()
                 sag("   Kill-Switch meldet:", r)
             name = f"{wie}, Abruf {blick + 1} leer"
             lage(w, name)
             verkauft = [o for o in w.b.orders if o["wer"] == "bot" and o["quantity"] < 0 and o["filled"] > 0]
-            if noch or a["art"] != "VERKAUF" or not passt(w) or not verkauft or (wie == "Kill-Switch" and w.b.bot > 1e-6 and not r["errors"]):
-                schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, {len(verkauft)} Verkaeufe, leerer Abruf benutzt {not noch}")
+            if (noch or zu_frueh != 2 or a["art"] != "VERKAUF" or not passt(w) or not verkauft
+                    or (wie == "Kill-Switch" and w.b.bot > 1e-6 and not r["errors"])):
+                schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, {len(verkauft)} Verkaeufe, {zu_frueh} Orders am ersten Tag, leerer Abruf benutzt {not noch}")
             w.zu()
     return urteil(schlimm, f"{len(schlimm)} Faelle: {schlimm}")
 
@@ -1539,11 +1545,11 @@ def kill_verkauft_nichts_zweimal():
 
 @fall
 def depot_mehrmals_leer():
-    """Ein Verkauf kommt nie beim Broker an, die Antwort fehlt. Danach zeigt Trading 212 das Depot ein paar Minuten lang leer, nicht nur einmal.
-    Auch das belegt keinen Verkauf: Der Bot muss ihn neu senden."""
+    """Ein Verkauf kommt nie beim Broker an, die Antwort fehlt. Danach zeigt Trading 212 das Depot ein paar Minuten lang leer, nicht nur einmal,
+    gleich danach oder am naechsten Morgen, wenn der Bestand entscheidet. Das belegt keinen Verkauf: Der Bot muss ihn neu senden."""
     schlimm = []
     for art, stufen in (("alles", (3, 0, 0)), ("einen Teil", (3, 1, 1))):
-        for ab in (60, 420, 610):                           # so viele Sekunden nach der Order beginnt die Stoerung
+        for ab in (60, 610, 86400):                         # so viele Sekunden nach der Order beginnt die Stoerung. 86400 = beim ersten Blick morgen
             for minuten in (2, 3, 4):
                 w, d = welt(stufen), folge(3)
                 tag(w, d[0])
@@ -1558,6 +1564,7 @@ def depot_mehrmals_leer():
                         return httpx.Response(200, json=[])
                 w.b.get_antwort = stoer
                 w.tick(30)
+                tag(w, d[2], n=14)
                 name = f"verkauft {art}, Depot ab {ab} s fuer {minuten} min leer"
                 lage(w, name)
                 verkauft = [o["filled"] for o in w.b.orders if o["quantity"] < 0]
@@ -1807,7 +1814,7 @@ def kill_neben_gleich_grossem_teilverkauf():
         Uhr.vor(3600)
         w.e._stop_event.clear()
         w.s["strategy_mode"] = "swing"
-        w.tick(12); lage(w, f"Depot aktuell ab Blick {blick}")
+        w.tick(12); tag(w, d[2], n=12); lage(w, f"Depot aktuell ab Blick {blick}")
         if abs(w.b.bot - w.journal) > 1e-5 or not w.b.bot:
             schlimm.append(f"Depot aktuell ab Blick {blick}: Bot {w.b.bot:g}, Journal {w.journal:g}")
         w.zu()

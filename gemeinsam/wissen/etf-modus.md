@@ -29,10 +29,11 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 ## Meldungen und was zu tun ist
 | Meldung | Heißt | Tun |
 |---|---|---|
-| „KAUF … unklar“, „VERKAUF … unklar“ | Die Antwort von Trading 212 fehlte. Der Bot handelt nicht, bis der Ausgang feststeht | Nichts, er sieht jede Minute nach. Findet er bis zum nächsten Tag nichts, entscheidet der Bestand im Depot |
+| „KAUF … unklar“, „VERKAUF … unklar“ | Die Antwort von Trading 212 fehlte. Der Bot handelt nicht, bis der Ausgang feststeht | Nichts, er sieht jede Minute nach. Findet er bis zum nächsten Handelstag nichts, entscheidet der Bestand im Depot |
 | „… geklärt“ | Die Order kam nie an oder wurde abgelehnt | Nichts, er versucht es noch einmal |
 | „… wartet noch“ | Die Order liegt beim Broker und ist nicht ausgeführt | Nichts, der Bot sendet keine zweite |
-| „… noch ungeklärt“ | Trading 212 zeigt die Order oder die Historie gerade nicht | Nichts. Kommt es am nächsten Tag wieder: in der App nachsehen |
+| „… noch ungeklärt“ | Trading 212 zeigt die Order oder die Historie gerade nicht. Oder das Programm endete genau beim Senden, und der Bot weiß nicht, ob die Order ankam | Nichts, er handelt so lange nicht. Kommt es am nächsten Handelstag wieder: in der App nachsehen |
+| „… zu anderem Kurs gekauft“ | Der Kauf lief mehr als 2 % neben dem Kurs, mit dem der Bot gerechnet hat. Meist war der von Yahoo falsch. Die Stückzahl passt nicht ganz zum Ziel | Nichts, die nächste Umschichtung gleicht es aus |
 | „heute nicht gehandelt“ | Das Handelsfenster ist zu, der Plan nicht erledigt. Der Grund steht dabei | Nichts. Kommt es mehrere Tage hintereinander: nachsehen |
 | „… von Hand verkauft“ | Jemand hat in der App Stücke des Bots verkauft. Sie sind ausgetragen, Käufe ruhen | War das gewollt? Zum Weiterhandeln `data/order_unklar.json` löschen |
 | „Verkauf von … nachgetragen“ | Bei Trading 212 steht ein Verkauf des Bots, den er nach einem Neustart nicht mehr kannte, vermutlich vom Kill-Switch bei voller Platte | Platz auf der Platte prüfen, sonst nichts |
@@ -52,7 +53,8 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 
 ## Nie doppelt senden: wie der Bot das sicherstellt
 - Vor jeder Order schreibt er seine Absicht in `data/etf_modus.json`. Nach einem Absturz oder einer verlorenen Antwort zählt nur, was der Broker zeigt: Bestand, offene Orders, Order-Historie.
-- „Nirgends zu finden“ heißt für ihn nicht „nichts passiert“. Hat der Broker die Order angenommen, entscheidet der Bestand erst am nächsten Tag. Hat er sie nie bestätigt, nach 10 Minuten und fünf vergeblichen Blicken. Hat sich im Depot erst ein Teil bewegt, wartet der Bot immer bis zum nächsten Tag.
+- „Nirgends zu finden“ heißt für ihn nicht „nichts passiert“. Dieselbe Order sendet er am selben Tag nie noch einmal, auch wenn er nicht weiß, ob sie ankam (Antwort verloren, Programm beim Senden beendet). Erst am nächsten Handelstag entscheidet der Bestand, gezählt ab dem letzten Lebenszeichen der Order. Kam sie wirklich nie an, kostet das einen Tag. Wer `data/order_unklar.json` löscht, beschleunigt das nicht.
+- Nur der Kill-Switch wartet nicht so lange: Einen Verkauf, den Trading 212 nie bestätigt hat, sendet er nach 10 Minuten neu.
 - Einmal nach jedem Programmstart vergleicht er die Order-Historie mit seinem Journal. Hat er mehr verkauft, als dort steht, trägt er den Verkauf nach. So etwas bleibt übrig, wenn der Kill-Switch bei voller Platte verkauft und das Programm danach endet. Ist die Historie nicht abrufbar, handelt er so lange nicht.
 - Jede Order beim Broker zählt höchstens einmal, auch wenn er kurz nacheinander zweimal gleich viel verkauft (Teilverkauf und Kill-Switch).
 - Ein Titel, der plötzlich nicht mehr im Depot steht, gilt erst als verkauft, wenn die Historie es zeigt. Hatte Trading 212 die Order angenommen, reicht es auch, dass er fünfmal nacheinander fehlt, mit mindestens 30 Sekunden Abstand. Der Kill-Switch kann nicht Minuten warten, ihm reichen drei Blicke in rund 10 Sekunden. Fehlte die Antwort und lag die Order auch nie offen da, zählt nur die Historie, der Kill-Switch meldet den Ausgang so lange als ungeklärt. Bei einer Störung kommt das Depot auch mehrmals leer an.
@@ -64,7 +66,7 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 ## Grenzen
 - Fehlen Stücke im Wert von weniger als 1 Euro, trägt der Bot sie ohne Rückfrage aus. So kleine Reste entstehen beim Runden.
 - Fehlt mehr, aber höchstens 0,2 % der Position, und findet der Bot keinen Verkauf dazu, handelt er nach zehn Durchläufen ohne Rückfrage weiter. Beim Aussteigen verkauft er nur, was da ist.
-- Kurse kommen von Yahoo (rund 15 Minuten alt), nach dem ersten Kauf vom Broker. Weicht der Kurs mehr als 15 % vom letzten Schluss ab, handelt der Bot nicht. Für den ersten Kauf gilt es strenger, weil seine Stückzahl aus dem Kurs von Yahoo folgt: Der Schluss muss vom letzten Handelstag sein, der Kurs höchstens 7 % davon weg und höchstens 2 % neben der Mitte der letzten fünf 5-Minuten-Kerzen. Sonst versucht er es jede Minute neu.
+- Kurse kommen von Yahoo (rund 15 Minuten alt), nach dem ersten Kauf vom Broker. Weicht der Kurs mehr als 15 % vom letzten Schluss ab, handelt der Bot nicht. Für den ersten Kauf gilt es strenger, weil seine Stückzahl aus dem Kurs von Yahoo folgt: Der Schluss muss vom letzten Handelstag sein, der Kurs höchstens 7 % davon weg und höchstens 2 % neben der Mitte der letzten fünf 5-Minuten-Kerzen. Sonst versucht er es jede Minute neu. Fehlt bei Yahoo die Tageskerze von gestern (so am 18., 21. und 28.12.2026), gilt der letzte 5-Minuten-Kurs von gestern.
 - Außerordentliche US-Feiertage kennt der Kalender nicht. Dann wartet der Bot vergeblich auf Kurse und handelt an dem Tag nicht.
 - Gerechnet ist die Taktik mit dem Eröffnungskurs. Der Bot handelt gegen 09:15, der Unterschied wird im Übungskonto gemessen.
 - So steht eine ausgeführte Order in der Historie (gemessen am 2026-12-28 an 50 Orders des echten Kontos): eine Zeile je Order, Verkäufe mit Minuszeichen. Eine in mehreren Teilen ausgeführte war nicht dabei. Der Bot kommt mit allen acht Formen zurecht, die wir uns denken konnten (`formen_der_historie`). Offen für den Übungslauf: Nach wie vielen Sekunden zeigen Depot und Historie eine Ausführung?

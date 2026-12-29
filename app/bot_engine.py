@@ -1439,9 +1439,14 @@ class BotEngine:
         sperre = self._order_unklar_lesen()
         if sperre is not None:
             tk = sperre.get("ticker")
-            if sperre.get("art") == "bestand" and tk not in fremd and (tk in eigene or self._ohne_fremd >= 5):
-                # Bestaetigt, oder die Stuecke sind wieder weg: in der App verkauft, oder das Depot hinkte nur nach. Fuenf Durchlaeufe
-                # lang, damit ein Aussetzer beim Abruf keine Sperre loest.
+            try:
+                seit = datetime.fromisoformat(sperre["zeit"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                seit = float("inf")
+            bestaetigt = tk in eigene and self._eigene_gespeichert() >= seit and any(p.ticker == tk for p in positions)
+            if sperre.get("art") == "bestand" and tk not in fremd and (bestaetigt or self._ohne_fremd >= 5):
+                # Seit der Sperre bestaetigt, oder die Stuecke sind wieder weg: in der App verkauft, oder das Depot hinkte nur nach. Fuenf
+                # Durchlaeufe lang, damit ein Aussetzer beim Abruf keine Sperre loest. Auch nicht, wenn schon frueher welche eingetragen waren.
                 logger.info("%s: Journal und eigene Bestaende erklaeren das Depot wieder - Sperre geloest.", tk)
                 self._kaufsperre_loesen()
             elif sperre.get("art") == "bestand" and self._fremd_zaehler.get(tk, 0) >= 2 and sperre.get("grund") != text(tk)[:500]:
