@@ -10,6 +10,7 @@ import io
 import json
 import logging
 import secrets
+import threading
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -17,6 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 
+from app import bot_engine as _bot_engine
 from app.bot_engine import BotEngine
 from app.config import (
     BASE_DIR,
@@ -29,6 +31,7 @@ from app.config import (
 )
 from app.notifications import notify
 from app.schemas import KillSwitchRequest, SettingsUpdate, WatchlistItem
+from app.journal import Journal
 from app.state import BotState
 from app.trading212_client import Trading212ApiError, Trading212Client
 
@@ -52,30 +55,68 @@ state = BotState()
 # erst beim tatsächlichen Start des Bots sichtbar.
 _client: Trading212Client | None = None
 _engine: BotEngine | None = None
+_nur_journal: Journal | None = None
+# Zwei gleichzeitige erste Anfragen (Auto-Start und Dashboard) duerfen nicht zwei Engines anlegen: Sonst landet der Kill-Switch auf
+# der, die nicht handelt. RLock, weil get_engine() get_client() unter derselben Sperre aufruft.
+_anlegen = threading.RLock()
 
 
 def get_client() -> Trading212Client:
     global _client
-    if _client is None:
-        _client = Trading212Client(
-            api_key=env_settings.t212_api_key,
-            api_secret=env_settings.t212_api_secret,
-            base_url=env_settings.t212_base_url,
-        )
-    return _client
+    with _anlegen:
+        if _client is None:
+            _client = Trading212Client(
+                api_key=env_settings.t212_api_key,
+                api_secret=env_settings.t212_api_secret,
+                base_url=env_settings.t212_base_url,
+            )
+        return _client
 
 
 def get_engine() -> BotEngine:
     global _engine
-    if _engine is None:
-        _engine = BotEngine(
-            client=get_client(),
-            state=state,
-            settings_getter=load_settings,
-            watchlist_getter=load_watchlist,
-            dry_run=False,
-        )
-    return _engine
+    if _engine is not None:
+        return _engine
+    with _anlegen:
+        if _engine is None:
+            _engine = BotEngine(
+                client=get_client(),
+                state=state,
+                settings_getter=load_settings,
+                watchlist_getter=load_watchlist,
+                dry_run=False,
+            )
+        return _engine
+
+
+def _engine_fuer(was: str) -> BotEngine:
+    """get_engine() fuer einen Knopf im Dashboard. Statt Fehler 500 eine Meldung, die sagt, woran es liegt."""
+    try:
+        return get_engine()
+    except ValueError as exc:                 # Trading212Client: Schluessel fehlt
+        raise HTTPException(status_code=400, detail=f"{was} geht nicht: {exc}")
+    except Exception as exc:                  # meist ist data/journal.db nicht lesbar
+        logger.exception("%s: Bot-Engine nicht anlegbar.", was)
+        raise HTTPException(status_code=503, detail=f"{was} geht nicht, der Bot lässt sich nicht anlegen ({type(exc).__name__}: {exc}). "
+                                                    "Meist ist data/journal.db beschädigt. Offene Positionen in der Trading-212-App prüfen.")
+
+
+def _journal_lesen(lesen):
+    """Journal und Statistik fuers Dashboard. Ohne Engine (z. B. ohne API-Schluessel) direkt aus der Datei, ohne Broker.
+    Ist das Journal nicht lesbar: Fehler 503 mit Grund statt 500."""
+    global _nur_journal
+    try:
+        if _engine is not None:
+            journal = _engine.journal
+        else:
+            with _anlegen:
+                if _nur_journal is None or _nur_journal.db_path != _bot_engine.JOURNAL_DB_FILE:
+                    _nur_journal = Journal(_bot_engine.JOURNAL_DB_FILE)
+                journal = _nur_journal
+        return lesen(journal)
+    except Exception as exc:
+        logger.exception("Journal nicht lesbar.")
+        raise HTTPException(status_code=503, detail=f"Journal nicht lesbar ({type(exc).__name__}: {exc}).")
 
 
 @app.on_event("startup")
@@ -145,31 +186,40 @@ def api_status():
 
 @app.post("/api/start", dependencies=[Depends(require_auth)])
 def api_start():
+    engine = _engine_fuer("Start")
     try:
-        get_engine().start()
+        engine.start()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Start fehlgeschlagen.")
+        raise HTTPException(status_code=500, detail=f"Start fehlgeschlagen ({type(exc).__name__}: {exc}). Status im Dashboard prüfen.")
     return {"ok": True, "status": state.snapshot()["status"]}
 
 
 @app.post("/api/pause", dependencies=[Depends(require_auth)])
 def api_pause():
-    get_engine().pause()
+    _engine_fuer("Pause").pause()
     return {"ok": True, "status": state.snapshot()["status"]}
 
 
 @app.post("/api/resume", dependencies=[Depends(require_auth)])
 def api_resume():
-    get_engine().resume()
+    _engine_fuer("Fortsetzen").resume()
     return {"ok": True, "status": state.snapshot()["status"]}
 
 
 @app.post("/api/kill", dependencies=[Depends(require_auth)])
 def api_kill(body: KillSwitchRequest):
+    engine = _engine_fuer("Kill-Switch")
     try:
-        result = get_engine().kill(liquidate_all=body.liquidate_all)
+        result = engine.kill(liquidate_all=body.liquidate_all)
     except Trading212ApiError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:                  # z. B. Journal beim Eintragen kaputt: verkauft kann trotzdem sein
+        logger.exception("Kill-Switch: Fehler.")
+        raise HTTPException(status_code=500, detail=f"Kill-Switch mit Fehler beendet ({type(exc).__name__}: {exc}). "
+                                                    "Ob verkauft wurde, bitte in der Trading-212-App prüfen.")
     return {"ok": True, "status": state.snapshot()["status"], **result}
 
 
@@ -210,28 +260,25 @@ def api_set_watchlist(items: list[WatchlistItem]):
 # ---------------------------------------------------------------------------
 @app.get("/api/journal", dependencies=[Depends(require_auth)])
 def api_journal(limit: int = 200, offset: int = 0):
-    journal = get_engine().journal
-    rows = journal.get_trades(limit=limit, offset=offset)
-    return journal.to_dict_list(rows)
+    return _journal_lesen(lambda j: j.to_dict_list(j.get_trades(limit=limit, offset=offset)))
 
 
 @app.get("/api/stats", dependencies=[Depends(require_auth)])
 def api_stats():
     """Aggregierte Erfolgs-Kennzahlen (Win-Rate, Erwartungswert, Profit-Faktor, ...)
     über alle bisher geschlossenen Trades - siehe Journal.get_stats()."""
-    return get_engine().journal.get_stats()
+    return _journal_lesen(lambda j: j.get_stats())
 
 
 @app.get("/api/stats/detail", dependencies=[Depends(require_auth)])
 def api_stats_detail(since_trade_id: int = 0):
     """Auswertung nach Uhrzeit, Einstiegs-/Ausstiegsart, Ticker, letzte 7 Tage + Messwerte."""
-    return get_engine().journal.get_breakdowns(since_trade_id=since_trade_id)
+    return _journal_lesen(lambda j: j.get_breakdowns(since_trade_id=since_trade_id))
 
 
 @app.get("/api/journal/export", dependencies=[Depends(require_auth)])
 def api_journal_export():
-    journal = get_engine().journal
-    csv_data = journal.export_csv()
+    csv_data = _journal_lesen(lambda j: j.export_csv())
     return StreamingResponse(
         io.StringIO(csv_data),
         media_type="text/csv",
