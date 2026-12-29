@@ -275,8 +275,11 @@ class Trading212Client:
         return AccountCash(raw=data, **{feld: zahl(werte.get(feld)) or 0.0 for feld in ("free", "total", "invested", "ppl", "result")})
 
     def get_account_info(self) -> dict:
+        """Kontonummer und Waehrung. Die Waehrung merkt er sich fuer get_account_currency: Diese Abfrage ist nur alle 30 Sekunden erlaubt."""
         data = self._abfrage("/equity/account/info") or {}
-        return data if "currencyCode" in data else {**data, "currencyCode": data.get("currency")}      # neue Fassung: "currency"
+        info = data if "currencyCode" in data else {**data, "currencyCode": data.get("currency")}      # neue Fassung: "currency"
+        self._account_currency = str(info["currencyCode"] or "").upper() or self._account_currency
+        return info
 
     # ------------------------------------------------------------------
     # Portfolio / Positionen

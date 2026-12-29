@@ -455,7 +455,8 @@ def test_h9b_kill_gleich_nach_dem_stop_neben_einem_menschen():
                 b.bei_get = lambda pfad, n: "502" if depot_tot and pfad in ("/equity/portfolio", "/equity/positions") else None
                 r = e.kill()
                 assert b.bestand(A) == 40.0 and not verkaufs_posts(b), f"{wo}: {40.0 - b.bestand(A):g} Stueck des Menschen verkauft, {r}"
-                assert "Der Stop im Markt hat wohl gerade verkauft" in r["errors"][0] and not r["closed_positions"], (wo, r)
+                soll = "das Depot ist nicht abrufbar" if depot_tot else "Der Stop im Markt hat wohl gerade verkauft"      # nur sagen, was er weiss
+                assert soll in r["errors"][0] and not r["closed_positions"], (wo, r)
                 b.bei_get = lambda pfad, n: None
                 Uhr.vor(200)
                 e._stop_event.clear()                  # wieder gestartet: Jetzt zeigt die Historie den Verkauf
@@ -582,6 +583,30 @@ def test_h13_ohne_auto_start_faellt_nichts_unter_den_tisch():
     assert not MELDUNGEN and e.state.last_error is None, (MELDUNGEN, e.state.last_error)
     assert programmstart(None, schluessel="") == (None, None) and not MELDUNGEN, "ohne Schluessel in der .env startet das Dashboard wie bisher"
     print("OK H13: auto_start=false -> nach dem Programmstart steht da, was noch offen ist")
+
+
+# ================================================================ H14) Zwei Threads brauchen zugleich zum ersten Mal den ETF-Modus
+def test_h14_nur_ein_verwalter_fuer_den_etf_modus():
+    """Kurz nach dem Programmstart fragen der Bot-Thread und der Kill-Switch (oder das Dashboard) zum ersten Mal nach dem Verwalter des ETF-Modus.
+    Vorher legte jeder seinen eigenen an. Einer davon wusste dann nichts von der Order, die der andere gesendet hatte."""
+    from app.etf_modus import EtfModus
+    e, _ = bot(broker(), wl=NUR_A)
+    raus, echt = [], EtfModus.__init__
+
+    def langsam(self, engine):
+        echt(self, engine)
+        threading.Event().wait(0.05)
+    EtfModus.__init__ = langsam
+    try:
+        faeden = [threading.Thread(target=lambda: raus.append(e._etf_modus())) for _ in range(4)]
+        for f in faeden:
+            f.start()
+        for f in faeden:
+            f.join(10)
+    finally:
+        EtfModus.__init__ = echt
+    assert len(raus) == 4 and all(x is e._etf_modus() for x in raus), f"{len({id(x) for x in raus})} verschiedene Verwalter"
+    print("OK H14: zwei Threads fragen zugleich nach dem ETF-Modus -> es gibt nur einen Verwalter")
 
 
 if __name__ == "__main__":

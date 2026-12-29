@@ -1874,6 +1874,101 @@ def kill_bei_voller_platte_vergessen():
 
 
 @fall
+def grund_warum_er_wartet():
+    """Bei Trading 212 liegt ein Verkauf ueber die API, den der Bot nach einem Neustart nicht kennt. Nennt die Liste der offenen Orders keine Herkunft
+    (initiatedFrom), wartet er zu Recht. Vorher stand als Grund da, die Order-Historie sei nicht abrufbar. Das gilt nur, wenn sie es ist."""
+    schlimm = []
+    for fehlt, soll in (("Herkunft", "Herkunft"), ("Historie", "Order-Historie ist nicht abrufbar")):
+        w, d = welt((3, 1)), folge(2)
+        tag(w, d[0])
+        w.uhr(d[1], 560)
+        w.b.naechste = [[(7200, 1, None)]]                  # wird erst zwei Stunden spaeter ausgefuehrt
+        w.e.client.place_market_order(TK, -1.0)
+        w.neustart()
+        w.b.get_antwort = lambda pfad, b=w.b: (
+            httpx.Response(200, json=[{k: v for k, v in b._json(o).items() if k != "initiatedFrom"} for o in b.offen()])
+            if fehlt == "Herkunft" and pfad == "/equity/orders" else
+            httpx.Response(502, text="Bad Gateway") if fehlt == "Historie" and pfad == "/equity/history/orders" else None)
+        n = len(w.b.posts)
+        w.tick(3)
+        grund = w.e._etf_modus()._hindernis
+        lage(w, f"{fehlt} fehlt"); sag("   ", grund)
+        if soll not in grund or (fehlt == "Herkunft") == ("nicht abrufbar" in grund) or len(w.b.posts) != n:
+            schlimm.append(f"{fehlt} fehlt: „{grund}“, neue Orders {len(w.b.posts) - n}")
+        w.zu()
+    return urteil(schlimm, f"falscher Grund: {schlimm}")
+
+
+@fall
+def absturz_beim_buchen_eines_handverkaufs():
+    """Ein Mensch verkauft alle Stuecke des Bots, und waehrend der den Verkauf bucht, endet das Programm. Danach darf der Bot sie nicht ohne Freigabe
+    zurueckkaufen. Hatte er vorher nach dem Bestand gefragt, ist die Frage damit vom Tisch: Sonst galt sie beim naechsten Kauf als laengst
+    beantwortet, und er trug Stuecke aus, nach denen er nie gefragt hatte (Zufallsrunde vom 2026-12-29, Saat 222456)."""
+    schlimm, laeufe, echt, bis_absturz = [], 0, (p.state_file.schreiben, p.jm.Journal.log_exit), [None]
+
+    def schritt(wo):
+        if bis_absturz[0] is not None:
+            bis_absturz[0] -= 1
+            if bis_absturz[0] == 0:
+                raise Absturz(wo)
+
+    def mit_schritt(fn, name):
+        def f(*a, **k):
+            schritt(f"vor {name}")
+            r = fn(*a, **k)
+            schritt(f"nach {name}")
+            return r
+        return f
+    p.state_file.schreiben, p.jm.Journal.log_exit = mit_schritt(echt[0], "Datei"), mit_schritt(echt[1], "Journal")
+    try:
+        for gefragt in (False, True):
+            for nr in range(1, 40):
+                w, d, abgestuerzt = welt((3,)), folge(4), ""
+                if gefragt:
+                    w.b.mensch, w.b.einstand = 2.0, 1500.0; w.b._stand()
+                    w.uhr(d[0], 550); eigene_eintragen(w, 2.0)
+                tag(w, d[0])
+                w.uhr(d[1], 560); w.tick(2)
+                w.b.mensch_handelt(-(w.b.bot + w.b.mensch))
+                if gefragt:                                 # Die 2 eigenen stehen noch in der Datei, also kann der Bot nicht wissen, wessen weg sind
+                    w.tick(12)
+                    assert w.sperre.exists() and w.zustand["frage"] == TK
+                    (w.ordner / "eigene_bestaende.json").unlink()
+                bis_absturz[0] = nr
+                try:
+                    w.tick(6)
+                except Absturz as exc:
+                    abgestuerzt = str(exc)
+                bis_absturz[0] = None
+                if not abgestuerzt:
+                    w.zu()
+                    break
+                laeufe += 1
+                fall_text = f"{'gefragt' if gefragt else 'nicht gefragt'}, Absturz {nr} ({abgestuerzt})"
+                Uhr.vor(60)
+                w.neustart()
+                w.tick(8)
+                tag(w, d[2]); lage(w, f"[{fall_text}] am naechsten Tag")
+                if w.b.bot or w.journal or not w.sperre.exists():
+                    schlimm.append(f"{fall_text}: ohne Freigabe Bot {w.b.bot:g}, Journal {w.journal:g}, Sperre {w.sperre.exists()}")
+                    w.zu()
+                    continue
+                w.uhr(d[3], 550)
+                eigene_eintragen(w, 1.0)                    # ein Irrtum: Er hat gar keine eigenen. Nach dem Kauf sieht es so aus, als fehlte ein Stueck
+                w.sperre.unlink()
+                tag(w, d[3], n=9); lage(w, "falsche Zahl in eigene_bestaende.json")
+                if not w.b.bot or w.journal != w.b.bot:
+                    schlimm.append(f"{fall_text}: gekauft {w.b.bot:g}, dann ohne Frage ausgetragen bis auf {w.journal:g}")
+                w.tick(6)
+                if not w.sperre.exists() or w.zustand["frage"] != TK:
+                    schlimm.append(f"{fall_text}: fragt nicht nach dem fehlenden Stueck")
+                w.zu()
+    finally:
+        p.state_file.schreiben, p.jm.Journal.log_exit = echt
+    return urteil(schlimm or laeufe < 8, f"{len(schlimm)} von {laeufe}: {schlimm[:6]}")
+
+
+@fall
 def verkauf_ohne_nummer_nicht_nachgetragen():
     """Die Antwort auf einen Teilverkauf fehlte, der Bot buchte ihn nach dem Bestand und kennt seine Nummer nicht. Tage spaeter startet er neu und
     sucht nach vergessenen Verkaeufen. Diesen darf er nicht ein zweites Mal buchen."""

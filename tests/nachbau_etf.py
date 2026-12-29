@@ -716,6 +716,7 @@ class Lauf:
         self.saat, self.profil, self.pr = saat, profil, PROFILE[profil]
         self.klein, self.hoechst = bool(self.pr.get("klein")), 0.0   # hoechst: groesster Bestand laut Journal
         self.rest_eur = 3.0 if self.klein else 1.0          # so viel darf ohne Meldung liegen bleiben, siehe abweichung
+        self.liegt = 0.0                                    # so viele Stueck blieben beim letzten Verkauf liegen
         self.z = random.Random(f"{profil}-{saat}")
         self.z2 = random.Random(f"spaeter dazu-{profil}-{saat}")      # fuer neue Lagen, damit die alten Saaten ihren Ablauf behalten
         self.z3 = random.Random(f"Datei loeschen-{profil}-{saat}")    # ebenso
@@ -887,9 +888,9 @@ class Lauf:
         rest = b.bot * b.kurs
         if any("abbruch" in r for r in res) or "Notverkauf ist abgebrochen" in str(gemeldet):
             self.bruch("R6", f"Kill-Switch abgebrochen: {gemeldet}")
-        if rest > self.rest_eur and not gemeldet:
+        if b.bot > self.rest_erlaubt() and not gemeldet:
             self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, gemeldet wurde nichts: {res}")
-        elif rest > self.rest_eur:
+        elif b.bot > self.rest_erlaubt():
             self.statistik["kill: Rest gemeldet"] += 1
             unterwegs = sum(abs(o["quantity"]) - o["filled"] for o in b.offen() if o["quantity"] < 0)
             if b.bot - unterwegs > 0.01 * max(b.bot, 1e-9) and (b.bot - unterwegs) * b.kurs > 5:
@@ -946,7 +947,7 @@ class Lauf:
             if not self.unterwegs():
                 self.nachgekauft_umbuchen(self.abweichung())
             unbekannt = w.b.bot - w.journal
-            if self.rest_eur > 1 and 1e-6 < unbekannt <= self.rest_eur / w.b.kurs and not self.unterwegs():
+            if (self.rest_eur > 1 or unbekannt * w.b.kurs > 1) and 1e-6 < unbekannt <= self.rest_erlaubt() and not self.unterwegs():
                 w.b.bot, w.b.mensch = round(w.b.bot - unbekannt, 9), round(w.b.mensch + unbekannt, 9)
             eigene, zahl = w.ordner / "eigene_bestaende.json", {TK: round(w.b.mensch, 6)} if w.b.mensch > 1e-6 else {}
             if state_file.lesen(eigene)[1] != zahl:
@@ -1056,14 +1057,22 @@ class Lauf:
         z = self.w.zustand
         return bool(z.get("absicht") or z.get("notverkauf") or self.w.b.offen())
 
+    def rest_erlaubt(self):
+        """So viele Stueck duerfen ohne Meldung liegen bleiben: unter 1 Euro, oder weniger, als sich mit den erlaubten Nachkommastellen verkaufen laesst"""
+        return max(self.rest_eur / self.w.b.kurs, 10.0 ** -self.w.b.stellen)
+
     def abweichung(self):
         """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Weniger als 0,00001 Stueck laesst
-        sich nicht handeln, so ein Rest bleibt liegen. Hat der Bot alles verkauft, auch einer unter 1 Euro: Den nimmt der Broker nicht an.
+        sich nicht handeln, so ein Rest bleibt liegen. Hat der Bot alles verkauft, auch einer unter 1 Euro oder hinter der letzten erlaubten
+        Nachkommastelle: Den nimmt der Broker nicht an. Er liegt dann auch nach dem naechsten Kauf noch da.
         Fehlt weniger als 1 Euro, traegt der Bot es ohne Rueckfrage aus. Handelt ein Mensch oft winzige Mengen, summiert sich das auf ein
         paar Euro."""
         diff = self.w.b.bot - self.w.journal
-        spielraum = max(1e-5, 0.002 * max(self.w.journal, 0), self.rest_eur / self.w.b.kurs if self.rest_eur > 1 or not self.w.journal else 0.0)
-        return diff if abs(diff) > spielraum else 0.0
+        rest = self.rest_erlaubt()
+        if not self.w.journal:
+            self.liegt = diff if 0 < diff <= rest else 0.0
+        spielraum = max(1e-5, 0.002 * max(self.w.journal, 0), rest if self.rest_eur > 1 or not self.w.journal else 0.0)
+        return diff if not -spielraum <= diff <= max(spielraum, self.liegt + 1e-5) else 0.0
 
     def nachgekauft_umbuchen(self, diff):
         """Ein Mensch hat Stuecke des Bots verkauft und danach gekauft. Der Bot traegt den Verkauf aus und haelt die neuen fuer die des

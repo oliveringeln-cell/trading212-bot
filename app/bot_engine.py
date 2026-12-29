@@ -179,6 +179,7 @@ class BotEngine:
         self._swing_last_summary = 0.0
         self._fx_cache: dict[str, tuple[str, float]] = {}              # Waehrungspaar -> (Datum, Instrument->Konto-Faktor)
         self._etf = None                                               # ETF-Modus (app/etf_modus.py), erst bei Bedarf angelegt
+        self._etf_sperre = threading.RLock()                           # und nur einmal (siehe _etf_modus)
         self._etf_warnung = ""                                         # Tag der letzten Warnung "ETF-Bestand ohne Verwaltung"
 
     # ------------------------------------------------------------------
@@ -765,11 +766,13 @@ class BotEngine:
             return None
 
     def _etf_modus(self):
-        """Verwalter des ETF-Modus. Der Import steht hier, weil app/etf_modus.py selbst dieses Modul benutzt."""
-        if self._etf is None:
-            from app.etf_modus import EtfModus
-            self._etf = EtfModus(self)
-        return self._etf
+        """Verwalter des ETF-Modus. Der Import steht hier, weil app/etf_modus.py selbst dieses Modul benutzt.
+        Mit eigener Sperre: Fragen zwei Threads zugleich zum ersten Mal, gaebe es sonst zwei, und einer kennt die Order des anderen nicht."""
+        with self._etf_sperre:
+            if self._etf is None:
+                from app.etf_modus import EtfModus
+                self._etf = EtfModus(self)
+            return self._etf
 
     def _etf_bestand_warnung(self, settings: dict, positions: list) -> None:
         """Der Bot laeuft in einem anderen Modus, haelt aber noch ETF-Anteile (oder eine ETF-Order ist noch ungeklaert):
@@ -2529,8 +2532,9 @@ class BotEngine:
                     da = (bestand[ticker].quantity if ticker in bestand else 0.0) if abgerufen else None
                     if self._stop_hat_verkauft(ticker, da, eigene, menge - schon_weg, settings):
                         # Der Trade bleibt offen, nach dem naechsten Start bucht ihn der Abgleich mit dem echten Kurs.
-                        errors.append(f"{ticker}: Der Stop im Markt hat wohl gerade verkauft, die Order-Historie zeigt es noch nicht. Der "
-                                      f"Kill-Switch hat hier nichts mehr gesendet. Bitte in der App prüfen.")
+                        warum = ("hat wohl gerade verkauft, die Order-Historie zeigt es noch nicht" if abgerufen else
+                                 "ist weg, und das Depot ist nicht abrufbar. Ob er verkauft hat, ist offen")
+                        errors.append(f"{ticker}: Der Stop im Markt {warum}. Der Kill-Switch hat hier nichts mehr gesendet. Bitte in der App prüfen.")
                         continue
                     if eigene or (da is not None and abs(menge - schon_weg - da) > 1e-4):
                         # Hat ein Mensch eben noch Stuecke des Bots in der App verkauft? Haelt er selbst welche, ginge die volle Menge jetzt

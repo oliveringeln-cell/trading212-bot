@@ -115,6 +115,7 @@ class EtfModus:
         self._geprueft: dict[str, str] = {}      # Ticker -> Tag der letzten erfolgreichen Pruefung (ISIN, Waehrung)
         self._vergeblich: dict[tuple[float, str], tuple[int, float]] = {}      # (Sendezeit der Order, was) -> (Blicke, letzter), siehe _blicke
         self._durchgesehen = False               # nach dem Start schon nach vergessenen Verkaeufen gesucht? (siehe _vergessene_suchen)
+        self._suche_haengt = ""                  # woran das liegt, wenn die Suche noch nicht fertig ist
         self._im_fenster = ""                    # Tag, an dem der Bot zuletzt im Handelsfenster lief (siehe _feierabend)
         self._hindernis = ""                     # was heute zuletzt im Weg stand
 
@@ -395,7 +396,7 @@ class EtfModus:
 
         # 4) Handeln, hoechstens eine Order je Durchlauf
         if not alles_bekannt:
-            self._hindernis = "Die Order-Historie ist nicht abrufbar"
+            self._hindernis = self._suche_haengt
             return
         self._handeln(ticker, pos, free_cash, nur_verkaufen, settings)
 
@@ -530,11 +531,14 @@ class EtfModus:
                 for o in offen:
                     menge = zahl(o.get("quantity")) or 0.0
                     if (menge < 0 or str(o.get("side") or "").upper() == "SELL") and str(o.get("id")) not in bekannt | {v.order_id for v, _, _ in fertig}:
-                        if von_mensch(o) is None:
-                            return False           # Herkunft fehlt. In der Historie steht sie sicher, also warten, bis die Order dort ist
+                        if von_mensch(o) is None:   # In der Historie steht die Herkunft sicher, also warten, bis die Order dort ist
+                            self._suche_haengt = (f"In {tk} wartet eine Verkaufs-Order, und Trading 212 nennt ihre Herkunft nicht. Bis sie "
+                                                  f"ausgeführt ist, handelt der Bot nicht")
+                            return False
                         gefunden.append((tk, str(o.get("id")), abs(menge), be.time.time()))
         except Exception:
             logger.warning("ETF-Modus: Orders nicht abrufbar. Ob der Bot einen Verkauf vergessen hat, prueft der naechste Durchlauf", exc_info=True)
+            self._suche_haengt = "Die Order-Historie ist nicht abrufbar"
             return False
         if self._offene() or (self.e._stop_event.is_set() and not not_aus):
             return False                           # der Kill-Switch kam dazwischen, dann koennte der Verkauf seiner sein
@@ -557,7 +561,11 @@ class EtfModus:
         if self.e.dry_run:
             return True
         alles_klar, eigene = True, self.e._eigene_bestaende(settings)
-        for tk in sorted({t["ticker"] for t in self._lose()}):
+        titel = sorted({t["ticker"] for t in self._lose()})
+        if self.st.get("frage") not in (None, *titel):      # ausgetragen, aber das Programm endete, bevor es hier stand. Die Sperre loest ein Mensch
+            self.st["frage"] = None                # sonst gaelte sie beim naechsten Kauf als laengst beantwortet
+            self._speichern(pflicht=False)
+        for tk in titel:
             lose = self._lose(tk)
             journal = sum(float(t["quantity"]) for t in lose)
             depot = float(pos[tk].quantity) if tk in pos else 0.0
@@ -611,15 +619,16 @@ class EtfModus:
         beleg = None if eigene else self._handverkauf(tk, journal, depot, settings)      # mit eigenen: Wessen verkauft wurden, weiss nur der Mensch
         if beleg:
             fehlt = beleg[2]                       # evtl. mehr als fehlt (er hat danach selbst welche gekauft) oder erst ein Teil davon
+            text = f"In {tk} wurden {fehlt:g} Stück außerhalb des Bots verkauft."
+            if aktiv:                              # Erst sperren, dann buchen: Endet das Programm dazwischen, kaufte er sie sonst ohne Freigabe zurueck
+                text += " Der Bot kauft erst nach Freigabe wieder. Freigabe: data/order_unklar.json löschen."
+                self._sperren(tk, text)
+            if gefragt:                            # ebenfalls vorher, sonst zoege er mit der Frage auch diese Sperre zurueck
+                self.st["frage"] = None
+                self._speichern()
             if not self._verkauf_buchen(tk, fehlt, beleg[0], "Abgleich: von Hand verkauft", beleg[1], "broker", settings):
                 return
-            self.st["frage"] = None
-            self._speichern()
             self._fehlt_seit.pop(tk, None)
-            text = f"In {tk} wurden {fehlt:g} Stück außerhalb des Bots verkauft."
-            if aktiv:
-                self._sperren(tk, f"{text} Der Bot kauft erst nach Freigabe wieder. Freigabe: data/order_unklar.json löschen.")
-                text += " Der Bot kauft erst nach Freigabe wieder. Freigabe: data/order_unklar.json löschen."
             self._melden(f"hand-{tk}", f"ETF-Modus: {tk} von Hand verkauft", f"{text} Das Journal ist angepasst.", settings)
         elif n >= FRAGE_NACH and _voll(journal - fehlt, journal):
             self._geduldet[tk] = fehlt
