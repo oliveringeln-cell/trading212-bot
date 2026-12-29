@@ -10,12 +10,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 
 logger = logging.getLogger("state_file")
 
 OK, FEHLT, KAPUTT = "ok", "fehlt", "kaputt"
+SCHLOSS = threading.Lock()      # Bot-Thread und Kill-Switch schreiben dieselben Dateien. Die .tmp-Datei darf immer nur einer benutzen
 
 
 def _keine_zahl(text: str):
@@ -45,12 +47,13 @@ def schreiben(path: Path, data: dict, mit_sicherung: bool = True) -> None:
     """Schreibt `data` unteilbar. Wirft bei Fehlern (Datentraeger voll, keine Rechte): Der Aufrufer entscheidet,
     was dann gilt."""
     path = Path(path)
-    if mit_sicherung and lesen(path)[0] == OK:      # nur eine lesbare Fassung wird zur Sicherung
-        try:
-            _ersetzen(sicherung(path), path.read_text(encoding="utf-8-sig"))
-        except OSError:
-            logger.warning("Sicherung von %s nicht schreibbar.", path.name, exc_info=True)
-    _ersetzen(path, json.dumps(data, ensure_ascii=False, indent=1, default=float))      # default: Zahlen aus numpy
+    with SCHLOSS:
+        if mit_sicherung and lesen(path)[0] == OK:      # nur eine lesbare Fassung wird zur Sicherung
+            try:
+                _ersetzen(sicherung(path), path.read_text(encoding="utf-8-sig"))
+            except OSError:
+                logger.warning("Sicherung von %s nicht schreibbar.", path.name, exc_info=True)
+        _ersetzen(path, json.dumps(data, ensure_ascii=False, indent=1, default=float))      # default: Zahlen aus numpy
 
 
 def loeschen(path: Path) -> None:

@@ -61,6 +61,7 @@ import app.journal as jm
 import app.risk_manager as rm
 import app.state as sm
 import app.trading212_client as tc
+from app import state_file
 from app.kalender import us_offen
 from app.market_data import MarketDataError
 from app.state import BotState
@@ -91,6 +92,7 @@ for m in (be, jm, rm, sm, em):
 be.pd = SimpleNamespace(Timestamp=_TS, DataFrame=pd.DataFrame)
 Uhr.vor = classmethod(lambda cls, s=0.0: WELT.schlafen(s))
 be.threading = W.threading_ersatz(lambda: WELT)
+state_file.SCHLOSS = be.threading.Lock()
 os.fsync = lambda fd: None
 _echt_replace, _echt_connect = os.replace, sqlite3.connect
 
@@ -507,6 +509,8 @@ def knopf(name, alles=False):
                 if not any(t in text and "zu viel" in text for text in r["errors"]):
                     verstoss("I3b", f"Kill-Switch hat Stuecke eines Menschen in {t} verkauft und sagt es nicht: {r}")
             S.zu_viel.clear()
+            if "Notverkauf ist abgebrochen" in str(r["errors"]):
+                verstoss("I8", f"Programmfehler im Kill-Switch: {r['errors']}")
             S.kills.append((Uhr.mono, r))
             S.gekillt = Uhr.mono if not laeuft() and S.e is e else None
             spur(f"KILL FERTIG {r}")

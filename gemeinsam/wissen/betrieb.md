@@ -1,6 +1,6 @@
 # Betrieb
 
-Stand: 2026-12-28 · Wo der Bot gerade läuft: `../stand.md`
+Stand: 2026-12-29 · Wo der Bot gerade läuft: `../stand.md`
 
 ## Nie zwei Live-Instanzen
 1. Vor einem Start woanders den laufenden Bot beenden und prüfen, dass kein Python-Prozess mehr läuft.
@@ -12,6 +12,7 @@ Stand: 2026-12-28 · Wo der Bot gerade läuft: `../stand.md`
 Journal, Stops und Zustand in `data/` gehören zu genau einem Konto. Vor dem Wechsel (z. B. Übungskonto → echtes Konto): Bot beenden, den Ordner `data/` umbenennen, z. B. in `data-uebung-2027-01`, nichts löschen. Dann die neuen Schlüssel eintragen und starten. Der Bot legt `data/` neu an.
 - Vergisst es jemand, meldet der Bot einmal am Tag „anderes Konto als bisher“ und handelt nicht. Auch der Kill-Switch verkauft dann nichts nach dem alten Journal. Woran er es merkt: `data/konto.json` enthält einen Fingerabdruck des Kontos, nie die Nummer.
 - Neue Schlüssel für **dasselbe** Konto ändern nichts. Meldet er es trotzdem: `data/konto.json` löschen.
+- Nach jedem Programmstart fragt er einmal nach der Kontonummer. Bis Trading 212 sie nennt, handelt er nicht, meist sind das Sekunden.
 - Beim Umzug auf einen anderen Rechner mit demselben Konto den ganzen Ordner `data/` mitnehmen, samt `konto.json`.
 
 ## Sperren, die nur ein Mensch löst
@@ -54,6 +55,7 @@ Auf den Bildschirm kommen sie nur auf dem Mac. Unter Windows und auf dem Server 
 | „Kauf … berichtigt“ | Beim Kauf war die Order-Historie gestört, der Bot hat die Stückzahl aus dem Depot geschätzt. Jetzt steht die wirkliche Zahl im Journal | Nichts. Die übrigen Stücke sind deine und gehören in `eigene_bestaende.json` |
 | „Trend-Ausstieg … heute nicht geprüft“ | Yahoo liefert keine aktuellen Tageskerzen. Der Stop gilt weiter | Nichts |
 | „anderes Konto als bisher“ | Die Schlüssel in der `.env` gehören zu einem anderen Konto als `data/` | Siehe „Neues Konto“ oben |
+| „Kontonummer fehlt, der Bot ruht“ | Trading 212 nennt sie seit dem Programmstart nicht. Der Bot weiß nicht, ob `data/` zu diesem Konto gehört, und handelt nicht. Offene Trades schützt nur der Stop im Markt | Meist eine Störung, er fragt jede Minute wieder. Bleibt es länger als eine Stunde so: in der App nachsehen, ob der Schlüssel noch gilt |
 | „Uhr des Rechners geht falsch“ | Sie weicht mehr als 100 Sekunden von der Uhr bei Trading 212 ab. Der Bot kauft dann nichts, der ETF-Modus handelt gar nicht | Uhr automatisch stellen lassen. Danach geht es von selbst weiter |
 | „Kauf nicht möglich“ | In `data/` lässt sich nichts speichern (Platte voll, keine Rechte). Dann kauft der Bot nichts | Ursache beheben |
 | „Journal nicht beschreibbar“ | Gekauft ist, aber `data/journal.db` ist gerade gesperrt (in einem anderen Programm offen, Platte voll) | Anderes Programm schließen. Der Bot trägt den Kauf nach |
@@ -62,6 +64,7 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 
 ## Kill-Switch und Pause
 - Der Kill-Switch stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt.
+- Solange im Dashboard „Kill-Switch läuft“ steht, das Programm nicht beenden. Danach steht dort das Ergebnis.
 - Nennt die Antwort Fehler („läuft noch“, „ungeklärt“, „noch nicht ausgeführt“, „schon unterwegs“, „nicht gesendet“, „keinen Stop im Markt“, „Stop ließ sich nicht stornieren“): in der App nachsehen und dort zu Ende bringen. Nach dem Kill läuft kein Bot mehr, der später noch aufräumt. Der Fehler steht bis zum nächsten Start im Dashboard.
 - Verkauft wird nur, was sicher dem Bot gehört. Liegt weniger da, als er erwartet, sendet er nichts und sagt es: Es könnten deine Stücke sein.
 - Ist `data/journal.db` beschädigt oder gesperrt, gilt dasselbe: Titel mit Stop im Markt, im ETF-Modus den ETF ohne deine bestätigten Stücke. Die Meldung „Journal nicht lesbar“ nennt sie. Den Rest in der App verkaufen.

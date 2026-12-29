@@ -1334,7 +1334,7 @@ def test_a46_anderes_konto_im_selben_ordner():
     assert im_journal(e) == b.gehoert("bot") == 1.53 and e.ruhe_grund != "anderes Konto als bisher"
     n, x = konto(7, antwort=httpx.Response(502, text="Bad Gateway"))
     tick(x)
-    assert x.ruhe_grund != "anderes Konto als bisher", "nicht abrufbar: Offene Trades brauchen ihren Stop, also weiter wie bisher"
+    assert x.ruhe_grund == "Trading 212 nennt die Kontonummer nicht", "nicht abrufbar: abwarten, siehe test_h6 in test_befunde_pr26.py"
     n, x = konto(7)
     datei.unlink()                                    # ein Mensch gibt frei
     tick(x)
