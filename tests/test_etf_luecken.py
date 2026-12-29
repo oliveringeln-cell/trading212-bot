@@ -1105,6 +1105,241 @@ def test_76_kill_neben_wartendem_teilverkauf():
     print("OK 76: Teilverkauf und Notverkauf laufen zugleich -> beide genau einmal gebucht")
 
 
+# ================================================================ Nach dem Start: Kennt der Bot alle seine Verkaeufe?
+def vergessen(w, *plan):
+    """Der Kill-Switch verkauft bei voller Platte, gleich danach endet das Programm: Der Verkauf steht weder im Journal noch in der Zustandsdatei.
+    Eine Stunde spaeter ist wieder Platz, und der Bot startet neu. plan: was mit den Orders passiert, siehe FakeBroker."""
+    w.b.plan = list(plan)
+    with platte_voll(), journal_gesperrt("log_exit"):
+        w.e.kill()
+    w.b.plan = []; Uhr.weiter(3600); MELDUNGEN.clear(); w.neustart()
+
+
+def mit_eigenen(w):
+    """Der Mensch haelt 4 eigene Stuecke desselben ETF und hat sie eingetragen."""
+    w.b.pos[TK] = (w.broker + 4.0, 100.0); w.eigene(4.0)
+    return w
+
+
+def liste_zeigt(w, *weg, **anders):
+    """In der Liste der offenen Orders fehlen diese Felder, andere haben einen anderen Wert. Dazu stehen dort Eintraege, die niemand lesen kann."""
+    echt = type(w.b).get_open_orders
+    w.b.get_open_orders = lambda: ["kaputt", None, *({k: v for k, v in {**o, **anders}.items() if k not in weg} for o in echt(w.b))]
+
+
+def test_77_notverkauf_vergessen():
+    """Der Bot hat seinen Notverkauf vergessen (Platte voll, Programm beendet). In der Order-Historie findet er ihn wieder und traegt ihn genau einmal
+    nach. Er verkauft nichts zum zweiten Mal, die 4 Stuecke des Menschen bleiben. Auch wenn er inzwischen in einem anderen Modus laeuft."""
+    for modus in ("etf", "swing"):
+        w = mit_eigenen(halten()); Boerse.kurs = 98.0; vergessen(w); Boerse.lage, w.s["strategy_mode"] = "tief", modus
+        assert w.journal == 5.0 and w.broker == 4.0
+        w.tick(4)
+        assert w.b.nr == 2 and w.broker == 4.0 and w.verkauft() == [(5.0, 98.0)], (modus, w.orders, w.verkauft())
+        titel = [t for t, _ in MELDUNGEN if TK in t]
+        assert titel == [f"Trading212-Bot: ETF-Modus: Verkauf von {TK} nachgetragen", f"Trading212-Bot: Verkauf {TK}"], MELDUNGEN
+        assert meldung("ein Verkauf des Bots über 5 Stück") and w.e.journal.get_trades(1)[0]["exit_reason"] == em.NOTVERKAUF
+        MELDUNGEN.clear(); w.neustart(); w.tick(3)
+        assert not meldung(TK) and w.b.nr == 2, "nach dem naechsten Neustart ist nichts mehr nachzutragen"
+    print("OK 77: vergessener Notverkauf wird gefunden und einmal nachgetragen")
+
+
+def test_78_vergessener_notverkauf_wartet_noch():
+    """Dasselbe nach Boersenschluss: Der Verkauf liegt noch als offene Order da. Der Bot wartet auf ihn, sendet keinen zweiten und bucht ihn nach der
+    Ausfuehrung. Er erkennt ihn auch, wenn die Liste Verkaeufe ohne Minuszeichen zeigt oder Angaben darin fehlen."""
+    for bar, weg, anders in ((1000.0, (), {}), (1000.0, (), {"quantity": 5.0}), (100.0, ("side", "type"), {})):
+        w = halten(bar=bar); q = bar / 200; mit_eigenen(w); vergessen(w, "wartet"); liste_zeigt(w, *weg, **anders); Boerse.lage = "tief"; w.tick(5)
+        assert w.b.nr == 2 and w.journal == q and meldung(f"über {q:g} Stück") and meldung("wartet noch"), (weg, anders, w.b.nr, MELDUNGEN)
+        w.b.ausfuehren(); w.tick(3)
+        assert w.b.nr == 2 and w.broker == 4.0 and w.verkauft() == [(q, 100.0)], (weg, anders, w.verkauft())
+    print("OK 78: vergessener Notverkauf, der noch wartet -> kein zweiter, spaeter gebucht")
+
+
+def test_79_herkunft_der_offenen_order_fehlt():
+    """In der Liste der offenen Orders steht ein Verkauf, aber nicht, wer ihn gesendet hat. Der Bot raet nicht und handelt so lange nicht. Nach der
+    Ausfuehrung steht die Herkunft in der Historie: Seinen eigenen traegt er als Notverkauf nach, den des Menschen als Verkauf von Hand."""
+    for vom_bot in (True, False):
+        w = halten()
+        if vom_bot:
+            vergessen(w, "wartet")
+        else:
+            w.b.offen.append(w.b._zeile("hand1", TK, -5.0, "NEW")); w.neustart()
+        liste_zeigt(w, "initiatedFrom"); Boerse.lage, nr = "tief", w.b.nr; w.tick(5)
+        assert w.b.nr == nr and w.journal == 5.0 and not MELDUNGEN, (vom_bot, w.orders, MELDUNGEN)
+        w.b.ausfuehren(); w.tick(5)
+        assert w.b.nr == nr and w.verkauft() == [(5.0, 100.0)] and meldung("nachgetragen") == vom_bot and meldung("von Hand verkauft") != vom_bot, MELDUNGEN
+    print("OK 79: Herkunft einer offenen Order unbekannt -> warten, bis sie in der Historie steht")
+
+
+def test_80_fremde_orders_sind_nicht_vergessen():
+    """Beim Start liegen Orders bei Trading 212, die der Bot nicht kennt: ein Verkauf aus der App, ein Limit-Auftrag eines anderen Programms, ein
+    Verkauf eines anderen Titels. Keine davon ist sein vergessener Verkauf, er handelt normal weiter. Ebenso ein wartender Kauf."""
+    for nr, tk, menge, art in (("hand1", TK, -4.0, "MARKET"), ("900", TK, -4.0, "LIMIT"), ("901", "AAPL_US_EQ", -4.0, "MARKET"), ("902", TK, 0.5, "MARKET")):
+        w = mit_eigenen(halten("tief")); w.b.offen.append(w.b._zeile(nr, tk, menge, "NEW")); w.b.offen[0]["order"]["type"] = art; w.neustart(); w.tick(3)
+        assert w.orders == [5.0, -5.0] and not w.lose and not meldung("nachgetragen"), (nr, art, w.orders, MELDUNGEN)
+    w = halten("hoch"); w.b.mensch(TK, -2.0); w.neustart(); w.tick(5)                # in der App verkauft, waehrend der Bot aus war
+    assert w.verkauft() == [(2.0, 100.0)] and meldung("2 Stück außerhalb des Bots verkauft") and not meldung("nachgetragen"), MELDUNGEN
+    print("OK 80: fremde Orders haelt der Bot nicht fuer seinen vergessenen Verkauf")
+
+
+def test_81_historie_nach_dem_neustart_nicht_abrufbar():
+    """Nach dem Neustart zeigt Trading 212 die Order-Historie nicht. Ob ein Verkauf vergessen ist, weiss der Bot dann nicht, also handelt er nicht, und
+    abends steht das in der Meldung. Hat er einmal nachgesehen, haelt ihn ein Ausfall nicht mehr auf."""
+    w = halten("tief"); w.neustart(); w.b.historie_weg = True; w.tick(3); w.am("2027-01-13 17:01")
+    assert w.orders == [5.0] and meldung("Grund: Die Order-Historie ist nicht abrufbar"), (w.orders, MELDUNGEN)
+    w.b.historie_weg = False; w.am("2027-01-14 10:00", 2)
+    assert w.orders == [5.0, -5.0]
+    w = halten("hoch"); w.neustart(); w.tick(); w.b.historie_weg = True; Boerse.lage = "tief"; w.am("2027-01-14 10:00", 2)
+    assert w.orders == [5.0, -5.0], w.orders
+    print("OK 81: ohne Order-Historie wird nach einem Neustart nicht gehandelt")
+
+
+def test_82_noch_einmal_gedrueckt():
+    """Nach dem Neustart drueckt der Mensch sicherheitshalber noch einmal auf den Kill-Switch, und die Platte ist immer noch voll. Es geht kein zweiter
+    Verkauf raus, seine 4 Stuecke bleiben. Das gilt auch, wenn der erste noch auf die Boerse wartet."""
+    for plan in ((), ("wartet",)):
+        w = mit_eigenen(halten()); vergessen(w, *plan)
+        with platte_voll(), journal_gesperrt("log_exit"):
+            zu, fehler, _ = druecken(w)
+        assert w.b.nr == 2 and w.broker == (9.0 if plan else 4.0) and (not zu and any("schon unterwegs" in f for f in fehler) if plan else zu == [TK]), (plan, zu, fehler)
+    print("OK 82: zweimal Kill-Switch bei voller Platte -> ein Verkauf")
+
+
+def test_83_nur_der_vergessene_wird_nachgetragen():
+    """In der Historie stehen zwei Verkaeufe, deren Nummern der Bot nicht kennt. Der erste ist laengst gebucht: Damals ging die Antwort verloren und
+    spaeter auch die Zustandsdatei. Der zweite ist ein halb ausgefuehrter Notverkauf, den er vergessen hat. Nachgetragen wird nur der zweite."""
+    with zwei_etfs() as w:
+        Zwei.soll = {ETF: 0.5, ETF2: 0.3}; w.tick(4); Zwei.soll = {ETF: 0.35, ETF2: 0.0}
+        w.b.plan = ["ok", "unklar_da"]; w.am("2027-01-13 10:00", 4)
+        assert [(o["ticker"], round(o["stueck"], 6)) for o in w.b.orders[2:]] == [(TK2, -3.0), (TK, -1.5)] and w.journal == 3.5, w.b.orders
+        vergessen(w, "teil", *["abgelehnt"] * 9); (w.ordner / "etf_modus.json").unlink(); w.neustart()
+        assert w.journal == 3.5 and w.broker == 1.75
+        Zwei.soll = {ETF: 0.175, ETF2: 0.0}; w.tick(5)
+        assert w.journal == 1.75 and sorted(w.verkauft()) == [(1.5, 100.0), (1.75, 100.0), (3.0, 100.0)], w.verkauft()
+    print("OK 83: ein laengst gebuchter Verkauf ohne Nummer wird nicht noch einmal gebucht")
+
+
+def test_84_fruehere_verkaeufe_verdecken_nichts():
+    """Der Bot hat einen Notverkauf vergessen. Davor hatte er schon einmal alles verkauft und neu gekauft, oder der Mensch hatte von Hand verkauft. Das
+    aendert nichts: Der vergessene wird gefunden."""
+    w = halten("tief"); w.tick(); Boerse.lage = "hoch"; w.am("2027-01-14 10:00"); mit_eigenen(w); vergessen(w); Boerse.lage = "tief"; w.tick(4)
+    assert w.verkauft() == [(5.0, 100.0), (5.0, 100.0)] and w.broker == 4.0 and w.b.nr == 4, (w.verkauft(), w.orders)
+    w = halten(); w.b.mensch(TK, -2.0); w.tick(4)
+    assert w.journal == 3.0
+    vergessen(w); w.tick(4)
+    assert sorted(w.verkauft()) == [(2.0, 100.0), (3.0, 100.0)] and meldung("ein Verkauf des Bots über 3 Stück"), (w.verkauft(), MELDUNGEN)
+    print("OK 84: fruehere Verkaeufe verdecken den vergessenen nicht")
+
+
+def test_85_vom_menschen_schon_bestaetigt():
+    """Der vergessene Verkauf stand lange nicht in der Historie, der Bot hat gefragt, und der Mensch hat den Bestand im Depot bestaetigt. Taucht der
+    Verkauf spaeter doch auf, zaehlt er nicht noch einmal, auch nicht nach einem Neustart. Und er gilt nie als Verkauf von Hand."""
+    w = halten(); w.b.historie_nach = 1e9; vergessen(w, "teil", *["abgelehnt"] * 9); w.tick(5)
+    for zeile in w.b.historie:
+        zeile["sichtbar_ab"] = 0.0
+    w.b.historie_nach = 0.0; w.tick(8)
+    assert w.journal == 5.0 and w.broker == 2.5 and w.sperre.exists() and meldung("Bestand unklar") and not meldung("außerhalb des Bots"), MELDUNGEN
+    w.sperre.unlink(); w.tick()
+    assert w.verkauft() == [(2.5, 100.0)] and meldung("2.5 Stück sind aus dem Journal ausgetragen")
+    w.neustart(); w.tick(5); w.gleich()
+    assert w.verkauft() == [(2.5, 100.0)] and not meldung("nachgetragen"), (w.verkauft(), MELDUNGEN)
+    print("OK 85: was der Mensch bestaetigt hat, wird nicht noch einmal ausgetragen")
+
+
+def test_86_zwei_etfs_einer_bestaetigt():
+    """Zwei ETFs: Den ersten hat der Mensch verkauft und den Bestand bestaetigt. Beim zweiten hat der Bot vorher seinen Notverkauf vergessen, die Historie
+    war so lange nicht abrufbar. Sobald sie da ist, traegt er ihn als Notverkauf nach."""
+    with zwei_etfs() as w:
+        Zwei.soll = {ETF: 0.4, ETF2: 0.3}; w.tick(4); w.b.hand_sichtbar = False; w.b.mensch(TK2, -3.0); vergessen(w); w.b.historie_weg = True; w.tick(10)
+        assert w.zustand["frage"] == TK2 and len(w.lose) == 2
+        w.sperre.unlink(); w.tick()
+        assert w.verkauft() == [(3.0, 100.0)] and {t["ticker"] for t in w.lose} == {TK}
+        w.b.historie_weg = False; Zwei.soll = {ETF: 0.0, ETF2: 0.0}; w.tick(3)
+        letzter = w.e.journal.get_trades(1)[0]
+        assert not w.lose and len(w.orders) == 4 and (letzter["ticker"], letzter["exit_reason"]) == (TK, em.NOTVERKAUF), (w.orders, dict(letzter))
+    print("OK 86: die Antwort zum einen ETF verdeckt nicht den vergessenen Verkauf im anderen")
+
+
+def test_87_mehrere_vergessene():
+    """Der Notverkauf ging in zwei Haelften raus, oder es waren zwei ETFs. Der Bot findet alle, ordnet sie dem richtigen Titel zu und bucht jeden einmal."""
+    w = halten(); vergessen(w, "teil"); Boerse.lage = "tief"; w.tick(5)
+    assert w.verkauft() == [(2.5, 100.0), (2.5, 100.0)] and not w.lose and w.b.nr == 3 and sum("nachgetragen" in t for t, _ in MELDUNGEN) == 2, MELDUNGEN
+    for plan in ((), ("wartet", "wartet")):
+        with zwei_etfs() as w:
+            Zwei.soll = {ETF: 0.4, ETF2: 0.3}; w.tick(4); vergessen(w, *plan); Zwei.soll = {ETF: 0.0, ETF2: 0.0}; w.tick(2)
+            texte = [f"{titel} {text}" for titel, text in MELDUNGEN if "nachgetragen" in titel]
+            assert len(texte) == 2 and f"{TK2} nachgetragen" in texte[0] and "über 3 Stück" in texte[0] and "über 4 Stück" in texte[1], (plan, texte)
+            w.b.ausfuehren(); w.tick(3)
+            assert not w.lose and w.b.nr == 4 and sorted(w.verkauft()) == [(3.0, 100.0), (4.0, 100.0)], (plan, w.verkauft(), w.b.nr)
+    print("OK 87: mehrere vergessene Verkaeufe -> jeder einmal, beim richtigen Titel")
+
+
+def test_88_zustandsdatei_verloren_waehrend_ein_verkauf_wartet():
+    """Ein Teilverkauf wartet bei Trading 212, da geht die Zustandsdatei verloren, und der Bot startet neu. Er wird genau dann ausgefuehrt, waehrend der Bot
+    nach ihm sucht, und steht deshalb unter den offenen Orders und in der Historie. Er zaehlt trotzdem nur einmal."""
+    w = halten("mitte"); w.b.plan = ["wartet"]; w.tick(); (w.ordner / "etf_modus.json").unlink(); w.neustart(); echt = w.b.get_order_history
+
+    def historie(*a, **k):
+        w.b.ausfuehren()
+        return echt(*a, **k)
+    w.b.get_order_history = historie; w.tick(4); w.gleich()
+    assert w.b.nr == 2 and w.verkauft() == [(3.33, 100.0)] and w.journal == 1.67, (w.b.nr, w.verkauft(), w.journal)
+    print("OK 88: Zustandsdatei verloren -> der wartende Verkauf wird gefunden und zaehlt einmal")
+
+
+def test_89_kill_waehrend_der_suche():
+    """Der Bot sucht nach dem Start gerade in der Historie, da drueckt der Mensch auf den Kill-Switch, und der verkauft. Diesen Verkauf hat der Bot nicht
+    vergessen, er wird nicht doppelt nachgetragen."""
+    w = halten("mitte"); w.neustart(); w.e._KILL_WARTEZEIT_S = 0.05; echt, gedrueckt = w.b.get_order_history, []
+
+    def historie(*a, **k):
+        if not gedrueckt:
+            gedrueckt.append(threading.Thread(target=w.e.kill)); gedrueckt[0].start(); gedrueckt[0].join(20)
+        return echt(*a, **k)
+    w.b.get_order_history = historie; w.tick()
+    assert w.orders == [5.0, -5.0] and len(w.zustand["notverkauf"]) == 1 and not meldung("nachgetragen"), (w.orders, MELDUNGEN)
+    Boerse.lage = "tief"; w.neustart(); w.tick(3)
+    assert w.verkauft() == [(5.0, 100.0)] and w.b.nr == 2
+    print("OK 89: Kill-Switch waehrend der Suche -> sein Verkauf gilt nicht als vergessen")
+
+
+def test_90_trockenlauf_sucht_nicht():
+    """Ein zweiter Rechner laeuft im Trockenlauf am selben Konto. Die echten Verkaeufe dort sind nicht seine, sein Papier-Bestand bleibt."""
+    w = Welt(dry_run=True); Boerse.lage = "hoch"; w.tick(); w.b.historie.append(w.b._zeile("900", TK, -5.0, "FILLED", -5.0, 100.0)); w.neustart(); w.tick(3)
+    assert w.journal == 5.0 and not w.verkauft() and not meldung("nachgetragen"), MELDUNGEN
+    print("OK 90: der Trockenlauf traegt keine echten Verkaeufe nach")
+
+
+# ================================================================ Mehr oder weniger da als gedacht
+def test_91_unbekannte_stuecke():
+    """Im Depot liegt mehr vom ETF, als Journal und eigene Bestaende erklaeren. Bis 1 Euro ist das ein Rest, und der Bot kauft weiter. Darueber kauft er
+    nichts und fragt, auch wenn Trading 212 gerade keinen Kurs nennt."""
+    for mehr, kurs, kauft in ((0.005, 100.0, True), (0.015, 100.0, False), (0.5, 0.0, False)):
+        w = Welt(); w.tick(); w.b.pos[TK] = (1.66 + mehr, 100.0); Boerse.lage, echt = "hoch", w.b.get_portfolio
+        w.b.get_portfolio = lambda: [dataclasses.replace(p, current_price=kurs) for p in echt()]; w.am("2027-01-13 10:00", 3)
+        assert (len(w.orders) == 2) == kauft and w.sperre.exists() != kauft and meldung("unbekannte Stücke") != kauft, (mehr, kurs, w.orders, MELDUNGEN)
+    print("OK 91: unbekannte Stuecke ab 1 Euro -> keine Kaeufe, eine Frage")
+
+
+def test_92_freigabe_zum_richtigen_etf():
+    """Der Bot hat nach dem einen ETF gefragt, dann verkauft der Mensch Stuecke des anderen. Er loescht die Sperrdatei, und der erste Bestand stimmt wieder.
+    Jetzt gilt die Sperre zum zweiten: Sie verschwindet nicht mit der erledigten Frage. Die Meldung sagt, wie man sie aufhebt."""
+    with zwei_etfs() as w:
+        Zwei.soll = {ETF: 0.4, ETF2: 0.4}; w.tick(4); weg = w.b.pos.pop(TK); w.tick(10)
+        assert w.zustand["frage"] == TK and w.sperre.exists()
+        w.b.mensch(TK2, -1.0); w.tick(2); w.sperre.unlink(); w.b.pos[TK] = weg; w.tick()
+        assert w.zustand["frage"] is None and json.loads(w.sperre.read_text(encoding="utf-8"))["ticker"] == TK2, MELDUNGEN
+        assert meldung(f"In {TK2} wurden 1 Stück außerhalb des Bots verkauft. Der Bot kauft erst nach Freigabe wieder. Freigabe: data/order_unklar.json löschen")
+    print("OK 92: eine erledigte Frage hebt nicht die Sperre zum anderen ETF auf")
+
+
+def test_93_kurs_beim_austragen():
+    """Der ETF steht inzwischen bei 110 Euro. Traegt der Bot nach der Antwort des Menschen 2 fehlende Stuecke aus, steht im Journal dieser Kurs, nicht der
+    vom Kauf."""
+    w = halten(); Boerse.kurs = 110.0; w.tick(); w.b.hand_sichtbar = False; w.b.mensch(TK, -2.0); w.tick(10); w.sperre.unlink(); w.tick()
+    assert w.verkauft() == [(2.0, 110.0)], w.verkauft()
+    print("OK 93: ausgetragen wird zum letzten bekannten Kurs")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()

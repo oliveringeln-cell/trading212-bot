@@ -274,5 +274,144 @@ def test_17_kill_ohne_journal_und_ohne_etf_modus():
         assert not b.gesendet and ETF not in r["closed_positions"], (im_depot, r)
 
 
+# ================================================================ Ging schon ein Verkauf raus?
+def test_18_orderliste_klemmt_nach_unklarem_verkauf():
+    """Zum Verkauf fehlte die Antwort, er ist aber ausgefuehrt. Danach klemmt die Liste der offenen Orders, die Historie zeigt ihn: Er wird
+    gleich gebucht, und es geht kein zweiter raus. Der traefe die 2 Aktien des Menschen"""
+    b, e = position(eigene=2.0)
+    b.historie_nach_s = 60.0
+    b.titel[AAA]["kurs"] = 94.9
+    b.stoere("POST", "/market", "antwort_weg")
+    e._tick(S)
+    assert verkauft(b) == [1.0] and trade(e, AAA) and gemeldet("Verkauf AAA_US_EQ unklar"), MELDUNGEN
+    UHR.vor(minutes=1)
+    b.stoere("GET", "/equity/orders", 500, mal=99)
+    e._tick(S)
+    assert verkauft(b) == [1.0] and trade(e, AAA) is None and b.menge(AAA) == 2.0 and geschlossen(e)[0]["exit_price"] == 94.9
+
+
+def test_19_verkauf_wartet_schon():
+    """Der Bot hat vor dem Neustart verkauft, die Order wartet noch (Handel ausgesetzt): Er sendet keinen zweiten, egal in welcher Schreibweise
+    die Liste sie zeigt. Der wartende Kauf eines Menschen oder ein Verkauf eines anderen Titels haelt den Stop-Loss nicht auf"""
+    for ohne, anders, wartet in (((), {}, True), (("side",), {}, True), ((), {"quantity": 1.0}, True), (("side",), {"quantity": -0.4}, True),
+                                 ((), {"side": "BUY", "quantity": 1.0}, False), (("side",), {"quantity": 0.5}, False),
+                                 ((), {"ticker": "BBB_US_EQ"}, False)):
+        frisch()
+        b, e = position()
+        order = {"id": 900, "ticker": AAA, "type": "MARKET", "side": "SELL", "status": "NEW", "quantity": -1.0, "createdAt": "2026-03-10T15:01:00Z"}
+        b.orders.append({k: v for k, v in {**order, **anders}.items() if k not in ohne})
+        b.titel[AAA]["kurs"] = 94.9
+        e._tick(S)
+        assert (verkauft(b), bool(trade(e, AAA)), gemeldet("Verkauf AAA_US_EQ wartet")) == (([], True, 1) if wartet else ([1.0], False, 0)), (ohne, anders)
+
+
+def test_20_angenommener_verkauf_verschwindet():
+    """Trading 212 nimmt den Verkauf an, fuehrt ihn aber nie aus und zeigt ihn nirgends. Zehn Minuten lang wartet der Bot, dann verkauft er neu"""
+    b, e = position()
+    echt, verloren = b._neue_order, []
+
+    def neue_order(art, body):
+        if art == "MARKET" and not verloren:
+            verloren.append(body)
+            return httpx.Response(200, json={"id": 900, "status": "NEW", **body})
+        return echt(art, body)
+    b._neue_order = neue_order
+    b.titel[AAA]["kurs"] = 94.9
+    for minuten, soll in ((9, [1.0]), (4, [1.0, 1.0])):
+        for _ in range(minuten):
+            e._tick(S)
+            UHR.vor(minutes=1)
+        assert verkauft(b) == soll, (minuten, verkauft(b))
+    assert not b.depot and trade(e, AAA) is None
+
+
+def test_21_neustart_neben_eigenen_aktien():
+    """Der Bot ist gerade neu gestartet, und weder offene Orders noch Historie sind abrufbar. Haelt ein Mensch denselben Titel, wartet er zehn
+    Minuten: Vielleicht hat der Bot kurz vor dem Neustart schon verkauft. Sonst verkauft er sofort, ein Stop-Loss scheitert nicht an einer Abfrage"""
+    for eigene in (2.0, 0.0):
+        frisch()
+        b, e = position(eigene=eigene)
+        e = bot(b, ordner=e.ordner)
+        b.titel[AAA]["kurs"] = 94.9
+        for pfad in ("/equity/orders", "/history/orders"):
+            b.stoere("GET", pfad, 500, mal=999)
+        e._tick(S)
+        assert verkauft(b) == ([] if eigene else [1.0]), (eigene, verkauft(b))
+        UHR.vor(minutes=11)
+        e._tick(S)
+        assert verkauft(b) == [1.0] and b.menge(AAA) == eigene, (eigene, verkauft(b))
+
+
+def test_22_verkauf_kam_nie_an():
+    """Der Verkauf kam nie an, die Antwort fehlte. Der Bot hat nachgesehen und es noch einmal versucht, der Broker lehnte ab. Klemmen danach alle
+    Listen, haelt ihn das nicht auf: Er weiss ja schon, dass nichts verkauft ist"""
+    b, e = position()
+    b.titel[AAA]["kurs"] = 94.9
+    for stoerung in ("verschluckt", (400, "market closed")):
+        b.stoere("POST", "/market", stoerung)
+        e._tick(S)
+        UHR.vor(minutes=1)
+    assert verkauft(b) == [1.0, 1.0] and b.menge(AAA) == 1.0
+    for pfad in ("/equity/orders", "/history/orders"):
+        b.stoere("GET", pfad, 500, mal=999)
+    e._tick(S)
+    assert verkauft(b) == [1.0, 1.0, 1.0] and not b.depot and trade(e, AAA) is None, verkauft(b)
+
+
+# ================================================================ Kill-Switch, waehrend der Stop im Markt verschwindet
+def test_23_kill_waehrend_der_stop_verkauft():
+    """Kill-Switch genau in dem Moment, in dem der Stop im Markt verkauft. Die Historie zeigt das erst nach einigen Sekunden: So lange wartet der
+    Kill-Switch und verkauft nicht noch einmal, die 2 Aktien des Menschen bleiben"""
+    b, e = position(eigene=2.0)
+    b.historie_nach_s = 13.0
+    b.kurs(AAA, 94.5)
+    r = e.kill()
+    assert not verkauft(b) and b.menge(AAA) == 2.0 and r == {"closed_positions": [AAA], "errors": []}, (verkauft(b), r)
+    assert trade(e, AAA) is None and geschlossen(e)[0]["exit_price"] == 94.5
+
+
+def test_24_kill_stop_spurlos_weg():
+    """Der Stop im Markt ist weg, und die Historie kennt ihn nicht. Hat er schon verkauft? Liegt genau der Bestand des Bots im Depot, verkauft der
+    Kill-Switch: Ist er doch schon weg, lehnt der Broker ab. Liegt dort auch etwas von einem Menschen, sendet er nichts und sagt es"""
+    for im_depot, eigene, soll in ((1.0, 0.0, [1.0]), (3.0, 2.0, []), (1.5, 0.0, []), (2.0, 2.0, []), (0.6, 0.0, [])):
+        frisch()
+        b, e = position(eigene=eigene)
+        b.stops(AAA)[0]["status"] = "WEG"
+        b.depot[AAA][0] = im_depot
+        beginn = UHR.jetzt
+        r = e.kill()
+        assert verkauft(b) == soll and (r["closed_positions"] == [AAA]) == bool(soll), (im_depot, eigene, verkauft(b), r)
+        assert any("hat wohl gerade verkauft" in x for x in r["errors"]) != bool(soll) and UHR.jetzt - beginn < 30, (r, UHR.jetzt - beginn)
+
+
+def test_25_kill_ohne_auskunft():
+    """Der Stop im Markt ist weg, und auch die Historie ist nicht abrufbar. Der Notverkauf geht vor: Der Kill-Switch verkauft die Aktie des Bots und
+    warnt, dass es eine zu viel sein kann. Liegen nur noch die des Menschen da, sendet er nichts"""
+    for im_depot, soll in ((3.0, [1.0]), (2.0, [])):
+        frisch()
+        b, e = position(eigene=2.0)
+        b.stops(AAA)[0]["status"] = "WEG"
+        b.depot[AAA][0] = im_depot
+        b.stoere("GET", "/history/orders", 500, mal=999)
+        r = e.kill()
+        assert verkauft(b) == soll and b.menge(AAA) == 2.0 and any("zu viel verkauft" in x for x in r["errors"]) == bool(soll), (im_depot, r)
+
+
+def test_26_stop_des_menschen_ueber_dieselbe_menge():
+    """Der Mensch hat genau so viele eigene Aktien wie der Bot und einen Stop dafuer. Der Bot laesst ihn in Ruhe und setzt seinen eigenen daneben,
+    auch wenn das Depot die Position gerade nicht zeigt"""
+    for depot_leer in (False, True):
+        frisch()
+        b, e = position(eigene=1.0)
+        seiner = b.stops(AAA)[0]
+        seiner["id"], seiner["stopPrice"], seiner["von"] = 4000, 80.0, "WEB"
+        b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+        e.broker_stops.orders.clear()
+        if depot_leer:
+            e.client.get_position = lambda ticker: None
+        assert e.broker_stops.sync(AAA, 1.0, 95.0, 100.0, mensch=True) == "placed"
+        assert len(b.stops(AAA)) == 2 and e.broker_stops.record(AAA)["id"] != "4000", (depot_leer, b.stops(AAA))
+
+
 if __name__ == "__main__":
     alle(globals(), "weitere Ablaeufe im Swing-Teil")
