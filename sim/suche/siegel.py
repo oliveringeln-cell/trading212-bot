@@ -36,6 +36,11 @@ def pruefe_schluessel(s) -> None:
         raise SiegelFehler("Kurse ab 2021 sind versiegelt. Einziger Weg: python -m sim.suche siegel öffnen <familie>")
 
 
+def offen() -> bool:
+    """Läuft gerade die eine erlaubte Rechnung? Für Daten, die nicht über daten.reihen kommen (Frühwarner)."""
+    return bool(_AUSGESTELLT)
+
+
 def pfad(familie: str) -> Path:
     return ORDNER / f"{familie}.json"
 
