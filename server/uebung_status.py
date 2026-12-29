@@ -18,10 +18,18 @@ PORT = os.environ.get("DASHBOARD_PORT", "8010")
 STILL_MIN = 15                                          # so lange darf der letzte Durchlauf höchstens her sein
 
 
+ZAHL = r"\d(?:[\d.,]*\d)?"
+
+
 def ohne_kontostand(text) -> str:
-    """Manche Meldungen nennen den Kontostand („Eigenkapital 4321.00 (Hoch 4800.00 ...“). Hier steht dafür nur ein Strich."""
-    return re.sub(r"(?i)\b(eigenkapital|kontostand|konto|kapital|bargeld|hoch|startwert)(\s*(?:von|jetzt|bei|:|=)?\s*)\d(?:[\d.,]*\d)?",
-                  r"\1\2–", str(text))
+    """Manche Meldungen nennen den Kontostand („Eigenkapital 4321.00 (Hoch 4800.00 ...“), und der Kaufgrund einer Aktie nennt Zahlen,
+    aus denen er folgt („Risiko=0.75% von 4321.00 = 32.41 ... Cash-Grenze 7.9956“). Hier steht dafür nur ein Strich."""
+    text = str(text)
+    for muster, ersatz in ((rf"(?i)\b(eigenkapital|kontostand|konto|kapital|bargeld|hoch|startwert)(\s*(?:von|jetzt|bei|:|=)?\s*){ZAHL}", r"\1\2–"),
+                           (rf"(%\s*von\s+){ZAHL}(\s*=\s*){ZAHL}", r"\1–\2–"),
+                           (rf"((?:Cash|Positions)-Grenze\s+){ZAHL}", r"\1–")):
+        text = re.sub(muster, ersatz, text)
+    return text
 
 
 def ohne_bargeld(x):
@@ -75,7 +83,7 @@ def daten(zeilen_meldungen: int):
         print("Journal, letzte", len(zeilen), "Einträge:")
         for z in zeilen:
             print("  ", z["id"], z["ticker"], z.get("quantity"), "| Kauf", str(z.get("entry_time"))[:16], z.get("entry_price"),
-                  "| Verkauf", str(z.get("exit_time"))[:16], z.get("exit_price"), "|", str(z.get("entry_reason"))[:90])
+                  "| Verkauf", str(z.get("exit_time"))[:16], z.get("exit_price"), "|", ohne_kontostand(z.get("entry_reason"))[:90])
     meldungen = DATEN / "notifications.jsonl"
     if meldungen.exists() and zeilen_meldungen > 0:
         print("Letzte Meldungen:")
