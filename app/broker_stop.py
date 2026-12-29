@@ -140,9 +140,11 @@ class BrokerStopGuard:
         return True
 
     def sync(self, ticker: str, quantity: float, software_stop: float, live_price: float,
-             offset_pct: float = 0.3, min_raise_pct: float = 0.3, mensch: bool = False, nachziehen: bool = True) -> str:
+             offset_pct: float = 0.3, min_raise_pct: float = 0.3, mensch: bool = False, nachziehen: bool = True,
+             setzen: bool = True) -> str:
         """Stellt sicher, dass ein Stop im Markt knapp unter dem Software-Stop liegt.
         mensch: Im selben Titel liegen auch Stuecke eines Menschen. nachziehen=False: Liegt schon einer da, bleibt er, wo er ist.
+        setzen=False: keinen neuen setzen, es steht noch nicht fest, wie viele Stuecke dem Bot gehoeren.
         Rueckgabe: 'ok' | 'placed' | 'replaced' | 'skip' | 'error'."""
         try:
             self._verify()
@@ -175,6 +177,8 @@ class BrokerStopGuard:
                 self.unklar_merken(ticker, rec["id"])
                 if self.ungeklaert(ticker):
                     return "skip"
+            if not setzen:
+                return "skip"
             try:
                 res = self.client.place_stop_order(ticker, -qty, price)
             except (OrderStatusUnknownError, OrderNotSentError):      # unklar: nie sofort neu senden, erst beim naechsten Mal suchen

@@ -1694,17 +1694,20 @@ class BotEngine:
         """Stop im Markt setzen/nachziehen (Fehler werden abgefangen, Software-Stop bleibt).
         depot: so viele Stueck liegen im Depot. Haelt ein Mensch denselben Titel, wird ein vorhandener Stop nicht nachgezogen, solange dort
         Stuecke fehlen, und auch nicht, wenn data/eigene_bestaende.json juenger als 10 Minuten ist. Er hat dann gerade gehandelt. Waren
-        Stuecke des Bots dabei, und die Historie zeigt es noch nicht, traefe ein hoeherer Stop seine eigenen."""
+        Stuecke des Bots dabei, und die Historie zeigt es noch nicht, traefe ein hoeherer Stop seine eigenen.
+        Liegt gar keiner mehr (er musste ihn loeschen, um zu verkaufen), kommt erst ein neuer, wenn der Beleg fuer den Verkauf sicher ist
+        (siehe _handverkauf_buchen, hoechstens vier Durchlaeufe)."""
         if not self._broker_stop_on(settings) or not stop or self._stop_event.is_set():      # der Kill-Switch verkauft gleich
             return
         if ticker in self._nicht_gebucht:      # die Stuecke sind verkauft, nur das Journal weiss es noch nicht. Ein Stop traefe die eines Menschen
             return
         menge, eigene = float(trade["quantity"]), self._eigene_bestaende(settings).get(ticker, 0.0)
-        unruhig = eigene > 0 and ((depot is not None and depot - eigene < menge * 0.999)
-                                  or time.time() - self._eigene_gespeichert() < self.broker_stops.UNGEKLAERT_S)
+        unsicher = ticker in self._beleg_unsicher
+        unruhig = unsicher or eigene > 0 and ((depot is not None and depot - eigene < menge * 0.999)
+                                              or time.time() - self._eigene_gespeichert() < self.broker_stops.UNGEKLAERT_S)
         had = self.broker_stops.record(ticker) is not None
         res = self.broker_stops.sync(ticker, menge, float(stop), float(live), nachziehen=not unruhig,
-                                     mensch=self._mensch_dabei(ticker, settings),
+                                     setzen=not unsicher, mensch=self._mensch_dabei(ticker, settings),
                                      offset_pct=float(settings.get("swing_broker_stop_offset_pct", 0.3)))
         if res == "error":
             now = time.time()

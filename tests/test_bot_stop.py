@@ -65,6 +65,17 @@ def test_03_menge_geaendert():
     assert w.sync(AAA, 1.0000001, 100.0, 110.0) == "ok", "Rundungsrest ist keine Aenderung"
 
 
+def test_03b_vorerst_kein_neuer_stop():
+    """Steht noch nicht fest, wie viele Stuecke dem Bot gehoeren (setzen=False), kommt kein neuer Stop, und ein vorhandener bleibt liegen"""
+    b, w, e = waechter()
+    assert w.sync(AAA, 2.0, 100.0, 110.0, setzen=False) == "skip" and not b.gesendet and w.record(AAA) is None
+    UHR.vor(seconds=61)
+    assert w.sync(AAA, 2.0, 100.0, 110.0) == "placed", "danach wieder ganz normal"
+    UHR.vor(seconds=61)
+    assert w.sync(AAA, 2.0, 105.0, 110.0, nachziehen=False, setzen=False) == "ok"
+    assert len(b.gesendet) == 1 and [o["stopPrice"] for o in b.stops()] == [99.7]
+
+
 def test_04_ersetzen_wartet_auf_freigabe():
     """Beim Ersetzen wartet der Bot, bis der Broker die Aktien des alten Stops freigibt"""
     b, w, e = waechter()

@@ -1,7 +1,7 @@
 """Funde aus dem Review von PR #26 (2026-12-29, Dilaras Claude) und aus der Nachpruefung am selben Tag, jeder als kleiner Ablauf: Journal-Fehler
 mitten im Teilverkauf, ein Stop, den ein Mensch selbst gesetzt hat, ein fehlender Kontostand, eine unlesbare Konto-Datei, eine fehlende
-Kontonummer, ein Programmende mitten im Kill-Switch, eine fehlende Liste der offenen Orders. Die Funde zum ETF-Modus stehen in
-test_etf_befunde.py.
+Kontonummer, ein Programmende mitten im Kill-Switch, eine fehlende Liste der offenen Orders, ein neuer Stop auf Stuecken
+eines Menschen. Die Funde zum ETF-Modus stehen in test_etf_befunde.py.
 Echter Client, echte Engine, nur Trading 212 ist nachgebaut (tests/nachbau_t212.py). Kein Netz, kein Konto.
 Start:  python tests/test_befunde_pr26.py             alle Tests
         python tests/test_befunde_pr26.py test_h1     nur Tests, deren Name so beginnt"""
@@ -452,6 +452,32 @@ def test_h9b_kill_gleich_nach_dem_stop_neben_einem_menschen():
                 z = letzter_trade(e)
                 assert not journal(e) and (z["exit_price"], z["exit_price_source"]) == (kurs, "broker") and b.bestand(A) == 40.0, (wo, z)
     print("OK H9b: Kill-Switch gleich nach dem Stop, ein Mensch haelt denselben Titel -> kein zweiter Verkauf")
+
+
+# ================================================================ H10) Kein neuer Stop, solange offen ist, was ein Mensch verkauft hat
+def test_h10_kein_neuer_stop_auf_den_stuecken_eines_menschen():
+    """Ein Mensch verkauft Stuecke des Bots in der App (dessen Stop muss dafuer weg), kauft gleich danach eigene im selben Titel und traegt
+    sie ein. In der ersten Minute wartet der Bot, ob die Historie schon alles zeigt. Vorher setzte er in dieser Minute einen neuen Stop ueber
+    die alte Menge. Der lag auf den Stuecken des Menschen, und fiel der Kurs genau dann, waren sie weg (Zufallstest 5000875)."""
+    for teil in (1.0, 0.5):                           # er verkauft alle Stuecke des Bots oder die Haelfte
+        for faellt in (False, True):                  # der Kurs faellt in dieser Minute unter den Stop
+            b, e, o = gekauft()
+            weg, stop = round(b.gehoert("bot") * teil, 2), journal(e)[0]["stop_loss"]
+            rest, wo = round(b.gehoert("bot") - weg, 2), f"verkauft {teil:.0%}, Kurs faellt {faellt}"
+            b.von_hand_verkaufen(A, weg)
+            b.von_hand_kaufen(A, 40.0)
+            eigene(o, {A: 40.0})
+            tick(e, 5.0)
+            assert not b.stops(), f"{wo}: neuer Stop ueber {b.stops()[0]['quantity']:g} Stueck, dem Bot gehoeren noch {rest:g}"
+            if faellt:
+                b.kurs_setzen(A, round(stop - 0.5, 2))
+            for _ in range(5):
+                tick(e)
+            assert b.bestand(A) == 40.0 + (0 if faellt else rest), f"{wo}: im Depot {b.bestand(A):g} Stueck, 40 gehoeren dem Menschen"
+            assert im_journal(e) == (0 if faellt else rest), f"{wo}: {journal(e)}"
+            assert [abs(x["quantity"]) for x in b.stops()] == ([rest] if rest and not faellt else []), f"{wo}: {b.stops()}"
+            assert meldung("von Hand verkauft") and not gesperrt(o), (wo, MELDUNGEN)
+    print("OK H10: von Hand verkauft und gleich wieder eigene gekauft -> kein Stop des Bots auf Stuecken des Menschen")
 
 
 if __name__ == "__main__":
