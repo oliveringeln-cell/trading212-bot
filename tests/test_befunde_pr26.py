@@ -1,10 +1,11 @@
 """Funde aus dem Review von PR #26 (2026-12-29, Dilaras Claude) und aus der Nachpruefung am selben Tag, jeder als kleiner Ablauf: Journal-Fehler
 mitten im Teilverkauf, ein Stop, den ein Mensch selbst gesetzt hat, ein fehlender Kontostand, eine unlesbare Konto-Datei, eine fehlende
 Kontonummer, ein Programmende mitten im Kill-Switch, eine fehlende Liste der offenen Orders, ein neuer Stop auf Stuecken
-eines Menschen. Die Funde zum ETF-Modus stehen in test_etf_befunde.py.
+eines Menschen. Ab H15 die Funde aus der Pruefung von PR #35. Die Funde zum ETF-Modus stehen in test_etf_befunde.py.
 Echter Client, echte Engine, nur Trading 212 ist nachgebaut (tests/nachbau_t212.py). Kein Netz, kein Konto.
 Start:  python tests/test_befunde_pr26.py             alle Tests
         python tests/test_befunde_pr26.py test_h1     nur Tests, deren Name so beginnt"""
+import contextlib
 import json
 import pathlib
 import sqlite3
@@ -170,17 +171,23 @@ def test_h3b_ohne_kontostand_beweist_ein_leeres_depot_nichts():
 def test_h4_konto_datei_unlesbar():
     """Die Datei, an der der Bot ein anderes Konto erkennt, ist kaputt. Vorher legte er sie still neu an, also auch fuer das falsche Konto:
     Er haette dort nach dem alten Journal weitergehandelt."""
-    for inhalt in ("{kaputt", "", "[]", '{"konto": null}'):
+    def kaputt():
+        for name in ("konto.json", "konto.json.bak") if auch_kopie else ("konto.json",):
+            (o / name).write_text(inhalt, encoding="utf-8")
+
+    for inhalt, auch_kopie in ((i, k) for i in ("{kaputt", "", "[]", '{"konto": null}') for k in (False, True)):
         b, e, o = gekauft()                           # dasselbe Konto: Im Depot liegt, was im Journal steht
-        (o / "konto.json").write_text(inhalt, encoding="utf-8")
+        kaputt()
         e, _ = bot(b, o, wl=NUR_A)
         for _ in range(3):
             assert tick(e) == "ok"
         assert im_journal(e) == b.bestand(A) == 1.53 and len(b.stops()) == 1 and not meldung("anderes Konto"), (inhalt, MELDUNGEN)
-        assert len(json.loads((o / "konto.json").read_text(encoding="utf-8"))["konto"]) == 16, inhalt
+        for name in ("konto.json", "konto.json.bak"):
+            assert len(json.loads((o / name).read_text(encoding="utf-8"))["konto"]) == 16, (inhalt, name)
 
-        (o / "konto.json").write_text(inhalt, encoding="utf-8")
+        kaputt()
         n = broker(T212MitBuch)                       # anderes Konto: Vom Journal liegt dort nichts, nur etwas von einem Menschen
+        n.schluessel = "neu"
         n.von_hand_kaufen("BBB_US_EQ", 2.0)
         n.bei_get = lambda pfad, k: httpx.Response(200, json={"currencyCode": "EUR", "id": 4711}) if pfad == "/equity/account/info" else None
         x, _ = bot(n, o, wl=NUR_A)
@@ -607,6 +614,225 @@ def test_h14_nur_ein_verwalter_fuer_den_etf_modus():
         EtfModus.__init__ = echt
     assert len(raus) == 4 and all(x is e._etf_modus() for x in raus), f"{len({id(x) for x in raus})} verschiedene Verwalter"
     print("OK H14: zwei Threads fragen zugleich nach dem ETF-Modus -> es gibt nur einen Verwalter")
+
+
+# ================================================================ H15) Von Hand verkauft, und die Historie zeigt es erst spaeter
+def von_hand_verkauft(art, teil, durchlaeufe, pause, hinkt=0.0):
+    """Ein Mensch storniert in der App den Stop des Bots, verkauft dessen Stuecke (alle oder die Haelfte) und haelt danach 40 eigene:
+    "alt" = er hatte sie laengst eingetragen und speichert die Datei danach unveraendert neu (so steht es in betrieb.md),
+    "neu" = er kauft sie gleich danach und traegt sie ein, "nie" = er kauft sie gleich danach und traegt nichts ein.
+    Das Storno steht sofort in der Historie, Kauf und Verkauf erst nach `hinkt` Sekunden. Rueckgabe: b, e, Stop im Journal."""
+    b, e, o = gekauft()
+    if art == "alt":
+        b.von_hand_kaufen(A, 40.0)
+        eigene(o, {A: 40.0})
+    for _ in range(durchlaeufe):
+        tick(e)
+    Uhr.vor(pause)
+    b.hist_verzug, seine, stop = hinkt, b.stops(), journal(e)[0]["stop_loss"]
+    b.von_hand_verkaufen(A, round(im_journal(e) * teil, 2))
+    for x in seine:
+        x.pop("_fertig", None)
+    if art != "alt":
+        b.von_hand_kaufen(A, 40.0)
+    if art != "nie":
+        eigene(o, {A: 40.0})
+    return b, e, stop
+
+
+def test_h15_von_hand_verkauft_und_die_historie_hinkt():
+    """Der Stop des Bots ist weg, seine Stuecke sind verkauft, aber die Order-Historie zeigt noch keinen Beleg. Vorher setzte der Bot dann einen
+    neuen Stop ueber die alte Menge, wenn er gerade nachsah, ob seiner noch liegt (alle fuenf Minuten). Fiel der Kurs, waren Stuecke des
+    Menschen weg (Zufallstest 1871416)."""
+    for art, hinkt in (("alt", 120.0), ("alt", 300.0), ("neu", 120.0), ("nie", 120.0)):
+        for teil in (1.0, 0.5):
+            for durchlaeufe in (3, 4, 5):
+                for pause in (5.0, 45.0):
+                    b, e, stop = von_hand_verkauft(art, teil, durchlaeufe, pause, hinkt)
+                    Uhr.wecker.append((Uhr.mono + 90.0, lambda: b.kurs_setzen(A, round(stop - 0.5, 2))))
+                    Uhr.vor(60.0 - pause)
+                    for _ in range(9):
+                        tick(e)
+                    wo = f"{art}, {teil:.0%} verkauft, Historie {hinkt:g} s spaeter, {durchlaeufe} Durchlaeufe, Pause {pause:g}"
+                    assert b.bestand(A) == 40.0, f"{wo}: im Depot {b.bestand(A):g} Stueck, 40 gehoeren dem Menschen"
+                    assert not journal(e) and not b.stops(), f"{wo}: {journal(e)} {b.stops()}"
+    print("OK H15: von Hand verkauft, die Historie zeigt es Minuten spaeter -> kein neuer Stop auf Stuecken des Menschen")
+
+
+def test_h15b_software_stop_waehrend_die_historie_ausfaellt():
+    """Er hat die Haelfte der Stuecke des Bots verkauft und haelt 40 eigene. Der Bot hat das gesehen, der Beleg war aber noch unsicher. Dann antwortet
+    die Order-Historie 25 Minuten lang nicht, und der Kurs faellt unter den Stop. Vorher verkaufte der Bot die volle Menge."""
+    for faellt in (90.0, 900.0):
+        for durchlaeufe in (4, 5, 6):
+            b, e, stop = von_hand_verkauft("neu", 0.5, durchlaeufe, 5.0)
+            Uhr.wecker.append((Uhr.mono + faellt, lambda: b.kurs_setzen(A, round(stop - 0.5, 2))))
+            Uhr.vor(55.0)
+            tick(e)
+            bis = Uhr.mono + 1500.0
+            b.bei_get = lambda pfad, n: "502" if pfad == "/equity/history/orders" and Uhr.mono < bis else None
+            for _ in range(40):
+                tick(e)
+            wo = f"Kurs faellt nach {faellt:g} s, {durchlaeufe} Durchlaeufe"
+            assert b.bestand(A) == 40.0 and not journal(e), f"{wo}: im Depot {b.bestand(A):g}, 40 gehoeren dem Menschen, {journal(e)}"
+    print("OK H15b: Beleg noch unsicher, dann faellt die Historie aus -> der Bot verkauft nur, was sicher seins ist")
+
+
+def test_h15c_fehlt_nur_die_zahl_in_der_datei_kommt_der_stop_wieder():
+    """Gegenprobe: Der Mensch hat eigene Stuecke verkauft und die Datei nicht berichtigt. Der Stop des Bots liegt noch, dann bleibt er auch liegen.
+    Hat ihn jemand storniert, wartet der Bot zehn Durchlaeufe auf einen Beleg. Danach setzt er ihn wieder."""
+    for storniert in (False, True):
+        b, e, o = gekauft()
+        b.von_hand_kaufen(A, 40.0)
+        eigene(o, {A: 40.0})
+        for _ in range(3):
+            tick(e)
+        b.von_hand_verkaufen(A, 5.0, stops_weg=storniert)
+        da = []
+        for _ in range(25):
+            tick(e)
+            da.append(len(b.stops()))
+        assert b.bestand(A) == 36.53 and im_journal(e) == 1.53, (storniert, b.bestand(A), journal(e))
+        assert da[-1] == 1 and abs(b.stops()[0]["quantity"]) == 1.53 and (min(da) == (0 if storniert else 1)), (storniert, da)
+        assert meldung("Hast du eigene verkauft?"), (storniert, MELDUNGEN)
+    print("OK H15c: nur die Zahl in eigene_bestaende.json ist alt -> nach zehn Durchlaeufen liegt der Stop wieder")
+
+
+# ================================================================ H16) Kill-Switch gleich nach dem Stop, und die Historie zeigt ihn gerade eben
+def test_h16_kill_waehrend_der_stop_in_der_historie_auftaucht():
+    """Der Stop hat ausgeloest, ein Mensch haelt eigene Stuecke im selben Titel, das Depot hinkt nach. Der Kill-Switch wartet 15 Sekunden auf die
+    Historie. Tauchte der Stop erst beim letzten Blick darin auf, hiess das vorher „geklaert“, und er verkaufte dieselbe Menge noch einmal
+    (Zufallstest 1870822)."""
+    for zehntel in range(140, 260, 4):
+        b, e, o = gekauft(45.0)
+        b.hist_verzug, b.verzug = zehntel / 10, 30.0
+        stop_faellt(b)
+        Uhr.vor(2.0)
+        r = e.kill()
+        assert b.bestand(A) == 45.0 and not verkaufs_posts(b), f"Historie nach {zehntel / 10:g} s: {45.0 - b.bestand(A):g} Stueck des Menschen verkauft, {r}"
+        Uhr.vor(200)
+        e._stop_event.clear()
+        for _ in range(3):
+            tick(e)
+        assert not journal(e) and b.bestand(A) == 45.0, (zehntel, journal(e))
+    print("OK H16: der Stop taucht waehrend des Kill-Switch in der Historie auf -> er zaehlt als verkauft")
+
+
+# ================================================================ H17) data/konto.json laesst sich kurz nicht lesen
+@contextlib.contextmanager
+def konto_gesperrt(mal=10 ** 9, auch_kopie=False):
+    """Virenscanner, Backup oder Editor halten data/konto.json offen: Die naechsten `mal` Male laesst sie sich nicht lesen."""
+    echt, uebrig = state_file.lesen, [mal]
+
+    def lesen(pfad):
+        name = pathlib.Path(pfad).name
+        if name == "konto.json" and uebrig[0] > 0 or auch_kopie and name == "konto.json.bak":
+            uebrig[0] -= name == "konto.json"
+            return state_file.KAPUTT, {}
+        return echt(pfad)
+    state_file.lesen = lesen
+    try:
+        yield
+    finally:
+        state_file.lesen = echt
+
+
+def test_h17_gesperrte_konto_datei_hebt_den_schutz_nicht_auf():
+    """Neue Schluessel, derselbe Ordner data/: Der Bot hat das andere Konto erkannt und ruht. Dann laesst sich konto.json einen Moment nicht lesen.
+    Vorher galt sie als kaputt, und das Depot entschied. Weil dort ein Mensch denselben Titel haelt, schien alles zu passen: Der Bot schrieb die
+    Datei fuer das falsche Konto neu und verkaufte die Stuecke des Menschen."""
+    for wer in ("Durchlauf", "nur der erste Blick", "Kill-Switch", "Neustart", "Neustart, Datei kaputt"):
+        b, e, o = gekauft()
+        davor = (o / "konto.json").read_text(encoding="utf-8")
+        n = broker(T212MitBuch)
+        n.schluessel, n.bei_get = "neu", nummer_kommt(1, nummer=4711)
+        n.von_hand_kaufen(A, 5.0)
+        x, _ = bot(n, o, wl=NUR_A)
+        if not wer.startswith("Neustart"):
+            for _ in range(3):
+                tick(x)
+            assert x.ruhe_grund == "anderes Konto als bisher", x.ruhe_grund
+        if wer == "Neustart, Datei kaputt":
+            (o / "konto.json").write_text("{kaputt", encoding="utf-8")
+        with konto_gesperrt(1 if wer == "nur der erste Blick" else 0 if "kaputt" in wer else 10 ** 9):
+            if wer == "Kill-Switch":
+                r = x.kill()
+                assert not r["closed_positions"] and "anderen Konto" in r["errors"][0], (wer, r)
+            else:
+                tick(x)
+        n.kurs_setzen(A, 140.0)                       # hier wuerde der Bot nach seinem Journal verkaufen
+        x._stop_event.clear()
+        for _ in range(4):
+            tick(x)
+        assert not n.posts and n.bestand(A) == 5.0 and im_journal(x) == 1.53, (wer, n.posts, journal(x))
+        assert x.ruhe_grund == "anderes Konto als bisher", (wer, x.ruhe_grund)
+        if "kaputt" not in wer:
+            assert (o / "konto.json").read_text(encoding="utf-8") == davor, (wer, "die Datei gehoert weiter zum alten Konto")
+    print("OK H17: konto.json kurz nicht lesbar -> es gilt, was zuletzt darin stand")
+
+
+def test_h17b_ohne_datei_und_ohne_nummer_wartet_der_bot():
+    """Die Datei und ihre Kopie sind kaputt, und Trading 212 nennt keine Kontonummer. Dann weiss niemand, wessen Konto das ist: Der Bot wartet, bis die
+    Nummer kommt. Der Kill-Switch verkauft trotzdem, wenn das Depot zum Journal passt oder nicht abrufbar ist."""
+    for wer in ("Durchlauf", "Kill-Switch", "Kill-Switch, Depot 502", "Kill-Switch, Depot leer", "Kill-Switch, Journal gesperrt"):
+        b, e, o = gekauft()
+        for name in ("konto.json", "konto.json.bak"):
+            (o / name).write_text("{kaputt", encoding="utf-8")
+        nummer, einmal = nummer_kommt(6), [1]
+
+        def stoeren(pfad, k):
+            if pfad == "/equity/portfolio" and "Depot" in wer and einmal:
+                einmal.clear()
+                return "502" if "502" in wer else httpx.Response(200, json=[])
+            return nummer(pfad, k)
+        b.bei_get, b.auto_stop = stoeren, False
+        e, _ = bot(b, o, wl=NUR_A)
+        if wer == "Durchlauf":
+            b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.01, 2))
+            tick(e)
+            assert e.ruhe_grund == "Trading 212 nennt die Kontonummer nicht" and b.bestand(A) == 1.53, (e.ruhe_grund, b.bestand(A))
+            for _ in range(8):
+                tick(e)
+            assert b.bestand(A) == 0 and not journal(e), (b.bestand(A), journal(e))
+            continue
+        if "Journal" in wer:
+            e.journal.get_all_open_trades = lambda: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked"))
+        r = e.kill()
+        assert b.bestand(A) == 0 and len(verkaufs_posts(b)) == 1, (wer, b.bestand(A), r)
+        assert "abgebrochen" not in str(r["errors"]), (wer, r)
+    print("OK H17b: konto.json kaputt und keine Kontonummer -> der Bot wartet, der Kill-Switch verkauft")
+
+
+def test_h17c_konto_datei_von_vor_pr_35():
+    """Bis PR #30 stand in konto.json nur das Konto, kein Schluessel. Nach dem Update ist nicht belegt, dass jemand den Schluessel gewechselt hat.
+    Nennt Trading 212 dann keine Kontonummer, verkaufte der Kill-Switch vorher nichts, obwohl alles beim Alten war."""
+    for wer in ("Kill-Switch", "Durchlauf"):
+        b, e, o = gekauft()
+        inhalt = json.loads((o / "konto.json").read_text(encoding="utf-8"))
+        inhalt.pop("schluessel")
+        (o / "konto.json").write_text(json.dumps(inhalt), encoding="utf-8")
+        b.bei_get = nummer_kommt(10 ** 9)
+        e, _ = bot(b, o, wl=NUR_A)
+        if wer == "Kill-Switch":
+            assert e.kill() == {"closed_positions": [A], "errors": []} and b.bestand(A) == 0, MELDUNGEN
+        else:
+            tick(e)
+            assert e.ruhe_grund == "Trading 212 nennt die Kontonummer nicht", e.ruhe_grund
+            b.bei_get = lambda pfad, n: None
+            tick(e)
+            assert e.ruhe_grund != "Trading 212 nennt die Kontonummer nicht", e.ruhe_grund
+            assert json.loads((o / "konto.json").read_text(encoding="utf-8"))["schluessel"] == b.client().schluessel
+    print("OK H17c: konto.json ohne Schluessel -> der Kill-Switch verkauft, der Bot wartet auf die Nummer")
+
+
+def test_h18_alles_verkaufen_ohne_kontonummer_sagt_die_wahrheit():
+    """„Alles im Depot verkaufen“ geht auch ohne Kontonummer. In der Antwort stand dann trotzdem, er habe nichts verkauft."""
+    b, e, o = gekauft()
+    b.schluessel, b.bei_get = "neu", nummer_kommt(10 ** 9)
+    e, _ = bot(b, o, wl=NUR_A)
+    r = e.kill(liquidate_all=True)
+    Uhr.vor(5)
+    assert b.bestand(A) == 0 and "nichts verkauft" not in str(r["errors"]) and "alles verkauft" in r["errors"][0], r
+    print("OK H18: alles verkaufen ohne Kontonummer -> die Antwort stimmt")
 
 
 if __name__ == "__main__":

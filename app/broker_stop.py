@@ -147,7 +147,10 @@ class BrokerStopGuard:
         setzen=False: keinen neuen setzen, es steht noch nicht fest, wie viele Stuecke dem Bot gehoeren.
         Rueckgabe: 'ok' | 'placed' | 'replaced' | 'skip' | 'error'."""
         try:
+            lag_da = ticker in self.orders
             self._verify()
+            if lag_da and ticker not in self.orders and mensch:
+                return "skip"      # Jemand hat ihn storniert, vielleicht um gleich zu verkaufen: einen neuen erst mit frischem Depot
             price = round(float(software_stop) * (1 - offset_pct / 100.0), 2)
             qty = abs(float(quantity))
             if price <= 0 or qty <= 0 or (live_price and price >= live_price):
