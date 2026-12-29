@@ -249,12 +249,13 @@ def main() -> int:
     from sim.suche import daten
     zeiten = mitgliedszeiten(*mitgliederliste())
     drin = zeiten[(zeiten["ende"].isna() | (zeiten["ende"] > MATRIX_AB)) & (zeiten["start"].isna() | (zeiten["start"] < SIEGEL_AB))]
-    symbole = sorted({s for s in drin["symbol"] if " " not in s and s not in FREMD})
+    alle = set(drin["symbol"])
+    symbole = sorted(s for s in alle if " " not in s and s not in FREMD)
     from sim.kerzen import archiv
     im_archiv = set(archiv.lesen(symbole, "1d", von="2000-01-01", bis=SIEGEL_AB, db=quellen.kerzen_db()))
     b = quellen.titel_holen([s for s in symbole if s not in im_archiv])
-    print(f"{len(symbole)} Firmen waren zwischen {MATRIX_AB[:4]} und 2020 Mitglied (ohne {len(FREMD)} gesperrte Kürzel): {len(im_archiv)} im Archiv, {len(b['da'])} von Yahoo, "
-          f"{len(b['fehlt'])} ohne Kurse")
+    print(f"{len(alle)} Firmen waren zwischen Mitte {MATRIX_AB[:4]} und 2020 Mitglied: {len(im_archiv)} mit Kursen im Archiv, {len(b['da'])} von Yahoo, "
+          f"{len(b['fehlt'])} kennt Yahoo nicht mehr, bei {len(alle) - len(symbole)} gehört das Kürzel inzwischen einer anderen Firma (gesperrt)")
     t = lade(daten.reihen()["sp500"].tage)
     x = abdeckung(t, zeiten)
     print("\n| Jahr | in der Liste | mit Kursen | Anteil von 500 | geschätzter Fehler (Punkte) |\n|---|---|---|---|---|")

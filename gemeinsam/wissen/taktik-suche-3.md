@@ -2,36 +2,134 @@
 
 Stand: 2026-12-29 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md`, `taktik-suche-2.md`
 
-**Zwischenstand 29.12.2026, 21:20 Uhr.** Alle drei Familien sind gerechnet, alle drei sind gescheitert, alle Siegel bleiben zu. Der ausführliche Teil zu H und G folgt.
+## Kurzfassung
 
-| Familie | Varianten | Zufall 4 Wochen (erlaubt 1 %) | Zufall 12 Wochen (erlaubt 5 %) | Warner verschoben (erlaubt 5 %) | Gates 2013–2020 | besser als A | Siegel | Urteil |
-|---|---|---|---|---|---|---|---|---|
-| F Marktbreite | 33 | 70 %, nein | 70 %, nein | 87 %, nein | 2 von 20 bestehen | nein | bleibt zu | **gescheitert** |
-| H Kreditklima | 39 | 91 %, nein | 98 %, nein | 96 %, nein | 1 von 20 besteht | nein | bleibt zu | **gescheitert** |
-| G Angst-Kurve | 36 | 96 %, nein | 98 %, nein | 94 %, nein | 8 von 20 bestehen | nein | bleibt zu | **gescheitert** |
+**Gesucht** war ein Frühwarner, der nicht aus dem Kurs des Nasdaq stammt und Kandidat A („H1 mit Schwankungs-Bremse“) vor langen Abstürzen wie 2000 bis 2002 schützt.
 
-## Familie F, Marktbreite: gescheitert
+**Gefunden haben wir keinen.** Alle drei Familien fallen durch alle drei Zufallsproben. Alle Siegel bleiben zu, A bleibt unverändert.
 
-**Ausgewählt hat die Suche:** Kandidat A, aber nur das halbe Soll, solange weniger als 30 % der S&P-500-Firmen über ihrem 50-Tage-Durchschnitt liegen (Mittel aus 10 Tagen).
+| Familie | Varianten | Zufall, 4-Wochen-Stücke (erlaubt 1 %) | Zufall, 12-Wochen-Stücke (erlaubt 5 %) | Warner verschoben (erlaubt 5 %) | Gates 2013–2020 | Siegel | Urteil |
+|---|---|---|---|---|---|---|---|
+| F Marktbreite | 33 | 70 % | 70 % | 87 % | 2 von 20 bestehen | bleibt zu | **gescheitert** |
+| H Kreditklima | 39 | 91 % | 98 % | 96 % | 1 von 20 besteht | bleibt zu | **gescheitert** |
+| G Angst-Kurve | 36 | 96 % | 98 % | 94 % | 8 von 20 bestehen | bleibt zu | **gescheitert** |
 
-**2013–2020 sieht das gut aus, es ist aber Zufall.**
-- Alle sechs Gates sind bestanden, der Calmar ist höher als bei A (1,03 gegen 0,88).
-- Alle drei Zufallsproben fallen durch. In 87 von 100 Fällen war derselbe Warner zur **falschen** Zeit sogar besser als zur richtigen.
-- Über 1999–2020 ist die Regel schlechter als A (Calmar 0,21 gegen 0,24), ab 2003 und ab 2008 auch. Von 33 Varianten schlägt keine A in beiden Zeiträumen.
-- Der Vorteil 2013–2020 stammt aus zwei Ereignissen: März 2020 (+2,2 Punkte) und Herbst 2018 (+1,1). Handelt man zum Schluss statt zur Eröffnung oder einen Tag später, ist er weg.
+Die Prozente zeigen, wie oft dieselbe Suche ohne echten Zusammenhang mindestens so gut abschnitt. Klein ist gut.
+
+In allen drei Familien hat die Suche dieselbe Art Regel ausgewählt: Kandidat A, aber bei Warnung nur das halbe Soll.
+
+| Ø Monat / größter Rücksetzer / Calmar, in Euro, nach Kosten | 2013–2020, SXRV.DE | längste Zeit, Nachbau | A in derselben Zeit |
+|---|---|---|---|
+| F, Warnung bei schwacher Marktbreite | 1,09 % / −13,4 % / 1,03 | ab 1999: 0,56 % / −33,4 % / 0,21 | 0,60 % / −30,8 % / 0,24 |
+| H, Warnung bei hohem Risikoaufschlag | 1,02 % / −14,6 % / 0,88 | ab 1987: 0,69 % / −25,5 % / 0,34 | 0,79 % / −30,8 % / 0,32 |
+| G, Warnung bei stark gestiegenem VIX | 1,09 % / −13,4 % / 1,03 | ab 1990: 0,82 % / −33,8 % / 0,31 | 0,83 % / −30,8 % / 0,34 |
+| Kandidat A | 1,08 % / −15,6 % / 0,88 | | |
+| Nasdaq halten | 1,79 % / −28,4 % / 0,84 | ab 1987: 1,08 % / −83,1 % / 0,17 | |
+
+„Besser als A“ hieß vorab: höherer Calmar in **beiden** Zeiträumen. Das schafft keine der drei Regeln (H verfehlt 2013–2020 mit 0,882 gegen 0,883).
 
 **Warum es nicht klappt**
-1. **Die Warnung kommt nach dem Absturz, nicht davor.** An keinem der drei großen Hochs hat die Regel gewarnt.
+1. **Die Warnung kommt meist erst mit dem Absturz.** Bei drei Regeln und drei großen Hochs (2000, 2007, 2020) war sie nur einmal rechtzeitig da: H im März 2000. Sonst war der Nasdaq schon 7 bis 73 % gefallen.
+2. **A reagiert dann schon selbst.** An einem Drittel bis drei Vierteln der Warntage hatte A ohnehin nichts mehr im Depot.
+3. **2013–2020 täuscht.** F und G sehen dort besser aus als A, aber nur wegen des Corona-Absturzes. Ohne diese zwei Monate hätten beide weniger verdient als A. Handelt man zum Schluss oder einen Tag später, ist der Vorteil ganz weg.
 
-   | Hoch des Nasdaq-100 | erste Warnung | Nasdaq da schon |
-   |---|---|---|
-   | 27.3.2000 | 28.3.2001 | −63 % |
-   | 31.10.2007 | 26.11.2007 | −9 % |
-   | 19.2.2020 | 5.3.2020 | −8 % |
+**Eine Spur, kein Beleg:** Die Zinskurve als Bremse auf A (ein Teil von H) hätte den größten Rücksetzer 1987–2020 von −31 auf −22 % gesenkt, bei fast gleicher Rendite. Das beruht aber auf fünf Warnzeiten in 34 Jahren, und 2013–2020 half es kaum. Einzelheiten unten.
 
-2. **Danach ging es meist aufwärts.** In den 20 Tagen nach einem Warntag stieg der Nasdaq 2013–2020 im Schnitt um 4,6 %, sonst um 1,3 %. Schlechte Breite zeigt eher das Ende eines Rückgangs an als den Anfang.
-3. **A ist dann meist schon draußen:** an 73 % der Warntage hatte A ohnehin nichts mehr im Depot.
-4. **Vor 2000 stimmte die Idee, half aber nicht.** Von Oktober 1999 bis zum Hoch im März 2000 lagen im Schnitt nur 35 % der Firmen über ihrem 200-Tage-Durchschnitt. In dieser Zeit hat sich der Nasdaq-100 aber noch fast verdoppelt (+95 %). Als er dann fiel, erholten sich die übrigen Aktien, und die Breite gab Entwarnung: Von April 2000 bis Juni 2001 lagen 62 % darüber, während der Nasdaq-100 58 % verlor.
+**Empfehlung:** Keinen der drei Warner einbauen und nicht weiter an ihnen drehen. Gegen lange Abstürze bleibt Kandidat D („Geteiltes Konto“) der einzige Weg, der alle Prüfungen bestanden hat und gegengerechnet ist: 1972–2020 höchstens 23 statt 31 % Rücksetzer. Auch diese Zeit kannten wir allerdings schon, als die Idee entstand (`taktik-suche-2.md`, `gegenrechnung-d.md`).
+
+**Wie sicher ist das Nein?** Einen starken Frühwarner hätten wir ziemlich sicher gefunden, einen schwachen nicht. Das haben wir mit 108 erfundenen Warnern gemessen, die mit Absicht in die Zukunft schauen: Starke kamen in 20 von 24 Fällen durch alle Prüfungen, mittlere in 2 von 12, schwache nie. Von den 60 ohne jedes Wissen kam keiner durch, obwohl 10 davon A durch Glück in beiden Zeiträumen schlugen.
+
+Begriffe: *Rücksetzer* = Verlust vom letzten Hoch. *Calmar* = Jahresrendite geteilt durch größten Rücksetzer, höher ist besser. *Soll* = Anteil des Kontos, der im Nasdaq liegen soll. *Gates* = die sechs Mindestanforderungen aus `suchregeln.md`. *Warner verschoben* = derselbe Warner, nur zur falschen Zeit. *Siegel* = Kurse und Warner ab 2021, die je Familie nur einmal angesehen werden dürfen. *Nachbau* = Nasdaq in Euro aus Indexdaten, für die Zeit vor dem ETF.
+
+## Vergleich mit A
+
+**Wann kam die Warnung?** In Klammern: So weit war der Nasdaq-100 da schon gefallen.
+
+| Hoch | F Marktbreite | H Kreditklima | G Angst-Kurve |
+|---|---|---|---|
+| 27.3.2000 | Warnung bis 17.3., dann Entwarnung. Wieder ab 28.3.2001 (−63 %) | **rechtzeitig**, 23. bis 27.3., dauerhaft ab 31.3. (−10 %) | 18.9.2001 (−73 %) |
+| 31.10.2007 | Warnung im August, dann Entwarnung. Wieder ab 26.11. (−9 %) | 12.11. (−9 %) | einzelne Tage bis 18.9., dann erst 13.11. (−11 %) |
+| 19.2.2020 | 5.3. (−8 %) | 11.3. (−14 %) | 25.2. (−7 %) |
+
+**Pflichtangaben**
+
+| | F | H | G | nur A |
+|---|---|---|---|---|
+| März 2000 bis März 2003, Ergebnis / größter Rücksetzer (Halten −79 / −83 %) | −25,4 / −28,5 % | −20,0 / −23,5 % | −24,1 / −27,5 % | −24,1 / −27,5 % |
+| Oktober 2007 bis März 2009 (Halten −37 / −47 %) | −9,7 / −16,7 % | −7,1 / −12,4 % | −9,2 / −16,5 % | −9,1 / −16,1 % |
+| Februar bis April 2020 (Halten 2 / −30 %) | −2,5 / −13,3 % | −4,3 / −14,5 % | −0,8 / −11,7 % | −4,3 / −15,5 % |
+| Calmar 2013–2020 (Halten 0,84) | 1,03 | 0,88 | 1,03 | 0,88 |
+| … bei doppelten Kosten | 0,95 | 0,84 | 0,95 | 0,85 |
+| … Handel zum Schluss desselben Tages | 0,69 | 0,65 | 0,69 | 0,69 |
+| … Handel einen Tag später | 0,58 | 0,55 | 0,58 | 0,58 |
+| Calmar in der längsten Zeit bei doppelten Kosten (A im selben Zeitraum) | 0,18 (0,21) | 0,29 (0,28) | 0,27 (0,29) | |
+| Startmonate mit Calmar über Halten, von 85 | 64 | 15 | 64 | 24 |
+| … bei doppelten Kosten | 60 | 8 | 57 | 10 |
+| Startmonate mit Calmar über A | 78 | 1 | 85 | |
+| Nachbarn mit Calmar über Halten | 1 von 2 | 2 von 3 | 2 von 2 | |
+| Monate neu gewürfelt, Calmar über A 2013–2020 / längste Zeit | 67 / 5 % | 12 / 19 % | 45 / 34 % | |
+| Aufträge im Jahr, 2013–2020 | 27 | 27 | 28 | 27 |
+
+- **Startmonate:** Start in jedem Monat von Januar 2011 bis Januar 2018, Ende immer Dezember 2020. Die hohen Zahlen bei F und G beweisen wenig, denn in jedem dieser Zeiträume steckt derselbe Corona-Absturz.
+- **Neu gewürfelt:** Für einen Beleg bräuchte es rund 95 %. Davon ist jede Regel weit weg.
+
+## Familie F, Marktbreite
+
+**Ausgewählte Regel:** Kandidat A, aber nur das halbe Soll, solange weniger als 30 % der S&P-500-Firmen über ihrem 50-Tage-Durchschnitt liegen (Mittel aus 10 Tagen).
+
+- **2013–2020 gut, über die lange Zeit nicht.** Sie besteht alle sechs Gates und schlägt A (Calmar 1,03 gegen 0,88). Ab 1999 ist sie schlechter als A (0,21 gegen 0,24), ab 2003 (0,27 gegen 0,30) und ab 2008 (0,61 gegen 0,63) auch.
+- **Der Zeitpunkt der Warnung bringt nichts.** Dieselbe Regel mit einem Warner zur falschen Zeit war 1999–2020 in 84 % der Fälle mindestens so gut.
+- **Keine der 33 Varianten schlägt A in beiden Zeiträumen.** Am besten über 1999–2020 war die Warnung unter 60 % beim 200-Tage-Durchschnitt: Rücksetzer −21 statt −31 %. 2013–2020 lag sie aber hinter A (0,81 gegen 0,88), und mit falsch getakteten Warnern findet man in 28 % der Fälle etwas mindestens so Gutes.
+
+**Warum es nicht klappt**
+1. **Schwache Breite zeigt eher das Ende eines Rückgangs als den Anfang.** In den 20 Handelstagen nach einem Warntag stieg der Nasdaq 1999–2020 im Schnitt um 4,1 %, sonst um 0,5 %.
+2. **A ist dann meist schon draußen,** an 66 % der Warntage (2013–2020 an 73 %).
+3. **Vor dem Hoch im März 2000 stimmte die Idee, half aber nicht.** Im halben Jahr davor lagen im Schnitt nur 39 % der Firmen über ihrem 50-Tage-Durchschnitt. In dieser Zeit hat sich der Nasdaq-100 aber noch fast verdoppelt (+94 %). Im Jahr danach fiel er um 63 %. Die übrigen Aktien erholten sich dabei, nun lagen 60 % der Firmen darüber, und die Regel gab Entwarnung.
+4. **Der Vorteil 2013–2020 stammt aus zwei Ereignissen:** März und April 2020 (2,3 % mehr Geld als mit A) und Herbst 2018 (1,1 % mehr). Alles andere zusammen kostete 2,3 %.
+
+## Familie H, Kreditklima
+
+**Ausgewählte Regel:** Kandidat A, aber nur das halbe Soll, solange der Risikoaufschlag von Firmenanleihen (BAA10Y) mehr als 40 % über seinem tiefsten Wert der letzten 12 Monate liegt.
+
+- **2013–2020 kein Vorteil:** gleicher Calmar wie A (0,88), aber weniger Rendite (1,02 statt 1,08 % pro Monat).
+- **1987–2020 ein kleiner:** Rücksetzer −25,5 statt −30,8 %, dafür weniger Rendite (0,69 statt 0,79 %). Mit einem Warner zur falschen Zeit war die Regel in 23 % der Fälle mindestens so gut.
+
+**Warum es nicht klappt**
+1. **Nach Warnungen lief der Nasdaq auf lange Sicht etwas schlechter als sonst, seit 2013 viel besser.** 1987–2020 stieg er in den 120 Handelstagen nach einem Warntag im Schnitt um 5,0 %, sonst um 8,5 %. 2013–2020 waren es 20,6 gegen 8,4 %.
+2. **Zwei Fehlalarme kosten mehr, als die Treffer bringen.** Im Oktober 1990 und im August 1998 begann die Warnung kurz vor dem Ende des Rückgangs. In den 120 Handelstagen danach stieg der Nasdaq beide Male um 58 %. Das kostete jeweils rund 13 % gegenüber A. Die zwei besten Treffer (1989/90 und 2000/01) brachten nur 7 und 6 %.
+3. **Auch die rechtzeitige Warnung im März 2000 half nur etwas,** weil A von selbst ausstieg: Rücksetzer bis 2003 −23,5 statt −27,5 %.
+
+### Die Zinskurve: eine Spur, kein Beleg
+
+**Regel:** Kandidat A, aber nur das halbe Soll, wenn die US-Zinskurve (10 Jahre minus 3 Monate) in den letzten 12 Monaten einmal unter 0 lag. Alle Zahlen dazu zeigt `python -m sim.suche bericht kreditklima --platz 5`.
+
+| | 2013–2020 | 1987–2020 | März 2000 bis März 2003 |
+|---|---|---|---|
+| mit Zinskurve | 0,95 % / −13,4 % / 0,89 | 0,76 % / −22,2 % / 0,43 | −18,5 / −22,2 % |
+| nur A | 1,08 % / −15,6 % / 0,88 | 0,79 % / −30,8 % / 0,32 | −24,1 / −27,5 % |
+
+**Dafür spricht**
+- Sie schlägt A in beiden Zeiträumen, 2013–2020 aber nur knapp. Die Auswahlregel hat sie nicht gewählt, sie stand auf Platz 5.
+- Als einziger Warner war sie vor zwei der drei Hochs schon viele Monate da (2007 und 2020). Im Jahr 2000 kam sie zwei Wochen danach (−15 %).
+- Für sich allein gerechnet war 1987–2020 nur in 0,2 % der Fälle ein Warner zur falschen Zeit so gut. Das ist grob, denn es gibt nur rund 30 wirklich verschiedene Verschiebungen.
+
+**Dagegen spricht**
+- **Im Nachhinein herausgesucht.** Rechnet man ein, dass wir sie unter 39 Varianten gefunden haben, sind es 10 % (nur 1987–2020) und 25 % (beide Zeiträume).
+- **Zu wenige Fälle.** In 34 Jahren gab es fünf Warnzeiten. Drei halfen (7, 7 und 1 % mehr Geld als mit A), zwei kosteten mehr (1998/99 13 %, 2019/20 12 %).
+- **2013–2020 fällt sie durch ein Gate.** Bei doppelten Kosten liegt ihr Calmar unter Halten (0,82 gegen 0,84). Bei Handel einen Tag später ist sie schlechter als A (0,51 gegen 0,58).
+- **Die Idee kannte das Ergebnis.** Dass die Zinskurve vor 2001 und 2008 gewarnt hat, ist allgemein bekannt.
+
+## Familie G, Angst-Kurve
+
+**Ausgewählte Regel:** Kandidat A, aber nur das halbe Soll, solange der VIX mehr als 50 % über seinem 126-Tage-Durchschnitt liegt.
+
+- **2013–2020 gut** (Calmar 1,03 gegen 0,88, beide Nachbarn auch über A), **1990–2020 schlechter als A** (0,31 gegen 0,34).
+- **13 von 36 Varianten schlagen A 2013–2020,** aber nur 4 über 1990–2020 und nur 2 in beiden (VIX/VIX3M im 5-Tage-Mittel über 1,05). Diese zwei sind auf lange Sicht hauchdünn besser, 0,35 und 0,36 gegen 0,34. Zur falschen Zeit schafft das mindestens eine Variante in 55 % der Fälle.
+
+**Warum es nicht klappt**
+1. **Corona ist der einzige große Treffer.** Die Warnung vom 25.2. bis 24.4.2020 brachte 3,8 % mehr Geld als A. In der übrigen Zeit von 2013 bis 2020 kostete die Regel zusammen 2,9 %.
+2. **Langsame Abstürze sieht sie nicht.** Von März 2000 bis März 2003 warnte sie an 3 % der Tage, das erste Mal nach 73 % Verlust.
+3. **A hat so eine Bremse schon.** A senkt seinen Einsatz, sobald der Nasdaq stark schwankt. Der VIX misst fast dasselbe, nur aus Optionspreisen.
 
 ## Was die Zufallsproben prüfen
 
@@ -41,22 +139,98 @@ Stand: 2026-12-29 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md`
 | 2. dasselbe mit 12-Wochen-Stücken | auch kurze Trends | lange Trends, lange Vorwarnung | wie oben |
 | 3. nur der Warner im Kreis verschoben | Kurse, A, Zahl und Länge der Warnungen | nur der Zeitbezug | Warnungen dauern Monate, deshalb gibt es nur rund 20 bis 40 wirklich verschiedene Verschiebungen. p ist grob |
 
-Probe 3 ist die entscheidende für unsere Frage. Nur sie lässt A genau so gut, wie er war, und fragt: Kommt es darauf an, WANN gewarnt wird?
+**Probe 3 ist die entscheidende.** Nur sie lässt A genau so gut, wie er war, und fragt: Kommt es darauf an, WANN gewarnt wird?
+
+**Hat der Warner im Zufallsmarkt denselben Verlauf wie in echt?** Beim Kreditklima und bei der Angst-Kurve ja. Bei der Marktbreite gibt es dort mehr Warntage (4-Wochen-Stücke bis zu 17 Prozentpunkte mehr), weil lange Aufwärtstrends fehlen. Für F sind die Proben 1 und 2 also ungenauer. Probe 3 erhält alles genau.
+
+### Sind die Proben zu streng?
+
+**Für „A mit Bremse“ sind sie streng,** aus zwei Gründen. Verglichen wird der Wert über neun Aktienmärkte, und dort ist schon A allein schwach. Und der echte Kandidat muss die Gates bestehen, der Zufallsfund nicht (so war es auch bei den Familien A bis E).
+
+Deshalb haben wir **nachträglich** zwei mildere Fragen gerechnet. Sie entscheiden nichts, und auch hier fällt keine Familie auf:
+
+| Nur zur Information | F | H | G |
+|---|---|---|---|
+| beste Variante ohne Gates gegen den besten Zufallsfund: 4 Wochen / 12 Wochen / verschoben | 65 / 66 / 78 % | 17 / 38 / 6 % | 40 / 50 / 24 % |
+| Varianten, die A in beiden Zeiträumen schlagen | 0 von 33 | 3 von 39 | 2 von 36 |
+| … mit einem Warner zur falschen Zeit schafft das mindestens eine | 44 % | 42 % | 55 % |
+| Zusatzfrage: Vorsprung der besten Variante vor A in beiden Zeiträumen, zur falschen Zeit mindestens so groß | 52 % | 25 % | 28 % |
+
+### Hätten die Proben einen echten Frühwarner gefunden?
+
+**Einen starken ja, einen schwachen nicht.** Das haben wir nachträglich mit 108 erfundenen Warnern gemessen (nur zur Information, am Beispiel von Familie H). Jeder lief durch denselben Ablauf wie ein echter: Suche, Gates, alle drei Proben.
+
+Die erfundenen Warner schauen mit Absicht in die Zukunft. Fällt der S&P 500 in den nächsten 40 Handelstagen um 10 %, steht ihr Risikoaufschlag schon heute höher: bei Stufe 1 um 11 %, bei Stufe 2 um 23 %, bei Stufe 3 um 37 % und bei Stufe 4 um 52 %. Dazu kommt zufälliges Auf und Ab wie beim echten.
+
+| Stufe | Fälle | schlagen A in beiden Zeiträumen | bestehen alle drei Proben | bestehen alles, das Siegel dürfte auf | fallen bei der Zusatzfrage auf |
+|---|---|---|---|---|---|
+| 0, weiß nichts | 60 | 10 | 0 | 0 | 2 |
+| 1 | 12 | 7 | 0 | 0 | 3 |
+| 2 | 12 | 7 | 7 | 2 | 11 |
+| 3 | 12 | 11 | 11 | 10 | 11 |
+| 4 | 12 | 12 | 10 | 10 | 12 |
+
+- **Kein falscher Alarm:** Von 60 Warnern ohne Wissen besteht keiner.
+- **„Besser als A“ allein beweist nichts:** 10 der 60 Warner ohne Wissen schlagen A trotzdem in beiden Zeiträumen, durch reines Glück.
+- **Schwaches Vorwissen fällt durch:** Stufe 1 besteht nie, obwohl 7 von 12 dieser Warner A in beiden Zeiträumen schlagen.
+- **Die Zusatzfrage ist feiner als die amtlichen Proben.** Gemeint ist die letzte Zeile der Tabelle davor: Ist der Vorsprung vor A größer, als ihn 95 % der verschobenen Warner schaffen? Stufe 2 findet sie in 11 von 12 Fällen. Familie H fällt dort nicht auf (25 %), so viel Vorwissen hatte sie also wahrscheinlich nicht. F (52 %) und G (28 %) fallen auch nicht auf, für sie haben wir aber nicht eigens geeicht.
+
+Je Probe waren es hier nur 59 Zufallssuchen statt 1.000, sonst hätte die Rechnung fast einen Tag gedauert. „Bestanden“ heißt bei den 4-Wochen-Stücken deshalb: Keine der 59 war mindestens so gut.
+
+**Nachgerechnet:** Neun Regeln haben wir für 2013–2020 mit einem zweiten, getrennt geschriebenen Programm geprüft, alle Zahlen stimmen. Der Test auf Blick in die Zukunft ist bei allen 108 Varianten bestanden.
 
 ## Datenlücken
 
 **Marktbreite**
-- **Es fehlen vor allem die Verlierer.** 732 Firmen waren von Mitte 1997 bis 2020 im S&P 500. Für 209 davon hat Yahoo keine Kurse mehr, meist wurden sie gekauft oder gingen pleite. 420 kommen aus dem Kerzen-Archiv, 103 frühere Mitglieder haben wir neu geholt (nur bis Ende 2020).
+- **Es fehlen vor allem die Verlierer.** 763 Firmen waren zwischen Mitte 1997 und Ende 2020 im S&P 500. Für 523 davon haben wir Kurse: 420 aus dem Kerzen-Archiv, 103 frühere Mitglieder neu geholt (nur bis Ende 2020). 209 kennt Yahoo nicht mehr, meist wurden sie gekauft oder gingen pleite. Bei 31 gehört das Kürzel inzwischen einer anderen Firma.
 - **Die Breite sieht deshalb eher zu gesund aus,** in den ersten Jahren um geschätzt 3 bis 4 Punkte. Das spricht vermutlich eher gegen den Warner als für ihn. Sicher ist das nicht.
-- **19 Kürzel früherer Mitglieder gehören heute einer anderen Firma** (z. B. SUN, GENZ, KG, BEAM). Sie sind gesperrt. Geprüft haben wir dafür alle 132 früheren Mitglieder mit Kursen: Firmenname und erster Handelstag bei Yahoo gegen die Mitgliederliste.
-- **Die Mitgliederliste selbst hat Lücken vor 2007.** Für 1999 nennt sie nur 403 von 500 Firmen.
-- **Das Kerzen-Archiv enthält nur die heutigen Mitglieder** (Tageskerzen für 526 Titel). In `betrieb.md` steht „aller heutigen und früheren S&P-500-Titel“, das stimmt nicht.
+- **Die Mitgliederliste selbst hat Lücken vor 2007.** Für 1999 nennt sie nur 403 von 500 Firmen. Bei 66 Firmen mit Kursen fehlt der Tag der Aufnahme, sie zählen dann von Anfang an. Mindestens drei zählen dadurch vermutlich zu früh (First Solar, Consol, Federated).
+- **Am Urteil ändert die Liste nichts.** Wir haben die Suche mit drei absichtlich anderen Listen wiederholt, von „nur heutige Mitglieder“ bis „alle 523 Firmen immer“. Der Anteil über dem 200-Tage-Durchschnitt ändert sich dadurch im Mittel um höchstens rund 2 Punkte. Die gewählte Regel bleibt ab 1999 jedes Mal schlechter als A, höchstens eine der 33 Varianten schlägt A in beiden Zeiträumen, und 59 bis 80 % der Zufallssuchen finden etwas mindestens so Gutes wie die beste Variante.
+- Wie viele Firmen je Jahr Kurse haben und warum wir ab 1999 rechnen, steht unten bei „Methode, vorab festgelegt“.
 
-**Kreditklima:** FRED veröffentlicht erst am Folgetag. Gerechnet ist mit zwei Handelstagen Verzug. Kein Tag fehlt.
+**Kreditklima:** FRED veröffentlicht erst am Folgetag. Gerechnet ist mit zwei Handelstagen Verzug. Lücken gibt es nur an Feiertagen. FRED zeigt den heutigen Stand der Reihen. Ob alte Werte später korrigiert wurden, haben wir nicht geprüft.
 
-**Angst-Kurve:** VIX3M gibt es erst ab dem 17.7.2006. Vorher steht dort ein Ersatz: 65 + 0,29 × (100 × VIX / 63-Tage-Durchschnitt des VIX), angepasst an 2006 bis 2012 (Gleichlauf 0,79).
+**Angst-Kurve:** VIX3M gibt es erst ab dem 17.7.2006. Vorher steht dort ein Ersatz: 65 + 0,29 × (100 × VIX / 63-Tage-Durchschnitt des VIX), angepasst an 2006 bis 2012 (Gleichlauf 0,79). Die ersten Jahre von VIX und VIX3M hat die Börse unseres Wissens erst später zurückgerechnet. Damals konnte sie also niemand sehen (nicht nachgeprüft).
 
-## Vorab festgelegt (29.12.2026, Commit `fb9a4ee`)
+## Fallen für die Nächsten
+
+1. **19 Kürzel früherer S&P-500-Firmen gehören heute einer anderen Firma** (z. B. SUN, GENZ, KG, BEAM). Yahoo liefert unter ihnen fremde Kurse. Sie sind in `sim/suche/breite.py` gesperrt (Liste `FREMD`). Weitere 14 gehörten nacheinander zwei Firmen (z. B. T, DD, CB). Dort zählen die Kurse nur für die Firma, zu der sie gehören (Liste `SONDER`). Geprüft haben wir dafür alle 132 früheren Mitglieder mit Kursen: Firmenname und erster Handelstag bei Yahoo gegen die Mitgliederliste. Die Aktien-Suche hat dafür eine eigene Liste und eigene Filter (`FREMD` in `sim/aktien/daten.py`). Abgeglichen: Keines der sieben Kürzel dort verfälscht die Marktbreite. Ob die Filter dort umgekehrt alle 19 abfangen, ist nicht geprüft.
+2. **Das Kerzen-Archiv enthält nur die heutigen Mitglieder** (Tageskerzen für 526 Titel). In `betrieb.md` steht „aller heutigen und früheren S&P-500-Titel“, das stimmt nicht.
+3. **Viele gute Varianten können ein und derselbe Treffer sein.** Der größte Rücksetzer von A 2013–2020 ist Corona (−15,6 %), der zweitgrößte lief von April 2015 bis Juni 2016 (−13,4 %). Wer Corona mildert, landet deshalb fast immer bei −13,4 %, so 16 der 108 Varianten. Darum bestehen bei G gleich 8 von 20 die Gates, und die Nachbarn sehen gut aus. Ein breites gutes Gebiet ist das nicht.
+4. **Warner im Zufallsmarkt neu rechnen, nicht zerschneiden.** Klebt man fertige Reihen wie den Risikoaufschlag stückweise zusammen, entstehen an den Nähten Sprünge, die es nie gab. Deshalb ziehen wir die Tagesänderungen und bauen die Reihe daraus neu auf.
+
+## Ehrliche Grenzen
+
+1. **Wenige Ereignisse.** Seit 1987 gab es nur eine Handvoll großer Abstürze. So lässt sich ein Frühwarner weder sicher beweisen noch sicher ausschließen.
+2. **Ein schwacher Vorteil kann uns entgangen sein** (siehe oben, erfundene Warner).
+3. **Gerechnet sind nur einfache Bauarten:** bei Warnung alles verkaufen, nichts oder die Hälfte vom Soll. Nicht gerechnet ist zum Beispiel eine Bremse, die mit der Stärke der Warnung wächst.
+4. **Die Ideen stammen aus dem Rückblick.** Alle drei sind bekannt, weil sie bei früheren Abstürzen gut aussahen. Trotzdem hat keine bestanden.
+5. **Nicht enthalten:** Steuern und Zinsen auf Bargeld, wie in Suche 1 und 2.
+
+## Was offen ist
+
+- **Die Siegel von F, G und H sind zu.** Wer mit Breite, Krediten, Zinskurve oder VIX weitersucht, meldet eine neue Familie an.
+- **Vorschlag für `suchregeln.md`:** Wer wieder eine Bremse auf A sucht, legt die Zusatzfrage vorab als Probe fest. Sie misst direkt, worum es geht, und erkennt schwächere Warner als die drei amtlichen Proben.
+- **Gegenrechnung:** nicht nötig, es gibt keinen Kandidaten.
+- **`betrieb.md`, Abschnitt Kerzen-Archiv:** den Satz aus „Fallen“ Punkt 2 berichtigen. Das lag außerhalb dieses Auftrags.
+- **Nur eine Idee, nicht gerechnet:** Nach schwacher Breite stieg der Nasdaq überdurchschnittlich. Man könnte sie als Kaufsignal statt als Warnung nutzen. Das hieße mehr Risiko mitten im Absturz, und wir haben die Zahlen bis 2020 schon gesehen. Es wäre eine neue Familie.
+
+## Befehle
+
+```
+python -m sim.suche daten                      Reihen abrufen (neu dabei: ^VIX3M, BAA10Y, T10Y3M)
+python -m sim.suche.breite                     Kurse früherer S&P-500-Mitglieder holen, Abdeckung je Jahr
+python -m sim.suche suche marktbreite          Varianten rechnen (auch: kreditklima, angstkurve)
+python -m sim.suche pruefen marktbreite        Gates, Kandidat wählen
+python -m sim.suche zufall marktbreite --n 1000 [--zusatzprobe | --verschiebung | --vertauschung]
+python -m sim.suche bericht marktbreite        alle Tabellen zu einer Familie, auch alle Varianten einzeln
+python -m sim.suche.eichung                    erfundene Warner durch den ganzen Ablauf (nur Information)
+python tests/test_suche3.py
+```
+
+Neu in `sim/suche/`: `breite.py` (Marktbreite aus Einzelaktien), `warner.py` (Kennzahlen, wann ist was bekannt, Zufallsproben), `runde3.py` (Vergleich mit A), `eichung.py` und die drei Familien. An den Familien A bis E hat sich nichts geändert: Ihre Zufallsmärkte sind bitgenau dieselben (`tests/test_suche3.py`), und die Suchen zu A und D haben vor und nach dem Umbau dieselben Zahlen ergeben.
+
+## Methode, vorab festgelegt (29.12.2026, Commit `fb9a4ee`)
 
 **Frage:** Alle bisherigen Taktiken sehen nur den Kurs. Kandidat A verliert bei langen Abstürzen wie 2000 bis 2002 viel. Warnt eine andere Informationsquelle früher, und bringt das einen echten Vorteil gegenüber A?
 
