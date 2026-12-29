@@ -119,16 +119,53 @@ assert x2.loc[("ACE", "ACE Limited"), "symbol"] == "ACE", x2
 assert x2.loc[("ACE", "ACE Limited"), "kette"] != x2.loc[("MA", "Mastercard"), "kette"]
 print("OK 11: Sitzwechsel ist keine Umbenennung")
 
-# 12 Zufallsvergleich mit passendem Umschlag
-g = np.random.default_rng(1)
-u0 = s.zufall_punkte((50, 30), 0.0, g)
-assert np.all(u0 == u0[0]), "q=0: Punkte bleiben"
-u1 = s.zufall_punkte((200, 30), 1.0, g)
-assert np.mean(u1[1:] != u1[:-1]) > 0.99, "q=1: jeden Monat neu"
-uq = s.zufall_punkte((2000, 30), 0.2, g)
-assert abs(np.mean(uq[1:] != uq[:-1]) - 0.2) < 0.02
+# 12 Zufallsvergleich: Titel j bekommt den Signalverlauf eines anderen Titels (Nachpruefung PR #31)
+class _R: pass
+R = _R(); R.werte = {189: np.arange(12.0).reshape(3, 4)}
+R.ok = {189: np.array([[1, 1, 1, 0], [1, 1, 1, 1], [0, 1, 1, 1]], bool)}
+R.ok_merkmal = {189: np.array([[1, 1, 1, 1], [1, 0, 1, 1], [1, 1, 1, 1]], bool)}
+perm = np.array([1, 0, 3, 2])
+pt = s.tausch_punkte(R, 189, perm)
+assert pt[0, 0] == 1.0 and pt[0, 1] == 0.0 and np.isnan(pt[0, 3]), pt      # fremder Wert, eigene Mitgliedschaft
+assert np.isnan(pt[1, 0]) and pt[1, 1] == 4.0, pt                           # fremder Verlauf ohne Wert: nicht waehlbar
+assert np.isnan(pt[2, 0]) and pt[2, 2] == 11.0, pt
+R.werte[189] = np.stack([R.werte[189], -R.werte[189]])                         # kombi: (2, Tage, Titel)
+assert s.tausch_punkte(R, 189, perm).shape == (3, 4)
 assert s.umschlag([np.array([1, 2]), np.array([2, 3]), np.zeros(0, int), np.array([4, 5])]) == 0.5
 assert s.umschlag([np.array([1, 2]), np.array([1, 2])]) == 0.0
-print("OK 12: Zufallspunkte mit Gedaechtnis, Umschlag")
+print("OK 12: Zufall mit fremdem Signalverlauf, Umschlag")
+
+# 13 Kurse einer anderen Firma unter demselben Symbol fallen weg (Nachpruefung PR #31)
+tg = pd.bdate_range("1995-06-01", "2026-01-30")
+def _k(von):
+    i = tg[tg >= pd.Timestamp(von)]
+    return pd.DataFrame({"Open": 10.0, "Close": 10.0}, index=i)
+kurse = {"^GSPC": _k("1995-06-01"), "EURUSD=X": _k("1995-06-01"), "SW": _k("2008-06-17"), "GAP": _k("1995-06-01"),
+         "OK": _k("1995-06-01"), "SPAET": _k("2010-01-04"), "MAR": _k("1998-03-23")}
+ivm = pd.DataFrame([
+    ("WRK", "WestRock", "2015-07-02", "2024-07-08", "rename", 0, "SW", False),
+    ("SW", "Smurfit Westrock", "2024-07-08", pd.NaT, None, 0, "SW", False),
+    ("GAP", "Great Atlantic & Pacific", "1996-01-02", "2000-08-30", "market cap", 1, "GAP", False),
+    ("OK", "Echt", "1996-01-02", pd.NaT, None, 2, "OK", False),
+    ("SPAET", "Kurs einer spaeteren Firma", "1999-01-04", "2012-01-03", "market cap", 3, "SPAET", False),
+    ("MAR", "Marriott", "1996-01-02", pd.NaT, None, 4, "MAR", False),
+], columns=["ticker", "company", "start", "ende", "grund", "kette", "symbol", "neu_vergeben"])
+ivm["start"], ivm["ende"] = pd.to_datetime(ivm["start"]), pd.to_datetime(ivm["ende"])
+mk = d.Markt.bauen(ivm, kurse)
+spalte = {t: mk.mitglied[:, mk.titel.index(t)] for t in mk.titel}
+tm = mk.tage
+assert not spalte["SW"][tm < pd.Timestamp("2024-07-08")].any(), "SW vor 2024-07-08 ist Smurfit Kappa"
+assert spalte["SW"][tm >= pd.Timestamp("2024-07-08")].all()
+assert not spalte["GAP"].any(), "GAP gehoert heute The Gap"
+assert not spalte["SPAET"].any(), "Mitgliedszeit beginnt Jahre vor dem ersten Kurs: fremde Firma"
+assert spalte["OK"][tm >= pd.Timestamp("1996-01-02")].all()
+assert spalte["MAR"][tm >= pd.Timestamp("1998-03-23")].all(), "MAR steht unter den Ausnahmen"
+assert mk.info["fremd"].max() >= 1
+print("OK 13: fremde Kurse unter SW, GAP und Suchfilter, Ausnahme MAR")
+
+# 14 Zwischenspeicher: neue Fassung von Code oder Liste baut markt.pkl neu
+f1 = d.fassung()
+assert len(f1) == 16 and f1 == d.fassung()
+print("OK 14: Fassung fuer markt.pkl")
 
 print("ALLE AKTIEN-TESTS BESTANDEN")

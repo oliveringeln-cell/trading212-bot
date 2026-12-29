@@ -9,6 +9,7 @@ Cache: data/aktien/ (nicht im Repo). Kein Broker, kein Schluessel.
 """
 from __future__ import annotations
 
+import hashlib
 import pickle
 import time
 from pathlib import Path
@@ -31,6 +32,25 @@ START = "1995-06-01"
 # lange danach Kurse, gehoert das Symbol inzwischen einer anderen Firma.
 ENDE_OHNE_HANDEL = {"acquired", "bankruptcy"}
 NEU_VERGEBEN_TAGE = 90
+# Yahoo fuehrt unter dem Symbol Kurse einer anderen Firma als der in der Liste (Nachpruefung PR #31, 2026-12-29).
+# Wert: Bis zu diesem Tag (ausschliesslich) gehoeren die Kurse der anderen Firma; None = immer.
+FREMD = {
+    "SW": "2024-07-08",    # vorher Smurfit Kappa, die Liste meint MeadWestvaco/WestRock
+    "IR": "2020-03-03",    # 2017-05-12 bis 2020: Gardner Denver, die Liste meint das alte Ingersoll-Rand
+    "ELV": "2004-12-01",   # 2001 bis 2004: Anthem, die Liste meint WellPoint Health Networks
+    "GAP": None,           # heute The Gap, die Liste meint Great Atlantic & Pacific Tea
+    "GIC": None,           # heute Global Industrial, die Liste meint General Instrument
+    "EP": None,            # heute Empire Petroleum, die Liste meint El Paso
+    "CPWR": None,          # heute Ocean Thermal, die Liste meint Compuware
+}
+# Suchfilter dazu: Beginnt die Mitgliedszeit mehr als 90 Tage vor dem ersten Kurs und gibt es Kurse in der
+# Mitgliedszeit, gehoert der Kurs meist einer spaeteren Firma. Diese Mitgliedszeit faellt dann ganz weg.
+# Ausnahmen, nachgesehen: die Kurse gehoeren dem Titel, der den Platz im Index hatte.
+FREMD_TAGE = 90
+ECHT = {"MAR",             # Marriott International, neu ab 1998-03, Platz im Index ging ueber
+        "FOX", "FOXA",     # Fox Corporation ab 2019-03, Nachfolger von 21st Century Fox im Index
+        "NWSA",            # News Corp, neu ab 2013-06, Nachfolger im Index
+        "UA"}              # Under Armour, ab 2016 Klasse C unter UA, dieselbe Firma
 
 
 def _holen(name: str) -> Path:
@@ -149,6 +169,7 @@ class Markt:
         gueltig = ~np.isnan(C)
         M = np.zeros((T, K), bool)
         roh = np.zeros(T, int)            # Mitglieder laut Liste (mit und ohne Kurs)
+        fremd = np.zeros(T, int)          # Mitglieder, deren Kurs bei Yahoo einer anderen Firma gehoert
         ti = tage.to_numpy()
         for r in iv.itertuples():
             a = np.searchsorted(ti, np.datetime64(r.start))
@@ -157,6 +178,21 @@ class Markt:
             if r.neu_vergeben or r.symbol not in col:
                 continue
             j = col[r.symbol]
+            erst = kurse[r.symbol].index.min()
+            if r.symbol in FREMD:
+                bis = FREMD[r.symbol]
+                if bis is None:
+                    fremd[a:b] += 1
+                    continue
+                c = max(a, int(np.searchsorted(ti, np.datetime64(pd.Timestamp(bis)))))
+                fremd[a:min(c, b)] += 1
+                a = c
+                if a >= b:
+                    continue
+            elif r.symbol not in ECHT and erst > max(r.start, tage[0]) + pd.Timedelta(days=FREMD_TAGE) \
+                    and (pd.isna(r.ende) or erst < r.ende):
+                fremd[a:b] += 1
+                continue
             if r.grund in ENDE_OHNE_HANDEL and pd.notna(r.ende):
                 letzte = kurse[r.symbol].index.max()
                 if letzte > r.ende + pd.Timedelta(days=NEU_VERGEBEN_TAGE):
@@ -166,7 +202,7 @@ class Markt:
         Cf = pd.DataFrame(C).ffill().to_numpy()
         Of = np.where(np.isnan(O), Cf, O)              # fehlt die Eroeffnung: letzter Schluss
         fx = kurse["EURUSD=X"]["Close"].reindex(tage).ffill().to_numpy()
-        info = {"mitglieder_liste": roh, "mitglieder_kurs": M.sum(1)}
+        info = {"mitglieder_liste": roh, "mitglieder_kurs": M.sum(1), "fremd": fremd}
         return Markt(tage, syms, Of, Cf, gueltig, M, spx["Close"].reindex(tage).to_numpy(), fx, info)
 
     def abdeckung(self) -> pd.DataFrame:
@@ -177,12 +213,26 @@ class Markt:
         return j
 
 
+def fassung() -> str:
+    """Kennung fuer Code und Liste. Aendert sich eine davon, wird markt.pkl neu gebaut (Nachpruefung PR #31:
+    sonst rechnete die Suche still mit dem alten Zwischenspeicher)."""
+    h = hashlib.sha256(Path(__file__).read_bytes())
+    for name in DATEIEN:
+        p = CACHE / name
+        h.update(p.read_bytes() if p.exists() else b"-")
+    return h.hexdigest()[:16]
+
+
 def markt(neu: bool = False) -> Markt:
     p = CACHE / "markt.pkl"
     if p.exists() and not neu:
-        return pickle.loads(p.read_bytes())
+        m = pickle.loads(p.read_bytes())
+        if getattr(m, "fassung", None) == fassung():
+            return m
+        print("  markt.pkl passt nicht zu Code oder Liste, baue neu", flush=True)
     iv = intervalle()
     kurse = kurse_laden(EXTRA + sorted(set(iv["symbol"])))
     m = Markt.bauen(iv, kurse)
+    m.fassung = fassung()
     p.write_bytes(pickle.dumps(m))
     return m

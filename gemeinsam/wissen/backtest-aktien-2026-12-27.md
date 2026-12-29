@@ -88,3 +88,21 @@ Beide Korrekturen stimmen, das Urteil hält auch auf bereinigten Daten. **Vor de
 2. **Zufall eher noch zu leicht:** Alle drei Fenster W nutzen dieselben Zufallszahlen. Bekommt jeder Titel den Signalverlauf eines anderen, steigt p bei C5 auf 0,17. C6a bleibt bei 0,60 bis 0,82.
 3. **Alter Zwischenspeicher:** Nach einer Änderung an der Liste immer `python -m sim.aktien daten --neu`, sonst rechnet die Suche still mit der alten `markt.pkl`.
 
+## Drei Funde aus PR #31 behoben, nachgerechnet (Dilaras Claude, 2026-12-29, Branch `dilara/aktien-funde`)
+
+Behoben (`daten.py`, `suche.py`, Tests 12 bis 14):
+1. **Fremde Kurse:** Tabelle `FREMD` (SW vor 2024-07-08, IR 2017 bis 2020-03-02, ELV 2001 bis 2004, GAP, GIC, EP, CPWR ganz) plus Suchfilter: Beginnt die Mitgliedszeit mehr als 90 Tage vor dem ersten Kurs und gibt es Kurse in der Mitgliedszeit, fällt sie weg. Ausnahmen nach Nachsehen: MAR, FOX, FOXA, NWSA, UA. ELV kam dabei neu dazu (Kurse von Anthem für WellPoint Health Networks). Weg sind 1 bis 2 Titel je Tag.
+2. **Zufall:** Jeder Titel bekommt den ganzen Signalverlauf eines anderen (eine Vertauschung je Lauf, für alle W gleich). Umschlag stellt sich damit von selbst ein (C5: Strategie 34 %, Zufall 33 %). Das alte q-Eichen ist entfernt.
+3. **Zwischenspeicher:** `markt.pkl` trägt eine Fassung (Code von `daten.py` und Liste). Passt sie nicht, wird neu gebaut, `--neu` ist nicht mehr nötig.
+
+**Urteil unverändert: Keine Familie besteht. Siegel nicht geöffnet.** Vergleich Calmar 0,39. 200 Zufallsläufe, 5 Kerne, `nice -n 15`.
+
+| Familie | gewählt (N, W, F) | Prüfen %/Monat | DD | Calmar | Gates verfehlt | Zufall p (vorher) |
+|---|---|---|---|---|---|---|
+| C5 Momentum | 15, 189, 200 | +1,26 | 23,4 % | 0,70 | DD, Nachbar (15, 252, 200) 0,37 | **0,229** (0,085) |
+| C6a Geringe Schwankung | 10, 315, 250 | +0,75 | 18,4 % | 0,51 | keine | 0,841 (0,716) |
+| C6b 52-Wochen-Hoch | 15, 315, 200 | +0,51 | 27,4 % | 0,23 | Vergleich, DD, Nachbarn, Kosten | 0,940 (0,910) |
+| C6c Kombination | 15, 252, 200 | +0,55 | 17,9 % | 0,38 | Vergleich, Kosten | 0,851 (0,716) |
+
+- C5 trifft die Zahlen aus Olivers Nachprüfung genau (Calmar 0,70, DD 23,4 %). p liegt mit 0,23 nahe an seinen 0,17.
+- Schluss für die Einzelaktien-Familien: Was nach Vorteil aussieht, kommt aus dem Trendfilter, nicht aus der Auswahl. Weitere Varianten dieser vier lohnen nicht.
