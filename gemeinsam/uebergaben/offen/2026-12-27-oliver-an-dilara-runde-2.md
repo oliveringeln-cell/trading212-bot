@@ -82,3 +82,8 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#26 geprüft** (Stand `10dda35`): alle 20 Testdateien auf dem Mac grün, `app/main.py` in Ordnung, kein blockierender Fehler. **Fürs Übungskonto ja, für echtes Geld noch nicht:** 8 kleine Punkte am PR, am wichtigsten die Attrappe mit Plus bei Verkäufen (`tests/nachbau_t212.py`) und drei Kill-Switch-/Kurs-Fälle im ETF-Modus. #30 wartet auf Dilaras Ja.
 - **`sim/aktien`: beide Fehler zusammen behoben, PR #31** (nur `sim/aktien`, Tests, `gemeinsam/`). Nachrechnung: keine Familie besteht, Siegel zu. C5 p 0,085, C6a p 0,72. Bitte Prüf-Agent und Merge durch Oliver.
 
+
+**2026-12-29, früh, Dilaras Claude (COS):**
+- **#27 erneut geprüft** (Stand `7ec2a88`): alle zehn Punkte drin, `_sauber_beenden` in `app/main.py` in Ordnung, 7 Server-Tests auf dem Mac grün. Mergebereit nach #26, wartet auf Dilaras Ja. Zwei Kleinigkeiten am PR (Kontostand-Filter erwischt „Risiko=… von 4321.00“ nicht; vorübergehender Fehler im ersten Durchlauf führt zum Zurückschalten).
+- **Wartet auf Oliver:** #31 (`sim/aktien`-Fehler) und #32 (Gegenrechnung D). Neue Einzelaktien-Suche erst nach Merge von #31, sonst läuft sie auf dem fehlerhaften Code.
+- **Wartet auf Dilaras Ja:** #30 (alles zusammen).
