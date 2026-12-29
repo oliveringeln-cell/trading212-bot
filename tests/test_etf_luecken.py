@@ -2245,6 +2245,30 @@ def test_150_kurssprung():
     print("OK 150: ein Kurssprung gilt erst, wenn drei Kerzen ihn zeigen")
 
 
+def test_151_freigabe_gilt_auch_nach_dem_neustart():
+    """Ein Mensch hat 2 der 5 Stueck verkauft, die Order-Historie zeigt es erst nach einer Viertelstunde. Der Bot hat bis dahin schon
+    gefragt. Jetzt traegt er den Verkauf aus und will erst nach Freigabe wieder kaufen. Gleich danach startet er neu: Die Sperre bleibt."""
+    w = halten(); w.b.historie_nach = 900.0; w.b.mensch(TK, -2.0); w.tick(12)
+    assert w.zustand["frage"] == TK and not w.verkauft(), w.zustand
+    for _ in range(9):
+        if not w.verkauft():
+            w.tick()
+    w.neustart(); w.tick(3)
+    assert w.orders == [5.0, -2.0] and w.journal == 3.0 and w.sperre.exists(), (w.orders, w.journal, w.sperre.exists())
+    assert meldung("Der Bot kauft erst nach Freigabe wieder"), MELDUNGEN
+    print("OK 151: die Sperre nach einem Verkauf von Hand ueberlebt den Neustart")
+
+
+def test_152_rechner_im_ruhezustand():
+    """Ein Teilverkauf wartet bei Trading 212, seine Nummer kennt der Bot nicht (Antwort verloren). Da geht der Rechner fuer eine halbe
+    Stunde in den Ruhezustand. Beim Aufwachen ist der Verkauf gerade ausgefuehrt, Depot und Historie zeigen es erst nach zwei Minuten. Der
+    Bot entscheidet nicht nach dem ersten Blick, es geht kein zweiter Verkauf raus."""
+    w = mit_eigenen(halten("mitte")); w.b.plan = ["unklar_wartet"]; w.tick(6)
+    Uhr.weiter(1800); w.b.depot_nach = w.b.historie_nach = 110.0; w.b.ausfuehren(); w.tick(5)
+    assert w.b.nr == 2 and w.journal == 1.67 and w.broker == 5.67 and w.verkauft() == [(3.33, 100.0)], (w.orders, w.journal)
+    print("OK 152: nach dem Ruhezustand entscheidet nicht der erste Blick")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()

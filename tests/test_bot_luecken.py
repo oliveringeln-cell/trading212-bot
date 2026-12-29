@@ -318,10 +318,8 @@ def test_19_verkauf_wartet_schon():
         assert ist == (([], True, 1) if wartet else ([1.0], False, 0)), (ohne, anders, ist)
 
 
-def test_20_angenommener_verkauf_verschwindet():
-    """Trading 212 nimmt den Verkauf an, fuehrt ihn aber nie aus und zeigt ihn nirgends. Zehn Minuten lang wartet der Bot, dann verkauft er
-    neu"""
-    b, e = position()
+def verschwindet(b) -> None:
+    """Die naechste Marktorder nimmt Trading 212 an, fuehrt sie aber nie aus und zeigt sie nirgends."""
     echt, verloren = b._neue_order, []
 
     def neue_order(art, body):
@@ -330,13 +328,20 @@ def test_20_angenommener_verkauf_verschwindet():
             return httpx.Response(200, json={"id": 900, "status": "NEW", **body})
         return echt(art, body)
     b._neue_order = neue_order
+
+
+def test_20_angenommener_verkauf_verschwindet():
+    """Trading 212 nimmt den Verkauf an, fuehrt ihn aber nie aus und zeigt ihn nirgends. Der Bot sagt einmal Bescheid und wartet zehn Minuten,
+    dann verkauft er neu"""
+    b, e = position()
+    verschwindet(b)
     b.titel[AAA]["kurs"] = 94.9
     for minuten, soll in ((9, [1.0]), (4, [1.0, 1.0])):
         for _ in range(minuten):
             e._tick(S)
             UHR.vor(minutes=1)
         assert verkauft(b) == soll, (minuten, verkauft(b))
-    assert not b.depot and trade(e, AAA) is None
+    assert not b.depot and trade(e, AAA) is None and gemeldet("Verkauf AAA_US_EQ wartet") == 1, MELDUNGEN
 
 
 def test_21_neustart_neben_eigenen_aktien():
@@ -548,6 +553,7 @@ def test_31_mensch_handelt_denselben_titel():
             ([3.0, {AAA: 3.0}], [-4.0], {1: 1.0}, {}),                        # gekauft und eingetragen, dann alle verkauft und eine vom Bot
             ([-5.0], [-1.0], {1: 1.0}, {"alte": 5.0}),                        # erst seine alten verkauft, spaeter eine vom Bot
             ([3.0], [-1.0, {AAA: 2.0}, 1.0], {}, {}),                         # eine eigene verkauft, eingetragen, noch eine gekauft
+            ([3.0, {AAA: 3.0}], [-2.0, -3.0], {1: 2.0}, {}),                  # genau die des Bots verkauft, dann alle eigenen
             ([], [3.0, {AAA: 3.0}, -4.0], {1: 1.0}, {}),
             ([], [2.0], {}, {}),                                              # so viele gekauft, wie der Bot haelt
             ([], [3.0, -1.0, {AAA: 2.0}, -3.0], {2: 1.0}, {}),
@@ -597,13 +603,18 @@ def test_34_anderes_programm_verkauft():
     assert trade(e, AAA)["quantity"] == 1.0 and geschlossen(e)[0]["t212_exit_order_id"] == str(order["id"]), (trade(e, AAA), geschlossen(e))
 
 
+def handelt_viel_anderes(b) -> None:
+    """Der Mensch handelt in fuenf Minuten 60 andere Titel. Die Historie nennt nur die letzten 50 Orders, was davor war, fehlt danach."""
+    for i in range(60):
+        b._neue_order("MARKET", {"ticker": f"FUELL{i}_US_EQ", "quantity": 1.0})
+        UHR.vor(seconds=5)
+
+
 def test_35_historie_reicht_nicht_bis_zum_kauf():
     """Der Mensch traegt 3 eigene ein, kauft noch 10 und handelt dann so viel anderes, dass die Historie diesen Kauf nicht mehr zeigt.
     Danach verkauft er 4 eigene. Das beweist nichts ueber die Aktien des Bots: Beim Stop-Loss verkauft er alle seine 2"""
     b, e, _ = beide([], [3.0, {AAA: 3.0}, ..., ..., 10.0, ...])
-    for i in range(60):
-        b._neue_order("MARKET", {"ticker": f"FUELL{i}_US_EQ", "quantity": 1.0})
-        UHR.vor(seconds=5)
+    handelt_viel_anderes(b)
     mensch(b, -4.0)
     minuten(e, 5)
     assert trade(e, AAA)["quantity"] == 2.0 and b.menge(AAA) == 11.0, (trade(e, AAA), b.menge(AAA))
@@ -675,6 +686,32 @@ def test_38_stop_ohne_antwort_hinter_einem_bekannten():
     e._tick({**S, "swing_max_open_positions": 2})
     assert len(b.stops()) == 2 and {o["ticker"]: str(o["id"]) for o in b.stops()} == {tk: r["id"] for tk, r in e.broker_stops.orders.items()}, (
         b.stops(), e.broker_stops.orders)
+
+
+def test_39_die_des_bots_verkauft_und_eigene_gekauft():
+    """Der Mensch hat 3 eigene eingetragen und viel anderes gehandelt, die Historie reicht nicht mehr bis zum Kauf des Bots. Jetzt verkauft er
+    genau dessen 2 Aktien und kauft gleich danach 5 fuer sich. Die 2 traegt der Bot aus. Sonst verkaufte er beim Stop-Loss 2 von seinen"""
+    b, e, _ = beide([], [3.0, {AAA: 3.0}, ...])
+    handelt_viel_anderes(b)
+    verkauf = mensch(b, -2.0)
+    UHR.vor(seconds=10)
+    mensch(b, 5.0)
+    minuten(e, 5)
+    assert trade(e, AAA) is None and not b.stops(AAA) and b.menge(AAA) == 8.0, (trade(e, AAA), b.stops(AAA), b.menge(AAA))
+    assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, verkauf["fillPrice"])], geschlossen(e)
+
+
+def test_40_kill_nach_verschwundenem_verkauf():
+    """Trading 212 hat den Verkauf angenommen, zeigt ihn aber nirgends. Da drueckt jemand den Kill-Switch: Er sendet keinen zweiten und sagt,
+    dass schon einer unterwegs ist. Sonst verkauft der Mensch in der App womoeglich doppelt"""
+    b, e = position()
+    verschwindet(b)
+    b.titel[AAA]["kurs"] = 94.9
+    e._tick(S)
+    UHR.vor(minutes=1)
+    r = e.kill()
+    assert verkauft(b) == [1.0] and trade(e, AAA) and r["closed_positions"] == [], (verkauft(b), r)
+    assert len(r["errors"]) == 1 and "Ein Verkauf ist schon unterwegs, es wurde kein zweiter gesendet" in r["errors"][0], r
 
 
 if __name__ == "__main__":
