@@ -395,6 +395,7 @@ def test_25_kill_ohne_auskunft():
         b.stoere("GET", "/history/orders", 500, mal=999)
         r = e.kill()
         assert verkauft(b) == soll and b.menge(AAA) == 2.0 and any("zu viel verkauft" in x for x in r["errors"]) == bool(soll), (im_depot, r)
+        assert any("hat wohl gerade verkauft" in x for x in r["errors"]) != bool(soll), (im_depot, r)
 
 
 def test_26_stop_des_menschen_ueber_dieselbe_menge():
@@ -411,6 +412,35 @@ def test_26_stop_des_menschen_ueber_dieselbe_menge():
             e.client.get_position = lambda ticker: None
         assert e.broker_stops.sync(AAA, 1.0, 95.0, 100.0, mensch=True) == "placed"
         assert len(b.stops(AAA)) == 2 and e.broker_stops.record(AAA)["id"] != "4000", (depot_leer, b.stops(AAA))
+
+
+def test_27_depot_und_historie_widersprechen_sich():
+    """Zum Verkauf fehlte die Antwort, er ist aber ausgefuehrt. Das Depot zeigt die Aktie noch, und die Liste der offenen Orders klemmt. Nur die Historie
+    weiss es schon, also gilt sie: Der Trade wird gebucht, und es geht kein zweiter Verkauf raus"""
+    b, e = position(eigene=2.0)
+    vorher = b._bearbeite("GET", DEPOT, None, {}).json()
+    b.historie_nach_s = 60.0
+    b.titel[AAA]["kurs"] = 94.9
+    b.stoere("POST", "/market", "antwort_weg")
+    e._tick(S)
+    assert verkauft(b) == [1.0] and trade(e, AAA)
+    UHR.vor(minutes=1)
+    b.stoere("GET", "/equity/orders", 500, mal=99)
+    b.stoere("GET", DEPOT, lambda: httpx.Response(200, json=[{**p, "currentPrice": 94.9} for p in vorher]), mal=99)
+    e._tick(S)
+    assert verkauft(b) == [1.0] and trade(e, AAA) is None and geschlossen(e)[0]["exit_price"] == 94.9, (verkauft(b), MELDUNGEN)
+
+
+def test_28_kill_stop_von_hand_storniert():
+    """Ein Mensch hat den Stop des Bots in der App storniert. Beim Kill-Switch ist die Historie erst nicht abrufbar, dann zeigt sie das Storno: Verkauft
+    ist also noch nichts. Der Kill-Switch verkauft die Aktie des Bots, die 2 des Menschen bleiben"""
+    for ausfall in range(1, 9):
+        frisch()
+        b, e = position(eigene=2.0)
+        b.stops(AAA)[0].update(status="CANCELLED", um=UHR.jetzt)
+        b.stoere("GET", "/history/orders", 500, mal=ausfall)
+        r = e.kill()
+        assert verkauft(b) == [1.0] and b.menge(AAA) == 2.0 and r["closed_positions"] == [AAA], (ausfall, verkauft(b), r)
 
 
 if __name__ == "__main__":
