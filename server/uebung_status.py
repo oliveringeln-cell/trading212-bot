@@ -39,6 +39,11 @@ def ohne_bargeld(x):
     return [ohne_bargeld(v) for v in x] if isinstance(x, list) else x
 
 
+def als_text(x) -> str:
+    """Der Inhalt einer Datei aus data/ in einer Zeile. In order_unklar.json steht auch der Kaufgrund einer Aktie, also mit Kontostand."""
+    return ohne_kontostand(json.dumps(ohne_bargeld(x), ensure_ascii=False))
+
+
 def lies(name: str):
     try:
         return json.loads((DATEN / name).read_text(encoding="utf-8"))
@@ -71,10 +76,9 @@ def bot() -> int:
 
 
 def daten(zeilen_meldungen: int):
-    plan = ohne_bargeld(lies("etf_modus.json"))
-    guard = lies("equity_guard.json")
-    print("Plan des Tages:", json.dumps(plan, ensure_ascii=False))
-    print("Kaufsperre:", lies("order_unklar.json"), "| Not-Aus:", guard.get("halted") if isinstance(guard, dict) else guard)
+    plan, sperre, guard = lies("etf_modus.json"), lies("order_unklar.json"), lies("equity_guard.json")
+    print("Plan des Tages:", als_text(plan))
+    print("Kaufsperre:", als_text(sperre) if sperre else "keine", "| Not-Aus:", guard.get("halted") if isinstance(guard, dict) else guard)
     if (DATEN / "journal.db").exists():
         db = sqlite3.connect(f"file:{(DATEN / 'journal.db').as_posix()}?mode=ro", uri=True)
         db.row_factory = sqlite3.Row

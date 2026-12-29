@@ -267,7 +267,7 @@ class Broker:
         if pfad == "/equity/account/cash":
             return ok({"free": self.geld, "total": self.wert(), "invested": self.wert() - self.geld, "ppl": 0.0, "result": 0.0})
         if pfad == "/equity/account/info":
-            return ok({"currencyCode": "EUR"})
+            return ok({"currencyCode": "EUR", "id": 4711})      # ohne Kontonummer ruht der Bot (BotEngine._konto_passt)
         if pfad == "/equity/portfolio":
             return ok([{"ticker": t, "quantity": m, "averagePrice": e, "currentPrice": self.titel[t]["kurs"], "ppl": 0.0}
                        for t, (m, e) in self.depot.items() if UHR.jetzt - self.gekauft_um.get(t, 0.0) >= self.depot_nach_s])

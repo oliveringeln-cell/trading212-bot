@@ -1,17 +1,23 @@
-"""Funde aus dem Review von PR #26 (2026-12-29, Dilaras Claude), jeder als kleiner Ablauf: Journal-Fehler mitten im Teilverkauf, ein Stop,
-den ein Mensch selbst gesetzt hat, ein fehlender Kontostand, eine unlesbare Konto-Datei. Die Funde zum ETF-Modus stehen in test_etf_befunde.py.
+"""Funde aus dem Review von PR #26 (2026-12-29, Dilaras Claude) und aus der Nachpruefung am selben Tag, jeder als kleiner Ablauf: Journal-Fehler
+mitten im Teilverkauf, ein Stop, den ein Mensch selbst gesetzt hat, ein fehlender Kontostand, eine unlesbare Konto-Datei, eine fehlende
+Kontonummer, ein Programmende mitten im Kill-Switch. Die Funde zum ETF-Modus stehen in test_etf_befunde.py.
 Echter Client, echte Engine, nur Trading 212 ist nachgebaut (tests/nachbau_t212.py). Kein Netz, kein Konto.
 Start:  python tests/test_befunde_pr26.py             alle Tests
         python tests/test_befunde_pr26.py test_h1     nur Tests, deren Name so beginnt"""
 import json
+import pathlib
 import sqlite3
 import sys
+import tempfile
+import threading
 
 import httpx
 
-from nachbau_t212 import A, KURS, MELDUNGEN, SET, T212MitBuch, Uhr, bot, broker, gesperrt, im_journal, iso, journal, letzter_trade, tick
+from nachbau_t212 import (A, KURS, MELDUNGEN, SET, Absturz, T212MitBuch, Uhr, be, bot, broker, gesperrt, im_journal, iso, journal, letzter_trade,
+                          tick)
+from app import state_file
 from test_ablaeufe import NUR_A, eigene, schleife, verkaufs_posts
-from test_befunde_pr19 import EIGEN, gekauft, meldung
+from test_befunde_pr19 import EIGEN, gekauft, meldung, starten
 
 
 def alle_trades(e):
@@ -194,6 +200,193 @@ def test_h4_konto_datei_unlesbar():
     (o / "konto.json").write_text("{kaputt", encoding="utf-8")
     assert tick(e) == "ok" and not meldung("anderes Konto") and len((o / "konto.json").read_text(encoding="utf-8")) > 20
     print("OK H4: konto.json unlesbar -> das Depot entscheidet, im Zweifel gilt es als anderes Konto")
+
+
+# ================================================================ H5) Der Stop eines Menschen liegt auf den Stuecken des Bots
+def test_h5_stop_eines_menschen_auf_stuecken_des_bots():
+    """Wie H2, aber der Mensch haelt weniger eigene Stuecke, als sein Stop verkaufen wuerde. Der liegt also zum Teil auf denen des Bots, und
+    ein zweiter passt nicht daneben. Vorher liess der Bot ihn liegen, weil ein Mensch ihn gesetzt hat. Danach waren seine Stuecke
+    reserviert: Weder der Software-Stop noch der Kill-Switch konnten sie verkaufen."""
+    for wie in ("Software-Stop", "Kill-Switch"):
+        for eingetragen in (True, False):
+            name = f"{wie}, eigene Stuecke {'eingetragen' if eingetragen else 'nicht eingetragen'}"
+            b, e, o = gekauft(1.0, bestaetigt=eingetragen)
+            b.auto_stop = False
+            menge = im_journal(e)
+            b.stops()[0].update(status="CANCELLED", _fertig=Uhr.mono)
+            (o / "broker_stops.json").unlink()
+            stop_vom_menschen(b, menge, 90.0)
+            e, _ = bot(b, o, wl=NUR_A)
+            for _ in range(4):
+                tick(e)
+            assert len(b.stops()) == 1 and e.broker_stops.record(A) and im_journal(e) == menge, (name, b.stops(), e.broker_stops.orders)
+            if wie == "Kill-Switch":
+                r = e.kill()
+                assert A in str(r["closed_positions"]), (name, r)
+            else:
+                b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.01, 2))
+                for _ in range(6):
+                    tick(e)
+            assert b.gehoert("bot") == 0 and b.bestand(A) == b.gehoert("mensch") == 1.0 and not b.stops(), (name, b.gehoert("bot"), b.bestand(A), b.stops())
+            assert not journal(e), (name, journal(e))
+    print("OK H5: Stop eines Menschen auf den Stuecken des Bots -> uebernommen, der Bot kann verkaufen")
+
+
+# ================================================================ H6) Trading 212 nennt die Kontonummer nicht
+def nummer_kommt(ab, nummer=1, code=502):
+    """Die Kontonummer kommt erst beim ab-ten Abruf, vorher nur ein Fehler. Alles andere antwortet."""
+    abrufe = []
+
+    def antwort(pfad, n):
+        if pfad != "/equity/account/info":
+            return None
+        abrufe.append(1)
+        return httpx.Response(200, json={"currencyCode": "EUR", "id": nummer}) if len(abrufe) >= ab else httpx.Response(code, json={"code": "x"})
+    return antwort
+
+
+def test_h6_ohne_kontonummer_handelt_der_bot_nicht():
+    """Neue Schluessel im selben Ordner data/ (erst Uebungskonto, dann echtes Geld), und ausgerechnet der erste Abruf der Kontonummer geht
+    schief. Vorher galt dann im Zweifel „passt“: Eine einzige Stoerung reichte, und der Bot handelte im falschen Konto. Haelt dort ein Mensch
+    denselben Titel, verkaufte der Bot dessen Stuecke."""
+    for ab, code in ((2, 502), (3, 502), (5, 502), (10 ** 9, 403)):
+        for titel in (A, "BBB_US_EQ"):
+            b, e, o = gekauft()
+            n = broker(T212MitBuch)
+            n.von_hand_kaufen(titel, 5.0)
+            n.bei_get = nummer_kommt(ab, nummer=4711, code=code)
+            x, _ = bot(n, o, wl=NUR_A)
+            for i in range(12):
+                tick(x)
+                if i == 5:                            # im anderen Konto faellt der Kurs: Dort hat dieser Bot nichts zu verkaufen
+                    n.kurs_setzen(A, 140.0)
+            schleife(x)
+            name = f"Nummer beim {ab}. Abruf, dort liegt {titel}"
+            assert not n.posts and n.bestand(titel) == 5.0 and im_journal(x) == 1.53, (name, n.posts, journal(x))
+            if ab > 1000:
+                assert x.ruhe_grund == "Trading 212 nennt die Kontonummer nicht" and "keine Kontonummer" in x.state.last_error, (name, x.state.last_error)
+                assert len(meldung("Kontonummer fehlt")) == 1, (name, MELDUNGEN)
+            else:
+                assert x.ruhe_grund == "anderes Konto als bisher" and not meldung("Kontonummer fehlt"), (name, x.ruhe_grund, MELDUNGEN)
+    print("OK H6: Kontonummer fehlt -> der Bot handelt nicht, bis feststeht, dass es sein Konto ist")
+
+
+def test_h6b_dasselbe_konto_macht_danach_normal_weiter():
+    """Dasselbe Konto, nur die Kontonummer kommt spaet oder nie. Der Trade bleibt stehen, der Stop im Markt schuetzt. Kommt sie, geht es normal
+    weiter. Der Kill-Switch verkauft auch ohne sie, und ein laufender Bot fragt nicht noch einmal."""
+    b, e, o = gekauft()
+    b.bei_get = nummer_kommt(4)                       # ein Abruf je Durchlauf
+    e, _ = bot(b, o, wl=NUR_A)
+    b.auto_stop = False
+    b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.01, 2))
+    ruhe = []
+    for _ in range(8):
+        assert tick(e) == "ok"
+        ruhe.append(e.ruhe_grund)
+    assert ruhe[0] == "Trading 212 nennt die Kontonummer nicht" and ruhe[-1] != ruhe[0], ruhe
+    assert b.bestand(A) == 0 and not journal(e) and len(verkaufs_posts(b)) == 1 and not meldung("Kontonummer"), (b.bestand(A), journal(e), MELDUNGEN)
+
+    b, e, o = gekauft()                               # laeuft schon: Eine Stoerung danach aendert nichts
+    b.bei_get = nummer_kommt(10 ** 9)
+    b.auto_stop = False
+    b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.01, 2))
+    assert tick(e) == "ok" and b.bestand(A) == 0 and not journal(e), "die Nummer war schon bekannt"
+
+    b, e, o = gekauft()                               # Kill-Switch gleich nach dem Neustart, die Nummer kommt nie
+    b.bei_get = nummer_kommt(10 ** 9)
+    e, _ = bot(b, o, wl=NUR_A)
+    tick(e)
+    r = e.kill()
+    assert b.bestand(A) == 0 and not journal(e) and not r["errors"] and A in str(r["closed_positions"]), r
+    print("OK H6b: dasselbe Konto -> weiter, sobald die Nummer da ist, der Kill-Switch verkauft auch ohne sie")
+
+
+# ================================================================ H7) Der Kill-Switch laeuft noch, oder das Programm endet mittendrin
+def test_h7_kill_switch_sagt_dass_er_laeuft():
+    """Nach dem Druecken stand im Dashboard sofort „gestoppt“, auch wenn der Bot noch ein, zwei Minuten verkaufte. Wer das Programm dann
+    beendete, liess Stuecke im Depot liegen. Jetzt steht dort, dass er laeuft, und danach das Ergebnis, auch nach einem Programmfehler."""
+    b, e, o = gekauft()
+    waehrend = []
+    b.bei_post = lambda x: waehrend.append(e.state.last_error)
+    r = e.kill()
+    assert waehrend == [be.KILL_LAEUFT] and not r["errors"] and e.state.last_error is None and b.bestand(A) == 0, (waehrend, r, e.state.last_error)
+
+    b, e, o = gekauft()
+    def kaputt(*a, **k):
+        raise ValueError("unerwartet")
+    e._liquidate_positions = kaputt
+    r = e.kill()
+    assert not r["closed_positions"] and "abgebrochen (ValueError: unerwartet)" in r["errors"][0], r
+    assert "abgebrochen" in e.state.last_error and "läuft" not in e.state.last_error and "abgebrochen" in meldung("KILL-SWITCH")[0], (e.state.last_error, MELDUNGEN)
+    assert e._order_lock.acquire(timeout=1) and e._schalter_lock.acquire(timeout=1), "die Sperren muessen wieder frei sein"
+    print("OK H7: waehrend des Notverkaufs steht das da, danach das Ergebnis")
+
+
+def test_h7b_programm_endet_waehrend_der_kill_switch_sucht():
+    """Der Bot kauft gerade, da kommt der Kill-Switch, und dann endet das Programm. Nach dem Neustart bleibt der Bot aus, wie nach jedem
+    Kill-Switch. Vorher stand in der Meldung nichts von dem Kauf: Die Stuecke lagen im Depot, und niemand wusste davon."""
+    b = broker(T212MitBuch)
+    e, o = bot(b, wl=NUR_A)
+    b.fuellplan = lambda x: [(150.0, abs(x["quantity"]))]
+    b.bei_post = lambda x: e._stop_event.set()        # genau jetzt drueckt jemand den Kill-Switch
+    b.hist_verzug = 600.0
+    b.bei_delete = lambda x, n: "502"                 # das Storno klappt nicht
+    tick(e)
+    assert gesperrt(o) and not journal(e), (MELDUNGEN, journal(e))
+    ende = Uhr.mono + 4.0
+
+    def aus(pfad, n):
+        if Uhr.mono > ende:
+            raise Absturz()
+    b.bei_get = aus
+    try:
+        e.kill()
+        raise SystemExit("das Programm haette enden sollen")
+    except Absturz:
+        pass
+    b.bei_get = lambda pfad, n: None
+    Uhr.vor(300)
+    assert b.gehoert("bot") == b.bestand(A) > 0
+    MELDUNGEN.clear()
+    e, _ = bot(b, o, wl=NUR_A)
+    starten(e, auto=True)
+    text = meldung("bleibt nach dem Neustart aus")
+    assert not e.is_running() and len(text) == 1 and f"noch unterwegs: {A}: Kauf noch ungeklärt" in text[0] and "noch unterwegs" in e.state.last_error, (text, e.state.last_error)
+    starten(e)                                        # der Mensch startet ihn: Sobald die Historie den Kauf zeigt, bekommt er seinen Stop
+    for _ in range(10):
+        tick(e)
+    assert im_journal(e) == b.bestand(A) > 0 and len(b.stops()) == 1, (journal(e), b.stops())
+
+    b, e, o = gekauft()                               # nichts unterwegs: Dann steht auch nichts davon da
+    b.bei_delete = lambda x, n: None
+    e.kill()
+    MELDUNGEN.clear()
+    e, _ = bot(b, o, wl=NUR_A)
+    starten(e, auto=True)
+    assert "unterwegs" not in meldung("bleibt nach dem Neustart aus")[0], MELDUNGEN
+    print("OK H7b: Programm endet mitten im Kill-Switch -> die Meldung nach dem Neustart nennt den offenen Kauf")
+
+
+# ================================================================ H8) Zwei Threads schreiben dieselbe Datei
+def test_h8_zwei_threads_schreiben_dieselbe_datei():
+    """Bot-Thread und Kill-Switch speichern gleichzeitig. Beide schrieben in dieselbe Zwischendatei (.tmp). Wer sie zuerst umbenannte, nahm sie
+    dem anderen weg, und dessen Speichern brach mit FileNotFoundError ab."""
+    datei, fehler = pathlib.Path(tempfile.mkdtemp()) / "stand.json", []
+
+    def schreiben(wer):
+        for i in range(150):
+            try:
+                state_file.schreiben(datei, {"wer": wer, "nr": i, "text": "x" * 2000})
+            except Exception as exc:
+                fehler.append(f"{type(exc).__name__}: {exc}")
+    beide = [threading.Thread(target=schreiben, args=(name,)) for name in ("Bot", "Kill-Switch")]
+    for t in beide:
+        t.start()
+    for t in beide:
+        t.join()
+    assert not fehler, f"{len(fehler)} von 300 Mal gescheitert, z. B. {fehler[0]}"
+    assert state_file.lesen(datei)[0] == state_file.OK and state_file.lesen(state_file.sicherung(datei))[0] == state_file.OK
+    print("OK H8: zwei Threads schreiben dieselbe Datei -> keiner nimmt dem anderen die Zwischendatei weg")
 
 
 if __name__ == "__main__":

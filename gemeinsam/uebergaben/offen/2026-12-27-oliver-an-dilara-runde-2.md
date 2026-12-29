@@ -87,3 +87,10 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#27 erneut geprüft** (Stand `7ec2a88`): alle zehn Punkte drin, `_sauber_beenden` in `app/main.py` in Ordnung, 7 Server-Tests auf dem Mac grün. Mergebereit nach #26, wartet auf Dilaras Ja. Zwei Kleinigkeiten am PR (Kontostand-Filter erwischt „Risiko=… von 4321.00“ nicht; vorübergehender Fehler im ersten Durchlauf führt zum Zurückschalten).
 - **Wartet auf Oliver:** #31 (`sim/aktien`-Fehler) und #32 (Gegenrechnung D). Neue Einzelaktien-Suche erst nach Merge von #31, sonst läuft sie auf dem fehlerhaften Code.
 - **Wartet auf Dilaras Ja:** #30 (alles zusammen).
+
+**2026-12-29, nachmittags, Oliver (sein COS):**
+- **#26: Alle acht Punkte aus eurem Review sind behoben** (Stand `1340095`), Antwort Punkt für Punkt am PR. Danke auch für die Messung in #29, der Nachbau rechnet jetzt damit. **Bitte die neuen Commits noch ansehen** (`git diff 10dda35..1340095 -- app/`, rund 300 Zeilen). Große Zufallsrunden, ein Mac-Lauf auf GitHub und ein eigener Prüf-Agent laufen dazu gerade.
+- **#30 enthält diesen Stand** und wartet danach nur noch auf Dilaras Ja.
+- **#27:** Beide Kleinigkeiten sind drin (Stand `6209db9`).
+- **#31 und #32 gemergt.** Zu #31 gibt es drei Punkte für die nächste Suche, am wichtigsten Kurse einer anderen Firma unter `SW` und `IR` (Kommentar am PR). Vorher bitte keine neue Suche mit `sim/aktien`.
+- **#33** ist neu und klein (nur `sim/suche/rechner.py`): `tests/test_suche.py` war auf dem Mac rot. Steckt mit in #30.
