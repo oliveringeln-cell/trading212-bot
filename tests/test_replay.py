@@ -300,7 +300,10 @@ def replay(takt=600, tage=None, vorher=None, **mehr):
     r = Replay(Plan(**{**plan, **mehr}), daten={"tage": tage or kunstmarkt()}, watchlist=WATCHLIST)
     if vorher:
         vorher(r)
-    return r, r.laufe()
+    try:
+        return r, r.laufe()
+    finally:
+        r.protokoll.schliessen()                       # auch wenn ein Lauf mit Absicht abbricht (Teil 10)
 
 
 def schwere(e) -> set:
@@ -559,4 +562,5 @@ assert (TMP / "frei.txt").exists() and umgebung._SPERRE["ordner"] is None
 assert umgebung.numpy_fehlerhaft() is False or sys.version_info >= (3, 14)       # der numpy-Fehler 28681 braucht Python 3.14
 print("OK 10: der Bot kann im Replay nicht in seinen eigenen Ordner schreiben und keine .env lesen, data/ ist umgelenkt")
 
+shutil.rmtree(TMP, ignore_errors=True)          # nur nach bestandenem Test, sonst bleibt der Ordner zum Nachsehen liegen
 print(f"\nAlle Replay-Tests bestanden ({time.time() - T_START:.0f} s)")

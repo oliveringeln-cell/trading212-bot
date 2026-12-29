@@ -8,6 +8,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -450,4 +451,5 @@ text, _ = cli.schreibe_stoerung(befehl(etf=True, gegen=None), TMP, {"code": "Tes
 assert f"| {art} | 1 |" in text, text
 print("OK 8: Störungen im ETF-Modus sind mit demselben Startwert genau wiederholbar")
 
+shutil.rmtree(TMP, ignore_errors=True)          # nur nach bestandenem Test, sonst bleibt der Ordner zum Nachsehen liegen
 print(f"\nAlle Tests für den ETF-Modus im Replay bestanden ({time.time() - T_START:.0f} s, Bot aus {BOT})")
