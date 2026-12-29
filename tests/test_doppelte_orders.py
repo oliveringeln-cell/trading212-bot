@@ -189,6 +189,22 @@ def test_08_kauf_und_verkauf_nicht_verwechseln():
     print("OK 8: Kauf derselben Menge kurz vorher gilt nicht als der gesuchte Verkauf")
 
 
+def test_08b_zwei_gleich_grosse_orders_nacheinander():
+    # Der Bot verkauft die Haelfte, gleich darauf der Kill-Switch genauso viele Stuecke. Kam die zweite nie an, ist die erste nicht die Antwort.
+    for erste in ("ok", "timeout"):                     # ihre Nummer stand in der Antwort oder kam aus der Suche
+        b = FakeBroker([erste, "weg", "timeout"])
+        c = client_for(b)
+        nr = c.place_market_order("AAPL_US_EQ", -3.0).order_id
+        erwarte(OrderStatusUnknownError, c.place_market_order, "AAPL_US_EQ", -3.0)
+        dritte = c.place_market_order("AAPL_US_EQ", -3.0).order_id      # die kam an: gefunden wird sie, nicht die erste
+        assert nr == str(b.orders[0]["id"]) and dritte == str(b.orders[1]["id"]), (nr, dritte, b.orders)
+    b = FakeBroker(["ok", "weg"])                        # genauso bei Stop-Orders, die noch offen in der Liste stehen
+    c = client_for(b)
+    c.place_stop_order("AAPL_US_EQ", -3.0, 90.0)
+    erwarte(OrderStatusUnknownError, c.place_stop_order, "AAPL_US_EQ", -3.0, 90.0)
+    print("OK 8b: Eine Order, die der Bot schon kennt, gilt nicht als Antwort auf die naechste gleich grosse")
+
+
 def test_09_antwort_unlesbar_oder_ohne_id():
     for was in ("muell", "ohne_id"):
         b = FakeBroker([was])
