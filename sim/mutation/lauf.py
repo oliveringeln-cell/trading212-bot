@@ -42,6 +42,7 @@ STANDARD_PROZESSE = 12                                      # ohne Angabe: Auf d
 MAX_PROZESSE = 32
 NIEDRIGE_PRIORITAET = True                                  # alles andere auf dem PC geht vor
 ZEITGRENZE_MIN = 15.0                                       # Sekunden Rechenzeit je Test, mindestens
+GRUNDLAUF_MAX = 900.0                                       # so lange darf ein Test ohne eingebauten Fehler rechnen
 ZEIT_UM = 99                                                # so endet testlauf.py, wenn die Zeit abgelaufen ist
 
 ERWISCHT, UEBERLEBT, UNGETESTET, GLEICHWERTIG = "erwischt", "überlebt", "ungetestet", "gleichwertig"
@@ -202,7 +203,7 @@ def pruefe(wurzel: Path, mutanten: list[Mutant], tests: list[str], prozesse: int
 
         # 1. Grundlauf: gruen? wie lange? welche Zeilen?
         def grundlauf(kopie: Path, test: str) -> tuple[int, dict]:
-            rc = starte(kopie, test, 120, env, dateien)
+            rc = starte(kopie, test, GRUNDLAUF_MAX, env, dateien)
             p = kopie / f"zeilen_{Path(test).stem}.json"
             return rc, json.loads(p.read_text(encoding="utf-8")) if rc == 0 else {}
 
