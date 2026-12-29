@@ -82,5 +82,13 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Herkunft:** Jede Order trägt `initiatedFrom`, auch im Verlauf. Bei Orders über die Schnittstelle steht dort `API` (gemessen 2026-12-28 im Übungskonto, 10 von 10), laut Doku sonst `IOS`, `ANDROID`, `WEB`, `SYSTEM` oder `AUTOINVEST`. Der Bot hält deshalb nie eine Order aus der App für seine eigene, auch nicht bei gleicher Stückzahl.
 - Offen: Antwort einer ausgeführten Order (Kurs, Gebühr). Vor allem: eine Zeile je Order oder je Teilausführung, und stehen Orders, die noch laufen, schon im Verlauf? Messen: `sim/lab/historie_format.py` (PR #29, liest nur).
 
+## Trading-212-API: Order-Historie (gemessen 2026-12-28, Live-Konto, ein GET mit `sim/lab/historie_format.py` aus PR #29)
+`GET /equity/history/orders?limit=50`, die letzten 50 Orders, alle vom Bot (`initiatedFrom` API), Kauf und Verkauf, Limit und Markt:
+- **Eine Zeile je Order.** 50 Zeilen, 50 verschiedene Orders, keine Order mit mehreren Zeilen. Unter den 50 war keine Teilausführung zu sehen. Ob eine echte Teilausführung zwei Zeilen bekäme, bleibt damit offen.
+- **`order.filledQuantity` ist die ausgeführte Gesamtmenge** und gleich `fill.quantity` (46 von 46 ausgeführten Orders).
+- **Verkäufe haben ein Minus** in `order.quantity`, `order.filledQuantity` und `fill.quantity` (23 von 23). Code, der Mengen aus der Historie liest, braucht `abs()`.
+- Status: `FILLED` 46, `CANCELLED` 3, `REJECTED` 1. Bei den 4 nicht ausgeführten fehlt `fill` ganz, `filledQuantity` ist 0.
+- Felder je Zeile: `order.{id (int), ticker, side (BUY/SELL), type (LIMIT/MARKET), status, strategy (QUANTITY), quantity, filledQuantity, limitPrice (nur Limit), currency, extendedHours, createdAt, initiatedFrom, instrument.{ticker, isin, name, currency}}` und `fill.{id (int), type (TRADE), price, quantity, filledAt, tradingMethod, walletImpact.{currency, fxRate, netValue, realisedProfitLoss (23-mal, so oft wie Verkäufe), taxes (Liste)}}`.
+
 ## Stops
 Software-Stop (Bot prüft alle 60 s) plus Stop-Order bei Trading 212, 0,3 % darunter, gültig bis Widerruf. Zustand in `data/broker_stops.json`, Verkäufe, die noch nicht im Journal stehen, in `data/verkauf_unklar.json` (beide nicht anfassen). Schalter `swing_broker_stop_enabled`. Ablauf im Detail: `claude/umbau-stop-im-markt-risiko-teilgewinn-2026-12-07.md`.

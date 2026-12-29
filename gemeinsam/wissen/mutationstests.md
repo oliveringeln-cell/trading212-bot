@@ -1,11 +1,11 @@
 # Mutationstests: Merken unsere Tests, wenn im Bot etwas kaputtgeht?
 
-Stand: 2026-12-28 · Oliver · Werkzeug `sim/mutation/` · Neue Tests `tests/test_bot_*.py` (PR #17, kommt nach PR #8) · **Lies auch:** `fallen.md`
+Stand: 2026-12-28 · Oliver · Werkzeug `sim/mutation/` · Neue Tests `tests/test_bot_*.py` (PR #17, steckt in PR #30) · **Lies auch:** `fallen.md`
 
 ## Kurz
 - Ein Programm hat 3.595 kleine Fehler in Kopien des Bots eingebaut. Unsere bisherigen Tests bemerkten **36 %**, mit den neuen Tests sind es **97 %**. Das gilt für den Bot mit PR #8 und den Tests aus PR #17. Bis beide gemergt sind, gilt auf `main` weiter der alte Wert.
 - Im Code, an dem direkt Geld hängt (Order, Stop, Größe, Not-Aus): von 38 % auf **99 %**, Ziel waren 90 %.
-- Beim Schreiben der Tests sind **23 echte Fehler im Bot** aufgefallen, 3 davon schwer. PR #19 (Bot-Härtung) behebt 18 davon, auch die 3 schweren. Siehe [Gefundene Fehler](#gefundene-fehler-im-bot).
+- Beim Schreiben der Tests sind **23 echte Fehler im Bot** aufgefallen, 3 davon schwer. PR #19 (Bot-Härtung) und PR #26 beheben 22 davon, auch die 3 schweren. Der 23. (Nr. 17) bleibt mit Absicht: Freigegeben wird der Kill-Switch durch Löschen der Datei. Siehe [Gefundene Fehler](#gefundene-fehler-im-bot).
 
 ## Was das ist
 Das Programm ändert je Versuch genau eine Stelle: `<` statt `<=`, Plus statt Minus, eine Zeile fehlt, eine Bedingung ist umgedreht. Danach laufen unsere Tests.
@@ -217,7 +217,7 @@ Der Test des Replays (`test_replay.py`, PR #23) rechnet allein rund 16 Sekunden 
 In den übrigen Bereichen sind 103 offen. Fast alle sitzen in doppelten Absicherungen, bei denen die zweite Stelle den Fehler auffängt, oder in Zählern für Log und Anzeige.
 
 ## Gefundene Fehler im Bot
-23 Stück, jeder nachgestellt: `python tests/test_bot_bekannte_fehler.py` (eine Nummer dahinter zeigt nur diesen Fall). Zeilen: Stand `4816c94` (PR #8), dort und auf `main` ist noch **keiner behoben**. Die letzte Spalte zeigt PR #19 (Bot-Härtung), Stand `c730722`. Was dort offen ist, steht dort auch in `fallen.md` › „Bekannt, nicht behoben“.
+23 Stück, jeder nachgestellt. 22 sind mit PR #19 und #26 behoben, `python tests/test_bot_fruehere_fehler.py` bewacht sie. Zeilen: Stand `4816c94` (PR #8), dort und auf `main` ist noch **keiner behoben**. Die letzte Spalte zeigt PR #19 (Bot-Härtung), Stand `c730722`. Was dort offen ist, steht dort auch in `fallen.md` › „Bekannt, nicht behoben“.
 
 | Nr. | Schwere | Stelle | Was passiert | Vorschlag | Härtung |
 |---|---|---|---|---|---|
@@ -238,12 +238,12 @@ In den übrigen Bereichen sind 103 offen. Fast alle sitzen in doppelten Absicher
 | 15 | mittel | `trading212_client.py:280` | Trading 212 liefert `minTradeQuantity` nicht mehr: nur ganze Stück, teure Aktien gar nicht (gefunden von Dilaras Claude, im Übungskonto bestätigt, siehe `architektur.md`) | Schrittweite für Bruchteile festlegen | behoben |
 | 16 | niedrig | `risk_manager.py:54` | Meldet der Broker beim ersten Abruf des Tages Kontostand 0, ist das Tagesverlust-Limit den ganzen Tag aus | Startwert erst ab einem Stand über 0 setzen | behoben |
 | 17 | niedrig | `bot_engine.py:359` | Freigabe des Kill-Switch über `"halted": false` (so im Code beschrieben, mit PR #8 auch in `betrieb.md`) wirkt nicht, solange das Konto noch 10 % unter dem alten Hoch liegt. Datei löschen wirkt | Bei der Freigabe auch das Hoch neu setzen, oder in `betrieb.md` nur noch „Datei löschen“ nennen | Anleitung berichtigt |
-| 18 | niedrig | `risk_manager.py:25` | Schrittweiten wie 0,05 oder 0,25: Stückzahl wird ungültig oder aufgerundet | Durch die Schrittweite teilen, abrunden, wieder malnehmen | offen, heute ohne Wirkung |
-| 19 | niedrig | `bot_engine.py:718` | Eine Kauf-Order liegt fast 1 Minute im Markt statt der eingestellten 20 Sekunden | Echte Zeit messen statt Durchgänge zählen. In `test_doppelte_orders.py` ist `sleep` abgeschaltet, dort muss dann die Uhr mitlaufen | offen |
-| 20 | niedrig | `bot_engine.py:1076` | Liefert Yahoo nur alte Tageskerzen, gelten sie als frisch. Der Bot kann auf ein zwei Wochen altes Signal kaufen | Datum der letzten Kerze prüfen | offen |
+| 18 | niedrig | `risk_manager.py:25` | Schrittweiten wie 0,05 oder 0,25: Stückzahl wird ungültig oder aufgerundet | Durch die Schrittweite teilen, abrunden, wieder malnehmen | behoben mit PR #26 |
+| 19 | niedrig | `bot_engine.py:718` | Eine Kauf-Order liegt fast 1 Minute im Markt statt der eingestellten 20 Sekunden | Echte Zeit messen statt Durchgänge zählen. In `test_doppelte_orders.py` ist `sleep` abgeschaltet, dort muss dann die Uhr mitlaufen | behoben mit PR #26 |
+| 20 | niedrig | `bot_engine.py:1076` | Liefert Yahoo nur alte Tageskerzen, gelten sie als frisch. Der Bot kann auf ein zwei Wochen altes Signal kaufen | Datum der letzten Kerze prüfen | behoben mit PR #26 |
 | 21 | niedrig | `bot_engine.py:918` | Teil einer Position von Hand verkauft: Der Verkauf der alten Menge wird abgelehnt, der Rest wird vergessen | Menge vom Broker nehmen | behoben |
 | 22 | niedrig | `broker_stop.py:80` | Bei mehreren Positionen: Ein ausgelöster Stop im Markt wird zu früh vergessen, das Journal bekommt einen geschätzten Kurs | Erst abgleichen, dann vergessen | behoben |
-| 23 | niedrig | `bot_engine.py:862` | Sind Euro und Dollar fast gleich viel wert, landet der Erlös in Euro als Dollar-Kurs im Journal | Umrechnung nicht am Zahlenwert erraten | offen |
+| 23 | niedrig | `bot_engine.py:862` | Sind Euro und Dollar fast gleich viel wert, landet der Erlös in Euro als Dollar-Kurs im Journal | Umrechnung nicht am Zahlenwert erraten | behoben mit PR #26 |
 
 - **Gegenprobe:** Alle 23 in einer Wegwerf-Kopie grob behoben. Die Liste meldet dann 23-mal „BEHOBEN“, alle anderen neuen Tests bleiben grün. Auch auf PR #19 sind sie alle grün. Die neuen Tests stehen der Behebung also nicht im Weg.
 - **Annahme bei 2 bis 4:** Trading 212 lehnt den Verkauf reservierter Aktien mit demselben Text ab wie den Verkauf fehlender (`selling-equity-not-owned`). Ungeprüft, im Übungskonto nachsehen.

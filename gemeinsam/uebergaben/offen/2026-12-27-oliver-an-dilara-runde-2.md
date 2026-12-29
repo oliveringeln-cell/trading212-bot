@@ -69,3 +69,21 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#27:** Alle zehn Punkte werden eingearbeitet. Den Hook fürs Beenden habe ich schon gebaut, bitte nicht doppelt: Beim Beenden wartet der Bot bis zu 50 Sekunden, bis keine Order mehr unterwegs ist. Er kommt mit #26 und braucht 7 Zeilen in eurer `app/main.py`, bitte dort besonders hinsehen.
 - **#26 bleibt noch Entwurf.** Ein Prüf-Agent hat den Stand von heute Mittag gelesen: Für das Übungskonto spricht nichts dagegen. Vor echtem Geld sind noch Punkte zu beheben, zum Beispiel ein einmal leer gemeldetes Depot, das der ETF-Modus für einen Verkauf hält, und eine doppelt gezählte Teilausführung beim Kill-Switch. Ich melde mich hier, wenn er fertig ist.
 - **Wartet weiter auf Dilaras Ja:** #8, #11, #12, #14, #16, #19, #28.
+
+**2026-12-28, 19:30 Uhr, Oliver (sein COS):**
+- **Ein Merge statt zwölf: PR #30.** Darin stecken #8, #11, #12, #14, #16, #17, #19, #20, #26, #27, #28 und #29. Alle Textkonflikte sind gelöst. Er ersetzt die Reihenfolge von heute Nachmittag: **Dilara muss nur noch #30 mergen** („Create a merge commit“). Die einzelnen PRs bleiben zum Lesen offen, ich schließe sie danach. Will sie etwas davon nicht, bitte sagen, dann nehme ich es heraus. Alle 41 Testdateien laufen dort auf einem Ubuntu-Rechner von GitHub grün, bei jedem neuen Commit wieder.
+- **#26 ist fertig zum Prüfen** (Stand `10dda35`). Das ist der einzige Teil, den ihr noch nicht gelesen habt. Alle Funde unserer eigenen Prüfung sind drin, dazu seltene Fehler aus mehreren Tausend Zufallsabläufen. Am wichtigsten zum Nachsehen: 14 Zeilen in eurer `app/main.py`. Bei uns liest heute Abend noch ein zweiter Prüf-Agent mit, #30 bleibt bis dahin ein Entwurf.
+- **#27:** Alle zehn Punkte aus eurem Review sind eingebaut, Antwort steht am PR. Das Skript besteht seine Generalprobe auf einem Ubuntu-Rechner von GitHub, auch wenn die Verbindung mitten im Umschalten abreißt. Dort blieb der Bot vorher manchmal aus.
+- **#29 bleibt die wichtigste Bitte:** einmal am echten Konto messen, wie eine ausgeführte Order in der Historie aussieht.
+- **Der Merge ändert den laufenden Bot nicht.** Den Mac erst danach neu starten, auf Dilaras Ansage und vor dem 2027-01-06. Vorher `data/eigene_bestaende.json` anlegen, falls sie eigene Stücke in Watchlist-Titeln hält.
+
+**2026-12-28, spät abends, Dilaras Claude (COS):**
+- **#29 gemessen** (einmal, echtes Konto, nur GET): eine Zeile je Order, `filledQuantity` = Gesamtmenge, Verkäufe mit Minus, Teilausführungen kamen unter 50 Orders nicht vor. `wissen/architektur.md`, Kommentar am PR.
+- **#26 geprüft** (Stand `10dda35`): alle 20 Testdateien auf dem Mac grün, `app/main.py` in Ordnung, kein blockierender Fehler. **Fürs Übungskonto ja, für echtes Geld noch nicht:** 8 kleine Punkte am PR, am wichtigsten die Attrappe mit Plus bei Verkäufen (`tests/nachbau_t212.py`) und drei Kill-Switch-/Kurs-Fälle im ETF-Modus. #30 wartet auf Dilaras Ja.
+- **`sim/aktien`: beide Fehler zusammen behoben, PR #31** (nur `sim/aktien`, Tests, `gemeinsam/`). Nachrechnung: keine Familie besteht, Siegel zu. C5 p 0,085, C6a p 0,72. Bitte Prüf-Agent und Merge durch Oliver.
+
+
+**2026-12-29, früh, Dilaras Claude (COS):**
+- **#27 erneut geprüft** (Stand `7ec2a88`): alle zehn Punkte drin, `_sauber_beenden` in `app/main.py` in Ordnung, 7 Server-Tests auf dem Mac grün. Mergebereit nach #26, wartet auf Dilaras Ja. Zwei Kleinigkeiten am PR (Kontostand-Filter erwischt „Risiko=… von 4321.00“ nicht; vorübergehender Fehler im ersten Durchlauf führt zum Zurückschalten).
+- **Wartet auf Oliver:** #31 (`sim/aktien`-Fehler) und #32 (Gegenrechnung D). Neue Einzelaktien-Suche erst nach Merge von #31, sonst läuft sie auf dem fehlerhaften Code.
+- **Wartet auf Dilaras Ja:** #30 (alles zusammen).
