@@ -244,6 +244,7 @@ class FakeBroker:
         for z in offen:
             o = z["order"]
             self._fuelle(o["id"], o["ticker"], o["quantity"])
+            self.historie[-1]["order"]["createdAt"] = o.get("createdAt")      # wann sie aufgegeben wurde, nicht wann ausgefuehrt
 
 
 class Welt:
@@ -1037,7 +1038,7 @@ def test_42_antwort_weg_und_order_wartet():
                 w.b.offen[0]["order"].pop("createdAt")
             w.tick(20)
             assert w.b.nr == n + 1 and meldung("wartet noch"), (kauf, ohne_zeit, w.b.nr)
-            w.b.ausfuehren(); w.tick(2)
+            w.b.ausfuehren(); w.tick(6 if ohne_zeit else 2)       # ohne Uhrzeit zaehlt erst, dass der Titel mehrmals im Depot fehlt
             w.gleich()
             assert w.b.nr == n + 1 and w.broker == (1.66 if kauf else 0) and not w.sperre.exists(), (kauf, ohne_zeit)
     print("OK 42: Antwort verloren, Order liegt noch beim Broker -> warten, nie ein zweites Mal senden")
