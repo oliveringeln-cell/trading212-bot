@@ -1843,8 +1843,8 @@ def test_f1_feiertag_und_halber_handelstag():
 
 
 # ================================================================ G) So koennte die Order-Historie auch aussehen
-# Wie Trading 212 eine Order zeigt, die in mehreren Teilen ausgefuehrt wurde, hat noch niemand gemessen (Stand 2026-12-28): eine Zeile je Order
-# oder je Teil, mit oder ohne Summe, mit oder ohne Orders, die noch laufen. Der Bot muss mit allem zurechtkommen.
+# Gemessen am 2026-12-28 an 50 Orders: eine Zeile je Order (art ""). Eine Order in mehreren Teilen war nicht dabei. Kaeme sie in einer Zeile je
+# Teil an, mit oder ohne Summe, oder stuenden dort auch Orders, die noch laufen: Der Bot muss mit allem zurechtkommen.
 FORMEN = [(art, laufend) for art in ("", "je Teil", "Teil allein", "ohne Summe") for laufend in (False, True)]
 
 

@@ -481,7 +481,11 @@ class BotEngine:
         return gut
 
     def _tick(self, settings: dict) -> None:
-        cash = self.client.get_account_cash()
+        try:
+            cash = self.client.get_account_cash()
+        except Exception:
+            self._tick_ohne_kontostand(settings)
+            raise                      # gemeldet wird es wie jeder andere Fehler (siehe _run_loop)
         positions = self.client.get_portfolio()
         if self._stop_event.is_set():
             return      # Kill-Switch waehrend des Abrufs: nichts mehr anfangen
@@ -628,21 +632,45 @@ class BotEngine:
         # (poll_interval_seconds) unsichtbar.
         self._refresh_account_state()
 
+    def _tick_ohne_kontostand(self, settings: dict) -> None:
+        """Trading 212 zeigt gerade keinen brauchbaren Kontostand. Gekauft wird dann nichts, aber die Stops offener Swing-Trades prueft der
+        Bot trotzdem: Dafuer reicht das Depot. Wirft nie, der Aufrufer meldet schon den fehlenden Kontostand."""
+        try:
+            trades = [t for t in self.journal.get_all_open_trades() if not ist_etf_trade(t)]
+            if not trades or str(settings.get("strategy_mode", "intraday")) not in ("swing", "etf"):
+                return
+            positions = self.client.get_portfolio()
+            if self._stop_event.is_set() or not self._konto_passt():
+                return
+            self._reconcile_journal(positions, settings, investiert=math.inf)      # unbekannt: Ein leeres Depot ist dann kein Beweis
+            self._swing_offene_verwalten(settings, positions, self._watchlist_lesen(settings))
+        except Exception:
+            logger.warning("Ohne Kontostand liessen sich auch die Stops nicht pruefen, es schuetzt der Stop im Markt.", exc_info=True)
+
     def _konto_passt(self) -> bool:
         """Gehoeren Journal, Stops und Zustand in data/ zu dem Konto, dessen Schluessel in der .env stehen? Nach einem Wechsel im selben
         Ordner (erst Uebungskonto, dann echtes Geld) hielte der Bot Stuecke eines Menschen fuer seine und wuerde sie verkaufen. In
         data/konto.json steht nur ein Fingerabdruck, nie die Kontonummer. Ist sie nicht abrufbar, gilt im Zweifel: Es passt. Offene
-        Trades brauchen ihren Stop, und der naechste Durchlauf fragt wieder."""
+        Trades brauchen ihren Stop, und der naechste Durchlauf fragt wieder. Ist die Datei unlesbar, entscheidet das Depot: Liegt dort
+        nichts von dem, was im Journal offen ist, gilt es als anderes Konto, bis ein Mensch nachgesehen und die Datei geloescht hat."""
         if self.dry_run:
             return True
         try:
             if self._konto is None:
                 nummer = self.client.get_account_info().get("id")
                 if not nummer:
+                    logger.warning("Trading 212 nennt keine Kontonummer: Nicht pruefbar, ob data/ zu diesem Konto gehoert.")
                     return True
                 self._konto = hashlib.sha256(f"{self.client.server}|{nummer}".encode()).hexdigest()[:16]
             datei = JOURNAL_DB_FILE.parent / "konto.json"
-            bekannt = state_file.lesen(datei)[1].get("konto")
+            zustand, inhalt = state_file.lesen(datei)
+            bekannt = inhalt.get("konto")
+            if zustand != state_file.FEHLT and not bekannt:
+                offen = {t["ticker"] for t in self.journal.get_all_open_trades()}
+                if offen and not offen & {p.ticker for p in self.client.get_portfolio()}:
+                    logger.error("data/konto.json ist unlesbar, und vom Journal liegt nichts im Depot: Es gilt als anderes Konto.")
+                    return False
+                logger.warning("data/konto.json war unlesbar und wird neu angelegt. Das Depot passt zum Journal.")
             if not bekannt:              # erster Start mit dieser Datei, oder ein Mensch hat sie geloescht
                 state_file.schreiben(datei, {"konto": self._konto}, mit_sicherung=False)
             return not bekannt or bekannt == self._konto
@@ -1305,8 +1333,9 @@ class BotEngine:
         fremd = {}
         for p in positions:
             bot = vom_bot.get(p.ticker, 0.0)
-            # Der ETF-Modus bucht auf 0,2 % genau. Reste unter 1 Euro laesst er liegen, dafuer nimmt Trading 212 keine Order an.
-            spielraum = max(1e-4, 0.002 * bot, 1.0 / p.current_price if p.current_price else 0.0) if p.ticker in etf else 1e-4
+            # Reste unter 1 Euro laesst der ETF-Modus liegen, dafuer nimmt Trading 212 keine Order an. Ab da fragt er: Was nicht im Journal
+            # steht, verkauft er nie mit.
+            spielraum = max(1e-4, 1.0 / p.current_price if p.current_price else 0.0) if p.ticker in etf else 1e-4
             if p.ticker in titel | etf and p.quantity - bot - eigene.get(p.ticker, 0.0) > spielraum:
                 fremd[p.ticker] = (p.quantity, bot)
         return fremd
@@ -1526,7 +1555,7 @@ class BotEngine:
         """Schliesst den Trade im Journal. Darf NIE die Engine-Logik abbrechen: der Broker-Verkauf
         ist zu diesem Zeitpunkt schon passiert. Bei einem Fehler (z.B. DB gesperrt) wird erneut
         versucht; scheitert auch das, bleibt der Trade offen und der Abgleich (_reconcile_journal)
-        holt es im naechsten Tick nach."""
+        holt es im naechsten Tick nach. open_trade aus _nur_teil: Nur dieser Teil wird geschlossen, der Rest bleibt offen."""
         fx = self._journal_fx(open_trade, t212_ticker, settings)
         if not fx:
             reason, fx = f"{reason} | Wechselkurs unbekannt: P&L nicht in Kontowährung umgerechnet", 1.0
@@ -1537,7 +1566,7 @@ class BotEngine:
                 pnl = self.journal.log_exit(open_trade["id"], exit_price=price, exit_reason=reason,
                                             t212_exit_order_id=order_id, round_trip_fee_pct=fee_pct,
                                             exit_signal_price=signal_price, exit_price_source=price_source,
-                                            fx_rate=fx)
+                                            fx_rate=fx, teil=dict(open_trade).get("teil"))
                 self._nicht_gebucht.discard(t212_ticker)
                 self._vermerk_erledigt(t212_ticker, order_id)
                 return pnl
@@ -1858,27 +1887,19 @@ class BotEngine:
             return menge
         return ausgang.menge if ausgang is not None and 0 < ausgang.menge < menge * 0.999 else menge
 
-    def _teil_abspalten(self, trade, menge: float, settings: dict) -> Optional[dict]:
-        """Der verkaufte Teil eines Journal-Eintrags. Der Rest bleibt als eigener Eintrag offen. None = Journal nicht beschreibbar."""
-        if menge >= abs(trade["quantity"]) - 1e-6:
-            return dict(trade)
-        try:
-            return {**dict(trade), "id": self.journal.split_trade(trade["id"], menge), "quantity": menge}
-        except Exception as exc:
-            logger.exception("Journal-Eintrag %s laesst sich nicht teilen.", trade["ticker"])
-            self._nicht_gebucht.add(trade["ticker"])
-            self._notify_selten(f"schliessen:{trade['ticker']}", f"Trading212-Bot: Journal-Fehler bei {trade['ticker']}",
-                                f"{menge:g} Stück sind verkauft, stehen aber noch als offen im Journal ({exc}). "
-                                f"Wird beim nächsten Durchlauf nachgeholt.", settings)
-            return None
+    @staticmethod
+    def _nur_teil(trade, menge: float) -> dict:
+        """Der verkaufte Teil eines Journal-Eintrags, so wie _close_in_journal ihn schliesst. Der Rest bleibt als eigener Eintrag offen."""
+        ganz = menge >= abs(trade["quantity"]) - 1e-6
+        return dict(trade) if ganz else {**dict(trade), "quantity": menge, "teil": menge}
 
     def _teil_buchen(self, trade, t212_ticker: str, menge: float, price: float, reason: str, order_id: Optional[str], settings: dict,
                      signal_price: Optional[float], price_source: Optional[str]) -> Optional[dict]:
         """Nur `menge` Stueck des Trades sind verkauft, den Rest der Order hat der Broker verworfen. Bucht den Teil und meldet es.
         Rueckgabe: der Trade mit dem Rest, der offen bleibt. None = Journal nicht beschreibbar."""
-        ganz, teil = abs(trade["quantity"]), self._teil_abspalten(trade, menge, settings)
-        if teil is None or self._close_in_journal(teil, t212_ticker, price, f"{reason} | nur {menge:g} von {ganz:g} Stück ausgeführt", order_id,
-                                                  settings, signal_price=signal_price, price_source=price_source) is None:
+        ganz = abs(trade["quantity"])
+        if self._close_in_journal(self._nur_teil(trade, menge), t212_ticker, price, f"{reason} | nur {menge:g} von {ganz:g} Stück ausgeführt",
+                                  order_id, settings, signal_price=signal_price, price_source=price_source) is None:
             return None
         logger.warning("%s: nur %g von %g Stueck verkauft (Order %s), der Rest bleibt offen.", t212_ticker, menge, ganz, order_id)
         # War es der Stop im Markt, ist er damit erledigt. Sonst wartet der Bot weiter auf ihn, und der Rest bekommt nie einen neuen.
@@ -1968,7 +1989,7 @@ class BotEngine:
                         f"Verkauf {t212_ticker} abgelehnt, obwohl die Position noch da ist. "
                         f"Die Stücke sind vermutlich für eine andere Order reserviert.", exc.status_code) from exc
                 logger.warning("Verkauf %s abgelehnt, die Position ist aber noch da: Stop stornieren, ein neuer Versuch.", t212_ticker)
-                self.broker_stops.release(t212_ticker, quantity)
+                self.broker_stops.release(t212_ticker, quantity, mensch=not alles and (eigene > 0 or t212_ticker in self._fremd_zaehler))
                 if fehlt:                                       # ein Mensch hat evtl. schon einen Teil verkauft
                     menge, rest = min(menge, round(da - eigene, 6)), 0.0
 
@@ -2291,8 +2312,7 @@ class BotEngine:
         with self._order_lock:                    # siehe _abgleich_mit_historie
             if self._stop_event.is_set():
                 return None
-            teil = self._teil_abspalten(trade, weg, settings)
-            pnl = self._close_in_journal(teil, tk, beleg[0], self._VON_HAND, beleg[1], settings, price_source="broker") if teil is not None else None
+            pnl = self._close_in_journal(self._nur_teil(trade, weg), tk, beleg[0], self._VON_HAND, beleg[1], settings, price_source="broker")
         if pnl is not None:
             self._teil_fehlt.pop(tk, None)
             rest = abs(trade["quantity"]) - weg
@@ -2481,10 +2501,10 @@ class BotEngine:
                     stueck = min(abs(trade["quantity"]), menge)
                     if trade["id"] is None or stueck <= 1e-6:      # ohne ID: Journal nicht lesbar, das Austragen holt spaeter der Abgleich nach
                         continue
-                    teil = self._teil_abspalten(trade, stueck, settings)
+                    teil = self._nur_teil(trade, stueck)
                     trade["quantity"], menge = abs(trade["quantity"]) - stueck, menge - stueck
                     grund = self._VON_HAND if von_hand else "Kill-Switch: Notfall-Liquidation"
-                    if teil is None or self._close_in_journal(teil, ticker, kurs, grund, order_id, settings, price_source=source) is None:
+                    if self._close_in_journal(teil, ticker, kurs, grund, order_id, settings, price_source=source) is None:
                         errors.append(f"{ticker}: verkauft, aber noch nicht im Journal geschlossen")
             else:
                 if offen > ganz * 0.001:
@@ -2495,13 +2515,13 @@ class BotEngine:
 
     def _bot_stuecke_ohne_journal(self, bestand: dict, settings: dict, mit_etf: bool = True) -> list[dict]:
         """Kill-Switch bei unlesbarem Journal: Was gehoert sicher dem Bot? Die Titel mit gemerktem Stop im Markt (genau diese
-        Menge) und im ETF-Modus der Bestand im ETF ohne bestaetigte eigene Stuecke. Alles andere koennte ein Mensch gekauft haben."""
+        Menge) und die ETF-Anteile, die sich der ETF-Modus gemerkt hat. Alles andere koennte ein Mensch gekauft haben."""
         menge = {tk: float(rec["qty"]) for tk, rec in self.broker_stops.orders.items()}
-        if mit_etf and settings.get("strategy_mode") == "etf":
+        if mit_etf:
             eigene = self._eigene_bestaende(settings)
-            for tk in (settings.get("etf_ticker") or {}).values():
+            for tk, stueck in self._etf_modus().gemerkter_bestand().items():
                 if tk in bestand:
-                    menge[tk] = bestand[tk].quantity - eigene.get(tk, 0.0)
+                    menge[tk] = min(stueck, bestand[tk].quantity - eigene.get(tk, 0.0))
         jetzt = datetime.now(timezone.utc).isoformat()
         return [{"id": None, "ticker": tk, "quantity": m, "entry_price": 0.0, "entry_time": jetzt, "entry_reason": ""}
                 for tk, m in menge.items() if m > 1e-6]
@@ -2798,15 +2818,11 @@ class BotEngine:
         return fx or dict(open_trade).get("fx_rate")
 
     # ------------------------------------------------------------------
-    def _tick_swing(self, settings: dict, positions: list, equity: float, free_cash: float,
-                    trading_paused: bool) -> None:
-        watchlist = self._watchlist_lesen(settings)
+    def _swing_offene_verwalten(self, settings: dict, positions: list, watchlist: list) -> None:
+        """Offene Swing-Trades: Stop nachziehen, Stop und Ziel pruefen, Trend-Ausstieg, Hinweis auf Quartalszahlen."""
         by_t212 = {e["t212_ticker"]: e for e in watchlist}
         positions_by_ticker = {p.ticker: p for p in positions}
-        today = self._today_str()
-        strat = self._get_swing_strategy(settings)
-
-        # 1) Offene Trades zuerst: Stops und Ausstiege haben Vorrang vor allem anderen
+        today, strat = self._today_str(), self._get_swing_strategy(settings)
         for trade in [dict(t) for t in self.journal.get_all_open_trades()]:
             if ist_etf_trade(trade):
                 continue   # hat keinen Stop und keinen Trend-Exit, darum kuemmert sich nur der ETF-Modus
@@ -2830,6 +2846,15 @@ class BotEngine:
                                enabled=settings.get("desktop_notifications_enabled", True))
             except Exception:
                 logger.exception("Swing: Earnings-Pruefung fuer offenen Trade %s fehlgeschlagen", trade["ticker"])
+
+    def _tick_swing(self, settings: dict, positions: list, equity: float, free_cash: float,
+                    trading_paused: bool) -> None:
+        watchlist = self._watchlist_lesen(settings)
+        today = self._today_str()
+        strat = self._get_swing_strategy(settings)
+
+        # 1) Offene Trades zuerst: Stops und Ausstiege haben Vorrang vor allem anderen
+        self._swing_offene_verwalten(settings, positions, watchlist)
 
         if not watchlist:
             return

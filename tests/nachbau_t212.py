@@ -88,20 +88,22 @@ NEUE_PFADE = ("/equity/positions", "/equity/account/summary")
 
 
 def historie_zeilen(order, teile, art):
-    """Eine Order, die in mehreren Teilen ausgefuehrt wurde, in der Order-Historie. Neueste Zeile zuerst, teile = [(Menge, Kurs), ...].
-    Wie Trading 212 so etwas zeigt, hat noch niemand gemessen (Stand 2026-12-28). Der Bot muss deshalb mit jeder Art zurechtkommen:
-      ""             eine Zeile je Order mit der ganzen Menge
+    """Eine ausgefuehrte Order in der Order-Historie. Neueste Zeile zuerst, teile = [(Menge, Kurs), ...].
+    Gemessen am 2026-12-28 an 50 Orders des echten Kontos: eine Zeile je Order, die ganze Menge steht unter `order` und unter `fill`,
+    bei Verkaeufen mit Minuszeichen (art ""). Eine Teilausfuehrung war nicht dabei. Kaeme sie in mehreren Zeilen an, muesste der Bot
+    auch damit zurechtkommen:
       "je Teil"      eine Zeile je Teilausfuehrung, unter `order` steht jedes Mal die ganze ausgefuehrte Menge
-      "Teil allein"  eine Zeile je Teilausfuehrung, auch unter `order` steht nur die Menge dieser Zeile (Verkaeufe mit Minuszeichen)
+      "Teil allein"  eine Zeile je Teilausfuehrung, auch unter `order` steht nur die Menge dieser Zeile
       "ohne Summe"   eine Zeile je Teilausfuehrung, unter `order` fehlt die ausgefuehrte Menge"""
     richtung = 1 if order["quantity"] > 0 else -1
     if not teile:
         return [{"order": order}]
+    ganz = richtung * abs(order["filledQuantity"])
     if not art:
-        return [{"order": order, "fill": {"price": teile[-1][1], "quantity": richtung * order["filledQuantity"]}}]
+        return [{"order": {**order, "filledQuantity": ganz}, "fill": {"id": order["id"] * 100, "type": "TRADE", "price": teile[-1][1], "quantity": ganz}}]
     zeilen = []
     for nr, (menge, kurs) in reversed(list(enumerate(teile))):
-        summe = {"je Teil": order["filledQuantity"], "Teil allein": richtung * menge, "ohne Summe": None}[art]
+        summe = {"je Teil": ganz, "Teil allein": richtung * menge, "ohne Summe": None}[art]
         zeilen.append({"order": {**order, "filledQuantity": summe},
                        "fill": {"id": order["id"] * 100 + nr, "type": "TRADE", "price": kurs, "quantity": richtung * menge}})
     return zeilen
@@ -334,10 +336,11 @@ class T212:
                 "instrument": {"ticker": o["ticker"], "name": o["ticker"], "isin": "US0000000000", "currency": "USD"}}
 
     def _historie(self, o):
-        eintrag = {"order": self._json(o, historie=True)}
-        if o["filledQuantity"] > 0:
-            eintrag["fill"] = {"price": o["_kurs"], "quantity": o["filledQuantity"]}
-        return eintrag
+        order = self._json(o, historie=True)
+        if not o["filledQuantity"]:
+            return {"order": order}
+        ganz = o["filledQuantity"] * (1 if o["quantity"] > 0 else -1)            # Verkaeufe mit Minuszeichen (gemessen 2026-12-28)
+        return {"order": {**order, "filledQuantity": ganz}, "fill": {"id": o["id"] * 100, "type": "TRADE", "price": o["_kurs"], "quantity": ganz}}
 
     def client(self):
         c = Trading212Client("test", "test", "https://demo.invalid/api/v0")

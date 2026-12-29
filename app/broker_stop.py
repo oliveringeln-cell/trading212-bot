@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from app import state_file
-from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, order_ausgang, zahl
+from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, order_ausgang, von_mensch, zahl
 
 logger = logging.getLogger(__name__)
 
@@ -84,10 +84,10 @@ class BrokerStopGuard:
         time.sleep(3.0)
         return True
 
-    def release(self, ticker: str, quantity: float) -> None:
+    def release(self, ticker: str, quantity: float, mensch: bool = False) -> None:
         """Nach einem abgelehnten Verkauf, obwohl die Position noch da ist: Liegt unser Stop doch noch beim Broker
-        (Storno gescheitert), erneut stornieren. Sonst nur kurz warten, bis das Storno dort durch ist."""
-        if ticker in self.orders or self._adopt_open_stop(ticker, abs(quantity)):
+        (Storno gescheitert), erneut stornieren. Sonst nur kurz warten, bis das Storno dort durch ist. mensch: siehe _adopt_open_stop."""
+        if ticker in self.orders or self._adopt_open_stop(ticker, abs(quantity), mensch):
             self.cancel(ticker)
         else:
             time.sleep(3.0)
@@ -163,7 +163,7 @@ class BrokerStopGuard:
                 return "skip"
             # Kein Stop gemerkt? Dann erst beim Broker nachsehen, ob doch schon einer liegt: nach einem unklaren
             # Versuch (Antwort fehlte), nach einem Neustart oder wenn broker_stops.json verloren ging.
-            if not rec and self._adopt_open_stop(ticker, qty):
+            if not rec and self._adopt_open_stop(ticker, qty, mensch):
                 return "placed"
             replaced = self.cancel(ticker)
             if rec and not replaced:
@@ -197,16 +197,19 @@ class BrokerStopGuard:
             logger.warning("Broker-Stop fuer %s fehlgeschlagen - Software-Stop bleibt aktiv.", ticker, exc_info=True)
             return "error"
 
-    def _adopt_open_stop(self, ticker: str, qty: float) -> bool:
+    def _adopt_open_stop(self, ticker: str, qty: float, mensch: bool = False) -> bool:
         """Liegt bei Trading 212 schon eine offene Verkaufs-Stop-Order fuer diesen Ticker mit dieser Menge, wird sie
         uebernommen statt eine zweite zu setzen. True = uebernommen.
+        mensch: Im selben Titel liegen auch Stuecke eines Menschen. Dann gehoert ein Stop, den er selbst gesetzt hat, zu seinen, auch wenn
+        die Menge zufaellig passt: Der Bot liesse ihn sonst spaeter verschwinden. Ohne eigene Stuecke liegt er auf denen des Bots. Dann
+        wird er uebernommen, denn ein zweiter passt nicht daneben, und beim Verkaufen stuende er im Weg.
         Wirft bei Abruffehlern weiter (sync faengt das ab und meldet "error", ohne einen Stop zu setzen)."""
         for o in self.client.get_open_orders() or []:
             if not isinstance(o, dict) or o.get("ticker") != ticker:
                 continue
             if str(o.get("type") or "STOP").upper() != "STOP" or str(o.get("side") or "SELL").upper() != "SELL":
                 continue
-            if str(o.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED"):
+            if str(o.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED") or (mensch and von_mensch(o)):
                 continue
             try:
                 if abs(abs(float(o.get("quantity"))) - qty) > 1e-6:
