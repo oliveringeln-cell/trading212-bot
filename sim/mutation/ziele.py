@@ -87,6 +87,7 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (NOTAUS, "BotEngine._kill_*"),
         (NOTAUS, "BotEngine._bot_stuecke_ohne_journal"),
         (NOTAUS, "BotEngine.herunterfahren"),
+        (NOTAUS, "BotEngine._noch_unterwegs"),
         (NOTAUS, "BotEngine._konto_passt"),
         (NOTAUS, "BotEngine._uhr_falsch"),
         (NOTAUS, "BotEngine.start"),
