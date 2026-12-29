@@ -313,7 +313,7 @@ def pruefbericht() -> list[dict]:
             out.append(dict(reihe=s, fehler="fehlt"))
             continue
         d = d[d.index < SIEGEL_AB]
-        zins = s in ("^IRX", "^FVX", "^TNX", "^TYX", "^VIX") or s.startswith("FRED")
+        zins = s in ("^IRX", "^FVX", "^TNX", "^TYX", "^VIX", "^VIX3M") or s.startswith("FRED")
         if s in START_AB:
             d = d[d.index >= START_AB[s]]
         if d.empty:
