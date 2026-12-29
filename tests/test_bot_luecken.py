@@ -387,13 +387,17 @@ def test_23_kill_waehrend_der_stop_verkauft():
 
 def test_24_kill_stop_spurlos_weg():
     """Der Stop im Markt ist weg, und die Historie kennt ihn nicht. Hat er schon verkauft? Liegt genau der Bestand des Bots im Depot,
-    verkauft der Kill-Switch: Ist er doch schon weg, lehnt der Broker ab. Liegt dort auch etwas von einem Menschen, sendet er nichts und
-    sagt es"""
-    for im_depot, eigene, soll in ((1.0, 0.0, [1.0]), (3.0, 2.0, []), (1.5, 0.0, []), (2.0, 2.0, []), (0.6, 0.0, [])):
+    verkauft der Kill-Switch: Ist er doch schon weg, lehnt der Broker ab. Genauso, wenn das Depot nicht abrufbar ist und kein Mensch
+    welche haelt. Liegt dort auch etwas von einem Menschen, sendet er nichts und sagt es"""
+    for menge, im_depot, eigene, soll in ((1.0, 1.0, 0.0, [1.0]), (0.4, None, 0.0, [0.4]), (1.0, 3.0, 2.0, []), (1.0, 1.5, 0.0, []),
+                                          (1.0, 2.0, 2.0, []), (1.0, 0.6, 0.0, [])):
         frisch()
-        b, e = position(eigene=eigene)
+        b, e = position(menge, eigene)
         b.stops(AAA)[0]["status"] = "WEG"
-        b.depot[AAA][0] = im_depot
+        if im_depot is None:
+            b.stoere("GET", DEPOT, (500, "Depot klemmt"), mal=99)
+        else:
+            b.depot[AAA][0] = im_depot
         beginn = UHR.jetzt
         r = e.kill()
         assert verkauft(b) == soll and (r["closed_positions"] == [AAA]) == bool(soll), (im_depot, eigene, verkauft(b), r)
@@ -416,18 +420,19 @@ def test_25_kill_ohne_auskunft():
 
 def test_26_stop_des_menschen_ueber_dieselbe_menge():
     """Der Mensch hat genau so viele eigene Aktien wie der Bot und einen Stop dafuer. Der Bot laesst ihn in Ruhe und setzt seinen eigenen
-    daneben, auch wenn das Depot die Position gerade nicht zeigt"""
-    for depot_leer in (False, True):
+    daneben, auch wenn das Depot die Position gerade nicht zeigt. Hat der Mensch keine eigenen, gilt sein Stop der Aktie des Bots: Den
+    uebernimmt der Bot, ein zweiter haette nichts zu verkaufen"""
+    for eigene, depot_leer in ((1.0, False), (1.0, True), (0.0, False), (0.0, True)):
         frisch()
-        b, e = position(eigene=1.0)
+        b, e = position(eigene=eigene)
         seiner = b.stops(AAA)[0]
         seiner["id"], seiner["stopPrice"], seiner["von"] = 4000, 80.0, "WEB"
         b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
         e.broker_stops.orders.clear()
         if depot_leer:
             e.client.get_position = lambda ticker: None
-        assert e.broker_stops.sync(AAA, 1.0, 95.0, 100.0, mensch=True) == "placed"
-        assert len(b.stops(AAA)) == 2 and e.broker_stops.record(AAA)["id"] != "4000", (depot_leer, b.stops(AAA))
+        assert e.broker_stops.sync(AAA, 1.0, 95.0, 100.0, mensch=eigene > 0) == "placed"
+        assert len(b.stops(AAA)) == 1 + eigene and (e.broker_stops.record(AAA)["id"] == "4000") == (not eigene), (eigene, depot_leer, b.stops(AAA))
 
 
 def test_27_depot_und_historie_widersprechen_sich():
@@ -546,6 +551,8 @@ def test_31_mensch_handelt_denselben_titel():
             ([], [3.0, {AAA: 3.0}, -4.0], {1: 1.0}, {}),
             ([], [2.0], {}, {}),                                              # so viele gekauft, wie der Bot haelt
             ([], [3.0, -1.0, {AAA: 2.0}, -3.0], {2: 1.0}, {}),
+            ([], [1.2, 2.4, -1.0, {AAA: 2.6}, -3.6], {3: 1.0}, {}),           # krumme Mengen: Rechenreste sind kein Verkauf
+            ([], [2.3, {AAA: 2.3}, -1.1, -1.2, -1.0], {3: 1.0}, {}),
             ([], [5.0, -1.0, -0.5, {AAA: 5.0}], {1: 1.0, 2: 0.5}, {"haelt": 4.0}),      # laut Datei hat er noch alle fuenf
             ([], [-0.5, ..., -0.5], {0: 0.5, 1: 0.5}, {}),                    # zweimal eine halbe vom Bot, zu zwei Kursen
             ([], [5.0, {AAA: 5.0}, -0.1, {AAA: 5.0}, ..., -0.2], {1: 0.1, 2: 0.2}, {"haelt": 0.3})):      # zuletzt genau den Rest des Bots
