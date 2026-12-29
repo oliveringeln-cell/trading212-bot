@@ -323,6 +323,26 @@ class EtfModus:
                 verkauft.append(tk)
         return verkauft, texte
 
+    def stand(self, settings: dict) -> dict:
+        """Fuer das Dashboard (/api/status): was der ETF-Modus gerade vorhat. Liest nur den Zustand im Speicher, fragt nicht beim
+        Broker und nimmt keine Sperre: Haelt der Kill-Switch sie gerade, soll das Dashboard trotzdem antworten.
+        Anteil jetzt: zuletzt beim Handeln gerechnet (Signal des ETF), sonst None."""
+        st = dict(self.st)                          # Kopie: der Bot-Thread kann den Zustand gerade aendern
+        ziel = st.get("ziel") if isinstance(st.get("ziel"), dict) else {}
+        ticker = settings.get("etf_ticker") if isinstance(settings.get("etf_ticker"), dict) else {}
+        signale = self.e.state.snapshot().get("last_signals") or {}
+        etfs = []
+        for s in sorted(set(ziel) | set(ticker)):
+            tk = str(ticker.get(s) or "")
+            ist = ((signale.get(tk) or {}).get("indicators") or {}).get("ist_pct") if tk else None
+            etfs.append({"etf": s, "ticker": tk, "ziel_pct": None if zahl(ziel.get(s)) is None else round(float(ziel[s]) * 100, 1),
+                         "ist_pct": zahl(ist), "ist_zeit": (signale.get(tk) or {}).get("time") if ist is not None else None,
+                         "stueck": self.gemerkter_bestand().get(tk, 0.0) if tk else 0.0})
+        unterwegs = [{"art": a.get("art"), "ticker": a.get("ticker"), "stueck": zahl(a.get("stueck")), "order_id": a.get("order_id") or None}
+                     for a in self._offene()]
+        return {"taktik": str(settings.get("etf_taktik", "h1_bremse")), "tag": st.get("tag"), "grund": st.get("grund"),
+                "erledigt": bool(st.get("erledigt")), "etfs": etfs, "unterwegs": unterwegs, "hindernis": self._hindernis or None}
+
     def offene_order_text(self) -> list[str]:
         return [f"{a['ticker']}: ETF-Order ({a['art']} {a['stueck']:g}) noch ungeklärt, bitte in der Trading-212-App prüfen" for a in self._offene()]
 

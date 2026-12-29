@@ -151,6 +151,20 @@
     <div class="tile"><div class="label">Realisiert heute</div><div id="acc-today-pnl" class="serif text-3xl font-semibold mt-1">–</div></div>
   </div>
 
+  <!-- ETF-Modus: nur sichtbar bei strategy_mode = "etf" -->
+  <div id="etf-card" class="hidden card p-6">
+    <h2 class="title mb-1">ETF-Modus</h2>
+    <div id="etf-sub" class="text-sm mb-3" style="color:var(--muted)"></div>
+    <div id="etf-hindernis" class="hidden text-sm mb-3 text-amber-300"></div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead><tr><th>ETF</th><th>Ticker</th><th>Ziel heute</th><th>Anteil jetzt</th><th>Stück (Bot)</th></tr></thead>
+        <tbody id="etf-body"></tbody>
+      </table>
+    </div>
+    <div id="etf-unterwegs" class="text-sm mt-3" style="color:var(--muted)"></div>
+  </div>
+
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <div class="card p-6">
       <h2 class="title mb-3">Offene Positionen</h2>
@@ -405,6 +419,8 @@ async function refreshStatus() {
       <td>${fmtMoney(p.current_price)}</td><td class="${p.ppl>=0?'text-emerald-400':'text-red-400'}">${fmtMoney(p.ppl)}</td>
     </tr>`).join('') || '<tr><td class="py-2 text-slate-500" colspan="5">Keine offenen Positionen</td></tr>';
 
+  renderEtf(s.etf);
+
   const sigBody = document.getElementById('signals-body');
   const signals = Object.entries(s.last_signals || {});
   sigBody.innerHTML = signals.map(([ticker, sig]) => `
@@ -574,6 +590,28 @@ async function loadJournal() {
 
 function escHtml(v) {
   return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderEtf(e) {
+  const card = document.getElementById('etf-card');
+  if (!e) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  const tag = e.tag ? new Date(e.tag + 'T12:00:00').toLocaleDateString('de-DE') : 'noch keins';
+  document.getElementById('etf-sub').textContent = `Taktik ${e.taktik} · Ziel vom ${tag}` +
+    (e.grund ? ` · ${e.grund}` : '') + (e.erledigt ? ' · heute erledigt' : '');
+  const h = document.getElementById('etf-hindernis');
+  if (e.hindernis) { h.textContent = '⚠ Im Weg: ' + e.hindernis; h.classList.remove('hidden'); } else { h.classList.add('hidden'); }
+  const pct = v => (v === null || v === undefined) ? '–' : Number(v).toFixed(1).replace('.', ',') + ' %';
+  document.getElementById('etf-body').innerHTML = (e.etfs || []).map(x => `
+    <tr class="border-t border-slate-700">
+      <td class="py-1">${escHtml(x.etf)}</td><td>${escHtml(x.ticker || '–')}</td><td>${pct(x.ziel_pct)}</td>
+      <td>${pct(x.ist_pct)}${x.ist_zeit ? ` <span class="text-slate-500">(${new Date(x.ist_zeit).toLocaleTimeString('de-DE')})</span>` : ''}</td>
+      <td>${escHtml(x.stueck)}</td>
+    </tr>`).join('') || '<tr><td class="py-2 text-slate-500" colspan="5">Noch kein Ziel</td></tr>';
+  const u = e.unterwegs || [];
+  document.getElementById('etf-unterwegs').textContent = u.length
+    ? 'Order unterwegs: ' + u.map(o => `${o.art} ${o.stueck} ${o.ticker}`).join(', ')
+    : 'Keine Order unterwegs';
 }
 
 async function loadNotifications() {
