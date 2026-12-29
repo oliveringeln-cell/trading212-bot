@@ -2234,6 +2234,17 @@ def test_149_reserve_aus_den_einstellungen():
     print("OK 149: die Reserve aus den Einstellungen gilt genau")
 
 
+def test_150_kurssprung():
+    """Der Kurs des ETF springt um 3 oder 5 %. Das kann ein Datenfehler bei Yahoo sein, und aus dem Kurs folgt die Stueckzahl. Der Bot kauft
+    erst, wenn drei der letzten fuenf Kerzen den neuen Kurs zeigen, also nach rund einer Viertelstunde."""
+    for neu in (103.0, 105.0):
+        w = Welt()
+        for kerzen in (1, 2, 3):
+            Boerse.kerzen = [100.0] * 8 + [neu] * kerzen; w.tick(5)
+            assert len(w.orders) == (kerzen == 3), (neu, kerzen, w.orders)
+    print("OK 150: ein Kurssprung gilt erst, wenn drei Kerzen ihn zeigen")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()
