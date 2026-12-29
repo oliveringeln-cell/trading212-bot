@@ -46,7 +46,7 @@ TAKTIKEN = {"h1_bremse": H1Bremse, "h1_nasdaq": H1Drittel}      # Einstellung et
 # Eine Meldung mit einem dieser Wörter sagt dem Menschen, dass etwas nicht läuft
 GEMELDET = ("prüf", "unklar", "ungeklärt", "nachsehen", "gesperrt", "sperre", "nicht gehandelt", "von hand", "unlesbar", "not-aus", "wartet noch",
             "klappt nicht", "nicht beschreibbar", "unbekannte stücke", "neustart aus", "pause gilt", "keine neuen", "api-fehler", "zu klein", "fehler:",
-            "geht falsch")
+            "geht falsch", "anderem kurs")
 SPIEL = 0.01                    # so genau (1 Prozentpunkt) muss eine Order das Ziel treffen
 STILLSTAND_TAGE = 3
 
