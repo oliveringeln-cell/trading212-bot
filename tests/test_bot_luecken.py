@@ -169,11 +169,12 @@ def test_11_vergessener_stop_im_markt():
 
 
 def test_12_stop_des_bots_neben_dem_des_menschen():
-    """broker_stops.json ging verloren. Im Markt liegen zwei gleich grosse Stops, einer vom Menschen fuer seine Aktien, einer vom Bot: Der Bot
-    findet seinen und setzt keinen zweiten"""
+    """broker_stops.json ging verloren. Im Markt liegen zwei gleich grosse Stops, einer vom Menschen fuer seine Aktien, einer vom Bot, und davor
+    steht in der Liste noch einer zu einem anderen Titel: Der Bot findet seinen und setzt keinen zweiten"""
     b, e = position(eigene=2.0)
     seiner = b.stops(AAA)[0]
     b.orders.insert(0, {**seiner, "id": 4000, "stopPrice": 80.0, "von": "WEB"})
+    b.orders.insert(0, {**seiner, "id": 4001, "ticker": "BBB_US_EQ", "von": "WEB"})
     b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
     e.broker_stops.orders.clear()
     e._tick(S)
