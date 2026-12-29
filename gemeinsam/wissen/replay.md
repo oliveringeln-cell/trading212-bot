@@ -17,9 +17,9 @@ Stand: 2026-12-29 · Auftrag Oliver · Code `sim/replay/`, Tests `tests/test_rep
 - **Was gelaufen ist:** zehn Läufe über je zehn Jahre (2017 bis 2026-12-24) und je 380 kurze Läufe mit Störungen auf dem Bot von heute, mit PR #8, mit der Bot-Härtung und mit PR #30.
 - **Taktik:** Der echte Bot verdient damit nichts: im Mittel −1,7 % in zehn Jahren (je nach Tagesverlauf −4,9 bis +2,3 %, PF 0,97). Der Tages-Backtest zeigt für dieselbe Zeit +18 % (PF 1,38). Knapp die Hälfte des Abstands (10 von 24 R) kommt von schlechteren Kursen: Der Backtest kauft genau am Ausbruch, der Bot wartet nach der Eröffnung 30 Minuten und zahlt dann rund 0,5 % mehr. Der Rest sind andere Trades, das ist großteils Zufall.
 - **Code ohne Störungen:** In zehn Läufen über je zehn Jahre kein schwerer Regelbruch. Nur das Journal ist zu schön: Es zeigt im Mittel 7 € Gewinn, das Konto hat 17 € verloren.
-- **Code mit Störungen** (Netz weg, Neustart, Antwort verloren …): In 140 von 380 Läufen verletzt der Bot von heute eine wichtige Regel, mit PR #8 in 84, mit der Bot-Härtung (PR #19) in 45, mit PR #30 in 7. Ohne Meldung an den Menschen bleiben davon 127, 73, 11 und 0. Die Ursachen stehen in der Fehlerliste: 12 schwere, 8 mittlere, 3 niedrige.
-- **Empfehlung (nicht entschieden):** 1. PR #30 mergen. Er enthält PR #8, die Bot-Härtung (PR #19) und PR #26. 2. Vor jedem Neustart mit neuem Bot-Code Störungsläufe rechnen. 3. Mit der Swing-Taktik kein echtes Geld. Das entscheidet Dilara.
-- **Offen:** der große Störungslauf auf dem gehärteten Bot, siehe „Offen“.
+- **Code mit Störungen** (Netz weg, Neustart, Antwort verloren …), gemessen am 2026-12-29: Der Bot auf `main` verletzt in **135 von 380** Läufen eine wichtige Regel, in 123 davon sagt er nichts. Mit PR #30 sind es **7**, alle bei einem Netzausfall mitten im Kauf, und er meldet jeden selbst. Zahlen je Störungsart unten, die Ursachen stehen in der Fehlerliste.
+- **Empfehlung (nicht entschieden):** 1. PR #30 mergen, er enthält alle Behebungen. 2. Vor jedem Neustart mit neuem Bot-Code Störungsläufe rechnen. 3. Mit der Swing-Taktik kein echtes Geld. Das entscheidet Dilara.
+- **Offen:** ein Nachtlauf mit mehreren Tausend Störungen, siehe „Offen“.
 
 ## Starten
 | Was | Befehl | Dauer |
@@ -122,9 +122,9 @@ Ob ein früherer Kauf besser wäre, könnte der Replay messen. Das wäre eine ne
 - **ETF-Modus, seltene Kombinationen:** Mehrere Störungen auf einmal hat hier nur die Art `gemischt` (340 von 1.500 Läufen). Dafür gibt es den Zufallstest `tests/nachbau_etf.py` im Bot-Branch. Er fand am 2026-12-29 elf seltene Fehler, die hier nicht aufgefallen sind, die meisten rund um den Kill-Switch (`fallen.md`, alle behoben). Vor echtem Geld beide laufen lassen.
 
 ## Offen
-1. **Großer Störungslauf auf dem gehärteten Bot.** Gerechnet sind 380 Läufe (20 je Störungsart, Starttage 2017 bis 2026). Seltene Fehler finden erst mehrere Tausend. In der Nacht auf den 2026-12-28 ist das nicht mehr gelaufen. Nachholen, möglichst über Nacht, mit dem Ordner des Branches `oliver/alles-zusammen` (PR #30):
-   `python -m sim.replay stoerung --von 2004-06-01 --laeufe 7600 --prozesse 20 --app "<Ordner>" --name nacht_haertung`
-   Das sind 400 Läufe je Störungsart. Ohne `--bruchteile`, damit die Antworten wie in der echten API aussehen.
+1. **Nachtlauf mit Störungen auf dem gehärteten Bot.** Gerechnet sind 380 Läufe je Stand (20 je Störungsart, Starttage 2017 bis 2026), zuletzt am 2026-12-29. Seltene Fehler finden erst mehrere Tausend:
+   `python -m sim.replay stoerung --von 2004-06-01 --laeufe 7600 --prozesse 5 --app "<Ordner>" --name nacht`
+   Das sind 400 Läufe je Störungsart, mit 5 Prozessen rund 6 Stunden. Ohne `--bruchteile`, damit die Antworten wie in der echten API aussehen.
 2. **ETF-Modus.** Am Übungskonto messen: Spanne um 9:15 Uhr, eine Order in mehreren Teilen, wie schnell Depot und Historie eine Ausführung zeigen (davon hängt ab, wie wichtig E8 ist). Danach die zehn Jahre mit der echten Spanne neu rechnen (`--spanne`). Nach jeder Änderung am ETF-Code die 600 Störungsläufe wiederholen. Vor echtem Geld E8 beheben, vor dem Übungslauf am besten auch E7.
 3. **Ausgeführte Orders** am Übungskonto messen und mit dem nachgebauten Trading 212 vergleichen: Kurs, Dauer, wann der Bestand sie zeigt. Die Felder der Order-Historie sind verglichen, offen ist dort nur eine Order in mehreren Teilen.
 
@@ -169,8 +169,35 @@ Nachstellen: `python -m sim.replay stoerung --bruchteile --laeufe 1 --zeige --ar
 | 22 | **Ersatz-Verkaufskurs mischt Währungen.** Der Weg über den Kontostand vergleicht Euro mit Dollar und greift nur, wenn beide fast gleich viel wert sind. Nur gelesen, nicht nachgestellt | `app/bot_engine.py:748-753` | – | offen | behoben mit PR #26 |
 | 23 | **Leere Konto-Antwort am Tagesbeginn.** Meldet Trading 212 als ersten Wert des Tages 0 €, ist das Tageslimit für diesen Tag aus. Nur gelesen, nicht nachgestellt | `app/bot_engine.py:235`, `app/risk_manager.py:48-60` | – | offen | behoben |
 
-## Swing-Modus: Störungsläufe mit main, PR #8 und Bot-Härtung
-Je Störungsart 20 kurze Läufe, für alle drei Stände dieselben. Gezählt sind Läufe mit mindestens einem schweren Verstoß, in Klammern: davon ohne Meldung an den Menschen.
+## Swing-Modus: Störungsläufe, main gegen PR #30 (2026-12-29)
+Je Störungsart 20 kurze Läufe, für beide Stände dieselben. Gezählt sind Läufe mit mindestens einem schweren Verstoß, in Klammern: davon ohne Meldung an den Menschen. Bot-Code: `main` (`5164263`) und PR #30 (`0a9da30`).
+
+| Störungsart | main | PR #30 |
+|---|---|---|
+| `aktiensplit` | 19 (18) | 0 |
+| `antwort_verloren` | 16 (14) | 0 |
+| `serverfehler` | 15 (13) | 0 |
+| `gemischt` | 15 (13) | 0 |
+| `datei_kaputt` | 14 (12) | 0 |
+| `not_aus` | 11 (11) | 0 |
+| `pause` | 11 (11) | 0 |
+| `neustart` | 9 (9) | 0 |
+| `hand_verkauf` | 9 (7) | 0 |
+| `netz_weg` | 8 (7) | 7 (0) |
+| `kill_switch` | 6 (6) | 0 |
+| `spaet_sichtbar` | 2 (2) | 0 |
+| die übrigen sieben | 0 | 0 |
+| **zusammen (380 Läufe)** | **135 (123)** | **7 (0)** |
+
+- **Die sieben:** Das Netz fällt mitten im Kauf aus. So lange (8 bis 19 Minuten) fehlen Journal-Eintrag und Stop, das lässt sich nicht verhindern. Der Bot meldet es und trägt den Kauf nach, sobald das Netz wieder da ist.
+- **Der Prüfstand selbst hatte zwei Fehler** (behoben, geprüft in `tests/test_replay.py`): Nach einem Absturz drückte er auf „Start“ und hob damit eine Pause auf. Und nach einem Aktiensplit galt jeder neue Stop als gesunken. Mit dem alten Prüfstand hatte PR #30 deshalb 35 statt 7 Läufe mit Verstoß.
+- **Was ein Mensch nebenbei in der App tut,** prüft der Replay nur grob (`hand_verkauf`). Genauer tun das die Zufallstests aus PR #30 (`tests/nachbau_swing.py`, `tests/nachbau_etf.py`).
+- **Ein kleiner neuer Fehler in PR #30:** Verkauft ein Mensch einen Teil der Position, zählt die Sperre von drei Tagen bis zum nächsten Kauf ab diesem Verkauf statt ab dem letzten. Nachstellen: `gemischt` 132, ohne `--bruchteile`. `get_last_exit_time` in `app/journal.py` nimmt den Eintrag mit der höchsten Nummer statt den mit dem spätesten Verkauf.
+- **Gewinn im Journal:** Nach einem Teilverkauf von Hand stehen mehrere Einträge zum selben Kauf im Journal. Der Prüfer vergleicht sie zusammen mit dem Konto, jeden mit dem Wechselkurs seines Verkaufs. In 120 dieser Läufe mit PR #30 (`pause`, `neustart`, `aktiensplit`, `hand_verkauf`, `kill_switch`, `gemischt`) fehlt im Gewinn nur noch die Bewegung EUR/USD (Fehler 21).
+- **Kein Verstoß:** Setzt ein Mensch in `equity_guard.json` nur `halted` auf false, sperrt sich der Bot wieder. Seine Meldung verlangt, die Datei zu löschen.
+
+## Swing-Modus: ältere Messung mit main, PR #8 und Bot-Härtung
+Gemessen in der Nacht auf den 2026-12-28 mit dem alten Prüfstand, deshalb nicht genau mit der Tabelle darüber vergleichbar. Je Störungsart 20 kurze Läufe, für alle drei Stände dieselben. Gezählt sind Läufe mit mindestens einem schweren Verstoß, in Klammern: davon ohne Meldung an den Menschen.
 
 | Störungsart | main | PR #8 | Härtung |
 |---|---|---|---|
@@ -194,8 +221,6 @@ Je Störungsart 20 kurze Läufe, für alle drei Stände dieselben. Gezählt sind
 - **Der Preis:** In 16 der 380 Läufe sperrt sich der Bot mit PR #8, weil er nicht weiß, ob gekauft wurde. In 9 davon lag wirklich eine Position da, in 7 nicht. Er kauft erst wieder, wenn ein Mensch nachgesehen hat.
 - **Die Bot-Härtung räumt fast alles auf:** In 95 der 140 Läufe ist der schwere Verstoß weg, neue gibt es nicht. Bei Netzausfall mitten im Kauf fehlen Journal-Eintrag und Stop nur so lange, wie das Netz weg ist (8 bis 19 Minuten). Danach trägt der Bot den Kauf selbst nach. Teilverkauf von Hand und Aktiensplit meldet er und sperrt sich.
 - **Was dort noch ungemeldet bleibt:** nur die vergessene Pause (Fehler 11). Feiertage und halbe Handelstage (Fehler 20) kennt auch der gehärtete Bot nicht. Beides steht noch nicht in der Liste „Bekannt, nicht behoben“ von PR #19. Verwandt mit der Pause: Auch der Notfall-Knopf gilt nur bis zum nächsten Programmstart, das meldet PR #19 selbst.
-- **Mit PR #30** (Stand `0a9da30`, enthält PR #8, #19 und #26; dieselben 380 Läufe, ohne `--bruchteile`) bleiben 7 Läufe mit schwerem Verstoß, alle bei `netz_weg` und alle vom Bot gemeldet: Fällt das Netz mitten im Kauf aus, fehlen Journal-Eintrag und Stop 8 bis 19 Minuten lang. Pause, Teilverkauf von Hand und Aktiensplit übersteht er. Neu ist ein kleiner Fehler: Verkauft ein Mensch einen Teil der Position, zählt die Sperre von drei Tagen bis zum nächsten Kauf ab diesem Verkauf statt ab dem letzten (`gemischt` 132; `get_last_exit_time` in `app/journal.py` nimmt den Eintrag mit der höchsten Nummer statt den mit dem spätesten Verkauf).
-- **Was der Prüfer im Swing-Modus nicht als Verstoß wertet:** Der Mensch setzt in `equity_guard.json` nur `halted` auf false, und der Bot sperrt sich wieder (die Meldung verlangt das Löschen). Zum selben Kauf stehen nach einem Teilverkauf mehrere Einträge im Journal, sie zählen zusammen, jeder mit dem Wechselkurs seines Verkaufs.
 - **Nie aufgetreten,** auf keinem der drei Stände: gesunkener Stop, nicht ausgeführter Stop, Kauf bei ausgeschaltetem Marktfilter, Programmabsturz, hängender Durchlauf.
 - Ein Lauf dauert im Schnitt drei Wochen Börsenzeit, 380 Läufe sind zusammen 24 Jahre. Sie treffen bewusst die heiklen Momente. Die Zahlen sagen also, **was** schiefgehen kann, nicht, wie oft es im Alltag passiert.
 - **Der ETF-Zweig im Swing-Modus** (Stand `3f21689`): In 189 gleichen Störungsläufen sendet er genau dieselben Orders wie der gehärtete Bot.
