@@ -119,21 +119,32 @@ class Journal:
     def log_exit(self, trade_id: int, *, exit_price: float, exit_reason: str,
                  t212_exit_order_id: Optional[str], round_trip_fee_pct: float = 0.0,
                  exit_signal_price: Optional[float] = None, exit_price_source: Optional[str] = None,
-                 fx_rate: float = 1.0) -> float:
+                 fx_rate: float = 1.0, teil: Optional[float] = None) -> float:
         """Schließt einen Trade im Journal ab und berechnet den NETTO-P&L, d.h. inklusive
         der geschätzten Trading212-Kosten. `round_trip_fee_pct` ist die geschätzte Gesamt-
         Gebühr in % (z.B. 0.30 für 2x 0.15% FX-Gebühr bei einer USD-Aktie auf einem
         EUR-Konto) - wird auf den Einstiegs-Gegenwert (entry_price * quantity) angewendet.
         Bei 0.0 (z.B. Instrument in Kontowährung) bleibt das P&L unveraendert brutto=netto.
-        Gibt den berechneten Netto-P&L (pnl_abs) zurück, u.a. für Benachrichtigungen."""
+        Gibt den berechneten Netto-P&L (pnl_abs) zurück, u.a. für Benachrichtigungen.
+        teil: Nur so viele Stueck sind verkauft. Sie wandern in einen eigenen, geschlossenen Eintrag mit demselben Einstieg, der Rest
+        bleibt offen. Beides geschieht in einem Schritt, ganz oder gar nicht. Sonst staenden nach einem Fehler dazwischen zwei offene
+        Eintraege da, und der Stop im Markt spraenge zwischen ihren Mengen hin und her."""
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone()
+            if teil is not None and (row is None or row["status"] != "open" or not 0 < teil < row["quantity"]):
+                raise ValueError(f"Trade {trade_id} kann nicht um {teil} Stueck geteilt werden")
             if row is None:
                 return 0.0
             if row["status"] != "open":
                 return row["pnl_abs"] or 0.0      # schon geschlossen: den ersten Eintrag nicht ueberschreiben
             entry_price = row["entry_price"]
-            quantity = row["quantity"]
+            quantity = row["quantity"] if teil is None else teil
+            if teil is not None:
+                spalten = [c for c in row.keys() if c != "id"]
+                werte = [teil if c == "quantity" else row[c] for c in spalten]
+                neu = conn.execute(f"INSERT INTO trades ({', '.join(spalten)}) VALUES ({', '.join('?' * len(spalten))})", werte).lastrowid
+                conn.execute("UPDATE trades SET quantity = quantity - ? WHERE id = ?", (teil, trade_id))
+                trade_id = neu
             # fx_rate: Instrument -> Kontowaehrung (1.0 = gleiche Waehrung). Preise sind in Instrumentenwaehrung,
             # P&L soll in Kontowaehrung stehen (z.B. USD-Aktie auf EUR-Konto).
             notional = entry_price * quantity * fx_rate
@@ -156,21 +167,6 @@ class Journal:
             )
             conn.commit()
             return pnl_abs
-
-    def split_trade(self, trade_id: int, quantity: float) -> int:
-        """Teilt einen offenen Trade: `quantity` Stueck wandern in einen neuen Eintrag mit demselben Einstieg.
-        Gebraucht, wenn nur ein Teil einer Position verkauft wird (ETF-Modus). Beides geschieht in einem Schritt:
-        entweder ganz oder gar nicht. Gibt die ID des neuen Eintrags zurueck."""
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM trades WHERE id = ? AND status = 'open'", (trade_id,)).fetchone()
-            if row is None or not 0 < quantity < row["quantity"]:
-                raise ValueError(f"Trade {trade_id} kann nicht um {quantity} Stueck geteilt werden")
-            spalten = [c for c in row.keys() if c != "id"]
-            werte = [quantity if c == "quantity" else row[c] for c in spalten]
-            cur = conn.execute(f"INSERT INTO trades ({', '.join(spalten)}) VALUES ({', '.join('?' * len(spalten))})", werte)
-            conn.execute("UPDATE trades SET quantity = quantity - ? WHERE id = ?", (quantity, trade_id))
-            conn.commit()
-            return cur.lastrowid
 
     def scale_trade(self, trade_id: int, faktor: float) -> None:
         """Aktiensplit: Aus 1 Stueck zu 1.500 werden z. B. 10 Stueck zu 150 (faktor = 10). Der Einsatz bleibt gleich."""
