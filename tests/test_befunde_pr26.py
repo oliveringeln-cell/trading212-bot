@@ -254,6 +254,7 @@ def test_h6_ohne_kontonummer_handelt_der_bot_nicht():
         for titel in (A, "BBB_US_EQ"):
             b, e, o = gekauft()
             n = broker(T212MitBuch)
+            n.schluessel = "neu"
             n.von_hand_kaufen(titel, 5.0)
             n.bei_get = nummer_kommt(ab, nummer=4711, code=code)
             x, _ = bot(n, o, wl=NUR_A)
@@ -272,11 +273,25 @@ def test_h6_ohne_kontonummer_handelt_der_bot_nicht():
     print("OK H6: Kontonummer fehlt -> der Bot handelt nicht, bis feststeht, dass es sein Konto ist")
 
 
-def test_h6b_dasselbe_konto_macht_danach_normal_weiter():
-    """Dasselbe Konto, nur die Kontonummer kommt spaet oder nie. Der Trade bleibt stehen, der Stop im Markt schuetzt. Kommt sie, geht es normal
-    weiter. Der Kill-Switch verkauft auch ohne sie, und ein laufender Bot fragt nicht noch einmal."""
+def test_h6b_derselbe_schluessel_heisst_dasselbe_konto():
+    """Nach einem Neustart mit demselben Schluessel braucht der Bot die Kontonummer nicht. Vorher ruhte er, bis sie kam, und der Kill-Switch
+    wartete bis zu zwei Minuten auf sie. Bei einem neuen Schluessel fuer dasselbe Konto geht es weiter, sobald sie da ist."""
+    for wie in ("Stop erreicht", "Kill-Switch"):
+        b, e, o = gekauft()
+        gefragt, nie = [], nummer_kommt(10 ** 9)
+        b.bei_get = lambda pfad, n: gefragt.append((pfad, b.bestand(A) > 0)) or nie(pfad, n)
+        e, _ = bot(b, o, wl=NUR_A)
+        b.auto_stop = False
+        if wie == "Kill-Switch":
+            assert e.kill() == {"closed_positions": [A], "errors": []}, MELDUNGEN
+        else:
+            b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.01, 2))
+            assert tick(e) == "ok"
+        # Nach dem Verkauf fragt er beim Buchen noch nach der Kontowaehrung, das ist dieselbe Abfrage
+        assert b.bestand(A) == 0 and not journal(e) and ("/equity/account/info", True) not in gefragt, (wie, b.bestand(A), journal(e), gefragt)
+
     b, e, o = gekauft()
-    b.bei_get = nummer_kommt(4)                       # ein Abruf je Durchlauf
+    b.schluessel, b.bei_get = "neu", nummer_kommt(4)  # ein Abruf je Durchlauf
     e, _ = bot(b, o, wl=NUR_A)
     b.auto_stop = False
     b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.01, 2))
@@ -286,20 +301,10 @@ def test_h6b_dasselbe_konto_macht_danach_normal_weiter():
         ruhe.append(e.ruhe_grund)
     assert ruhe[0] == "Trading 212 nennt die Kontonummer nicht" and ruhe[-1] != ruhe[0], ruhe
     assert b.bestand(A) == 0 and not journal(e) and len(verkaufs_posts(b)) == 1 and not meldung("Kontonummer"), (b.bestand(A), journal(e), MELDUNGEN)
-
-    b, e, o = gekauft()                               # laeuft schon: Eine Stoerung danach aendert nichts
-    b.bei_get = nummer_kommt(10 ** 9)
-    b.auto_stop = False
-    b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] - 0.01, 2))
-    assert tick(e) == "ok" and b.bestand(A) == 0 and not journal(e), "die Nummer war schon bekannt"
-
-    b, e, o = gekauft()                               # Kill-Switch gleich nach dem Neustart, die Nummer kommt nie
-    b.bei_get = nummer_kommt(10 ** 9)
+    b.bei_get = nummer_kommt(10 ** 9)                 # ab jetzt kennt er auch den neuen Schluessel
     e, _ = bot(b, o, wl=NUR_A)
-    tick(e)
-    r = e.kill()
-    assert b.bestand(A) == 0 and not journal(e) and not r["errors"] and A in str(r["closed_positions"]), r
-    print("OK H6b: dasselbe Konto -> weiter, sobald die Nummer da ist, der Kill-Switch verkauft auch ohne sie")
+    assert tick(e) == "ok" and e.ruhe_grund != "Trading 212 nennt die Kontonummer nicht", e.ruhe_grund
+    print("OK H6b: derselbe Schluessel -> weiter ohne Kontonummer, ein neuer fuer dasselbe Konto -> weiter, sobald sie da ist")
 
 
 # ================================================================ H7) Der Kill-Switch laeuft noch, oder das Programm endet mittendrin
@@ -323,9 +328,9 @@ def test_h7_kill_switch_sagt_dass_er_laeuft():
     print("OK H7: waehrend des Notverkaufs steht das da, danach das Ergebnis")
 
 
-def test_h7b_programm_endet_waehrend_der_kill_switch_sucht():
-    """Der Bot kauft gerade, da kommt der Kill-Switch, und dann endet das Programm. Nach dem Neustart bleibt der Bot aus, wie nach jedem
-    Kill-Switch. Vorher stand in der Meldung nichts von dem Kauf: Die Stuecke lagen im Depot, und niemand wusste davon."""
+def im_kill_switch_beendet():
+    """Der Bot kauft gerade, da kommt der Kill-Switch, und dann endet das Programm. Rueckgabe: (Broker, Ordner). Die Stuecke liegen im Depot,
+    im Journal steht davon nichts."""
     b = broker(T212MitBuch)
     e, o = bot(b, wl=NUR_A)
     b.fuellplan = lambda x: [(150.0, abs(x["quantity"]))]
@@ -349,6 +354,13 @@ def test_h7b_programm_endet_waehrend_der_kill_switch_sucht():
     Uhr.vor(300)
     assert b.gehoert("bot") == b.bestand(A) > 0
     MELDUNGEN.clear()
+    return b, o
+
+
+def test_h7b_programm_endet_waehrend_der_kill_switch_sucht():
+    """Das Programm endet mitten im Kill-Switch. Nach dem Neustart bleibt der Bot aus, wie nach jedem Kill-Switch. Vorher stand in der Meldung
+    nichts von dem Kauf davor: Die Stuecke lagen im Depot, und niemand wusste davon."""
+    b, o = im_kill_switch_beendet()
     e, _ = bot(b, o, wl=NUR_A)
     starten(e, auto=True)
     text = meldung("bleibt nach dem Neustart aus")
@@ -478,6 +490,98 @@ def test_h10_kein_neuer_stop_auf_den_stuecken_eines_menschen():
             assert [abs(x["quantity"]) for x in b.stops()] == ([rest] if rest and not faellt else []), f"{wo}: {b.stops()}"
             assert meldung("von Hand verkauft") and not gesperrt(o), (wo, MELDUNGEN)
     print("OK H10: von Hand verkauft und gleich wieder eigene gekauft -> kein Stop des Bots auf Stuecken des Menschen")
+
+
+# ================================================================ H11) Kill-Switch, und niemand weiss, ob es das richtige Konto ist
+def test_h11_kill_switch_mit_neuem_schluessel_ohne_kontonummer():
+    """Neuer Schluessel im alten Ordner data/, und Trading 212 nennt die Kontonummer nicht. Vorher galt fuer den Kill-Switch trotzdem das alte
+    Journal: War zu einem Trade kein Stop notiert, verkaufte er im anderen Konto Stuecke eines Menschen und antwortete ohne Fehler. Jetzt
+    verkauft er nichts und sagt es."""
+    for stop_notiert, durchlaeufe in ((True, 0), (True, 6), (False, 0), (False, 6)):
+        b, e, o = gekauft()
+        if not stop_notiert:
+            (o / "broker_stops.json").unlink()
+        n = broker(T212MitBuch)
+        n.schluessel, n.bei_get = "neu", nummer_kommt(10 ** 9, nummer=4711)
+        n.von_hand_kaufen(A, 5.0)
+        x, _ = bot(n, o, wl=NUR_A)
+        for _ in range(durchlaeufe):
+            tick(x)
+        r = x.kill()
+        assert not n.posts and n.bestand(A) == 5.0 and im_journal(x) == 1.53, (stop_notiert, durchlaeufe, n.posts, r)
+        assert r["closed_positions"] == [] and len(r["errors"]) == 1 and all(x in r["errors"][0] for x in ("keine Kontonummer", "nichts verkauft", A)), r
+        assert "nichts verkauft" in x.state.last_error and "nichts verkauft" in meldung("KILL-SWITCH")[0], (x.state.last_error, MELDUNGEN)
+        r = x.kill(liquidate_all=True)                # ausdruecklich alles, was in diesem Konto liegt: Dafuer braucht er das Journal nicht
+        Uhr.vor(5)
+        assert n.bestand(A) == 0 and im_journal(x) == 1.53, (stop_notiert, durchlaeufe, r)
+
+    b, e, o = gekauft()                               # neuer Schluessel fuer dasselbe Konto: Beim zweiten Druck ist die Nummer da
+    b.schluessel, b.bei_get = "neu", nummer_kommt(2)
+    e, _ = bot(b, o, wl=NUR_A)
+    r = e.kill()
+    assert not verkaufs_posts(b) and len(b.stops()) == 1 and "noch einmal drücken" in r["errors"][0], (b.posts, r)
+    assert e.kill() == {"closed_positions": [A], "errors": []} and b.bestand(A) == 0 and not journal(e), MELDUNGEN
+    print("OK H11: Kill-Switch mit neuem Schluessel, die Kontonummer fehlt -> er verkauft nichts und sagt es")
+
+
+# ================================================================ H12) Der Bot wartet auf die Kontonummer, und ein Trade hat keinen Stop
+def test_h12_meldung_nennt_trades_ohne_stop():
+    """Das Programm endete zwischen dem Storno des Stops und dem Verkauf, danach kam ein neuer Schluessel. Solange die Kontonummer fehlt, handelt
+    der Bot nicht. In der Meldung stand nur, der Stop im Markt schuetze die offenen Trades. Dieser hat aber keinen."""
+    for stop in (False, True):
+        b, e, o = gekauft()
+        if not stop:
+            b.stops()[0].update(status="CANCELLED", _fertig=Uhr.mono)
+            (o / "broker_stops.json").unlink()
+        b.schluessel, b.bei_get = "neu", nummer_kommt(10 ** 9)
+        e, _ = bot(b, o, wl=NUR_A)
+        for _ in range(6):
+            tick(e)
+        schleife(e)
+        for text in (meldung("Kontonummer fehlt")[0], e.state.last_error):
+            assert (f"Keinen Stop im Markt hat {A}" in text) != stop, (stop, text)
+    print("OK H12: der Bot wartet auf die Kontonummer -> die Meldung nennt Trades ohne Stop im Markt")
+
+
+# ================================================================ H13) auto_start=false, und beim Programmende war noch etwas offen
+def programmstart(e, **wie):
+    """Startet das Programm mit dem echten Code aus app/main.py, auto_start steht auf false. e = None: Es gibt noch keinen Bot."""
+    import app.main as m
+    env, schluessel = m.env_settings, wie.get("schluessel", "test")
+    merk = m._engine, m._client, m.load_settings, m.notify, env.t212_api_key, env.t212_api_secret
+    m._engine, m._client, m.load_settings, m.notify = e, None, lambda: {**SET, "auto_start": False}, be.notify
+    env.t212_api_key = env.t212_api_secret = schluessel
+    m.state.update(last_error=None)
+    MELDUNGEN.clear()
+    try:
+        m._auto_start_if_configured()
+        return m._engine, m.state.last_error
+    finally:
+        m._engine, m._client, m.load_settings, m.notify, env.t212_api_key, env.t212_api_secret = merk
+
+
+def test_h13_ohne_auto_start_faellt_nichts_unter_den_tisch():
+    """auto_start steht auf false (so ist es auf dem Server): Nach einem Neustart bleibt der Bot aus. War beim Programmende noch etwas offen, erfuhr
+    das vorher niemand, und das Fehlerfeld im Dashboard war leer."""
+    b, o = im_kill_switch_beendet()
+    e, _ = bot(b, o, wl=NUR_A)
+    programmstart(e)
+    text = meldung("bleibt nach dem Neustart aus")
+    assert not e.is_running() and len(text) == 1 and "Kill-Switch gedrückt" in text[0] and f"noch unterwegs: {A}: Kauf noch ungeklärt" in text[0], MELDUNGEN
+    assert "noch unterwegs" in e.state.last_error, e.state.last_error
+
+    b, e, o = gekauft()                               # kein Kill-Switch, nur ein offener Trade: Den verwaltet jetzt niemand
+    e, _ = bot(b, o, wl=NUR_A)
+    programmstart(e)
+    text = meldung("bleibt nach dem Neustart aus")
+    assert not e.is_running() and len(text) == 1 and "auto_start steht auf false" in text[0] and f"noch offen: {A}" in text[0], MELDUNGEN
+
+    e.kill()                                          # alles verkauft: Dann ist es, wie es sein soll, und keine Meldung wert
+    e, _ = bot(b, o, wl=NUR_A)
+    programmstart(e)
+    assert not MELDUNGEN and e.state.last_error is None, (MELDUNGEN, e.state.last_error)
+    assert programmstart(None, schluessel="") == (None, None) and not MELDUNGEN, "ohne Schluessel in der .env startet das Dashboard wie bisher"
+    print("OK H13: auto_start=false -> nach dem Programmstart steht da, was noch offen ist")
 
 
 if __name__ == "__main__":

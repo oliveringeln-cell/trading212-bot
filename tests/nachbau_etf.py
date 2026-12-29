@@ -423,8 +423,10 @@ class T212:
                 "nie": []}[art]
 
     # ---- HTTP
+    schluessel = "pruefung"                                 # ein anderer heisst: anderes Konto, oder ein neuer Schluessel fuer dasselbe
+
     def client(self):
-        c = tc.Trading212Client("pruefung", "pruefung", "https://nachbau.invalid/api/v0")
+        c = tc.Trading212Client(self.schluessel, "pruefung", "https://nachbau.invalid/api/v0")
         c._client = httpx.Client(base_url="https://nachbau.invalid/api/v0", transport=httpx.MockTransport(self.handler))
         return c
 
@@ -716,6 +718,7 @@ class Lauf:
         self.rest_eur = 3.0 if self.klein else 1.0          # so viel darf ohne Meldung liegen bleiben, siehe abweichung
         self.z = random.Random(f"{profil}-{saat}")
         self.z2 = random.Random(f"spaeter dazu-{profil}-{saat}")      # fuer neue Lagen, damit die alten Saaten ihren Ablauf behalten
+        self.z3 = random.Random(f"Datei loeschen-{profil}-{saat}")    # ebenso
         z = self.z
         self.start = naechster_handelstag(date(2026, 12, 1) + timedelta(days=z.randrange(0, 600)))
         self.w = Welt(saat=saat * 1000 + NUMMER[profil], start=self.start, tage=tage, bar=z.choice([500.0, 1000.0, 5000.0, 50000.0]), pendel=saat % 4 != 0,
@@ -908,6 +911,10 @@ class Lauf:
         was = z.choice(["kauft", "kauft", "verkauft eigene", "verkauft vom Bot", "verkauft vom Bot", "zahlt ein", "hebt ab", "bestaetigt"])
         if was == "kauft" and b.bar > 200:
             b.mensch_handelt(round(z.uniform(0.05, 0.4) * b.bar / b.kurs, 5))
+            if self.w.zustand.get("frage"):
+                # Der Bot vermisst Stuecke und hat danach gefragt. Kauft der Mensch jetzt welche, ohne sie einzutragen, haelt der Bot sie fuer
+                # die vermissten (bekannt, siehe gemeinsam/wissen/fallen.md). Hier traegt er sie ein, wie es in der Meldung steht.
+                self.eigene_speichern({TK: round(b.mensch, 6)})
         elif was == "verkauft eigene" and b.mensch > 0:
             b.mensch_handelt(-round(b.mensch * z.choice([1.0, 1.0, 0.5]), 5) if b.mensch > 1e-4 else -b.mensch)
         elif was == "verkauft vom Bot" and b.bot * b.kurs > 20 and not b.offen():
@@ -920,7 +927,13 @@ class Lauf:
             self.eigene_speichern({TK: round(b.mensch, 6)})
 
     def eigene_speichern(self, zahl):
+        """Hat er keine eigenen Stuecke mehr, loescht er die Datei oft, statt {} zu speichern. Beides muss dasselbe bedeuten."""
         datei = self.w.ordner / "eigene_bestaende.json"
+        if not zahl and self.z3.random() < 0.5:
+            datei.unlink(missing_ok=True)
+            self.w.b.notiz("MENSCH loescht eigene_bestaende.json")
+            self.statistik["eigene_bestaende.json geloescht"] += 1
+            return
         datei.write_text(json.dumps(zahl), encoding="utf-8")
         os.utime(datei, (time.time(), time.time()))             # gespeichert nach der virtuellen Uhr, der Bot fragt danach
 

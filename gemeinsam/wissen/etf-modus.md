@@ -46,7 +46,7 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 | „nicht prüfbar“ | Trading 212 nennt keine ISIN zu dem ETF. Der Bot kauft ihn nicht neu, einen gehaltenen handelt er weiter | Nichts. Bleibt es dabei: `python check_tickers.py` |
 | „falsches Papier“, „handelt in …“, „Ticker … unbekannt“, „Einstellung falsch“ | `etf_ticker` oder eine andere Einstellung passt nicht | `python check_tickers.py`, Einstellung berichtigen |
 | „anderes Konto als bisher“ | Die Schlüssel gehören zu einem anderen Konto als der Ordner `data/`. Der Bot handelt nicht | `betrieb.md`, Abschnitt „Neues Konto“ |
-| „Kontonummer fehlt, der Bot ruht“ | Trading 212 nennt sie seit dem Programmstart nicht. Der Bot handelt nicht, er fragt jede Minute wieder | `betrieb.md`, Tabelle „Meldungen“ |
+| „Kontonummer fehlt, der Bot ruht“ | Die Schlüssel sind neu, und Trading 212 nennt die Kontonummer dazu nicht. Der Bot handelt nicht, auch der Kill-Switch verkauft nichts. Er fragt jede Minute wieder | `betrieb.md`, Tabelle „Meldungen“ |
 | „Uhr des Rechners geht falsch“ | Mehr als 100 Sekunden Abstand zur Uhr bei Trading 212 | Uhr automatisch stellen lassen |
 | „ohne Verwaltung“ | Der Bot hält Stücke eines ETF, den die Taktik nicht mehr handelt, oder er läuft in einem anderen Modus | Einstellung zurückstellen oder die Stücke von Hand verkaufen |
 
@@ -55,10 +55,10 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 - „Nirgends zu finden“ heißt für ihn nicht „nichts passiert“. Hat der Broker die Order angenommen, entscheidet der Bestand erst am nächsten Tag. Hat er sie nie bestätigt, nach 10 Minuten und fünf vergeblichen Blicken. Hat sich im Depot erst ein Teil bewegt, wartet der Bot immer bis zum nächsten Tag.
 - Einmal nach jedem Programmstart vergleicht er die Order-Historie mit seinem Journal. Hat er mehr verkauft, als dort steht, trägt er den Verkauf nach. So etwas bleibt übrig, wenn der Kill-Switch bei voller Platte verkauft und das Programm danach endet. Ist die Historie nicht abrufbar, handelt er so lange nicht.
 - Jede Order beim Broker zählt höchstens einmal, auch wenn er kurz nacheinander zweimal gleich viel verkauft (Teilverkauf und Kill-Switch).
-- Ein Titel, der plötzlich nicht mehr im Depot steht, gilt erst als verkauft, wenn die Historie es zeigt oder er fünfmal nacheinander fehlt, mit mindestens 30 Sekunden Abstand. Der Kill-Switch kann nicht Minuten warten, ihm reichen drei Blicke in rund 6 Sekunden. Bei einer Störung kommt das Depot auch mehrmals leer an.
+- Ein Titel, der plötzlich nicht mehr im Depot steht, gilt erst als verkauft, wenn die Historie es zeigt. Hatte Trading 212 die Order angenommen, reicht es auch, dass er fünfmal nacheinander fehlt, mit mindestens 30 Sekunden Abstand. Der Kill-Switch kann nicht Minuten warten, ihm reichen drei Blicke in rund 10 Sekunden. Fehlte die Antwort und lag die Order auch nie offen da, zählt nur die Historie, der Kill-Switch meldet den Ausgang so lange als ungeklärt. Bei einer Störung kommt das Depot auch mehrmals leer an.
 - Bucht er eine Order nach dem Bestand, kennt er ihre Nummer nicht. Er sucht sie noch drei Tage in der Historie. Auch danach hält er sie nicht für den Verkauf eines Menschen, denn sie kam über die API.
-- Geht die Uhr des Rechners mehr als 100 Sekunden falsch, handelt er nicht: Er fände seine eigenen Orders nicht wieder.
-- Was ein Mensch in der App kauft oder verkauft, erkennt der Bot am Feld `initiatedFrom` der Order und hält es nie für seine eigene. Handelt der Mensch in derselben Minute wie der Bot, ist offen, was das Depot beim Senden schon zeigte. Dann rechnet der Bot beides durch.
+- Geht die Uhr des Rechners mehr als 100 Sekunden falsch, handelt er nicht. Der Kill-Switch verkauft trotzdem. Er merkt sich, wie weit die Uhr falsch ging, und findet seine Order so in der Historie wieder.
+- Was ein Mensch in der App kauft oder verkauft, erkennt der Bot am Feld `initiatedFrom` der Order und hält es nie für seine eigene. Handelt der Mensch in derselben Minute wie der Bot, ist offen, was das Depot beim Senden schon zeigte. Dann rechnet der Bot beides durch. Dasselbe gilt für einen eigenen Kauf, der noch offen war, als der Kill-Switch verkaufte.
 - Ein anderer Verkauf oder der Kill-Switch läuft nie gleichzeitig (gemeinsame Sperre mit dem Rest des Bots).
 
 ## Grenzen

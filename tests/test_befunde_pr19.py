@@ -1300,11 +1300,12 @@ def test_a46_anderes_konto_im_selben_ordner():
     b, e, o = gekauft()
     datei = o / "konto.json"
     merk = json.loads(datei.read_text(encoding="utf-8"))
-    assert list(merk) == ["konto"] and len(merk["konto"]) == 16, merk
+    assert set(merk) == {"konto", "schluessel"} and all(len(x) == 16 for x in merk.values()), merk      # nur Fingerabdruecke
 
     def konto(nummer, server="demo.invalid", ordner=o, antwort=None):
         """Neustart mit anderen Schluesseln. Im neuen Konto hat ein Mensch genauso viele Stuecke, wie im Journal stehen."""
         n = broker(T212MitBuch)
+        n.schluessel = "neu"
         n.von_hand_kaufen(A, 1.53)
         n.bei_get = lambda pfad, k: (antwort or httpx.Response(200, json={"currencyCode": "EUR", "id": nummer})) if pfad == "/equity/account/info" else None
         x, _ = bot(n, ordner, wl=NUR_A)

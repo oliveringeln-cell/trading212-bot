@@ -10,9 +10,9 @@ Stand: 2026-12-29 · Wo der Bot gerade läuft: `../stand.md`
 
 ## Neues Konto: `data/` umbenennen
 Journal, Stops und Zustand in `data/` gehören zu genau einem Konto. Vor dem Wechsel (z. B. Übungskonto → echtes Konto): Bot beenden, den Ordner `data/` umbenennen, z. B. in `data-uebung-2027-01`, nichts löschen. Dann die neuen Schlüssel eintragen und starten. Der Bot legt `data/` neu an.
-- Vergisst es jemand, meldet der Bot einmal am Tag „anderes Konto als bisher“ und handelt nicht. Auch der Kill-Switch verkauft dann nichts nach dem alten Journal. Woran er es merkt: `data/konto.json` enthält einen Fingerabdruck des Kontos, nie die Nummer.
-- Neue Schlüssel für **dasselbe** Konto ändern nichts. Meldet er es trotzdem: `data/konto.json` löschen.
-- Nach jedem Programmstart fragt er einmal nach der Kontonummer. Bis Trading 212 sie nennt, handelt er nicht, meist sind das Sekunden.
+- Vergisst es jemand, meldet der Bot einmal am Tag „anderes Konto als bisher“ und handelt nicht. Auch der Kill-Switch verkauft dann nichts nach dem alten Journal. Woran er es merkt: `data/konto.json` enthält je einen Fingerabdruck von Konto und Schlüssel, nie die Nummer oder den Schlüssel.
+- **Neue Schlüssel für dasselbe Konto:** Der Bot fragt einmal nach der Kontonummer. Bis Trading 212 sie nennt, handelt er nicht, und auch der Kill-Switch verkauft nichts. Meist sind das Sekunden. Mit unveränderten Schlüsseln braucht er die Nummer nicht.
+- `data/konto.json` löschen heißt: „Der Ordner gehört zu dem Konto, dessen Schlüssel gerade in der `.env` stehen.“ Nur tun, wenn das stimmt.
 - Beim Umzug auf einen anderen Rechner mit demselben Konto den ganzen Ordner `data/` mitnehmen, samt `konto.json`.
 
 ## Sperren, die nur ein Mensch löst
@@ -30,7 +30,7 @@ Auszahlungen zählen beim Not-Aus und bei der Tagesgrenze wie ein Verlust, der B
 Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Trage deine Stückzahl ein, Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt). Danach verkauft der Bot deine Stücke nicht, und in diesem Titel kauft er nichts dazu. Alle anderen Titel handelt er normal.
 
 Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der Bot läuft. Sonst gilt:
-- **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
+- **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Die Datei zu löschen wirkt genauso wie `{}`. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
 - **Du verkaufst Stücke des Bots:** zuerst in der App seinen Stop stornieren, dann verkaufen, dann die Datei speichern, auch wenn sich darin nichts ändert. Der Bot trägt sie aus. Verkaufst du genau so viele, wie er hat, versteht er es auch ohne die Datei. Hast du gar keine eigenen, brauchst du die Datei nie.
 - **Der Bot verkauft gerade** (Meldung „Verkauf … wartet“): nicht zusätzlich in der App verkaufen.
 - In den 10 Minuten nach dem Speichern ist der Bot vorsichtig. Er verkauft nur, was über deine Zahl hinausgeht, und zieht seinen Stop im Markt nicht nach. Liegt im Depot weniger, als nach deiner Zahl da sein müsste, bleibt der Stop im Markt auch danach stehen, bis die Zahl stimmt.
@@ -55,7 +55,7 @@ Auf den Bildschirm kommen sie nur auf dem Mac. Unter Windows und auf dem Server 
 | „Kauf … berichtigt“ | Beim Kauf war die Order-Historie gestört, der Bot hat die Stückzahl aus dem Depot geschätzt. Jetzt steht die wirkliche Zahl im Journal | Nichts. Die übrigen Stücke sind deine und gehören in `eigene_bestaende.json` |
 | „Trend-Ausstieg … heute nicht geprüft“ | Yahoo liefert keine aktuellen Tageskerzen. Der Stop gilt weiter | Nichts |
 | „anderes Konto als bisher“ | Die Schlüssel in der `.env` gehören zu einem anderen Konto als `data/` | Siehe „Neues Konto“ oben |
-| „Kontonummer fehlt, der Bot ruht“ | Trading 212 nennt sie seit dem Programmstart nicht. Der Bot weiß nicht, ob `data/` zu diesem Konto gehört, und handelt nicht. Offene Trades schützt nur der Stop im Markt | Meist eine Störung, er fragt jede Minute wieder. Bleibt es länger als eine Stunde so: in der App nachsehen, ob der Schlüssel noch gilt |
+| „Kontonummer fehlt, der Bot ruht“ | In der `.env` stehen neue Schlüssel, und Trading 212 nennt die Kontonummer dazu gerade nicht. Der Bot weiß nicht, ob `data/` zu diesem Konto gehört. Er handelt nicht, auch der Kill-Switch verkauft nichts. Offene Trades schützt nur der Stop im Markt, Trades ohne Stop nennt die Meldung | Meist eine Störung, er fragt jede Minute wieder. Bleibt es länger als eine Stunde so: in der App nachsehen, ob der Schlüssel noch gilt. Ist es sicher dasselbe Konto: `data/konto.json` löschen |
 | „Uhr des Rechners geht falsch“ | Sie weicht mehr als 100 Sekunden von der Uhr bei Trading 212 ab. Der Bot kauft dann nichts, der ETF-Modus handelt gar nicht | Uhr automatisch stellen lassen. Danach geht es von selbst weiter |
 | „Kauf nicht möglich“ | In `data/` lässt sich nichts speichern (Platte voll, keine Rechte). Dann kauft der Bot nichts | Ursache beheben |
 | „Journal nicht beschreibbar“ | Gekauft ist, aber `data/journal.db` ist gerade gesperrt (in einem anderen Programm offen, Platte voll) | Anderes Programm schließen. Der Bot trägt den Kauf nach |
@@ -81,7 +81,7 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 - **Mac:** in der `.venv` `caffeinate -is python run.py`
   Live-Ordner `~/Desktop/trading212-bot`. Gestartet wird per Doppelklick auf `Bot-starten.command`. Das Skript startet den Bot nach jedem Ende nach 15 s neu. Zum Stoppen also erst das Skript beenden (Ctrl+C im Terminal-Fenster), dann prüfen, dass kein `run.py` mehr läuft.
 - **Windows:** `.\.venv\Scripts\Activate.ps1`, dann `python run.py`
-- **`auto_start`**: bei `true` startet die Engine mit dem Programm, bei `false` erst per Knopf im Dashboard. Wirksam ist der Wert aus `settings.local.json`, sonst aus `settings.json`.
+- **`auto_start`**: bei `true` startet die Engine mit dem Programm, bei `false` erst per Knopf im Dashboard. War beim Programmende noch ein Trade offen oder eine Order unterwegs, meldet das Programm es dann beim Start. Wirksam ist der Wert aus `settings.local.json`, sonst aus `settings.json`.
 - Python 3.12, `pip install -r requirements.txt`.
 
 ## Einstellungen: gemeinsam und je Rechner

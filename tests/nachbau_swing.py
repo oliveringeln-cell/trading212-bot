@@ -232,7 +232,7 @@ class ZBroker(n.T212MitBuch):
         echt = tc.httpx.Client
         tc.httpx.Client = lambda **k: None                      # spart je Neustart das Laden der Zertifikate
         try:
-            c = tc.Trading212Client("test", "test", "https://demo.invalid/api/v0")
+            c = tc.Trading212Client(self.schluessel, "test", "https://demo.invalid/api/v0")
         finally:
             tc.httpx.Client = echt
         c._client = httpx.Client(base_url="https://demo.invalid/api/v0", transport=httpx.MockTransport(self.handler))
@@ -534,11 +534,16 @@ def am_punkt(k, fn):
 
 # ---------------------------------------------------------------- Der Mensch
 def eigene_schreiben():
+    """Hat er keine eigenen Stuecke, loescht er die Datei oft, statt {} zu speichern. Beides muss dasselbe bedeuten."""
     S.bestaetigt = {t: m for t, m in ((t, S.b.besitz[t]["mensch"]) for t in TITEL) if m > 1e-4}
     datei = S.ordner / "eigene_bestaende.json"
+    S.datei_um = Uhr.mono
+    if not S.bestaetigt and S.loeschen.random() < 0.5:
+        datei.unlink(missing_ok=True)
+        spur("MENSCH loescht eigene_bestaende.json")
+        return
     datei.write_text(json.dumps(S.bestaetigt), encoding="utf-8")
     os.utime(datei, (time.time(), time.time()))                 # der Bot fragt, wann die Datei zuletzt gespeichert wurde
-    S.datei_um = Uhr.mono
     spur(f"MENSCH schreibt eigene_bestaende.json {S.bestaetigt}")
 
 
@@ -865,6 +870,7 @@ def lauf(sz, mit_spur=False):
                         nackt={t: None for t in TITEL}, nackt_max=0.0, ende=False, start_fehler=0, kills=[], gekillt=None, alles_erlaubt=False,
                         bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL}, zu_viel=set(), historie_weg=-1e9,
                         hand_gekauft={t: -1e9 for t in TITEL}, mehrdeutig={}, teile=random.Random(sz["seed"]) if sz.get("historie") else None,
+                        loeschen=random.Random(f"Datei loeschen {sz['seed']}"),
                         zaehler={"absturz": 0, "kill": 0, "freigabe": 0, "not_aus": 0, "lebendig": 0, "kein_titel_frei": 0},
                         settings={**n.SET, "swing_reentry_cooldown_days": sz["sperrfrist"], "entry_order_type": sz["order"], "poll_interval_seconds": 60})
     be.notify, be.fetch_candles, be.fetch_next_earnings = melden, kerzen, lambda s, timeout_seconds=20: None

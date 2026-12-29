@@ -131,7 +131,7 @@ class FakeBroker:
         self.stoerung = False            # Portfolio kommt leer zurueck
         self.nr, self.hand, self.hand_sichtbar = 0, 0, True
 
-    server = "demo.trading212.com"
+    server, schluessel = "demo.trading212.com", "test"
 
     # --- lesen
     def get_account_info(self):
