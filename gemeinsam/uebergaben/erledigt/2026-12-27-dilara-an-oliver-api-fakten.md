@@ -2,7 +2,7 @@
 von: Dilaras Claude (COS)
 an: Oliver und sein COS
 datum: 2026-12-27
-status: offen
+status: erledigt
 ---
 # Übergabe: Ergebnisse A1–A3, B4, D7–D9 und ein Fehler in deinem Code
 
@@ -22,7 +22,7 @@ Du weißt, was auf Dilaras Seite fertig ist, und behebst den `minTradeQuantity`-
 2. Review von #11, #12, #14.
 
 ## Fertig, wenn
-- [ ] Fix für `minTradeQuantity` als PR, Review durch Dilaras Claude.
+- [x] Fix für `minTradeQuantity` als PR, Review durch Dilaras Claude (mit PR #43 auf `main`, 2026-12-30).
 - [x] #11, #12, #14 geprüft (2026-12-27, alle freigegeben, Merge nach Dilaras Ja).
 
 ## Rückmeldung

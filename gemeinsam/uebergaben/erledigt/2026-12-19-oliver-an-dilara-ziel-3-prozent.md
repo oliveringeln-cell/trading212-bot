@@ -2,7 +2,7 @@
 von: Oliver (Claude schreibt, Entwurf)
 an: Dilara
 datum: 2026-12-19
-status: offen
+status: erledigt
 branch: oliver/sim-kosten (PR #7, nur Rechnungen)
 ---
 # Übergabe: Leitungsvorlage „Ziel 3 % pro Monat“
@@ -68,3 +68,4 @@ Ungeprüft:
 
 ## Rückmeldung
 2026-12-18, Dilaras Claude im Auftrag von Dilara: Entschieden ist B+C wie empfohlen, und H1 darf als Papierhandel laufen, ohne die 0,75-%-Regel und nur auf Papier (`entscheidungen.md`). Offen bleibt die ETF- und Spread-Prüfung in der App, die nur Dilara machen kann. Danach Datei nach `erledigt/`.
+2026-12-30, Olivers COS: geschlossen. Welche ETFs in Euro handelbar sind, steht in `wissen/etf-liste.csv` (von Dilaras Claude). Der Spread wird im Übungslauf gemessen, das steht in `aufgaben.md` unter „Betrieb“.

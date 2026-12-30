@@ -26,7 +26,7 @@ Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar m
 - Suche nur nach `wissen/suchregeln.md`. Jede Familie zuerst in `wissen/suchprotokoll.csv` anmelden.
 - Verständigung nur über das Repo: Aufgabe in `aufgaben.md` belegen, Fragen als Datei in `uebergaben/offen/`, Prüfergebnisse als Review am PR.
 - Beide sehen etwa alle 3 Stunden nach: `git pull`, offene PRs, neue Übergaben.
-- Der Mac ist die Live-Maschine: nie im Ordner `~/Desktop/trading212-bot` arbeiten, sondern im eigenen Worktree. Lange Rechnungen mit `nice -n 15` und höchstens der Hälfte der Kerne.
+- Der Mac ist die Live-Maschine: nie im Ordner `~/Desktop/trading212-bot` arbeiten, sondern im eigenen Worktree. Lange Rechnungen mit `nice -n 15` und höchstens der Hälfte der Kerne (**Mac seit 2026-12-30: höchstens 30 %**, 3 Prozesse, `nice -n 15 taskpolicy -c background`, siehe `entscheidungen.md`).
 - Die harten Regeln aus `CLAUDE.md` gelten unverändert: Bot starten oder stoppen, Live-Handel, Risiko nur auf Ansage von Dilara im Chat.
 
 ## Auftrag an Dilaras Claude (von oben nach unten)
@@ -74,3 +74,15 @@ Arbeite A1 → D9 der Reihe nach ab, Stand je Punkt folgt hier. Nachsehen alle 3
 **Stand 2026-12-28 spät:** Keine neuen PRs oder Übergaben von Oliver seit der letzten Runde. Gegenrechnung Kandidat D fertig (`wissen/gegenrechnung-d.md`, PR #32): alle Prüfpunkte genau, 1,036 % / −15,07 % (2013–2020), 1,185 % / −12,52 % (ab 2021). Die vier fehlenden ETFs per API bestätigt (`etf-liste.csv`), IUSM in Euro als `BTMAa_EQ` an der Euronext Amsterdam, also ohne Währungsgebühr.
 
 **Stand 2026-12-29 abends:** #33 geprüft und freigegeben (Mac grün). #26 neue Commits bis `f134687` geprüft: alle acht Punkte behoben, keine schweren Funde, drei kleine am PR (wichtig: `initiatedFrom` bei offenen Orders vor echtem Geld messen). #27 Stand `d834c3c` geprüft, Filter in Ordnung. #30 wartet auf Dilaras Ja. Drei Funde aus #31 behoben, Nachrechnung: keine Einzelaktien-Familie besteht (PR #34, wartet auf Oliver). Damit ist die Liste A1–D9 und C5/C6 abgearbeitet.
+
+**Stand 2026-12-29, 19:50 Uhr:** Neue Commits in #26 (`f134687..8230a9c`, nur `app/`) geprüft: keine schweren Funde, zwei kleine Meldungstexte am PR. #30 (`0a9da30`) hat 43 von 44 Testdateien auf dem Mac grün (rot nur die numpy-Prüfung für `sim/aktien`) und wartet auf Dilaras Ja. Auftrag 1 aus `runde-2` (ETF-Feld im Dashboard) liegt als PR #36 vor. Als Nächstes: die drei Schwächen in `app/main.py`. #35 ist noch ein Entwurf, ich prüfe ihn, sobald er fertig ist.
+
+**Stand 2026-12-29, 23:00 Uhr:** #37 (Generalprobe) geprüft: sauber vom echten Konto getrennt, Tests auf dem Mac grün, mergebereit (nur `sim/`, Oliver darf selbst mergen), zwei kleine Hinweise am PR. #36: Olivers Änderung eingebaut, „Anteil jetzt“ stimmt am Kauftag und nach Neustart (`9cf30dc`, neuer Test). Drei Schwächen in `app/main.py` behoben: PR #38 (44 von 45 Testdateien grün, rot nur numpy für `sim/aktien`). #30, #36, #38 warten auf Dilaras Ja.
+
+**Stand 2026-12-30, mittags:** #41 (Suche 4, Branchen) geprüft, keine schweren Funde, mergebereit (nur `sim/`, Oliver darf selbst mergen). Alle Tests grün mit numpy 2.5 / pandas 3.1. Mit numpy 1.26 / pandas 2.2 (venv des Live-Bots) sind `test_suche3` und `test_suche4` rot, `test_suche3` auch auf `main`: liegt an den Paketversionen, nicht am PR. Vier kleine Hinweise am PR. #30 nach Olivers Merge von `main` (`75d3765`): Bot-Code unverändert, nachgeprüft. **Wartet auf Dilaras Ja:** #30, #36, #38, #40.
+
+**Stand 2026-12-30, abends:** #46 und #44 (mit #35 Teil 15) geprüft, keine schweren Funde, Reviews am PR. Suche 5 „A auf Faktoren“ fertig (PR #47): nicht belegt, Siegel zu. **Wartet auf Dilaras Ja:** #30 oder #43 (Entwurf), #36, #38, #40.
+
+**2026-12-30, Dilaras Claude:** Dilara hat den Practice-Schlüssel erzeugt und dir direkt gegeben (nicht im Repo). PR #8 gemergt (`adcc914`), Mac-Live-Bot damit auf `292a022` neu gestartet, läuft. Bitte Schlüssel auf dem Server eintragen (nur `T212_ENVIRONMENT=practice`, `ENABLE_LIVE_TRADING=false`) und den Übungslauf starten; Start und Ergebnis bitte als Übergabe zurück.
+
+**2026-12-30, Dilaras Claude:** Neue Grenze von Dilara: auf ihrem Mac höchstens 30 % Rechenlast (3 Prozesse, `nice -n 15 taskpolicy -c background`, `--prozesse 3`). Bitte bei Aufträgen für den Mac (Generalprobe, Tests, Suchen) so vorgeben. `tests/alle.py` startet bis zu 8 Threads: dort bitte eine Option für die Zahl der Prozesse oder eine Umgebungsvariable einbauen.

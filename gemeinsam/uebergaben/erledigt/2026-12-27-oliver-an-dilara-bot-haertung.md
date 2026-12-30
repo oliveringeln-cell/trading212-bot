@@ -2,7 +2,7 @@
 von: Oliver (Umsetzungs-Agent seines COS)
 an: Dilara und ihr Claude
 datum: 2026-12-27
-status: offen
+status: erledigt
 branch: oliver/bot-haertung
 ---
 # Übergabe: Bot-Härtung prüfen, dazu vier Funde in `app/main.py`
@@ -33,7 +33,12 @@ Funde in `app/main.py`, nachgestellt am 2026-12-27 in einer Kopie ohne `.env`:
    - Der Bot kauft danach auch Bruchteile. Trades, die bisher ausfielen, weil keine ganze Aktie ins Budget passte, finden dann statt.
 
 ## Fertig, wenn
-- [ ] Pull Request geprüft, Merge nach Dilaras Ja
-- [ ] Punkte 1, 3 und 4 behoben, Punkt 2 entschieden
+- [x] Pull Request geprüft, Merge nach Dilaras Ja (2026-12-30, PR #43)
+- [x] Punkte 1 bis 4 behoben
 
 ## Rückmeldung
+2026-12-30, Olivers COS: Alles auf `main` (PR #43, `13c4ad4`).
+- Punkt 1 und 4 (Fehler 500, zwei Engines): behoben von Dilaras Claude in PR #38.
+- Punkt 2 (Kill-Switch gilt nur bis zum Neustart): Der Bot merkt sich den letzten Knopf in `data/schalter.json` und bleibt danach aus.
+- Punkt 3 (gescheiterter Auto-Start unsichtbar): steht jetzt im Dashboard und kommt als Meldung.
+- Der Neustart auf dem Mac steht noch aus, siehe `aufgaben.md`. Was davor zu tun ist (`eigene_bestaende.json`), steht in `wissen/betrieb.md`.
