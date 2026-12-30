@@ -167,6 +167,32 @@ Gefunden vom Prüf-Agenten auf dem Stand `daf02b2`, alles nur im ETF-Modus. Gilt
 - **Falscher Kaufkurs im Journal:** Lag der Kurs von Yahoo beim ersten Kauf mehr als 5 % daneben und kam die Historie zu spät, hielt der Bot den bezahlten Kurs für einen Fehler, trug seinen eigenen ein und meldete nichts. Jetzt glaubt er dem Durchschnittskurs im Depot bis 15 % Abstand (`kurs_beim_ersten_kauf_weit_daneben`).
 - **Zweiter Verkauf von Hand am selben Tag:** Dazu kam keine Meldung mehr. Jetzt kommt zu jedem eine.
 
+### Behoben nach der fünften Zufallsrunde (2026-12-30)
+88.400 zufällige Abläufe auf dem Stand `17a026c`: im Swing-Modus kein Fehler, im ETF-Modus fünf. Gilt erst nach Merge, Update und Neustart. Namen in Klammern: `tests/test_etf_befunde.py`.
+- **Kill-Switch ohne Depot bei offener Frage:** Es fehlten Stücke des Bots, und er hatte schon danach gefragt. Zeigte Trading 212 dann das Depot nicht, verkaufte der Kill-Switch laut Journal, also mehr, als dem Bot gehörte. Das traf Stücke eines Menschen. Lagen dort keine, lehnte Trading 212 die Order ganz ab, und alles blieb liegen. Jetzt gilt, was beim Fragen noch da war. Den Rest nennt die Antwort (`kill_ohne_depot_bei_offener_frage`).
+- **Kill-Switch neben einem verlorenen Teilverkauf:** Ein Teilverkauf kam nie an, kurz danach führte Trading 212 den Notverkauf erst zum Teil aus. Der Bot hielt diese Bewegung für den Teilverkauf und trug ihn aus. Am Ende lagen Stücke im Depot, die im Journal fehlten. Jetzt ordnet er eine Bewegung nur zu, wenn sie eindeutig ist, sonst wartet er auf die Historie (`kill_neben_verlorenem_teilverkauf`).
+- **Mensch handelt genau so viel wie eine Order, die seit gestern verschollen ist:** Dann entscheidet der Bestand, und der Bot buchte schon beim ersten Blick. Jetzt sieht er auch da mehrmals nach, bis die Historie zeigt, von wem die Order war (`mensch_handelt_genauso_viel_wenn_der_bestand_entscheidet`).
+- **Erst Stücke des Bots verkauft, dann selbst mehr gekauft:** Im Depot fehlte nichts, es lag mehr da. Der Bot fragte nur, wem das Mehr gehört, rechnete weiter mit Stücken, die er nicht mehr hatte, und verkaufte später auch welche des Menschen. Jetzt sieht er auch dann in der Historie nach und trägt den Verkauf von Hand aus (`erst_verkauft_dann_mehr_gekauft`).
+- **Zweiter Verkauf von Hand:** Hatte ein Mensch vorher in einer Order alle eigenen Stücke und einige des Bots verkauft, trug der Bot beim nächsten Mal alles aus, was er noch hatte, und niemand verwaltete es mehr. Jetzt merkt er sich in `etf_modus.json`, wie viele Stücke eines Menschen beim letzten Kauf daneben lagen, und rechnet ab da (`zweiter_handverkauf`).
+- **Meldung „heute nicht gehandelt“:** War der Bestand noch nicht geklärt, stand dort „Grund: unbekannt“. Jetzt steht der Grund da.
+
+### Behoben, gefunden beim Schließen der Testlücken (2026-12-30)
+Nur im ETF-Modus, alles sehr selten. Gilt erst nach Merge, Update und Neustart. Namen in Klammern: `tests/test_etf_befunde.py`.
+- **Kill-Switch neben einer halb eingetragenen Order:** Ein Kauf stand schon im Journal, war in `etf_modus.json` aber noch nicht abgehakt, weil das Journal genau dazwischen ausfiel oder das Programm dort endete. Drückte dann jemand den Kill-Switch, während das Depot nicht abrufbar war oder der Bot-Thread hing, zählte der Kauf später doppelt. Der Bot hielt verkaufte Stücke noch für seine und verkaufte Stücke eines Menschen. Nach einem halb eingetragenen Teilverkauf meldete er „geschlossen“, obwohl der Rest noch da lag (`kill_neben_halb_eingetragener_order`).
+- **Kill-Switch meldet „geschlossen“, obwohl er nichts verkauft hat:** wenn weder Journal noch gemerkter Bestand lesbar waren, oder wenn er nur einen wartenden Kauf storniert hatte (`kill_verkauft_nichts_und_sagt_es`).
+- **Frage wegen eines Rests vom Runden:** Lag im Depot ein Hauch weniger als im Journal und hielt ein Mensch eigene Stücke im selben ETF, blieb dieser Hauch nach dem Verkauf im Journal stehen. Der Bot fragte danach und kaufte bis zur Antwort nichts (`rest_vom_runden_neben_eigenen`).
+
+### Behoben nach der Prüfung des Swing-Modus (2026-12-30)
+Gilt erst nach Merge, Update und Neustart. H-Nummern: `tests/test_befunde_pr26.py`.
+- **Zu hohe Zahl in `eigene_bestaende.json`:** Wer eigene Stücke verkauft und die Datei nicht berichtigt, nahm denen des Bots den Schutz. Fiel der Kurs unter den Stop und ging der Verkauf nicht beim ersten Mal durch, wartete der Bot 12 Minuten, ohne Stop im Markt. Der Kill-Switch verkaufte gar nichts, auch nicht beim dritten Druck. Der Stop im Markt stieg nicht mehr mit dem Kurs. Jetzt gilt: Lag der Stop über alle Stücke des Bots im Markt, waren sie bis eben noch da, egal was in der Datei steht (H19, H19b, H19d, H19f, H19h).
+- **Stücke des Bots von Hand verkauft und gleich danach der Kill-Switch:** Zeigte die Historie den Verkauf noch nicht, verkaufte der Kill-Switch dieselbe Menge noch einmal, aus Stücken des Menschen (H19c, H19e).
+- **Titel steht in der Datei, im Depot liegt nichts mehr davon:** Der Bot kaufte ihn trotzdem, danach passte keine Zahl mehr. Jetzt kauft er ihn nicht, solange er dort steht. Im Dashboard steht das beim Signal (H19g).
+- **Falsche Antwort des Kill-Switch:** Ohne Kontonummer behauptete „alles verkaufen“, es sei alles verkauft, auch wenn nichts durchging. Im Dashboard stand umgekehrt, er verkaufe nichts, obwohl er es tut (H18b, H18c).
+- **Schonfrist für Stücke des Menschen:** Verkauft er die des Bots und kauft gleich eigene, wartet der Bot mit einem Verkauf jetzt bis zu drei Minuten, bis die Historie es zeigt (H20). Die Pause beginnt nicht bei jedem Handel des Menschen von vorn, vorher verkaufte der Bot dann nie (H20b).
+- **Kopie von `konto.json`:** Hielt der Virenscanner sie einmal fest, blieb sie für immer alt. Ging später das Original kaputt, ruhte der Bot (H21).
+- **Stop für den Rest:** Wird der Stop im Markt nur zum Teil ausgeführt, kommt der neue für den Rest sofort, nicht erst einen Durchlauf später (H22).
+- **„Alles verkaufen“ gleich nach dem Stop:** Von den Stücken des Menschen blieben genau so viele liegen, wie der Bot hatte (H23).
+
 ### Bekannt, nicht behoben (gefunden 2026-12-28)
 Alles selten, alles nur, wenn ein Mensch im selben Titel handelt oder etwas gestört ist:
 - Unbestätigte Stücke schützt der Bot, so gut er kann, aber nicht immer. Sicher ist nur, was in `data/eigene_bestaende.json` steht. Beispiel: Der Stop ist weg, die Order-Historie antwortet gar nicht, und jemand drückt den Kill-Switch. Er verkauft dann nach 15 Sekunden trotzdem. In seiner Antwort steht, dass es zu viel gewesen sein kann (A30).
@@ -178,7 +204,11 @@ Alles selten, alles nur, wenn ein Mensch im selben Titel handelt oder etwas gest
 - ETF-Modus: Auf eine Order kommt keine Antwort, sie kommt nie an, und ein Mensch handelt kurz danach genau dieselbe Menge. Zeigt die Historie das länger als etwa fünf Minuten nicht (Kill-Switch: ein paar Sekunden), hält der Bot es für seine Order.
 - ETF-Modus: Führt Trading 212 einen Kauf nur zu einem Hauch aus (höchstens 0,2 % der Position), zeigt es erst nach 20 Sekunden und kommt genau dann der Kill-Switch, bleibt dieser Hauch ohne Meldung liegen.
 - Verkauft ein Mensch die Stücke des Bots und kauft in derselben Minute eigene, während der Bot verkauft oder neu startet, kann der Bot die neuen erwischen.
-- Ist die Zahl in `eigene_bestaende.json` veraltet, verkauft der Bot im Zweifel erst einmal zu wenig und meldet sich nach zehn Durchläufen.
+- Ist die Zahl in `eigene_bestaende.json` zu hoch und lag kein Stop über alle Stücke des Bots im Markt, verkauft er im Zweifel erst einmal zu wenig und meldet sich nach zehn Durchläufen.
+- Swing-Modus: Verkauft ein Mensch genau so viele eigene Stücke, wie der Bot hat, oder speichert er gleich nach einem Verkauf eigener eine falsche Zahl, hält der Bot das für einen Verkauf seiner Stücke und trägt sie aus. Bei zu hoher Zahl kann das auch nach einem Verkauf in zwei Teilen passieren (`tests/nachbau_swing.py --saat 12400438`).
+- In der Order-Historie sieht der Bot nur die 50 neuesten Orders. Ob Trading 212 nach Anlage oder nach Ende sortiert, ist noch nicht gemessen, das kommt im Übungslauf.
+- ETF-Modus: Im Depot liegt ein Hauch weniger als im Journal, der Notverkauf wird nur halb ausgeführt, und das Depot zeigt es erst nach fünf Sekunden oder später. Dann bleibt die andere Hälfte liegen. In der Antwort steht, wie viel noch zu verkaufen ist.
+- ETF-Modus: Löscht jemand `data/etf_modus.json` von Hand, während ein Kauf bei Trading 212 wartet, kauft der Bot ein zweites Mal. Die Datei also nicht löschen.
 - Ändern sich bei einem Aktiensplit Stückzahl und Kurs nicht gleichzeitig, kann der Stop dazwischen auslösen.
 - Storniert ein Mensch in der App den Stop des Bots, legt der Bot erst nach 5 bis 10 Minuten einen neuen in den Markt. So lange schützt nur der Software-Stop. Mit Absicht so: Er wartet, bis sicher ist, dass der alte nicht ausgelöst hat.
 - Nach dem Druck auf Pause kann ein laufender Kauf noch bis zu 46 Sekunden später rausgehen.

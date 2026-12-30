@@ -1048,14 +1048,17 @@ def test_a35_zweiter_verkauf_wird_storniert():
 def test_a36_teilverkauf_ohne_antwort():
     """Die Zahl in eigene_bestaende.json ist veraltet, deshalb verkauft der Bot vorsichtig nur einen Teil. Der kommt an, aber der Bot stirbt
     vor der Antwort, oder sie geht verloren. Vorher suchte er danach nur einen Verkauf der vollen Menge, fand keinen und verkaufte alles
-    noch einmal, auch Stuecke des Menschen. Jetzt steht die gesendete Menge im Vermerk."""
+    noch einmal, auch Stuecke des Menschen. Jetzt steht die gesendete Menge im Vermerk.
+    Ohne Stop im Markt: Mit ihm weiss der Bot, dass seine Stuecke noch alle da sind (siehe H19), und verkauft gleich alles."""
+    ohne_stop = {**SET, "swing_broker_stop_enabled": False}
     for fall in ("stirbt vor der Antwort", "Antwort verloren"):
         for verzug in (0.0, 45.0, 200.0):
             b, e, o = gekauft(EIGEN)
             ganz = b.gehoert("bot")
+            e.broker_stops.cancel(A)
             b.auto_stop = False
             b.von_hand_verkaufen(A, 0.5)                 # eigene, die Datei berichtigt er nicht
-            e = bot(b, o, wl=NUR_A)[0]; tick(e)          # frisch gestartet, deshalb neben eigenen Stuecken vorsichtig
+            e = bot(b, o, ohne_stop, NUR_A)[0]; tick(e)  # frisch gestartet, deshalb neben eigenen Stuecken vorsichtig
             b.hist_verzug = b.verzug = verzug
             senden = e.client.place_market_order
             def stirbt(*a, **k):
@@ -1069,7 +1072,7 @@ def test_a36_teilverkauf_ohne_antwort():
             try:
                 tick(e)
             except Absturz:
-                e = bot(b, o, wl=NUR_A)[0]
+                e = bot(b, o, ohne_stop, NUR_A)[0]
             b.bei_post = lambda x: None
             assert len(verkaufs_posts(b)) == 1 and abs(verkaufs_posts(b)[0]["quantity"]) < ganz, (fall, verkaufs_posts(b))
             for _ in range(20):

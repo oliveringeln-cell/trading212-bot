@@ -1199,8 +1199,10 @@ def test_51_kill_oder_pause_beim_kursabruf():
     Boerse.lage = "tief"; Uhr.stelle("2027-01-13 10:00")
     etf = w.e._etf; speichern = etf._speichern
     etf._speichern = lambda *a, **k: (speichern(*a, **k), w.e.kill() if etf.st.get("schritte") and not w.e._stop_event.is_set() else None)
-    w.tick()
-    assert w.orders[-1] == -5.0 and w.broker == 5.0 and not w.lose, "nur einmal verkauft, die Stuecke des Menschen bleiben"
+    for _ in range(5):                                        # die ersten Durchlaeufe sieht er nach, woher die 5 Stuecke mehr kommen
+        if not w.e._stop_event.is_set():
+            w.tick()
+    assert w.e._stop_event.is_set() and w.orders[-1] == -5.0 and w.broker == 5.0 and not w.lose, "nur einmal verkauft, die Stuecke des Menschen bleiben"
     print("OK 51: Kill-Switch oder Pause, waehrend Kurse geladen werden -> die Order geht nicht mehr raus")
 
 
