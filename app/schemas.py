@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class SettingsUpdate(BaseModel):
@@ -108,11 +108,32 @@ class SettingsUpdate(BaseModel):
     swing_daily_period: Optional[str] = None
 
 
+WATCHLIST_MARKETS = ("US", "EU")
+
+
 class WatchlistItem(BaseModel):
+    """Ein Watchlist-Eintrag. Zusatzfelder bleiben erhalten (extra="allow").
+
+    `market` fehlt oder ist leer -> wie in bot_engine._market_for aus dem Ticker
+    abgeleitet (`_US_EQ` -> US, sonst EU). Frueher stand hier pauschal "EU":
+    neue US-Titel landeten so als EU und wurden im Swing-Modus (nur US) still
+    uebersprungen."""
+    model_config = ConfigDict(extra="allow")
+
     yf_symbol: str
     t212_ticker: str
     name: str = ""
-    market: str = "EU"          # "EU" | "US" (Swing-Modus filtert danach)
+    market: Optional[str] = None  # "US" | "EU" (Swing-Modus filtert danach)
+
+    @model_validator(mode="after")
+    def _fill_market(self) -> "WatchlistItem":
+        market = (self.market or "").strip().upper()
+        if not market:
+            market = "US" if "_US_EQ" in self.t212_ticker else "EU"
+        if market not in WATCHLIST_MARKETS:
+            raise ValueError(f"market muss US oder EU sein, nicht {self.market!r}")
+        self.market = market
+        return self
 
 
 class KillSwitchRequest(BaseModel):

@@ -16,6 +16,9 @@ Rücksetzer im Aufwärtstrend auf Tageskerzen.
 - **Ausstieg:** Stop unter dem Rücksetzer-Tief (0,7–2,5 ATR), Breakeven bei +1R, Nachziehen mit 3 ATR, Verkauf bei Tagesschluss unter EMA10, Sicherheitsziel 8R.
 - **Quartalszahlen:** kein Einstieg 3 Tage vorher (Termine von Yahoo).
 
+## Zweite Taktik, nur Übungskonto: H1 mit Schwankungs-Bremse (`strategy_mode = etf`, `app/strategy/etf_ziel.py`)
+Je ein Drittel des Kapitals liegt im Nasdaq-100-ETF, solange der Index über seinem Durchschnitt der letzten 50, 150 und 200 Tage steht. Schwankt er stärker als 20 % im Jahr, ist entsprechend weniger Geld im Markt. Kein Stop beim Broker, der Standard ist halber Einsatz. Regel und Zahlen: `taktik-suche-1.md`, Ablauf und Meldungen: `etf-modus.md`. Echtes Geld: nein (Dilara, 2026-12-27).
+
 ## Risiko
 - 0,75 % pro Trade, höchstens 40 % des Kontos je Position, höchstens 1 Position.
 - Kill-Switch bei 10 % unter dem Hoch: keine neuen Einstiege bis zu Dilaras Freigabe.
