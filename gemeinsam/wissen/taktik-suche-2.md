@@ -281,7 +281,8 @@ D hat ein eigenes Papierkonto (`d_geteilt`) neben A, A mit halbem Einsatz, H1 un
 - **Er rechnet wie der Regeltext.** Alle Prüfpunkte oben kommen genau heraus, mit den Forschungsdateien und mit frischen Kursen von Yahoo. Auch jede einzelne Order und jeder Kontostand stimmen mit der Gegenrechnung (`sim/gegen/kandidat_d.py`) überein.
 - **Regel 9 ist eingebaut** (kein frischer Eröffnungskurs: zum Schluss handeln). Die vier anderen Konten nehmen dann den Vortagesschluss, wie bisher. Bei D wären das 2013–2020 1,038 statt 1,036 % pro Monat.
 - **Ausschüttungen** (nur IUSM, im Mai und im November) werden am Ausschüttungstag zu zusätzlichen Stücken, als hätte man das Geld sofort wieder angelegt. Gehandelt und bewertet wird zum echten Kurs.
-- **Fehlende Tageskerzen:** Am Morgen des 2026-12-30 fehlten bei Yahoo der 18. und der 29.12., für alle sechs ETFs. Der Ersatz aus 5-Minuten-Kerzen klappt bei allen sechs. IUSM wird selten gehandelt, an 13 von 60 Tagen nach 17 Uhr gar nicht mehr. Dann gilt sein letzter Handel an diesem Tag.
+- **Fehlende Tageskerzen:** Am Morgen des 2026-12-30 fehlten bei Yahoo der 18. und der 29.12., für alle sechs ETFs. Der Ersatz aus 5-Minuten-Kerzen klappt bei allen sechs. IUSM wird selten gehandelt, an 13 von 60 Tagen nach 17 Uhr gar nicht mehr. Dann gilt sein letzter Handel an diesem Tag. Kommt gar nichts, versucht der Abendlauf es eine Viertelstunde lang. Danach rechnet er ohne die Kerze und sagt es.
+- **Die Rotation entscheidet genau einmal im Monat,** am Abend des letzten Handelstags. Die Entscheidung steht im Konto. Sonst hätte eine spätere kleine Korrektur von Yahoo in rund 3 von 100 Monaten mitten im Monat einen Tausch ausgelöst.
 - **Einmal am Abend auf einem PC:** `python -m sim.etf_papier abend` rechnet alle fünf Konten ab. Dazu gibt es `bericht`, `abgleich` und `backtest`.
 
 ## Was offen ist

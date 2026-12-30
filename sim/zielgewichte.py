@@ -6,16 +6,18 @@ Eine Taktik kennt keine Orders und kein Konto. Sie beantwortet nur eine Frage:
 
 Neue Taktik: Klasse mit den Feldern key, titel, signale, etfs, historie, schwelle und der Funktion ziel(schluss) anlegen
 und unten in TAKTIKEN eintragen. schwelle = ab wie viel Abweichung vom Ziel gehandelt wird (0.10 = 10 Prozentpunkte), bei
-mehreren ETFs fuer jeden einzeln. Zwei Felder sind freiwillig (Beispiel: GeteiltesKonto):
-  pflicht               ETFs, die alle einen Kurs haben muessen, damit der Tag als Handelstag zaehlt. Ohne Angabe: alle.
+mehreren ETFs fuer jeden einzeln. Vier Felder sind freiwillig (Beispiel: GeteiltesKonto):
+  pflicht                 ETFs, die alle einen Kurs haben muessen, damit der Tag als Handelstag zaehlt. Ohne Angabe: alle.
   nur_frische_eroeffnung  True = hat ein ETF keine eigene Eroeffnung, wird er zum Schlusskurs des Tages gehandelt.
+  schuettet_aus           ETFs, die Geld auszahlen. Nur bei ihnen wird das eingerechnet. Ohne Angabe: keiner.
+  merkt_sich              True = ziel bekommt zusaetzlich einen Merkzettel (ein dict, das mit dem Konto gespeichert wird).
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-from sim.marketdata import naechster_xetra_tag
+from sim.marketdata import naechster_xetra_tag, xetra_offen
 
 NASDAQ = "^NDX"          # Nasdaq-100, Kursindex in USD, Schluss 22 Uhr
 NASDAQ_ETF = "SXRV.DE"   # iShares Nasdaq 100 UCITS ETF (thesaurierend), Xetra, EUR
@@ -100,9 +102,10 @@ class GeteiltesKonto:
     Handelstag = ein Tag, an dem die fuenf ETFs alle einen Schlusskurs haben. Wert = Schlusskurs mit wieder angelegten
     Ausschuettungen (nur IUSM schuettet aus).
 
-    Die Entscheidung des Monats wird nirgends gespeichert, sondern jeden Abend neu aus den alten Kursen gerechnet: mit allen
-    Handelstagen VOR dem Ersten des Monats, in dem der naechste Handelstag liegt. Am Abend des letzten Handelstags im Monat
-    ist das schon der neue Monat, sonst der laufende. Deshalb schadet weder ein Neustart noch ein Feiertag am Monatswechsel."""
+    Entschieden wird mit allen Handelstagen VOR dem Ersten des Monats, in dem der naechste Handelstag liegt. Am Abend des letzten
+    Handelstags im Monat ist das schon der neue Monat, sonst der laufende. Deshalb schadet weder ein Neustart noch ein Feiertag am
+    Monatswechsel. Die Entscheidung kommt auf den Merkzettel `gemerkt` (steht in konto.json) und bleibt den ganzen Monat gleich, auch wenn
+    Yahoo die Kurse von damals spaeter aendert. Fehlte dabei der letzte Handelstag, wird am naechsten Abend neu entschieden."""
     FUENF = (NASDAQ_ETF, "SXR8.DE", "EXS1.DE", "4GLD.DE", "IUSM.DE")      # Nasdaq, S&P 500, DAX, Gold, US-Staatsanleihen
     GELDMARKT = "XEON.DE"
     ANTEIL_A, PLATZ, PLAETZE = 0.70, 0.15, 2
@@ -114,11 +117,11 @@ class GeteiltesKonto:
         self.pflicht, self.etfs = self.FUENF, (*self.FUENF, self.GELDMARKT)
         self.signale = (NASDAQ, *self.etfs)
         self.historie = self.SCHNITT_TAGE + 25     # die letzte Entscheidung liegt bis zu 23 Handelstage zurueck
-        self.nur_frische_eroeffnung = True
+        self.nur_frische_eroeffnung, self.schuettet_aus, self.merkt_sich = True, ("IUSM.DE",), True
 
-    def ziel(self, schluss: dict[str, pd.Series]) -> tuple[dict[str, float], str]:
+    def ziel(self, schluss: dict[str, pd.Series], gemerkt: dict | None = None) -> tuple[dict[str, float], str]:
         teil_a, text_a = self.teil_a.ziel(schluss)              # dieselbe Funktion wie Kandidat A, keine Kopie
-        plaetze, staerke = self.rotation(schluss)
+        plaetze, staerke = self.rotation_des_monats(schluss, {} if gemerkt is None else gemerkt)
         ziel = {s: plaetze.get(s, 0.0) for s in self.etfs}
         ziel[NASDAQ_ETF] += self.ANTEIL_A * teil_a[NASDAQ_ETF]
         rang = ", ".join(f"{s} {x:+.1%}" for s, x in staerke.items()) or "kein ETF"
@@ -130,6 +133,19 @@ class GeteiltesKonto:
         """Der Erste des Monats, in dem der naechste Handelstag liegt."""
         heute = max(x.index[-1] for x in schluss.values() if len(x))
         return pd.Timestamp(naechster_xetra_tag(heute.date())).replace(day=1)
+
+    def rotation_des_monats(self, schluss: dict[str, pd.Series], gemerkt: dict) -> tuple[dict[str, float], dict[str, float]]:
+        """Wie `rotation`, aber hoechstens einmal im Monat gerechnet: Danach gilt, was auf dem Merkzettel steht."""
+        erster = self.monat(schluss)
+        if gemerkt.get("monat") != str(erster.date()):
+            plaetze, staerke = self.rotation(schluss)
+            letzter = erster - pd.Timedelta(days=1)
+            while not xetra_offen(letzter.date()):
+                letzter -= pd.Timedelta(days=1)
+            if not all(letzter in schluss[s].dropna().index for s in self.pflicht):
+                return plaetze, staerke                         # der entscheidende Kurs fehlt noch: morgen neu
+            gemerkt.update(monat=str(erster.date()), plaetze=plaetze, staerke=staerke)
+        return gemerkt["plaetze"], gemerkt["staerke"]
 
     def rotation(self, schluss: dict[str, pd.Series]) -> tuple[dict[str, float], dict[str, float]]:
         """Die Entscheidung fuer den Monat des naechsten Handelstags: (Platz je ETF als Anteil am ganzen Konto,

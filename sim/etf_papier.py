@@ -32,12 +32,18 @@ GETEILTES KONTO (Kandidat D, sechs ETFs): was dort anders ist
     Ausschuettungen eingerechnet sind („Adj Close“, hier die Spalte `wert`). Mit ihm rechnet die Rotation. Gehandelt und bewertet
     wird zum echten Kurs. Am Tag der Ausschuettung faellt der echte Kurs um den ausgezahlten Betrag. Dafuer bekommt das Konto vor
     dem Handel entsprechend mehr Stuecke, so als haette man das Geld sofort wieder angelegt. Jede Ausschuettung zaehlt genau
-    einmal (Liste `ausschuettungen` in konto.json), auch wenn Yahoo sie erst Tage spaeter meldet.
+    einmal (Liste `ausschuettungen` in konto.json), auch wenn Yahoo sie erst Tage spaeter meldet. Bei allen anderen ETFs wird
+    „Adj Close“ nicht benutzt: Ein Fehler darin saehe sonst wie eine Ausschuettung aus.
+  - Die Rotation entscheidet einmal im Monat. Die Entscheidung steht in konto.json (`gemerkt`) und gilt bis zum naechsten Monat, auch
+    wenn Yahoo die Kurse von damals spaeter noch aendert. Nur wenn die Kerze vom letzten Handelstag des Vormonats fehlt, wird sie
+    jeden Abend neu gerechnet, bis die Kerze da ist.
 
 STOERUNGEN
   - Xetra-Tageskerze fehlt bei Yahoo (kam 2026-12-18 und 12-21 vor): wird aus 5-Minuten-Kerzen gebaut (Eroeffnung
     exakt, Schluss im Mittel 0,07 % daneben, weil die Schlussauktion fehlt). Sie steht dann in ersatz.json, denn 5-Minuten-Kerzen
     gibt es nur 60 Tage lang, die Rotation schaut aber fast ein Jahr zurueck. Kommt Yahoos eigene Kerze nach, gilt die.
+  - Auch die 5-Minuten-Kerzen kommen gerade nicht, oder der Nasdaq-100 hat keine Kerze fuer einen Tag, an dem der PC aus war: rund
+    eine Viertelstunde lang neu versuchen (VERSUCHE). Danach wird ohne sie gerechnet, und das steht im Protokoll.
   - Kurssprung ueber 20 %: nichts abrechnen, melden, spaeter noch einmal. Yahoo stellt Aktiensplits oft erst Stunden
     spaeter um. Geprueft werden auch die letzten Schlusskurse des Nasdaq-100: Die Bremse rechnet mit den letzten 21, ein
     einziger falscher wuerde fast alles verkaufen und kurz darauf zurueckkaufen (groesster echter Sprung seit 1990: 18,8 %).
@@ -45,7 +51,8 @@ STOERUNGEN
   - Keine Eroeffnung an Xetra: Yahoo setzt dann als Eroeffnung den Vortagesschluss ein, gerechnet wird damit. Der Unterschied
     zum Schlusskurs desselben Tages ist winzig (2013 bis 2020: 1,083 statt 1,081 % im Monat). Beim Geteilten Konto steht im
     Regeltext, dass dann zum Schluss gehandelt wird. So rechnet es auch.
-  - konto.json kaputt: es gilt der Stand vom Vortag (konto.alt.json), der fehlende Tag wird nachgerechnet.
+  - konto.json kaputt oder weg: es gilt der Stand vom Vortag (konto.alt.json), der fehlende Tag wird nachgerechnet. Soll ein Konto neu
+    anfangen, muss deshalb sein ganzer Ordner weg.
   - Fehlt ein ETF, wartet nur das Konto, das ihn braucht.
 
 Kosten: 0,05 % je Richtung (halber Spread eines grossen EUR-ETF, Annahme). Keine Waehrungsgebuehr, weil der ETF in
@@ -80,7 +87,9 @@ KOSTEN = 0.0005          # je Richtung
 HISTORIE = "2y"
 NACH_US_SCHLUSS_MIN = 90 # so lange nach US-Schluss warten, bis der Schlusskurs des Nasdaq-100 endgueltig ist
 SPRUNG = 0.20            # groesserer Kurssprung von Tag zu Tag: Split oder Datenfehler, nicht abrechnen
+AUSSCHUETTUNG_MIN = 0.001 # weniger ist keine Ausschuettung, sondern ein ungenauer Kurs (die kleinste von IUSM seit 2014: 0,6 %)
 AUSSCHUETTUNG_MAX = 0.10 # mehr auf einmal ist unglaubwuerdig (IUSM: rund 2 %), dann stimmt etwas mit den Kursen nicht
+VERSUCHE = 5             # so oft versuchen, bevor ohne eine fehlende Kerze gerechnet wird (Pausen 1, 2, 4 und 8 Minuten, siehe _kerzen)
 FENSTER_5M = 55          # so viele Tage zurueck werden fehlende Tageskerzen nachgebaut (Yahoo hat 5-Minuten-Kerzen fuer 60)
 SELTEN_GEHANDELT = ("IUSM.DE",)      # siehe alle_tage_aus_5m
 KERZE = ["open", "high", "low", "close", "volume"]
@@ -121,15 +130,15 @@ def alle_tage_aus_5m(minuten: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame
     return {s: tage_aus_5m(minuten[s], ganze_tage) if s in SELTEN_GEHANDELT else t for s, t in fertig.items()}
 
 
+def veraltet(k: pd.DataFrame, tag: str, zeile: list[float]) -> bool:
+    """Gab es seit dieser nachgebauten Kerze einen Aktiensplit? Dann passt sie nicht mehr zu Yahoos Kursen und wird neu gebaut."""
+    spaeter = k["close"][k.index > pd.Timestamp(tag)]
+    return len(spaeter) > 0 and abs(zeile[3] / spaeter.iloc[0] - 1) > SPRUNG
+
+
 def mit_ersatz(k: pd.DataFrame, ersatz: dict[str, list[float]]) -> pd.DataFrame:
     """Tageskerzen eines ETF, ergaenzt um die nachgebauten Tage {Datum: Kerze}. Hat Yahoo den Tag inzwischen selbst, gilt Yahoo."""
-    neu = {}
-    for tag, zeile in ersatz.items():
-        spaeter = k["close"][k.index > pd.Timestamp(tag)]
-        if len(spaeter) and abs(zeile[3] / spaeter.iloc[0] - 1) > SPRUNG:
-            continue                                    # seitdem gab es einen Split: Die gemerkte Kerze passt nicht mehr
-        if pd.Timestamp(tag) not in k.index:
-            neu[pd.Timestamp(tag)] = zeile
+    neu = {pd.Timestamp(tag): zeile for tag, zeile in ersatz.items() if pd.Timestamp(tag) not in k.index and not veraltet(k, tag, zeile)}
     if neu:
         k = pd.concat([k, pd.DataFrame.from_dict(neu, orient="index", columns=KERZE)]).sort_index()
     if "wert" in k and k["wert"].isna().any():
@@ -152,7 +161,7 @@ def ausschuettungen(k: pd.DataFrame) -> pd.Series:
         return pd.Series(dtype=float)
     verhaeltnis = k["wert"] / k["close"]
     faktor = verhaeltnis / verhaeltnis.shift(1)
-    return faktor[faktor > 1.00001]                     # darunter sind es Rundungsreste (gemessen: hoechstens 0,0000008)
+    return faktor[faktor > 1 + AUSSCHUETTUNG_MIN]
 
 
 # ---------------------------------------------------------------------------
@@ -241,9 +250,11 @@ class Konto:
 
     def __init__(self, taktik, bargeld: float = START_CAPITAL):
         self.t = taktik
-        # zwei freiwillige Felder der Taktik, erklaert in sim/zielgewichte.py
+        # freiwillige Felder der Taktik, erklaert in sim/zielgewichte.py
         self.pflicht = getattr(taktik, "pflicht", taktik.etfs)
         self.nur_frische_eroeffnung = getattr(taktik, "nur_frische_eroeffnung", False)
+        self.schuettet_aus = getattr(taktik, "schuettet_aus", ())
+        self.gemerkt: dict = {}               # was sich die Taktik von Abend zu Abend merkt (Geteiltes Konto: die Rotation des Monats)
         self.depot = Depot(bargeld)
         self.auftrag: dict | None = None      # Ziel fuer den naechsten Xetra-Tag
         self.orders: list[dict] = []
@@ -282,16 +293,20 @@ class Konto:
         # 3. Neues Ziel, sobald es an diesem Tag einen neuen Signal-Kurs gibt
         if any(tag in kerzen[s].index for s in self.t.signale):
             try:
-                ziel, grund = self.t.ziel(self.schlusskurse(kerzen, tag))
+                ziel, grund = self.neues_ziel(self.schlusskurse(kerzen, tag))
                 self.auftrag = dict(ziel=ziel, grund=grund, signal_tag=t, erstellt=jetzt)
             except ZuWenigDaten:
                 self.auftrag = None
         self.letzter_tag = t
         return neu
 
+    def neues_ziel(self, schluss: dict[str, pd.Series]) -> tuple[dict[str, float], str]:
+        """Das Ziel der Taktik aus diesen Schlusskursen. Eine Taktik, die nur einmal im Monat entscheidet, bekommt ihren Merkzettel dazu."""
+        return self.t.ziel(schluss, self.gemerkt) if getattr(self.t, "merkt_sich", False) else self.t.ziel(schluss)
+
     def schlusskurse(self, kerzen: dict[str, pd.DataFrame], bis: pd.Timestamp | None = None) -> dict[str, pd.Series]:
-        """Was die Taktik fuer ihr Ziel zu sehen bekommt: Schlusskurse bis einschliesslich `bis`, bei ETFs samt Ausschuettungen."""
-        return {s: (werte(kerzen[s]) if s in self.t.etfs else kerzen[s]["close"]).loc[:bis] for s in self.t.signale}
+        """Was die Taktik fuer ihr Ziel zu sehen bekommt: Schlusskurse bis einschliesslich `bis`, wo es Ausschuettungen gibt, samt diesen."""
+        return {s: (werte(kerzen[s]) if s in self.schuettet_aus else kerzen[s]["close"]).loc[:bis] for s in self.t.signale}
 
     def _handelskurs(self, k: pd.DataFrame, tag: pd.Timestamp) -> float:
         """Kurs, zu dem der ETF an diesem Tag gehandelt wird: die Eroeffnung. Zwei Ausnahmen, beide nur beim Geteilten Konto:
@@ -303,14 +318,14 @@ class Konto:
             return schluss
         if self.nur_frische_eroeffnung:
             vortag = float(bisher["close"].iloc[-2]) if len(bisher) > 1 else 0.0
-            if not auf > 0 or auf == vortag:
+            if not auf > 0 or abs(auf - vortag) <= 1e-9 * vortag:
                 return schluss
         return auf
 
     def _ausschuettungen_buchen(self, tag: pd.Timestamp, kerzen: dict[str, pd.DataFrame]) -> None:
         """Ausschuettungen bis zu diesem Tag, die noch nicht beruecksichtigt sind, vor dem Handel in Stuecke umrechnen. Meist ist
         das genau die von heute. Meldet Yahoo sie erst spaeter, zaehlen die Stuecke, die am Morgen des Ausschuettungstags da waren."""
-        for s in self.t.etfs:
+        for s in self.schuettet_aus:
             for ex, faktor in ausschuettungen(kerzen[s].loc[:tag].iloc[-30:]).items():
                 ex_tag = str(ex.date())
                 if any(etf == s and abs((ex - pd.Timestamp(x)).days) <= 10 for etf, x, *_ in self.ausschuettungen):
@@ -355,7 +370,7 @@ def rechnen(taktik, kerzen: dict[str, pd.DataFrame], ab: str, bis: str = "2099-1
            and any(d in kz[s].index for s in taktik.signale)]
     if vor:                                                   # Ziel vom letzten Signaltag vor dem Start
         try:
-            ziel, grund = taktik.ziel(k.schlusskurse(kz, vor[-1]))
+            ziel, grund = k.neues_ziel(k.schlusskurse(kz, vor[-1]))
             k.auftrag = dict(ziel=ziel, grund=grund, signal_tag=str(vor[-1].date()))
         except ZuWenigDaten:
             pass
@@ -398,6 +413,8 @@ class EtfPapier:
         self.konten = []
         self.ruht: list = []             # Taktiken mit unlesbarem Konto
         self.gruende: dict[str, str] = {}      # warum ein Konto beim letzten Versuch nicht abgerechnet wurde
+        self.versuche: dict[str, int] = {}     # Konto -> Versuche hintereinander, bei denen Kerzen fehlten, siehe _kerzen
+        self.ohne_5m: dict[str, str] = {}      # ETF -> warum beim letzten Versuch keine 5-Minuten-Kerzen kamen
         for t in (taktiken if taktiken is not None else TAKTIKEN()):
             try:
                 self.konten.append(self._laden(Konto(t)))
@@ -413,18 +430,18 @@ class EtfPapier:
         return self.ordner / k.t.key / "konto.json"
 
     def _laden(self, k: Konto) -> Konto:
-        p = self._pfad(k)
-        if p.exists():
+        p, reserve = self._pfad(k), self._pfad(k).with_name("konto.alt.json")
+        if p.exists() or reserve.exists():
             try:
                 d = json.loads(p.read_text(encoding="utf-8"))
                 k.depot = Depot.aus_dict(d["depot"])
             except Exception as e:
-                d = json.loads(p.with_name("konto.alt.json").read_text(encoding="utf-8"))
+                d = json.loads(reserve.read_text(encoding="utf-8"))
                 k.depot = Depot.aus_dict(d["depot"])
-                self.log(f"FEHLER {k.t.key}: konto.json unlesbar ({type(e).__name__}). Weiter mit der Reserve, Stand {d['letzter_tag']}")
+                self.log(f"FEHLER {k.t.key}: konto.json {'unlesbar' if p.exists() else 'fehlt'} ({type(e).__name__}). Weiter mit der Reserve, Stand {d['letzter_tag']}")
             k.auftrag, k.orders, k.verlauf = d["auftrag"], d["orders"], [tuple(x) for x in d["verlauf"]]
             k.start, k.letzter_tag = d["start"], d["letzter_tag"]
-            k.ausschuettungen = d.get("ausschuettungen", [])        # fehlt in Konten von vor dem 2026-12-30
+            k.ausschuettungen, k.gemerkt = d.get("ausschuettungen", []), d.get("gemerkt", {})      # fehlen in Konten von vor dem 2026-12-30
         return k
 
     def _ersatz_laden(self) -> dict[str, dict[str, list[float]]]:
@@ -439,12 +456,16 @@ class EtfPapier:
             return {}
 
     def _speichern(self, k: Konto) -> None:
-        if self._pfad(k).exists():
+        try:
+            brauchbar = "depot" in json.loads(self._pfad(k).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):           # noch keine da oder kaputt: Dann bleibt die Reserve, wie sie ist
+            brauchbar = False
+        if brauchbar:
             shutil.copyfile(self._pfad(k), self._pfad(k).with_name("konto.alt.json"))      # Reserve, siehe _laden
         _write_json(self._pfad(k), dict(
             taktik=k.t.key, titel=k.t.titel, art="zielgewicht", aktualisiert=datetime.now(timezone.utc).isoformat(),
             konto_eur=round(k.depot.wert(), 2), start=k.start, letzter_tag=k.letzter_tag, auftrag=k.auftrag,
-            depot=k.depot.als_dict(), ausschuettungen=k.ausschuettungen, orders=k.orders, verlauf=k.verlauf))
+            depot=k.depot.als_dict(), ausschuettungen=k.ausschuettungen, gemerkt=k.gemerkt, orders=k.orders, verlauf=k.verlauf))
         ordner = self._pfad(k).parent
         try:
             with (ordner / "orders.csv").open("w", newline="", encoding="utf-8") as f:
@@ -493,24 +514,25 @@ class EtfPapier:
                 self._abrechnen(neu, self._kerzen(k, kerzen, fd, now_utc), fd, now_utc)
                 self.konten[self.konten.index(k)] = neu
                 fertig += 1
-            except Exception as e:
-                self.gruende[k.t.key] = f"{type(e).__name__}: {e}"
+            except Exception as e:       # RuntimeError: eigene Meldung in Klartext. Alles andere ist ein Programmfehler, da hilft sein Name
+                self.gruende[k.t.key] = str(e) if type(e) is RuntimeError else f"{type(e).__name__}: {e}"
         if self.gruende:
-            self._spaeter(now_utc, " | ".join(f"FEHLER {key}: {grund}" for key, grund in self.gruende.items()))
+            self._spaeter(now_utc, " | ".join(f"FEHLER {', '.join(konten)}: {grund}" for grund, konten in _zusammen(self.gruende).items()))
         else:
             self.pause, self.naechster_versuch = 60.0, 0.0
         return fertig > 0
 
     def _spaeter(self, now_utc: datetime, grund: str) -> None:
         """Nicht in jedem Takt neu bei Yahoo fragen: Pause verdoppeln, hoechstens 30 Minuten."""
-        self.log(f"{grund} | neuer Versuch in {self.pause:.0f} s")
+        self.log(f"{grund} | naechster Versuch fruehestens in {self.pause:.0f} s")
         self.naechster_versuch = now_utc.timestamp() + self.pause
         self.pause = min(self.pause * 2, 1800.0)
 
     def _fehlende_tage(self, k: Konto, fd: date, etf: str, kerze: pd.DataFrame) -> list[pd.Timestamp]:
-        """Xetra-Tage ohne Tageskerze, die dieses Konto braucht: alle seit der letzten Abrechnung. Rechnet die Taktik aus dem ETF
-        auch ihr Ziel (Geteiltes Konto), dazu die letzten Wochen. Aeltere Tage lassen sich nicht mehr nachbauen."""
-        ab = date.fromisoformat(k.letzter_tag) + timedelta(days=1) if k.letzter_tag else fd
+        """Xetra-Tage ohne Tageskerze, die dieses Konto braucht: alle seit der letzten Abrechnung, dazu deren Tag selbst (an seinem Schluss
+        faellt ein Aktiensplit auf). Rechnet die Taktik aus dem ETF auch ihr Ziel (Geteiltes Konto), dazu die letzten Wochen. Aeltere
+        Tage lassen sich nicht mehr nachbauen."""
+        ab = date.fromisoformat(k.letzter_tag) if k.letzter_tag else fd
         if etf in k.t.signale:
             ab = min(ab, fd - timedelta(days=FENSTER_5M))
         return [d for d in pd.date_range(ab, fd) if xetra_offen(d.date()) and d not in kerze.index]
@@ -519,10 +541,11 @@ class EtfPapier:
         """Fehlende Xetra-Tageskerzen aus 5-Minuten-Kerzen bauen und in self.ersatz legen. Hoechstens ein Zusatzabruf je Lauf, fuer alle
         ETFs zusammen. Klappt er nicht, fehlt die Kerze eben, und _kerzen entscheidet, was das fuer jedes Konto heisst."""
         fehlt: dict[str, set] = {}
+        self.ohne_5m = {}
         for k, fd in offen:
             for s in k.t.etfs:
                 if s in kerzen:
-                    da = self.ersatz.get(s, {})
+                    da = {tag for tag, zeile in self.ersatz.get(s, {}).items() if not veraltet(kerzen[s], tag, zeile)}
                     fehlt.setdefault(s, set()).update(d for d in self._fehlende_tage(k, fd, s, kerzen[s]) if str(d.date()) not in da)
         if not any(fehlt.values()):
             return
@@ -530,7 +553,9 @@ class EtfPapier:
             gebaut = alle_tage_aus_5m(self.holen_5m(sorted(fehlt)))
         except Exception as e:
             self.log(f"5-Minuten-Kerzen nicht geladen ({type(e).__name__}: {e})")
+            self.ohne_5m = dict.fromkeys(fehlt, "der Abruf der 5-Minuten-Kerzen ist gescheitert")
             return
+        self.ohne_5m = {s: "auch 5-Minuten-Kerzen kamen keine" for s in fehlt if s not in gebaut}
         neue = 0
         for s in sorted(set(fehlt) & set(gebaut)):
             neu = gebaut[s][gebaut[s].index.isin(sorted(fehlt[s]))]
@@ -545,14 +570,21 @@ class EtfPapier:
                 self.log(f"FEHLER ersatz.json nicht gespeichert ({type(e).__name__}: {e})")
 
     def _kerzen(self, k: Konto, kerzen: dict, fd: date, now_utc: datetime) -> dict[str, pd.DataFrame]:
-        """Kerzen fuer eine Taktik, geprueft. Fehlt eine, die es geben muesste: Fehler, dann spaeter noch einmal."""
-        kz = {}
+        """Kerzen fuer eine Taktik, geprueft. Fehlt eine, die es geben muesste: Fehler, dann spaeter noch einmal.
+        Fehlt eine aus den Tagen davor (der PC war aus, oder das Konto startet gerade), koennte man ohne sie rechnen, aber vielleicht
+        falsch. Also erst ein paar Mal neu versuchen (VERSUCHE). Danach wird ohne sie gerechnet, und das steht im Protokoll: Sonst hinge
+        das Konto fuer immer, wenn Yahoo sie nie liefert."""
+        kz, luecken = {}, []
         us_tag = fd
         while not md.is_trading_day(us_tag):                  # nur am Abend eines US-Feiertags ein anderer Tag als fd
             us_tag -= timedelta(days=1)
         for s in k.t.signale:
             if s not in k.t.etfs and (s not in kerzen or pd.Timestamp(us_tag) not in kerzen[s].index):
                 raise RuntimeError(f"Tageskerze {us_tag} fuer {s} noch nicht bei Yahoo")
+            if s not in k.t.etfs and k.letzter_tag:            # jeder Schluss seit der letzten Abrechnung war ein eigenes Ziel
+                aus = [d for d in pd.date_range(k.letzter_tag, us_tag)[1:] if md.is_trading_day(d.date()) and d not in kerzen[s].index]
+                if aus:
+                    luecken.append(f"{s}: Bei Yahoo fehlt die Tageskerze {_tage_text(aus)}, damit auch das Ziel fuer den Handelstag danach")
             if s in kerzen and len(kerzen[s]) < k.t.historie:  # abgeschnittene Antwort, nicht als „kein Signal“ verbuchen
                 raise RuntimeError(f"nur {len(kerzen[s])} Kerzen fuer {s}, {k.t.historie} noetig")
         spaet = now_utc.astimezone(BERLIN) >= datetime.combine(fd + timedelta(days=1), dtime(8, 0), BERLIN)
@@ -568,6 +600,15 @@ class EtfPapier:
                     raise RuntimeError(f"Xetra-Kerze {fd} fuer {s} noch nicht bei Yahoo")
                 else:
                     self.log(f"{s}: keine Xetra-Kerze fuer {fd} bei Yahoo, der Auftrag gilt am naechsten Handelstag")
+        for s in [s for s in k.pflicht if s in self.ohne_5m]:
+            aus = [d for d in self._fehlende_tage(k, fd, s, kz[s]) if k.letzter_tag < str(d.date()) < str(fd)]
+            if aus:
+                luecken.append(f"{s}: Bei Yahoo fehlt die Tageskerze {_tage_text(aus)}, {self.ohne_5m[s]}")
+        self.versuche[k.t.key] = self.versuche.get(k.t.key, 0) + 1 if luecken else 0
+        if 0 < self.versuche[k.t.key] < VERSUCHE:
+            raise RuntimeError(" / ".join(luecken))
+        for text in luecken:
+            self.log(f"{k.t.key}: {text}. Nach {VERSUCHE} Versuchen wird ohne sie gerechnet")
         return kz
 
     def _abrechnen(self, k: Konto, kz: dict, fd: date, now_utc: datetime) -> None:
@@ -576,7 +617,7 @@ class EtfPapier:
         self._sprung_pruefen(k, kz, fd)
         if not k.letzter_tag:
             # Erster Lauf: nichts nachspielen, nur das Ziel fuer den naechsten Xetra-Tag bilden
-            ziel, grund = k.t.ziel(k.schlusskurse(kz))
+            ziel, grund = k.neues_ziel(k.schlusskurse(kz))
             k.auftrag = dict(ziel=ziel, grund=grund, signal_tag=str(fd), erstellt=jetzt)
             k.start = k.letzter_tag = str(fd)
             for s in k.t.etfs:
@@ -625,6 +666,7 @@ class EtfPapier:
                     if abs(neu / alt - 1) > SPRUNG:
                         raise RuntimeError(f"{s} springt am {d.date()} von {alt:.2f} auf {neu:.2f}: Split oder Datenfehler, nicht abgerechnet")
                     alt = neu
+        for s in k.schuettet_aus:
             for d, faktor in ausschuettungen(kz[s]).items():
                 if faktor > 1 + AUSSCHUETTUNG_MAX and str(d.date()) > k.start:
                     raise RuntimeError(f"{s}: Ausschuettung von {faktor - 1:.0%} am {d.date()} ist unglaubwuerdig: Datenfehler, nicht abgerechnet")
@@ -632,6 +674,20 @@ class EtfPapier:
     def lebenszeichen(self) -> list[str]:
         return [f"{k.t.key} {k.depot.wert():.2f}" + "".join(f" [{s} {k.depot.anteil(s):.0%}]" for s in k.t.etfs
                 if k.depot.stueck.get(s)) for k in self.konten]
+
+
+def _tage_text(tage_: list[pd.Timestamp]) -> str:
+    """„2027-01-11, 2027-01-12“. Bei vielen Tagen nur die ersten und die Zahl."""
+    text = ", ".join(str(d.date()) for d in tage_[:5])
+    return text if len(tage_) <= 5 else f"{text} und {len(tage_) - 5} weitere"
+
+
+def _zusammen(gruende: dict[str, str]) -> dict[str, list[str]]:
+    """{Grund: [Konten]}: Haben mehrere Konten denselben Grund, steht er nur einmal im Protokoll."""
+    je: dict[str, list[str]] = {}
+    for konto, grund in gruende.items():
+        je.setdefault(grund, []).append(konto)
+    return je
 
 
 def _ziel_text(ziel: dict[str, float]) -> str:
@@ -805,7 +861,8 @@ def abend(minuten: float, ordner: Path | None = None, holen=None, holen_5m=None,
                 warten(max(weiter - jetzt.timestamp(), 1.0))
                 if uhr() >= ende:
                     p.naechster_versuch = 0.0                 # die Zeit ist um: ein letzter Versuch, ohne die lange Pause abzuwarten
-            fehlt = [f"{k.t.titel} bis {fd} ({p.gruende.get(k.t.key, 'nicht abgerechnet')})" for k, fd in p.offene(uhr())]
+            fehlt = [f"{', '.join(titel)} ({grund})" for grund, titel in _zusammen(
+                {f"{k.t.titel} bis {fd}": p.gruende.get(k.t.key, "nicht abgerechnet") for k, fd in p.offene(uhr())}).items()]
             fehlt += [f"{t.titel} (konto.json und Reserve unlesbar)" for t in p.ruht]
             if fehlt:
                 log("Es fehlt noch: " + "; ".join(fehlt))
@@ -838,7 +895,7 @@ def main(argv: list[str]) -> int:
         pass
     a = argparse.ArgumentParser(prog="python -m sim.etf_papier", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("befehl", nargs="?", choices=["abend", "bericht", "abgleich", "backtest"])
-    a.add_argument("--minuten", type=float, default=240, help="abend: hoechstens so lange auf fehlende Kurse warten")
+    a.add_argument("--minuten", type=float, default=240, help="abend: hoechstens so lange auf fehlende Kurse warten (mindestens 20, sonst kommt es nie zu VERSUCHE Versuchen)")
     a.add_argument("--ordner", type=Path, help="abend, bericht, abgleich: Ordner mit den Konten")
     a.add_argument("--ab", default="2021-01-01", help="backtest: erster Tag")
     x = a.parse_args(argv[1:])
