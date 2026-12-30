@@ -295,10 +295,10 @@ def zeilen(st, V, w, m: dict, kosten=KOSTEN, mit_zins: bool = False) -> list[dic
                  verkaeufe=n["verkaeufe"][i]) for i in range(w.N)]
 
 
-def andere_wege(L: Lage) -> tuple[list[str], Wege]:
+def andere_wege(L: Lage, zeit=LANG) -> tuple[list[str], Wege]:
     """Gold, S&P 500 und Geldmarkt im Platz: erst immer voll, dann nach derselben Regel wie A (Signal aus dem eigenen Kurs, beim S&P 500 aus dem Index)."""
     w = L.lang.korb.welt
-    s, namen, on, idt, soll = rechner.zeitraum(w.tage, *LANG), [], [], [], []
+    s, namen, on, idt, soll = rechner.zeitraum(w.tage, *zeit), [], [], [], []
     for n, rolle in ANDERE.items():
         k = w.rollen.index(rolle)
         a, v = sum(trend(w, k, m) for m in WIE_A.laengen) / len(WIE_A.laengen), np.nan_to_num(schwankung(w, k, WIE_A.fenster), nan=np.inf)

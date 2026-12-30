@@ -14,7 +14,7 @@ os.environ["KERZEN_DB"] = str(TMP / "gibt-es-nicht.db")
 import numpy as np
 import pandas as pd
 
-from sim.suche import bitcoin as bc, daten, protokoll, quellen, rechner, runde8 as r8, runde8_text as rt, standbein as sb, zweiter_platz as zp
+from sim.suche import bitcoin as bc, daten, protokoll, quellen, rechner, runde8 as r8, runde8_siegel as r8s, runde8_text as rt, siegel, standbein as sb, zweiter_platz as zp
 from sim.suche.bausteine import schwankung_je_jahr, ueber_durchschnitt
 from sim.suche.welten import Korb, handelswelt
 from sim.suche.zweiter_platz import Platz, Wege
@@ -80,14 +80,17 @@ ALLE = stunden()
 fragen = []
 
 
-def hole(url):
-    a, b = (int(x) for x in re.search(r"start=(\d+)&end=(\d+)", url).groups())
-    fragen.append((a, b))
-    d = ALLE[(ALLE.index >= pd.Timestamp(a, unit="s", tz="UTC")) & (ALLE.index <= pd.Timestamp(b, unit="s", tz="UTC"))]
-    return json.dumps(dict(data=dict(ohlc=[dict(timestamp=str(int(t.timestamp())), **{k: repr(float(v)) for k, v in z.items()}) for t, z in d.iterrows()]))).encode()
+def boerse(kurse):
+    """Ersatz für die Schnittstelle: antwortet nur auf das, wonach gefragt wird, und merkt sich jede Frage."""
+    def hole(url):
+        a, b = (int(x) for x in re.search(r"start=(\d+)&end=(\d+)", url).groups())
+        fragen.append((a, b))
+        d = kurse[(kurse.index >= pd.Timestamp(a, unit="s", tz="UTC")) & (kurse.index <= pd.Timestamp(b, unit="s", tz="UTC"))]
+        return json.dumps(dict(data=dict(ohlc=[dict(timestamp=str(int(t.timestamp())), **{k: repr(float(v)) for k, v in z.items()}) for t, z in d.iterrows()]))).encode()
+    return hole
 
 
-d = bc.stundenkerzen(pd.Timestamp("2020-09-01", tz="UTC"), pd.Timestamp("2020-12-31 23:00", tz="UTC"), hole, pause=0)
+d = bc.stundenkerzen(pd.Timestamp("2020-09-01", tz="UTC"), pd.Timestamp("2020-12-31 23:00", tz="UTC"), boerse(ALLE), pause=0)
 assert len(d) == 122 * 24 and max(b for _, b in fragen) == 1609455600 and len(fragen) == 3 and np.array_equal(d["close"], ALLE["close"].loc[d.index])
 b = bc._ablegen("BITSTAMP_1h", ALLE, "Test")
 assert b["bis"].startswith("2020-12-31 23:00") and bc.lies("BITSTAMP_1h").index[-1] == pd.Timestamp("2020-12-31 23:00", tz="UTC")
@@ -453,4 +456,82 @@ for name, x in (("haupt", H), ("abschlag", B), ("schwelle", S), ("einzelheiten",
     protokoll.speichere(r8.FAMILIE, name, x)
 assert rt.text() == rt.bloecke(H, B, S, X)
 print("OK 14: Hauptrechnung, Alternativen, Abschlag, Schwelle, Proben, Zufallswelten und Tabellen laufen durch, jede der acht Bedingungen kann das Siegel allein zuhalten")
-print(f"\nALLE 14 TESTS ZU SUCHE 8 BESTANDEN ({time.time() - T0:.0f} s)")
+# ------------------------------------------------------------------ 15 Der eine Blick ab 2021: nur mit Schlüssel, nur einmal, gleicher Rechenweg
+siegel.ORDNER = TMP / "siegel"
+SPAETER, fragen[:] = stunden("2023-12-31 23:00"), []
+SPAETER = SPAETER[(SPAETER.index >= pd.Timestamp("2021-01-01", tz="UTC")) & ~SPAETER.index.isin(pd.date_range("2022-05-03 02:00", periods=5, freq="h", tz="UTC"))]      # fünf fehlende Stunden in der Nacht
+
+
+def scheitert(f, *a, **kw):
+    try:
+        f(*a, **kw)
+    except siegel.SiegelFehler as e:
+        return str(e)
+    raise AssertionError("hätte scheitern müssen")
+
+
+x = lauter_gut()
+x[3].update(a_calmar=1.0, calmar_halten=0.8)
+x[0][GANZ]["1|0"]["bitcoin"].update(monat=[1.0] * 6, dd=[-9.0] * 6, gleich=[0.8] * 6)
+x[2]["b"][V[i].name]["beide"] = 0.06
+assert "Probe (b)" in scheitert(r8s._festschreiben, *x) and siegel.lies(r8.FAMILIE) is None and scheitert(siegel.oeffnen, r8.FAMILIE, r8s.versiegelt)
+x[2]["b"][V[i].name]["beide"] = 0.04
+r8s._festschreiben(*x)
+assert "noch nicht committet" in scheitert(siegel.oeffnen, r8.FAMILIE, r8s.versiegelt) and scheitert(r8s.versiegelt, r8s.TAKTIK, object()) and scheitert(r8s.kurse_ab_2021, None, SIEGEL + 9) and scheitert(daten.reihen, "x")
+assert not fragen and not (bc.ordner() / "versiegelt").exists()                 # bis hierher hat niemand nach Kursen ab 2021 gefragt
+r8s.vorab(boerse(ALLE), lambda *a: range(20), 0)                                # vor dem Lauf: beide Quellen antworten, gefragt wird nur nach 2020
+assert fragen and max(b for _, b in fragen) == 1609455600
+for hole, etp in ((boerse(ALLE * 1.001), lambda *a: range(20)), (boerse(ALLE.iloc[:-200 * 24]), lambda *a: range(20)), (boerse(ALLE), lambda *a: range(5))):
+    try:
+        r8s.vorab(hole, etp, 0)
+        raise AssertionError("hätte scheitern müssen")
+    except SystemExit as x:
+        assert "Das Siegel bleibt zu" in str(x)
+fragen.clear()
+m3 = {}
+
+
+def lauf(taktik, s):
+    r = m3["R"] = daten.reihen(s)
+    korb = Korb(handelswelt(r))
+    m3["bis"] = str(daten.datum(korb.welt.tage[-1]).date())
+    m3["k"] = bc.kurse(pd.concat([bc.lies("BITSTAMP_1h"), SPAETER]).reindex(pd.date_range(d.index[0], pd.Timestamp(m3["bis"] + " 23:00", tz="UTC"), freq="h")).ffill())
+    m3["st"] = sb.strecke(r, "x", korb, "2021-01-01", m3["bis"], False)
+    w = m3["w"] = bc.wege(m3["k"], m3["k"].schritte, m3["st"], r)
+    st, vortag = m3["st"], int(korb.welt.tage[np.searchsorted(korb.welt.tage, m3["st"].tage[0]) - 1])
+    schluss = np.concatenate([[1.0], np.cumprod(w.on[:, 0] * w.idt[:, 0])])
+    z = pd.DataFrame(dict(open=np.concatenate([[1.0], schluss[:-1] * w.on[:, 0]]), close=schluss, volume=1.0), index=daten.kalender(np.concatenate([[vortag], st.tage])))
+
+    def etp(name, von, bis):                                                    # fünf ETPs: genau wie gerechnet, gibt es nicht, erst nach 500 Tagen und mit einem Tag ohne Kurs, nie Handel zur Eröffnung, nur ein einziger Tag
+        if name == "BTCE.DE":
+            raise RuntimeError("keine Kurse")
+        return {"IB1T.DE": z[500:].drop(z.index[501]), "21BC.DE": z.assign(open=z["close"].shift(1), volume=0.0), "BTC1.DE": z[-1:]}.get(name, z)
+    return r8s.versiegelt(taktik, s, boerse(SPAETER), etp, 0, 40)
+
+
+siegel.oeffnen(r8.FAMILIE, lauf, git_pruefen=False)
+e, st3, w3 = siegel.lies(r8.FAMILIE)["ergebnis"], m3["st"], m3["w"]
+assert min(a for a, _ in fragen) == 1609459200 and max(b for _, b in fragen) == int(pd.Timestamp(m3["bis"] + " 23:00", tz="UTC").timestamp()) and e["fehlende_stunden"] == 5 and e["handelstage"] == st3.T > 700
+q = e["haupt"]["1|0"]
+for ist, p, w in ((q["bitcoin"], V[i], w3), (q["mass"], zp.NUR_A, w3)):
+    konto, auf, _ = einfach(st3, p, w.on[:, 0], w.idt[:, 0], w.soll[:, 0, 0])
+    kurve = np.concatenate([[1.0], konto])
+    assert abs(np.ravel(ist["monat"])[0] - 100 * (konto[-1] ** (1 / 12 / st3.jahre) - 1)) < 1e-9 and abs(np.ravel(ist["dd"])[0] - 100 * (kurve / np.maximum.accumulate(kurve) - 1).min()) < 1e-9
+assert abs(q["bitcoin"]["vorsprung"][0] - zp.vorsprung(st3, [V[i]], w3)[0, 0]) < 1e-12 and abs(e["abschlag"]["1.0"]["vorsprung"] - q["bitcoin"]["vorsprung"][0]) < 1e-12 and e["abschlag"]["0.5"]["mehrertrag"] * 2 - e["abschlag"]["1.0"]["mehrertrag"] < 1e-9
+t = 400                                                                         # Soll eines Tages im Jahr 2022 von Hand, aus den Stundenkerzen
+c22 = np.concatenate([np.exp(ln22[k.tage < SIEGEL]) * k.start, [SPAETER["close"].loc[pd.Timestamp(f"{x.date()} 21:00", tz="Europe/Berlin")] for x in pd.bdate_range("2021-01-01", str(daten.datum(int(st3.tage[t]) - 1).date()))]])
+assert abs(w3.soll[t, 0, 0] - np.mean([c22[-1] > c22[-n:].mean() for n in (50, 150, 200)]) * min(1, 20 / (np.std(np.diff(np.log(c22[-21:])), ddof=1) * 252 ** 0.5 * 100))) < 1e-9
+assert e["bestanden"] == {"Vorsprung vor A über null": q["bitcoin"]["vorsprung"][0] > 0, "alle sechs Gates": e["gates"]["alle"], "höherer Calmar als A": q["bitcoin"]["calmar"][0] > e["a_calmar"]} and e["alles_bestanden"] == all(e["bestanden"].values())
+assert not any("fehler" in e[f] for f in ("je_jahr", "teile", "falsche_zeit", "abschlag", "bitcoin", "handelszeit", "verluste", "startmonate", "seit_2013", "ohne_beste_20_tage", "ohne_aufschlag", "verlauf"))
+x = e["etps"]
+assert x["VBTC.DE"]["handelstage"] == st3.T and abs(x["VBTC.DE"]["etp"]["monat"][0] - q["bitcoin"]["monat"][0]) < 1e-9 and x["VBTC.DE"]["abstand_groesster"] < 1e-9 and "keine Kurse" in x["BTCE.DE"]["fehler"] and "fehler" in x["BTC1.DE"]
+assert x["IB1T.DE"]["handelstage"] == st3.T - 500 and x["IB1T.DE"]["guete"] == dict(ohne_eroeffnung=1, ohne_kurs=1) and abs(x["IB1T.DE"]["mal"] / x["IB1T.DE"]["mal_gerechnet"] - 1) < 1e-9 and np.isfinite(x["IB1T.DE"]["etp"]["gleich"][0]) and x["21BC.DE"]["guete"]["ohne_eroeffnung"] == st3.T and abs(x["21BC.DE"]["mal"] / x["21BC.DE"]["mal_gerechnet"] - 1) < 1e-9
+assert e["startmonate"]["zahl"] == 1 and abs(e["startmonate"]["vorsprung"][0] - q["bitcoin"]["vorsprung"][0]) < 1e-9 and e["ohne_beste_20_tage"]["vorsprung"] < q["bitcoin"]["vorsprung"][0] and e["ohne_aufschlag"]["n"] == 40 and all(0 < e["ohne_aufschlag"][s]["p"] <= 1 for s in r8.STUECKE)
+s13 = sb.strecke(m3["R"], "x", st3.korb, "2013-01-01", m3["bis"], False)
+w13 = bc.wege(m3["k"], m3["k"].schritte, s13, m3["R"])
+konto, _, _ = einfach(s13, V[i], w13.on[:, 0], w13.idt[:, 0], w13.soll[:, 0, 0])
+assert abs(e["seit_2013"]["bitcoin"]["monat"][0] - 100 * (konto[-1] ** (1 / 12 / s13.jahre) - 1)) < 1e-9 and abs(pd.read_csv(bc.ordner() / "versiegelt" / "verlauf.csv.gz")["mit_bitcoin"].iloc[-1] - (1 + q["bitcoin"]["monat"][0] / 100) ** (12 * st3.jahre)) < 1e-9
+assert e["falsche_zeit"]["zahl"] == st3.T - 125 and list(e["je_jahr"]) == ["2021", "2022", "2023"] and abs(np.prod([1 + x["mit_bitcoin"] / 100 for x in e["je_jahr"].values()]) - (1 + q["bitcoin"]["monat"][0] / 100) ** (12 * st3.jahre)) < 1e-9
+assert "schon geöffnet" in scheitert(siegel.oeffnen, r8.FAMILIE, lauf, git_pruefen=False) and not re.search(r"\bnan\b|None", r8s.text())
+print("OK 15: Kurse ab 2021 gibt es nur mit Schlüssel und nur einmal, das Ergebnis gleicht der langsamen Schleife, ein fehlendes ETP stört den Lauf nicht")
+print(f"\nALLE 15 TESTS ZU SUCHE 8 BESTANDEN ({time.time() - T0:.0f} s)")

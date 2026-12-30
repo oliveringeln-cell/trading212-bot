@@ -37,7 +37,7 @@ def _haupt(H: dict, f: str) -> list[str]:
     andere = [a for n in ANDERE for a in (n, n + ", nach der Regel")] + ["Bitcoin halten", "Bitcoin halten, oft angeglichen"]
     out += [f"**Etwas anderes im selben Platz**, Größe wie „{K}“", ""]
     out += tabelle(["", *h], [[a, *(mit(x[a]["gleich"][KANDIDAT], x[a]["vorsprung"][KANDIDAT]) for x in h.values())] for a in andere]
-                   + [["A allein, so viel Einsatz, dass es so tief fällt wie A mit Bitcoin (Größe aus dem Namen)", *(f"{z(x['A mit mehr Einsatz']['monat'][KANDIDAT], 3)} % mit {z(100 * x['A mit mehr Einsatz']['einsatz'][KANDIDAT])} % Einsatz, A mit Bitcoin {z(x['bitcoin']['monat'][KANDIDAT], 3)} %" for x in h.values())]])
+                   + [["A allein, so viel Einsatz, dass es so tief fällt wie A mit Bitcoin (Größe aus dem Namen)", *(f"{z(x['A mit mehr Einsatz']['monat'][KANDIDAT], 3)} % mit {z(100 * x['A mit mehr Einsatz']['einsatz'][KANDIDAT], 0)} % Einsatz, A mit Bitcoin {z(x['bitcoin']['monat'][KANDIDAT], 3)} %" for x in h.values())]])
     x = h[GANZ]
     out += [f"**{GANZ}, alle drei Plätze mit Bremse**", ""] + tabelle(["", *(NAMEN[i].split(", ")[1] for i in GROSS)], [["Bitcoin nach der Regel", *(mit(x["bitcoin"]["gleich"][i], x["bitcoin"]["vorsprung"][i]) for i in GROSS)]]
                                                                       + [[a, *(mit(x[a]["gleich"][i], x[a]["vorsprung"][i]) for i in GROSS)] for a in andere])

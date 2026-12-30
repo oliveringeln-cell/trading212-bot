@@ -75,17 +75,17 @@ def _http(url: str) -> bytes:
         return r.read()
 
 
-def stundenkerzen(von: pd.Timestamp, bis: pd.Timestamp, hole=_http, pause: float = 1.0) -> pd.DataFrame:
+def stundenkerzen(von: pd.Timestamp, bis: pd.Timestamp, hole=_http, pause: float = 1.0, versuche: int = 4) -> pd.DataFrame:
     """Alle Stundenkerzen von `von` bis `bis` (Beginn der letzten Kerze). Gefragt wird nie nach einer späteren Zeit."""
     a, ende, z = int(von.timestamp()), int(bis.timestamp()), []
     while a <= ende:
         b = min(a + 999 * STUNDE, ende)
-        for versuch in range(4):
+        for versuch in range(versuche):
             try:
                 z += json.loads(hole(BITSTAMP.format(a, b)))["data"]["ohlc"]
                 break
             except Exception as e:
-                if versuch == 3:
+                if versuch == versuche - 1:
                     raise
                 print(f"  noch einmal nach {type(e).__name__}", flush=True)
                 time.sleep(5 * (versuch + 1))
