@@ -7,15 +7,17 @@ Start:  python tests/test_bot_luecken_2.py   (aus dem Projektordner, venv aktiv)
 import sqlite3
 import threading
 import time
+from types import SimpleNamespace
 
 import httpx
-from bot_hilfen import MELDUNGEN, S, UHR, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufsignal, nah, trade
+from bot_hilfen import MELDUNGEN, S, UHR, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufe, kaufsignal, nah, trade
 from test_bot_luecken import AAA, DEPOT, beide, depot_hinkt, eintragen, mensch, minuten, position, verkauft, verschwindet
 from test_bot_stop import BRUCH, trend_position
 
 from app import state_file
 
 HISTORIE, OFFENE = "/history/orders", "/equity/orders"
+BBB, CCC = "BBB_US_EQ", "CCC_US_EQ"
 
 
 def kurz_davor(e, name: str, tut) -> None:
@@ -29,14 +31,14 @@ def kurz_davor(e, name: str, tut) -> None:
     setattr(e, name, erst_das)
 
 
-def journal_gesperrt(e):
-    """Verkaeufe lassen sich nicht eintragen, ein anderes Programm hat die Datenbank gesperrt. Rueckgabe: damit geht es wieder."""
-    echt = e.journal.log_exit
+def journal_gesperrt(e, was: str = "log_exit"):
+    """Verkaeufe (mit "log_entry": Kaeufe) lassen sich nicht eintragen, ein anderes Programm hat die Datenbank gesperrt. Rueckgabe: damit geht es wieder."""
+    echt = getattr(e.journal, was)
 
     def gesperrt(*a, **k):
         raise sqlite3.OperationalError("database is locked")
-    e.journal.log_exit = gesperrt
-    return lambda: setattr(e.journal, "log_exit", echt)
+    setattr(e.journal, was, gesperrt)
+    return lambda: setattr(e.journal, was, echt)
 
 
 # ================================================================ Der Mensch hat eigene verkauft, seine Datei stimmt noch nicht
@@ -641,6 +643,289 @@ def test_38_programm_wird_beendet():
     b, e = position()
     e.kill()
     assert e.herunterfahren(0.0) is True
+    b, e = position()
+    e.kill()                                      # der Bot-Thread haengt laenger, als gewartet werden darf: Danach ist die Zeit schon um
+    e._thread = SimpleNamespace(join=lambda timeout: UHR.vor(seconds=timeout + 1.0), is_alive=lambda: False)
+    assert e.herunterfahren(5.0) is True
+
+
+# ================================================================ Kauf mit Zwischenfall
+def test_39_mensch_kauft_im_selben_moment_dieselbe_aktie():
+    """Waehrend der Kauf des Bots laeuft, kauft ein Mensch fuenf Stueck derselben Aktie. Im Depot liegt dann mehr, als der Bot bestellt hat. Es zaehlt, was
+    die Historie zu seiner Order sagt. Antwortet sie nicht, gilt hoechstens die bestellte Menge, und der Bot berichtigt sie, sobald es geht. Sonst stuenden
+    Aktien des Menschen im Journal, und der Bot verkaufte sie irgendwann"""
+    for was, anteil in (("alles gekauft", 1.0), ("halb gekauft", 0.5), ("nicht gekauft", 0.0), ("in der App storniert", 0.0)):
+        for schweigt in (False, True):
+            x = kaufsignal()
+            x.b.limit_nach_s, x.b.limit_anteil = 1.0 if anteil else 9999.0, anteil
+            if schweigt:
+                x.b.stoere("GET", HISTORIE, 500, mal=9999)
+
+            def kauft():
+                UHR.vor(seconds=1)
+                x.b._limit_pruefen()
+                if was == "in der App storniert":
+                    x.b.orders[-1].update(status="CANCELLED", um=UHR.jetzt)
+                x.b.titel[AAA]["kurs"] = 109.5
+                mensch(x.b, 5.0)
+            kurz_davor(x.e.client, "get_position", kauft)
+            x.e._tick(x.st)
+            bestellt, wo = x.b.gesendet[0][1]["quantity"], (was, "Historie schweigt" if schweigt else "Historie antwortet")
+            t = trade(x.e, AAA)
+            assert (t and t["quantity"]) == (bestellt if schweigt else round(bestellt * anteil, 6) or None), (wo, t)
+            if not schweigt and anteil:
+                assert t["entry_price"] == 108.5, (wo, t["entry_price"])
+            if not schweigt and anteil == 1.0:
+                assert not [m for _, m, _, _ in x.b.anfragen if m == "DELETE"], (wo, "wartet und storniert, obwohl schon alles gekauft ist")
+            x.b.stoerungen.clear()
+            UHR.vor(minutes=1)
+            minuten(x.e, 3, x.st)
+            t, soll = trade(x.e, AAA), round(bestellt * anteil, 6)
+            assert (t["quantity"] if t else 0.0) == soll and x.b.menge(AAA) == round(5.0 + soll, 6), (wo, t, x.b.depot)
+            assert [-o["quantity"] for o in x.b.stops(AAA)] == ([soll] if soll else []) and not verkauft(x.b), (wo, x.b.stops(AAA))
+            assert not schweigt or anteil != 0.5 or t["entry_price"] == 108.5, (wo, t["entry_price"])
+
+
+def test_40_kill_oder_pause_im_letzten_moment_vor_dem_kauf():
+    """Jemand drueckt Pause oder den Kill-Switch, waehrend der Bot gerade kauft: direkt vor der Marktorder, oder waehrend Trading 212 die Limit-Order
+    ablehnt. Danach geht keine Order mehr raus. Sonst haette der Bot nach dem Kill-Switch wieder eine Aktie, und niemand passte auf sie auf"""
+    for art in ("market", "limit"):
+        for schalter in ("_stop_event", "_pause_event"):
+            x = kaufsignal({"entry_order_type": art})
+            druecken = getattr(x.e, schalter).set
+            if art == "market":
+                kurz_davor(x.e, "_kauf_vormerken", druecken)
+            else:
+                x.b.stoere("POST", "/limit", lambda: druecken() or httpx.Response(400, json={"code": "limit-orders-not-allowed"}))
+            x.e._tick(x.st)
+            assert not x.b.depot and not [a for a, _ in x.b.gesendet if a == "market"] and not x.e._order_unklar_lesen(), (art, schalter, x.b.gesendet)
+
+
+def test_41_kauf_angenommen_und_in_der_app_storniert():
+    """Trading 212 nimmt den Kauf an, und ein Mensch storniert ihn in der App. Der Bot kann ihn dann nicht mehr selbst stornieren. Es kommt kein Trade ins
+    Journal, auch keiner ueber null Stueck: Der belegte den einzigen Platz. Drueckt jemand den Kill-Switch, wartet der Bot nicht weiter auf den Kauf,
+    sondern storniert ihn sofort"""
+    x = kaufsignal()
+    x.b.limit_nach_s = 9999.0
+    kurz_davor(x.e.client, "get_position", lambda: x.b.orders[-1].update(status="CANCELLED", um=UHR.jetzt))
+    minuten(x.e, 1, x.st)
+    assert trade(x.e, AAA) is None and len(x.b.gesendet) == 1, (trade(x.e, AAA), x.b.gesendet)
+    minuten(x.e, 2, x.st)
+    assert trade(x.e, AAA) is None and x.e._order_unklar_lesen() is None, x.e._order_unklar_lesen()
+    x = kaufsignal()
+    x.b.limit_nach_s = 9999.0
+    kurz_davor(x.e.client, "get_position", x.e._stop_event.set)
+    x.e._tick(x.st)
+    zeiten = {methode: um for um, methode, _, _ in x.b.anfragen if methode in ("POST", "DELETE")}
+    assert zeiten["DELETE"] - zeiten["POST"] < 10.0, zeiten
+
+
+def test_42_absturz_nach_dem_kauf():
+    """Der Bot kauft und stuerzt ab, bevor der Kauf im Journal steht. Dort stehen aeltere Trades, einer davon aus dem Trockenlauf ohne Order-Nummer. Im Depot
+    liegt noch eine andere Aktie, und bis zum Neustart kauft ein Mensch vielleicht dieselbe dazu. Der Bot traegt genau seinen Kauf nach, zum Kurs seiner
+    Order, und setzt dafuer den Stop. Sonst laege seine Aktie ohne Stop im Depot"""
+    for ohne_antwort in (False, True):
+        for dazu in (0.0, 5.0):
+            MELDUNGEN.clear()
+            x = kaufsignal()
+            x.b.neu("CCC_US_EQ", 50.0)
+            x.b.depot["CCC_US_EQ"] = [7.0, 50.0]
+            for nr in ("77", None):
+                x.e.journal.log_entry(ticker="BBB_US_EQ", yf_symbol="BBB", quantity=3.0, entry_price=100.0, entry_reason="frueher", stop_loss=95.0,
+                                      take_profit=110.0, t212_entry_order_id=nr, entry_time="2026-01-05T15:00:00+00:00")
+                x.e.journal.log_exit(x.e.journal.get_open_trade_for_ticker("BBB_US_EQ")["id"], exit_price=101.0, t212_exit_order_id=None, exit_reason="frueher")
+            if ohne_antwort:
+                x.b.stoere("POST", "/limit", "antwort_weg")
+                for pfad in (OFFENE, HISTORIE):
+                    x.b.stoere("GET", pfad, 500, mal=99)
+                x.e._tick(x.st)
+                x.b.stoerungen.clear()
+            else:
+                kurz_davor(x.e, "_kauf_ins_journal", absturz)
+                fehler(KeyboardInterrupt, x.e._tick, x.st)
+            assert trade(x.e, AAA) is None and x.b.depot[AAA][0] > 0
+            if dazu:
+                x.b.titel[AAA]["kurs"] = 109.5
+                mensch(x.b, dazu)
+            UHR.vor(minutes=1)
+            e = bot(x.b, kurse=x.k, einstellungen=x.st, watchlist=x.wl, ordner=x.e.ordner)
+            auf = journal_gesperrt(e, "log_entry")
+            minuten(e, 1, x.st)
+            assert not gemeldet("nachgetragen"), MELDUNGEN
+            auf()
+            minuten(e, 2, x.st)
+            t, soll = trade(e, AAA), x.b.orders[0]["quantity"]
+            assert t and t["quantity"] == soll and nah(t["entry_price"], 108.5), (ohne_antwort, dazu, t, MELDUNGEN)
+            assert [-o["quantity"] for o in x.b.stops(AAA)] == [soll] and gemeldet("nachgetragen") == 1, (ohne_antwort, dazu, x.b.stops(AAA))
+
+
+def test_43_antwort_auf_den_kauf_fehlt_und_die_order_liegt_noch_da():
+    """Beim Kauf fehlt die Antwort, auch die offenen Orders sind nicht abrufbar. Die Order ist angekommen, aber noch nicht ausgefuehrt. Der Bot findet sie im naechsten Durchlauf und storniert sie, sonst
+    kaufte sie irgendwann am Tag, lange nach dem Signal. Danach ist die Kaufsperre wieder weg. Die Kauforder eines Menschen im selben Titel bleibt liegen"""
+    x = kaufsignal()
+    x.b.limit_nach_s = 9999.0
+    x.b.stoere("POST", "/limit", "antwort_weg")
+    x.b.stoere("GET", OFFENE, 500, mal=99)
+    x.e._tick(x.st)
+    x.b.stoerungen.clear()
+    assert x.b._neue_order("LIMIT", {"ticker": AAA, "quantity": 3.0, "limitPrice": 90.0}).status_code == 200
+    assert x.e._order_unklar_lesen() and [o["status"] for o in x.b.orders] == ["NEW", "NEW"], x.b.orders
+    UHR.vor(minutes=1)
+    minuten(x.e, 3, x.st)
+    assert [o["status"] for o in x.b.orders[:2]] == ["CANCELLED", "NEW"] and x.e._order_unklar_lesen() is None, (x.b.orders, x.e._order_unklar_lesen())
+
+
+def test_44_erinnerung_an_die_kaufsperre():
+    """Solange nichts gekauft werden darf, erinnert der Bot daran: alle 24 Stunden, wenn unbekannte Aktien im Depot liegen, alle 6, wenn ein Kauf unklar ist.
+    Dann sagt er auch, ob in dem Titel etwas liegt, das niemandem gehoert. Stimmt die Zahl nicht, gibt ein Mensch die Sperre frei, und eine gekaufte Aktie bleibt
+    ohne Stop. Laesst sich die Sperre nicht speichern, gilt sie trotzdem, und der Bot holt es nach: Ohne Datei koennte sie niemand freigeben"""
+    b, e = position(2.0)
+    e._kaufsperre_setzen(AAA, "Bei Trading 212 liegen 5 Stück", art="bestand")
+    for _ in range(51):
+        UHR.vor(hours=1)
+        assert e._order_unklar_sperre(S, [])
+    assert [text for titel, text in MELDUNGEN if "Einstiege gesperrt" in titel] == ["Bei Trading 212 liegen 5 Stück"] * 2, MELDUNGEN
+    for titel, eigene, im_depot, erwartet in ((AAA, {}, 2.0, "keine unbekannte Position"), (AAA, {}, 3.0, "liegen 1 Stück OHNE"), (AAA, {AAA: 3.0}, 5.0, "keine unbekannte Position"),
+                                              (AAA, {AAA: 2.0}, 5.0, "liegen 1 Stück OHNE"), ("BBB_US_EQ", {}, 1.0, "liegen 1 Stück OHNE")):
+        b, e = position(2.0)
+        eintragen(e, eigene)
+        b.neu("BBB_US_EQ", 50.0)
+        b.depot[titel] = [im_depot, 50.0]
+        e._kaufsperre_setzen(titel, "Test")
+        for _ in range(7):
+            UHR.vor(hours=1)
+            assert e._order_unklar_sperre(S, e.client.get_portfolio())
+        texte = [text for t, text in MELDUNGEN if "Einstiege gesperrt" in t]
+        assert len(texte) == 1 and erwartet in texte[0], (titel, eigene, im_depot, texte)
+    b, e = position()
+    datei, echt = e.ordner / "order_unklar.json", state_file.schreiben
+
+    def voll(*a, **k):
+        raise OSError("Platte voll")
+    state_file.schreiben = voll
+    try:
+        assert not e._kaufsperre_setzen(AAA, "Test") and e._order_unklar_sperre(S, []) and not datei.exists()
+    finally:
+        state_file.schreiben = echt
+    assert e._order_unklar_sperre(S, []) and datei.exists()
+    datei.unlink()
+    assert not e._order_unklar_sperre(S, [])
+
+
+def test_45_unbekannte_aktien_die_zeile_fuer_die_datei():
+    """Neben den 2 Aktien des Bots liegen 3, die niemand eingetragen hat. In der Meldung steht die fertige Zeile fuer data/eigene_bestaende.json mit genau 3.
+    Wer sie mit einer zu grossen Zahl speichert, nimmt dem Bot seine Aktien weg: Er verkaufte sie dann auch am Stop nicht mehr"""
+    b, e = position(2.0, watchlist=[{"yf_symbol": "AAA", "t212_ticker": AAA, "name": "AAA", "market": "US"}])
+    b.depot[AAA][0] += 3.0
+    minuten(e, 3)
+    assert any('{"AAA_US_EQ": 3.0}' in text for _, text in MELDUNGEN) and e._order_unklar_lesen()["art"] == "bestand", MELDUNGEN
+
+
+# ================================================================ Mehrere Titel, Kill-Switch mit Hindernissen
+def zwei_titel(menge: float = 2.0):
+    """Der Bot haelt AAA und BBB, je `menge` Aktien, fuer beide liegt ein Stop im Markt. Ein Mensch hat 7 Aktien von CCC."""
+    b, e = position(menge)
+    kaufe(e, b, BBB, menge, 100.0, 95.0)
+    b.neu(CCC, 50.0)
+    b.depot[CCC] = [7.0, 50.0]
+    minuten(e, 1)
+    assert len(b.stops(AAA)) == len(b.stops(BBB)) == 1
+    return b, e
+
+
+def test_46_titel_fehlt_im_depot_und_daneben_liegen_andere():
+    """AAA fehlt eine Viertelstunde lang im Depot, andere Aktien sind zu sehen. Liegt der Stop dazu noch im Markt, sind die Stuecke noch da, und der Trade
+    bleibt offen. Sonst naehme der Bot den Stop weg und kaufte die naechste Aktie. Ist auch der Stop weg, traegt er den Trade aus, obwohl noch Geld in
+    anderen Aktien steckt, sonst waere der Platz fuer immer belegt. Was ein Mensch in der Zeit von BBB verkauft, traegt er wie immer aus. Drueckt in dem
+    Moment jemand den Kill-Switch, bucht der Durchlauf nichts mehr, das macht dann der Kill-Switch"""
+    for fall in ("Stop liegt noch", "Stop auch weg", "Kill-Switch"):
+        b, e = zwei_titel()
+        del b.depot[AAA]
+        if fall != "Stop liegt noch":
+            b.stops(AAA)[0].update(status="CANCELLED", um=UHR.jetzt)
+            b.stoere("GET", OFFENE, lambda: httpx.Response(200, json=[]), mal=999)
+        if fall == "Kill-Switch":
+            minuten(e, 9)
+            e._stop_event.set()
+            e._reconcile_journal(e.client.get_portfolio(), S, 350.0)
+            assert trade(e, AAA), geschlossen(e)
+            continue
+        minuten(e, 12)
+        assert bool(trade(e, AAA)) == (fall == "Stop liegt noch"), (fall, MELDUNGEN)
+        for o in b.stops(BBB):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        assert b._neue_order("MARKET", {"ticker": BBB, "quantity": -2.0}).status_code == 200
+        minuten(e, 2)
+        assert trade(e, BBB) is None and b.menge(CCC) == 7.0, (fall, geschlossen(e), MELDUNGEN)
+
+
+def test_47_kill_switch_die_zweite_aktie_auch():
+    """Bei AAA sendet der Kill-Switch nichts: Der Verkauf ist schon unterwegs, der Stop im Markt hat wohl gerade verkauft, oder das Journal ist nicht lesbar
+    und der Stop weg. BBB verkauft er trotzdem. Sonst bliebe sie liegen, und nach dem Kill-Switch passt kein Durchlauf mehr auf sie auf"""
+    for fall in ("unterwegs", "Stop hat verkauft", "ohne Journal"):
+        b, e = zwei_titel()
+        if fall == "unterwegs":
+            echt, b._fuehre_aus = b._fuehre_aus, lambda *a: None
+            b.titel[AAA]["kurs"] = 94.9
+            minuten(e, 1)
+            b._fuehre_aus = echt
+            b.gesendet.clear()
+        else:
+            b.historie_nach_s = 9999.0
+            b.kurs(AAA, 94.5)
+        if fall == "ohne Journal":
+            e.journal.get_all_open_trades = journal_kaputt
+        r = e.kill()
+        assert [(o["ticker"], -o["quantity"]) for art, o in b.gesendet if art == "market"] == [(BBB, 2.0)], (fall, b.gesendet, r)
+        assert BBB in r["closed_positions"] and len([x for x in r["errors"] if x.startswith(AAA)]) == 1 and b.menge(CCC) == 7.0, (fall, r)
+
+
+def journal_kaputt(*a, **k):
+    raise sqlite3.DatabaseError("database disk image is malformed")
+
+
+def test_48_kill_switch_ohne_journal_sagt_was_noch_da_ist():
+    """Das Journal ist nicht lesbar. Der Kill-Switch verkauft, was sicher dem Bot gehoert, und nennt den Rest mit Stueckzahl. Was ein Mensch als seins eingetragen
+    hat, zaehlt nicht dazu: Sonst verkaufte er in der App seine eigenen Aktien, weil der Bot es ihm gesagt hat"""
+    for alles in (False, True):
+        b, e = zwei_titel()
+        b.neu("DDD_US_EQ", 50.0)
+        b.depot["DDD_US_EQ"] = [4.0, 50.0]
+        b.depot[AAA][0] += 1.0
+        eintragen(e, {"DDD_US_EQ": 4.0, CCC: 5.0, AAA: 1.0})
+        e.journal.get_all_open_trades = journal_kaputt
+        r = e.kill(liquidate_all=alles)
+        text = next(x for x in r["errors"] if "Journal nicht lesbar" in x)
+        assert f"sicher dem Bot gehört: {AAA}, {BBB}." in text, r
+        assert ("Im Depot liegen noch 2 Stück CCC_US_EQ. Was davon" in text) == (not alles) == ("ob noch etwas liegt" not in text), (alles, text)
+        assert not b.depot if alles else b.depot == {AAA: [1.0, 100.0], CCC: [7.0, 50.0], "DDD_US_EQ": [4.0, 50.0]}, (alles, b.depot)
+    b, e = position()
+    e.journal.get_all_open_trades = journal_kaputt
+    text = next(x for x in e.kill()["errors"] if "Journal nicht lesbar" in x)
+    assert "ob noch etwas liegt" in text and not b.depot, text
+
+
+def test_49_kill_switch_nach_unterbrochenem_kauf():
+    """Der Bot ist mitten im Kauf abgestuerzt, die Aktie liegt im Depot, aber nicht im Journal. Jemand drueckt den Kill-Switch, und das Depot antwortet nicht
+    gleich. Er versucht es noch einmal, findet den Kauf und verkauft ihn mit. Geht dabei oder beim Aufraeumen der Stops etwas schief, verkauft er
+    trotzdem und sagt, was er verkauft hat"""
+    x = kaufsignal()
+    kurz_davor(x.e, "_kauf_ins_journal", absturz)
+    fehler(KeyboardInterrupt, x.e._tick, x.st)
+    UHR.vor(minutes=1)
+    e = bot(x.b, kurse=x.k, einstellungen=x.st, watchlist=x.wl, ordner=x.e.ordner)
+    kurz_davor(e, "_kill_kauf_klaeren", lambda: kurz_davor(e.client, "get_portfolio", kaputt))
+    r = e.kill()
+    assert not x.b.depot and r["closed_positions"] == [AAA], (x.b.depot, r)
+    for name in ("_order_unklar_lesen", "_verwaiste_stops_stornieren"):
+        b, e = position(2.0)
+        kurz_davor(e, name, kaputt)
+        r = e.kill()
+        assert not b.depot and r["closed_positions"] == [AAA], (name, b.depot, r)
+
+
+def kaputt(*a, **k):
+    raise RuntimeError("kaputt")
 
 
 # ================================================================ Absturz
