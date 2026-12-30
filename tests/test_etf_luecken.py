@@ -3478,15 +3478,23 @@ def test_223_sperrdatei_kaputt_gespeichert_waehrend_einer_frage():
 
 
 def test_224_nach_dem_kill_switch_keine_falsche_erklaerung():
-    """Die Antwort auf den Verkauf des Kill-Switch geht verloren, angekommen ist er nie. Dass das offen ist, hat der Mensch schon erfahren. Startet
-    der Bot danach wieder, wartet er bis zum naechsten Handelstag. Er behauptet dabei nicht, das Programm sei beim Senden abgestuerzt. Dann
-    steht fest, dass nichts verkauft ist, und er macht mit seinem Plan weiter."""
-    w = halten(); w.b.plan = ["unklar_weg"]; zu, fehler, _ = druecken(w)
-    assert not zu and any("Verkauf von 5 Stück ist schon unterwegs" in f and "ungeklärt" in f for f in fehler), (zu, fehler)
-    w.neustart(); w.tick(14)
-    assert w.zustand["notverkauf"] and w.journal == 5.0 and not meldung("Das Programm endete genau beim Senden"), (w.zustand, MELDUNGEN)
-    morgen(w)
-    assert w.zustand["notverkauf"] == [] and w.zustand["erledigt"] and w.journal == w.broker == 5.0 and w.b.nr == 2, (w.zustand, w.orders)
+    """Die Antwort auf den Verkauf des Kill-Switch geht verloren, oder beim Senden passiert etwas Unerwartetes. Angekommen ist er nie. Dass das offen
+    ist, hat der Mensch schon erfahren. Startet der Bot danach wieder, wartet er bis zum naechsten Handelstag. Er behauptet dabei nicht, das
+    Programm sei beim Senden abgestuerzt. Dann steht fest, dass nichts verkauft ist, und er macht mit seinem Plan weiter."""
+    for unerwartet in (False, True):
+        w = halten(); w.b.plan = ["unklar_weg"]
+        if unerwartet:
+            def senden(*a, _echt=w.b.place_market_order):
+                with contextlib.suppress(Exception):
+                    _echt(*a)
+                raise ValueError("Antwort nicht zu verstehen")
+            w.b.place_market_order = senden
+        zu, fehler, _ = druecken(w)
+        assert not zu and any("Verkauf von 5 Stück ist schon unterwegs" in f and "ungeklärt" in f for f in fehler), (unerwartet, zu, fehler)
+        w.neustart(); w.tick(14)
+        assert w.zustand["notverkauf"] and w.journal == 5.0 and not meldung("Das Programm endete genau beim Senden"), (unerwartet, w.zustand, MELDUNGEN)
+        morgen(w)
+        assert w.zustand["notverkauf"] == [] and w.zustand["erledigt"] and w.journal == w.broker == 5.0 and w.b.nr == 2, (unerwartet, w.zustand, w.orders)
     print("OK 224: nach dem Kill-Switch erklaert der Bot eine verlorene Antwort nicht mit einem Absturz")
 
 
@@ -3545,6 +3553,17 @@ def test_228_bis_zum_abend_war_der_bestand_unklar():
     w.b.pos[TK], w.b.historie_weg = (5.0, 100.0), False; w.am("2027-01-13 17:01")
     assert w.orders == [5.0] and meldung("Grund: Der Bestand im Depot ist noch nicht geklärt"), MELDUNGEN
     print("OK 228: der Bestand war bis zum Abend unklar -> das steht in der Meldung")
+
+
+def test_229_ein_hauch_zu_wenig_und_der_mensch_verkauft():
+    """Im Depot liegen 4,995 Stueck, im Journal stehen 5: So ein halber Euro vom Runden stoert den Bot nicht. Jetzt verkauft der Mensch 2 davon, und
+    genau das steht in der Order-Historie. Der Bot traegt die 2 aus und meldet es. Er fragt nicht nach, nur weil der halbe Euro noch fehlt."""
+    w = halten(); w.b.pos[TK] = (4.995, 100.0); w.tick(2)
+    assert w.journal == 5.0 and not MELDUNGEN, (w.journal, MELDUNGEN)
+    mensch(w, -2.0); w.tick(12)
+    assert w.verkauft() == [(2.0, 100.0)] and w.journal == 3.0 and not w.zustand.get("frage"), (w.verkauft(), MELDUNGEN)
+    assert meldung("2 Stück außerhalb des Bots verkauft") and len(MELDUNGEN) == 1 and vom_bot(w) == 5.0, MELDUNGEN
+    print("OK 229: ein Hauch zu wenig im Depot -> ein Verkauf von Hand wird trotzdem gebucht")
 
 
 if __name__ == "__main__":
