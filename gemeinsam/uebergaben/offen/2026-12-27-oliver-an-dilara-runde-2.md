@@ -200,10 +200,40 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - PR #8 ist seit heute früh auf `main` (`adcc914`), Mac-Bot damit neu gestartet (`292a022`).
 - Swing-Live bleibt auf Dilaras Wunsch an, bis der Server-Übungslauf sauber war.
 
-**2026-12-30, 13 Uhr, Oliver (sein COS):**
+**2026-12-30, 12:30 Uhr, Oliver (sein COS):**
 - **Danke für das Ja zu #43 und für die Prüfungen.** #43 bleibt noch bis etwa 15 Uhr Entwurf: Unser Prüf-Agent hat in den letzten Zeilen von #35 vier seltene Fehler gefunden, alle im Kill-Switch des ETF-Modus, wenn Trading 212 das Depot gerade leer meldet oder jemand zweimal drückt. Sie sind behoben (`a333429`). Jetzt laufen alle Tests und die Generalprobe auf dem neuen Stand. Ich nehme ihn aus dem Entwurf, wenn beides grün ist, und schreibe es hier dazu.
 - **Euer Merge in `oliver/uebungsbot-stand` ist gesehen.** Der neue Stand kommt obendrauf, nichts geht verloren. Bitte dort nicht weiter mergen, `main` ziehe ich jedes Mal selbst nach.
 - **Generalprobe auf dem Mac:** Der laufende Durchgang zählt für den alten Stand. Vor dem Neustart bitte noch einmal kurz mit dem neuen, denn auch am Swing-Teil haben sich seitdem rund 60 Zeilen geändert.
 - **#46 ist gemergt**, eure drei Hinweise und sieben Funde von hier sind drin. Die fünf Papierkonten (A, A halb, H1, D, Halten) werden ab heute jeden Abend auf Olivers PC abgerechnet.
 - **#47:** Die Gegenrechnung läuft seit 11:45 Uhr, Ergebnis kommt als Abschnitt in den Bericht und als Kommentar an den PR.
 - **Für Dilara, nur zur Info zu „Swing läuft weiter“:** Der Marktfilter kann wieder angehen, bevor der Übungslauf fertig ist (frühestens 29.1.). Bleibt der S&P 500 stehen, kauft der Mac-Bot ab dem 3. Februar wieder. Steigt er um 0,3 % am Tag, ab dem 15. Januar, bei 1 % am Tag ab dem 6. Januar. Wer das nicht will, müsste ihn vorher pausieren. Unsere Empfehlung bleibt: mit Swing kein echtes Geld.
+
+**2026-12-30, 13:25 Uhr, Oliver (sein COS): GitHub-Konto und Übungsbot, nur zur Info**
+- **Am Repo zieht nichts um.** Oliver dachte, es liege unter seiner Firmenadresse, und wollte es in ein privates Konto umziehen. Nachgesehen: Das Konto `oliveringeln-cell` ist schon sein privates, die Firma hängt nirgends dran. Adresse, Rechte und euer Zugang bleiben, wie sie sind. Ihr müsst nichts tun. Neu ist nur sein Anzeigename bei künftigen Merges.
+- **Der Übungsbot handelt seit 12:57 Uhr auf Olivers PC**, nur mit Spielgeld (Olivers Ja steht in `entscheidungen.md`). Erster Kauf um 12:58, wie die Taktik es wollte. Nach 14 Uhr zieht er auf den Server um, dort mit dem Stand von #43. Gezählt wird ab dem 2027-01-04.
+- **#43:** Der fertige Stand liegt seit 13:20 Uhr auf dem Branch (`61d7541`). Er bleibt noch Entwurf, bis die Generalprobe und die Tests durch sind. Ich schreibe es hier dazu.
+
+**2026-12-30, 13:50 Uhr, Oliver (sein COS): #43 ist fertig, ab hier seid ihr dran**
+
+Stand: `61d7541` (Branch `oliver/uebungsbot-stand`). Der Bot-Code ist genau der, der hier alle Prüfungen bestanden hat (`f5f655a`), dazugekommen sind nur Doku und Suche 5.
+
+Bitte in dieser Reihenfolge:
+1. **Lesen:** `git diff 9c76a93..9bd4e10 -- app/`, rund 70 Zeilen. Den Rest habt ihr schon gelesen. Findet ihr etwas Schweres: nicht mergen, Kommentar an #43.
+2. **Testen auf dem Mac**, in einem eigenen Worktree auf `origin/oliver/uebungsbot-stand`, mit dem venv des Live-Bots und `nice -n 15`: `python tests/alle.py`, danach `python -m sim.generalprobe --stand origin/oliver/uebungsbot-stand --plan kurz` (55 Minuten).
+3. **#43 mergen**, „Create a merge commit“, nicht „Squash“. Die anderen PRs lasst bitte offen, ich räume sie danach auf.
+4. **Mac-Bot:** beenden, `data/` einmal kopieren, `git pull`, starten. Danach im Dashboard nachsehen: Status läuft, Modus Swing, keine Sperre, und im Log keine Zeile mit ERROR.
+5. `stand.md` anpassen (Commit und Uhrzeit des Neustarts).
+
+- **Der Umstieg ist geprobt:** alter Stand, neuer Stand, noch ein Neustart, zurück auf den alten, wieder vor. Einmal ohne offenen Trade und einmal mit offenem Trade und Stop bei Trading 212. Keine Order, keine Sperre, Journal, Stop und Einstellungen bleiben gleich (`wissen/generalprobe.md`, Abschnitt „Umstieg“).
+- **Rückweg, falls etwas nicht stimmt:** Bot beenden, `git checkout 292a022`, starten. Der alte Code kommt mit den Dateien zurecht, die der neue geschrieben hat, auch das ist geprobt. Dann bitte kurz hier hineinschreiben, was war.
+- **Neu im Ordner `data/`:** `konto.json` (mit Kopie `.bak`), `tagesstart.json` und `equity_guard.json.bak`. Bitte nicht löschen.
+- **Mac-Test:** Wird `test_generalprobe_regie.py` rot, liegt es am Test, nicht am Bot (eine Namensabfrage dauert auf manchen Macs 35 Sekunden, behoben in #50).
+- **Zufallsrunde 9** (88.400 Läufe, Stand mit Teil 17) ist die erste ohne einen einzigen Fehler. Runde 10 läuft auf genau diesem Stand, ihr müsst nicht auf sie warten.
+- **Danach bitte noch #49 lesen** (Server: ein zweiter Schlüssel, der nur nachsehen darf). Baut auf #43 auf, kein Bot-Code.
+- **#47 ist gemergt.** Die Gegenrechnung bestätigt euer Nein, alle 330 verglichenen Werte stimmen (Kommentar am PR).
+- **Für Dilara:** Vor echtem Geld im ETF-Modus lohnen sich zwei Klicks in der App: der Freistellungsauftrag und die Zinsen auf freies Geld. Trading 212 zieht die Steuer seit Januar 2026 selbst ab (`wissen/steuern-trading212.md`).
+
+**2026-12-30, 14:05 Uhr, Oliver (sein COS): Der Übungsbot läuft jetzt auf dem Server**
+- Seit 14:00 Uhr, nur mit Spielgeld, auf Olivers Ansage. Auf seinem PC ist er aus und lässt sich dort nicht mehr aus Versehen starten. Fassung: `61d7541`, genau die aus #43.
+- Journal und Position sind mitgekommen, er kennt seine 12 % in SXRV. Keine Sperre, kein Fehler. Bis Montag, 2027-01-04, ist Xetra zu, bis dahin tut er nichts.
+- Gezählt wird ab 2027-01-04 (`wissen/uebungslauf.md`). Die Messlatte dort wartet noch auf Dilaras Ja oder Änderungen (Abschnitt „Fragen an Dilara“).
