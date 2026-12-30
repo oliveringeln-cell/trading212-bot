@@ -1955,6 +1955,21 @@ def test_102_mensch_verkauft_seine_aktien_und_spaeter_kommt_der_stop():
     assert trade(e, AAA) is None and not b.depot and gemeldet(f"Verkauf {AAA}") == 1 and not gemeldet("von Hand verkauft"), MELDUNGEN
 
 
+def test_104_kill_switch_gut_eine_minute_nach_dem_stop():
+    """Der Bot haelt 2, ein Mensch 3 nicht eingetragene. Der Stop im Markt verkauft die 2, und die Order-Historie antwortet nicht. Gut eine Minute spaeter drueckt
+    jemand den Kill-Switch. Der Bot sendet nichts und meldet, dass im Depot nicht liegt, was er erwartet. Hielte er die Wartezeit fuer den Stop schon fuer
+    vorbei, verkaufte er 2 Aktien des Menschen"""
+    b, e = position(2.0)
+    b.depot[AAA][0] += 3.0
+    minuten(e, 12)
+    b.stoere("GET", HISTORIE, 500, mal=999)
+    b.kurs(AAA, 94.5)
+    minuten(e, 1)
+    UHR.jetzt += 70
+    r = e.kill()
+    assert not verkauft(b) and b.menge(AAA) == 3.0 and "nicht gesendet" in str(r["errors"]), (verkauft(b), b.depot, r)
+
+
 # ================================================================ Absturz
 def absturz(*a, **k):
     raise KeyboardInterrupt("Stromausfall")
