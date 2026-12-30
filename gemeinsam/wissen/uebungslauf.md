@@ -97,6 +97,7 @@ sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/
 | Wie weit liegen An- und Verkaufskurs um 9:15 Uhr auseinander? | So viel kosten ein Kauf und ein Verkauf zusammen, auch ohne Gebühren | An drei Tagen um 9:15 Uhr beide Kurse in der App ablesen: (Kaufkurs − Verkaufskurs) / Verkaufskurs × 10.000 = Basispunkte. Mit dem Punkt „Kosten“ vergleichen | offen |
 
 ## Grenzen
+- Der Server startet den Bot auch von selbst neu: nach einem Update um 02:30 Uhr UTC (ganzer Server) oder zwischen 6 und 7 Uhr UTC (nur die betroffenen Dienste, gesehen am 2026-12-30 um 06:11). Beides liegt vor dem Handel und ist harmlos. Im Log steht es als Neustart, das ist keine der vier Störungen.
 - Ob das Übungskonto Orders genauso ausführt wie das echte Konto, weiß niemand. Kosten und Tempo dort sind ein Anhaltspunkt, kein Beweis.
 - Den Kurs im Moment der Order schätzt das Werkzeug aus 5-Minuten-Kerzen. Bei einer einzelnen Order kann das einige Basispunkte danebenliegen. Der Mittelwert zählt.
 - Der Bot und die zweite Rechnung nehmen beide die Nasdaq-Kurse von Yahoo. Ist dort ein Kurs falsch, merkt es keine von beiden.

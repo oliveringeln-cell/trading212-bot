@@ -81,7 +81,7 @@ Für Übungskonto und Server, vor jedem Neustart mit neuem Code:
 
 ## Server `tradebot-1`
 - Hetzner, Nürnberg, Ubuntu 24.04. Adresse und Zugang hat Oliver, sie stehen bewusst nicht hier.
-- Anmeldung nur per SSH-Schlüssel, Root und Passwort gesperrt, Firewall nur SSH offen, automatische Updates mit Neustart um 02:30 UTC. Nach einem Update startet Ubuntu betroffene Dienste auch einzeln neu, zwischen 6 und 7 Uhr UTC (gesehen am 2026-12-30 um 06:11, alle Bot-Dienste auf einmal). Das liegt vor dem Handel und ist harmlos, steht aber als Neustart im Log.
+- Anmeldung nur per SSH-Schlüssel, Root und Passwort gesperrt, Firewall nur SSH offen, automatische Updates mit Neustart um 02:30 UTC.
 - Bot in `/opt/tradebot/trading212-bot`, Benutzer `tradebot`, Dienst `tradebot.service` (ausgeschaltet).
 - Das Dashboard ist nur über einen SSH-Tunnel erreichbar, nie offen ins Internet stellen.
 - Der Server darf das Repo nur lesen.
