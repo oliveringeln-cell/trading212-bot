@@ -1,6 +1,6 @@
 """Tests für die Taktik-Suche (sim/suche): Rechner, Signale, Zukunftsblick, Bewertung, Mutation, Zufallsmärkte, Siegel.
 Künstliche Daten, kein Netzwerk, keine Datenbank, kein Broker.   Start:  python tests/test_suche.py"""
-import json, os, pathlib, sys, tempfile, time
+import json, os, pathlib, subprocess, sys, tempfile, time
 from dataclasses import replace
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 T0 = time.time()
@@ -349,7 +349,49 @@ try:
 except ZeroDivisionError:
     pass
 assert abgelehnt(siegel.oeffnen, "kaputt", rechne, git_pruefen=False)                       # auch nach einem Absturz kein zweiter Versuch
-print("OK 10: Siegel öffnet nur mit bestandenen Gates, p <= 5 % und Commit, genau einmal")
+
+
+# Der Commit allein reicht nicht: Genau diese Fassung muss auf GitHub liegen. „GitHub“ ist hier ein leerer Ordner nebenan.
+def git(*a, wo=None):
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", *a],
+                   cwd=wo or KOPIE, check=True, capture_output=True, text=True)
+
+
+def grund():
+    """Warum das Siegel zu bleibt. Leer = es ging auf."""
+    try:
+        siegel.oeffnen("github", lambda taktik, s: gesehen.append("github") or dict(ok=1))
+    except siegel.SiegelFehler as fehler:
+        return str(fehler)
+    return ""
+
+
+KOPIE, GITHUB, WEG = TMP / "kopie", TMP / "github.git", TMP / "github-weg.git"
+git("init", "--quiet", "--bare", str(GITHUB), wo=TMP)
+git("init", "--quiet", str(KOPIE), wo=TMP)
+git("checkout", "--quiet", "-b", "suche")
+git("remote", "add", "origin", str(GITHUB))
+siegel.ORDNER, vorher = KOPIE / "siegel", siegel.ORDNER
+datei = siegel.festschreiben("github", e["bester"], gut)
+assert "noch nicht committet" in grund()
+git("add", "."), git("commit", "--quiet", "-m", "festgeschrieben")
+assert "nicht auf GitHub" in grund()                                                        # den Zweig gibt es dort noch gar nicht
+git("push", "--quiet", "origin", "suche")
+datei.write_text(datei.read_text(encoding="utf-8").replace('"varianten": 8', '"varianten": 9'), encoding="utf-8")
+git("commit", "--quiet", "-am", "nachträglich geändert")
+assert "nicht auf GitHub" in grund()                                                        # dort liegt eine andere Fassung
+git("push", "--quiet", "origin", "suche")
+git("checkout", "--quiet", "-b", "anderer")
+assert "nicht auf GitHub" in grund()                                                        # dieser Zweig ist nicht dort
+git("checkout", "--quiet", "--detach", "suche")
+assert "nicht auf GitHub" in grund()                                                        # gar kein Zweig
+git("checkout", "--quiet", "suche")
+GITHUB.rename(WEG)
+assert "nicht auf GitHub" in grund() and "github" not in gesehen and siegel.lies("github")["geoeffnet"] is None      # keine Antwort heißt nein
+WEG.rename(GITHUB)
+assert grund() == "" and gesehen.count("github") == 1 and "schon geöffnet" in grund()       # alles beisammen: geht auf, genau einmal
+siegel.ORDNER = vorher
+print("OK 10: Siegel öffnet nur mit bestandenen Gates, p <= 5 % und genau der Fassung, die auf GitHub liegt, und nur einmal")
 
 # ------------------------------------------------------------------ 11 Bericht: spätere Ausführung, Hebel-Nachbau, ganzer Text
 nq, gm, z2 = R["nasdaq"], R["geldmarkt_us"], bericht.zweifach(R)
