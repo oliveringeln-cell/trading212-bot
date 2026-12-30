@@ -4,6 +4,8 @@ Nur von Dilara oder Oliver bestätigt. Neueste oben. Überholtes nicht löschen,
 
 | Datum | Wer | Entscheidung | Grund | Status |
 |---|---|---|---|---|
+| 2026-12-30 | Dilara | Mac-Live-Bot auf `main` `292a022` aktualisiert (gegenüber vorher nur PR #8 im Bot-Code, `settings.json` gleich) und neu gestartet. Vorher Tests `test_engine_paths`, `test_swing`, `test_doppelte_orders`, `test_settings_split` grün, keine offene Position | Absicherung gegen doppelte Orders vor 2027-01-06 aktiv | gilt |
+| 2026-12-30 | Dilara | PR #8 (Orders höchstens einmal, unklarer Kauf sperrt Einstiege) nach `main` gemergt (`adcc914`). Neustart des Mac-Bots damit **nicht** freigegeben | Review bestanden, Frist vor 2027-01-06 | gilt |
 | 2026-12-27 | Dilara | **Übungskonto:** Dilara erzeugt einen API-Schlüssel aus dem Übungskonto („Practice“) für den Server und gibt ihn nur direkt an Oliver (nie Chat, Repo, Screenshot) | Bot auf dem Server zuerst mit Spielgeld und echtem Order-Weg prüfen | gilt |
 | 2026-12-27 | Dilara | **Echtes Geld auf dem Server** erst nach einem sauberen Übungslauf, und dann nur auf Dilaras eigene Ansage im Chat (erst Mac aus, dann Server an). Keine Vorab-Freigabe | Nie zwei Live-Instanzen, Server erst beweisen lassen | gilt |
 | 2026-12-27 | Dilara | **H1 nur Papier**, kein echtes Geld, bis die Gegenrechnung (B4) vorliegt und Dilara neu entscheidet | Kein Stop, bis 100 % in einem ETF, Rücksetzer ~15 % über Kill-Switch 10 % | gilt, bestätigt Papier-Entscheidung vom 2026-12-18 |

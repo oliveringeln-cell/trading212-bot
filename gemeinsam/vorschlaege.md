@@ -14,7 +14,7 @@ Gegliedert nach den Abteilungen aus `organisation.md`. Ziel, OKRs, Organisation,
 - 2026-12-27 Olivers Claude: Mit der Swing-Taktik kein echtes Geld mehr. Der echte Bot verdient damit über zehn Jahre nichts (im Mittel −1,7 %, `wissen/replay.md`). Entscheidet Dilara.
 
 ## Simulation
-- noch nichts
+- 2026-12-30 Olivers Claude (Suche 6): Das Gate „Calmar besser als Halten“ künftig bei gleichem größten Rücksetzer rechnen. Heute fällt eine Taktik schon wegen eines kleinen Einsatzes schlechter aus: A besteht 2013–2020 bei doppelten Kosten mit vollem Einsatz (0,846 gegen 0,835), mit halbem nicht (0,825). Nur für neue Familien, nicht rückwirkend und nicht für Ideen, deren Ergebnis bis 2020 bekannt ist, also auch nicht für Trendfonds. Freies Geld wird auf beiden Seiten gleich verzinst. Die Latte sinkt damit von 0,835 auf 0,77 bis 0,79 (`wissen/taktik-suche-6.md`). Entscheidet Oliver.
 
 ## Entwicklung
 - 2026-11-24 Dilara: Bezahlter Echtzeit-Datenfeed, sie hat Bereitschaft signalisiert. Vorher klären, ob das kostenlose Twelve Data für US-Aktien reicht.

@@ -49,6 +49,37 @@ Der Haken: Nach kurzen Einbrüchen kommt A zu spät zurück. Von den zehn Einbr�
 
 „Je Risiko besser“ heißt: Jahresrendite geteilt durch größten Rücksetzer ist höher als beim Halten.
 
+## Wie oft löst der Not-Aus aus?
+Der Not-Aus bei 10 % unter dem Hoch verkauft nichts. Er sperrt nur neue Käufe, bis ein Mensch ihn freigibt. Mit 50 % Einsatz hätte er so oft ausgelöst:
+
+| | Nasdaq in Euro, 1972–2020 | US-Gesamtmarkt, 1927–2020 |
+|---|---|---|
+| Not-Aus | 8-mal, etwa alle 6 Jahre | 6-mal, etwa alle 16 Jahre |
+| Rendite, Freigabe am nächsten Tag | 5,4 % im Jahr | 4,2 % |
+| Freigabe nach einem Monat | 5,3 % | 4,2 % |
+| Freigabe nach einem Jahr | 4,8 % | 4,3 % |
+| **nie freigegeben** | **0,4 %** | **0,2 %** |
+
+- **Er wird irgendwann auslösen, und das ist kein Fehler des Bots.** Teuer wird es nur, wenn niemand ihn freigibt. Deshalb muss die Meldung bei einem Menschen ankommen (Tagesmeldung, PR #40).
+- **Den Einsatz automatisch senken, wenn das Konto dem Not-Aus nahe kommt, lohnt sich nicht.** Neun Varianten gerechnet („Abstands-Bremse“ im Suchprotokoll): Auf dem Nasdaq brachten alle weniger als ein kleinerer fester Einsatz mit demselben Rücksetzer.
+- Wer den Not-Aus fast nie sehen will, braucht rund 30 % Einsatz statt 50 %: einmal in 49 Jahren, dafür 3,3 statt 5,4 % im Jahr. Das entscheidet Dilara.
+
+### Einsatz und Schwelle gehören zusammen
+Nasdaq in Euro, 1972–2020 (49 Jahre), Freigabe nach einem Monat:
+
+| Einsatz | Rendite im Jahr | Größter Rücksetzer | Not-Aus bei 10 % | bei 15 % | bei 20 % |
+|---|---|---|---|---|---|
+| 30 % | 3,3 % | 10 % | 1-mal | nie | nie |
+| **50 % (heute)** | 5,4 % | 18 % | **8-mal** | 1-mal | nie |
+| 75 % | 8,0 % | 26 % | 25-mal | 8-mal | 2-mal |
+| 100 % | 10,4 % | 33 % | 45-mal | 20-mal | 6-mal |
+
+Auf dem US-Gesamtmarkt seit 1927 sieht es fast gleich aus: mit 50 % Einsatz 6-mal bei 10 %, einmal bei 15 %, nie bei 20 %.
+
+- **Faustregel:** Liegt die Schwelle bei rund einem Drittel des Einsatzes, löst der Not-Aus im normalen Auf und Ab fast nie aus. Dann heißt er wirklich „hier stimmt etwas nicht“.
+- **Für heute (50 % und 10 %) ist nichts zu tun.** Er löst etwa alle 6 Jahre auch ohne Fehler aus, und das kostet höchstens 0,2 Prozentpunkte im Jahr, wenn ihn jemand innerhalb eines Monats freigibt.
+- **Wer den Einsatz erhöht, muss die Schwelle mitentscheiden.** Mit vollem Einsatz und 10 % stünde der Bot fast jedes Jahr einmal still. Beides ändert nur Dilara.
+
 ## Was daraus folgt
 - A bleibt die Taktik des Bots. Der Grund ist der kleinere Verlust in langen Krisen, nicht eine höhere Rendite.
 - Wer in guten Jahren mit dem Index vergleicht, wird enttäuscht sein. Das ist kein Fehler des Bots.
