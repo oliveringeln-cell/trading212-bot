@@ -4,8 +4,8 @@ Fortsetzung von test_bot_luecken.py. Hier stehen die Ablaeufe, in denen sich ein
 und die Stellen rund um Orders, Stops, Groesse und Sperren, die noch niemand gemessen hatte (gemeinsam/wissen/mutationstests.md).
 Echte Engine und echter Client vor einem nachgebauten Broker (tests/bot_hilfen.py). Kein Netz, kein Konto.
 Start:  python tests/test_bot_luecken_2.py   (aus dem Projektordner, venv aktiv)"""
-from bot_hilfen import MELDUNGEN, S, UHR, alle, bot, gemeldet, trade
-from test_bot_luecken import AAA, beide, mensch, minuten, verkauft
+from bot_hilfen import MELDUNGEN, S, UHR, alle, bot, nah, trade
+from test_bot_luecken import AAA, beide, mensch, minuten, position, verkauft
 
 
 # ================================================================ Der Mensch hat eigene verkauft, seine Datei stimmt noch nicht
@@ -32,6 +32,22 @@ def test_02_stop_loss_wartet_nicht_auf_die_historie():
     b.stoere("GET", "/history/orders", 500, mal=999)
     minuten(e, 1)
     assert verkauft(b) == [2.0] and b.menge(AAA) == 1.0, (verkauft(b), b.depot, MELDUNGEN)
+
+
+def test_03_stop_fuer_den_rest_neben_eigenen():
+    """Der Stop im Markt verkauft nur 1,2 von 2,2 Stueck, den Rest der Order verwirft Trading 212. Daneben liegen 1,1 eigene des Menschen. Sobald die
+    Historie das zeigt, stimmt das Journal wieder, und der Rest bekommt im selben Durchlauf einen neuen Stop, nicht erst eine Minute spaeter"""
+    b, e = position(2.2, 1.1)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    b.historie_nach_s = 90.0
+    b._fuehre_aus(b.stops(AAA)[0], 94.72, 1.2 / 2.2)
+    for _ in range(5):
+        e._tick(S)
+        if trade(e, AAA)["quantity"] < 2.2:
+            break
+        UHR.vor(minutes=1)
+    assert nah(trade(e, AAA)["quantity"], 1.0) and [o["quantity"] for o in b.stops(AAA)] == [-1.0], (trade(e, AAA)["quantity"], b.stops(AAA))
 
 
 if __name__ == "__main__":
