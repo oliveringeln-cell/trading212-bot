@@ -1,6 +1,6 @@
 # Taktik-Suche 10: Kalender auf A
 
-Stand: 2026-12-30 · Oliver · **angemeldet (Commit `4d8d2a3`), Probe vor der ersten echten Variante geschärft, noch keine echte Variante gerechnet** · Werkzeug: `sim/suche/runde10.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv`
+Stand: 2026-12-30 · Oliver · **„Lernen“ gerechnet, Kandidat steht fest, „Prüfen“ noch nicht gerechnet** (angemeldet: Commit `4d8d2a3`) · Werkzeug: `sim/suche/runde10.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv`
 
 **Frage:** Kandidat A hält vom Nasdaq-ETF den Anteil Trend-Drittel × min(1, 20 / s) (Regeltext: `taktik-suche-1.md`). Er kennt nur Kurse. Wird er besser, wenn er an bestimmten Tagen im Jahr mehr oder weniger macht?
 
@@ -9,6 +9,20 @@ Stand: 2026-12-30 · Oliver · **angemeldet (Commit `4d8d2a3`), Probe vor der er
 **Vorher bekannt**
 - Diese Muster stehen in der Liste, *weil* andere sie bis 2015 in genau diesen Kursen gefunden haben. Ein Treffer auf „Lernen“ (bis 2012) ist deshalb kein neuer Beleg. Neu ist nur 2013–2020.
 - Der Monatswechsel allein (H3) ist verworfen und hat die Zeit ab 2021 schon gesehen, A auch. 2022 war ein zweites Präsidentschaftsjahr mit schwachem Sommer.
+
+## Zwischenstand: Der Kandidat aus „Lernen“ (festgehalten, bevor 2013–2020 gerechnet ist)
+**Kandidat: A mal 0 von Mai bis Oktober, außer in der letzten und den ersten drei Sitzungen des Monats** (Gruppe SM). Glatter Vorsprung 0,114 Punkte im Monat, Probe 1: p = 0,05 % (kein einziger von 2.000 Zufalls-Kalendern war so gut). A unverändert stünde bei 38 %, Halten bei 100 %. Eigener Vorsprung 0,122, erste Hälfte 0,27, zweite 0,03, im Plus in 8 von 10 Märkten.
+
+| Beste je Gruppe bis 2012 | glatter Vorsprung | Probe der eigenen Gruppe |
+|---|---|---|
+| Sommer: A mal 0,75 von Mai bis Oktober | 0,032 | 0,2 % |
+| Monatswechsel: außerhalb von „letzte 1 plus erste 3“ A mal 0,5 | 0,093 | 0,05 % |
+| US-Feiertag: auffüllen, nur mit Trend | 0,027 | 0,05 % |
+| Fed-Tag: auffüllen, nur mit Trend | 0,006 | 0,6 % |
+| Wahlzyklus: A mal 0 im zweiten Amtsjahr | 0,015 | 2,2 % |
+| Sommer und Monatswechsel: der Kandidat | 0,114 | 0,05 % |
+
+Weil der Kandidat zu SM gehört, bleibt das Siegel in jedem Fall zu.
 
 ## Die 27 Varianten
 „Sitzung“ = ein Handelstag. „Auffüllen“ = Soll auf min(1, 20 / s), also A ohne die Trend-Drittel, nie über 100 %.
