@@ -57,6 +57,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf in `wissen/betrieb.md`).
 
 ## Erledigt
+- 2026-12-30 Dilara: Practice-API-Schlüssel (Übungskonto) für den Server erzeugt und direkt an Oliver übergeben (Bestätigung im Chat). Nächster Schritt Oliver: Schlüssel auf dem Server eintragen, Übungslauf starten.
 - 2026-12-30 PR #41 gemergt: Taktik-Suche 4, 93 Varianten mit US-Branchen seit 1926. Je Risiko nicht besser als Kandidat A (`wissen/taktik-suche-4.md`). Geprüft von Dilaras Claude, die Hinweise sind drin. Neue Regel: Das Siegel geht nur auf, wenn ein Kandidat schon bis 2020 besser als A war (`wissen/suchregeln.md`). Dazu A auf US-Kursen seit 1927 nachgerechnet (`wissen/a-auf-branchen.md`).
 - 2026-12-30 PR #42 gemergt: Zeugnis für den Übungslauf (`python -m sim.uebung zeugnis`). Es rechnet jeden Tag und jede Order des Übungs-Bots nach und sagt SAUBER, NOCH OFFEN oder NICHT SAUBER (`wissen/uebungslauf.md`). Geprüft von einem Prüf-Agenten, seine Vorschläge sind drin.
 - 2026-12-30 PR #37 gemergt: Generalprobe, das echte Programm in echter Zeit gegen ein nachgebautes Trading 212, mit Absturz, Netzausfall und Kill-Switch. Der Stand von PR #35 besteht drei Handelstage, vier absichtlich kaputte Bots fallen durch (`wissen/generalprobe.md`).
