@@ -495,10 +495,10 @@ def test_30_kill_auch_das_depot_hinkt_nach():
 
 
 # ================================================================ Ein Mensch handelt denselben Titel in der App
-def mensch(b, menge: float, von: str = "IOS") -> dict:
-    """Ein Mensch kauft (+) oder verkauft (-) in der App. Sind dafuer nicht genug Aktien frei, storniert er vorher den Stop des Bots.
-    Jede seiner Orders geht einen Dollar teurer durch als die davor, daran sind sie im Journal zu erkennen."""
-    if -menge > b.frei(AAA):
+def mensch(b, menge: float, von: str = "IOS", ohne_stop: bool = False) -> dict:
+    """Ein Mensch kauft (+) oder verkauft (-) in der App. Sind dafuer nicht genug Aktien frei (oder mit ohne_stop), storniert er vorher den
+    Stop des Bots. Jede seiner Orders geht einen Dollar teurer durch als die davor, daran sind sie im Journal zu erkennen."""
+    if ohne_stop or -menge > b.frei(AAA):
         for o in b.stops(AAA):
             o.update(status="CANCELLED", um=UHR.jetzt)
     assert b._neue_order("MARKET", {"ticker": AAA, "quantity": menge}).status_code == 200
@@ -565,6 +565,7 @@ def test_31_mensch_handelt_denselben_titel():
             ([], [3.0, -4.0, {}], {1: 1.0}, {}),                              # erst nach dem Verkauf eingetragen: eine vom Bot war dabei
             ([], [3.0, -4.0, 2.0, {AAA: 2.0}], {1: 1.0}, {}),                 # ... und danach wieder zwei fuer sich gekauft
             ([], [3.0, -2.0, -2.0, {}], {2: 1.0}, {}),
+            ([], [3.0, -2.5, -1.0, {}], {2: 0.5}, {}),                        # im letzten Verkauf steckt eine halbe vom Bot
             ([], [5.0, -2.0, -3.0, {}, ..., -1.0], {3: 1.0}, {"haelt": 4.0})):      # eigene gekauft und verkauft, spaeter eine vom Bot
         b, e, seine = beide(waehrend, danach, **k)
         minuten(e, 7)
@@ -789,6 +790,32 @@ def test_44_mehr_verkauft_als_im_depot_fehlt():
     minuten(e, 6)
     ist = [(t["quantity"], t["exit_price"], t["t212_exit_order_id"]) for t in geschlossen(e)]
     assert ist == [(0.5, letzter["fillPrice"], str(letzter["id"]))] and trade(e, AAA)["quantity"] == b.menge(AAA) == 1.5, (ist, b.menge(AAA))
+
+
+def test_45_verkauf_von_hand_und_gleich_danach_faellt_der_kurs():
+    """Der Mensch haelt 3 eigene, der Bot 2. In der App storniert er den Stop des Bots und verkauft dessen 2. In der Historie steht das erst drei
+    Minuten spaeter, und schon vorher faellt der Kurs unter den Stop. Der Bot weiss noch nicht, wessen Aktien fehlen, und verkauft nichts: Es
+    waeren die des Menschen. Dann traegt er dessen Verkauf ein"""
+    b, e, _ = beide([], [3.0, {AAA: 3.0}, ..., ..., ...])
+    order = mensch(b, -2.0, ohne_stop=True)
+    order["um"] += 180
+    UHR.vor(seconds=5)
+    minuten(e, 1)
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(e, 8)
+    assert not b.verkaeufe() and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.menge(AAA), trade(e, AAA))
+    assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, order["fillPrice"])], geschlossen(e)
+
+
+def test_46_kill_ohne_depot_nach_dem_verkauf_von_hand():
+    """Der Mensch haelt 3 eigene, der Bot 2. In der App storniert er den Stop des Bots, verkauft dessen 2 und drueckt den Kill-Switch. Das Depot ist
+    gerade nicht abrufbar, in der Historie steht sein Verkauf aber schon: Es geht nichts mehr raus, seine 3 bleiben"""
+    b, e, _ = beide([], [3.0, {AAA: 3.0}, ..., ..., ...])
+    mensch(b, -2.0, ohne_stop=True)
+    UHR.vor(seconds=5)
+    b.stoere("GET", DEPOT, 500, mal=99)
+    r = e.kill()
+    assert not b.verkaeufe() and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.menge(AAA), r)
 
 
 if __name__ == "__main__":
