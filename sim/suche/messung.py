@@ -288,7 +288,8 @@ class Messer:
         X, jahr = self._tafel(m, mit_v), np.minimum(pd.DatetimeIndex(m.tage.astype("datetime64[D]")).year.to_numpy(), 2013)
         for j in np.unique(jahr):
             if j >= min(b):
-                out[jahr == j] = np.exp(X[jahr == j] @ b[max(k for k in b if k <= j)])
+                # Zeile für Zeile statt mit `@`: Das rundet je nach Prozessor und Zahl der Zeilen anders, dann änderten spätere Tage den letzten Bit der früheren
+                out[jahr == j] = np.exp((X[jahr == j] * b[max(k for k in b if k <= j)]).sum(axis=1))
         return out
 
 
