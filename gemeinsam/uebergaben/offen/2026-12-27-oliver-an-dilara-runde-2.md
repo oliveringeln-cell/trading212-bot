@@ -248,4 +248,5 @@ Bitte in dieser Reihenfolge:
 - **Neu: PR #52, der Fahrplan für den Übungslauf** (baut auf #49 auf, #49 auf #43). Der Server wechselt damit abends von selbst den Einsatz und macht drei der vier Störungen, zu festen Zeiten. Bitte vor allem `server/uebung_plan.csv` ansehen. Braucht Dilaras Ja, weil er `server/` berührt. Gut wäre er bis Montag, 4. Januar, 18 Uhr.
 - **Reihenfolge zum Mergen:** #43, dann Mac-Bot, dann #53, #49, #52. Nach dem Merge von #43 hänge ich die drei auf `main` um.
 - **Übungsbot:** Der Einsatz steht seit heute 14:14 Uhr für Montag auf 10 % statt 50 %. Damit verkauft er am 4. Januar gegen 9:20 Uhr den größten Teil, das ist die erste gezählte Order.
-- **#48 (Nachkauf):** danke fürs Lesen, eure drei Hinweise nehme ich beim Mergen mit.
+- **#48 (Nachkauf):** danke fürs Lesen, ist gemergt. Die fehlende Spalte war auf `main` schon ergänzt, die anderen beiden Hinweise ändern am Nein nichts.
+- **#51 (Suche 8, kleiner Platz für Bitcoin neben A):** Ergebnis Nein, nur `sim/` und Texte. Bitte einmal lesen, wenn zwischendurch Luft ist, ohne Eile. Am wichtigsten: Wurde das Siegel wirklich nur einmal geöffnet, und stimmt der Vergleich mit A bei gleichem Rückgang? Danach merge ich ihn. Zwei Vorschläge für `suchregeln.md` stehen im Bericht, die übernehme ich mit dem Merge, wenn ihr nichts dagegen habt.
