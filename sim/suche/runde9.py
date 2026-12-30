@@ -25,7 +25,7 @@ import numpy as np
 
 from sim.suche import daten, messung as ms, protokoll, pruefung, rechner, vergleich, welten
 from sim.suche.bausteine import gewichte, kurz, schwelle
-from sim.suche.daten import datum
+from sim.suche.daten import datum, tag
 from sim.suche.familien.trend_schwankung import RAUM
 from sim.suche.mutation import nachbarn as schritte
 from sim.suche.vergleich import A
@@ -237,8 +237,17 @@ def bedingungen(best: dict, e: dict, probe: dict, taugt: bool) -> dict:
 # ---------------------------------------------------------------------------
 # Gewinn-Probe: dieselbe Korrektur zur falschen Zeit
 JAHR, SAAT, ZUEGE, ERFUNDEN = 252, 9, 1000, 200
-STUFEN = ("ohne Können", "so gut wie unsere", 0.10, 0.25, 0.50)          # erfundene Messungen für die Eichung: Weg zur Zukunft
+BLIND = "ein Viertel, blind an Absturz-Tagen"                            # nachträglich dazu, nicht angemeldet: Eine echte Messung sieht den Absturz nicht kommen
+STUFEN = ("ohne Können", "so gut wie unsere", 0.10, 0.25, 0.50, BLIND)   # erfundene Messungen für die Eichung: Weg zur Zukunft
 REIN = (0.10, 0.25, 0.50, 1.0)                                           # dasselbe ohne jeden Irrtum: Dieser Anteil der Zukunft ist einfach bekannt
+SPRUNG = np.log(1.5)             # Absturz-Tag: Die Bremse greift, und die nächsten 20 Tage schwanken mehr als anderthalbmal so stark wie die letzten 20
+
+
+def bremse_greift(messer: ms.Messer) -> tuple[np.ndarray, np.ndarray]:
+    """Nasdaq, je Tag: Greift die Bremse von A (Trend an, S20 über dem Ziel)? Und d = ln(nächste 20 Tage / S20), null, wo die Zukunft fehlt."""
+    m, S = messer.markt["nasdaq"], messer.sigma("nasdaq", "S20")
+    d = np.log(m.ziel(20)) - np.log(S)
+    return (m.trend() > 0) & (S > A["schwankung"]["ziel"]), np.where(np.isfinite(d), d, 0.0)
 
 
 class Falschzeit:
@@ -285,26 +294,30 @@ class Falschzeit:
 
 def zutaten(messer: ms.Messer, art: str, k: float) -> dict:
     """Nasdaq ab dem ersten Tag der Messung: lnq = ln(k x neu / alt), d = ln(nächste 20 Tage / alt), lnq = c + b x d + Rest. b = so viel von der Zukunft
-    steckt in der Korrektur, Rest = Irrtum. Die letzten 20 Tage kennen ihre Zukunft nicht, dort ist d null."""
+    steckt in der Korrektur, Rest = Irrtum. Die letzten 20 Tage kennen ihre Zukunft nicht, dort ist d null. `absturz`: welche Tage Absturz-Tage sind."""
     neu, alt, z = np.log(k * messer.sigma("nasdaq", art)), np.log(messer.sigma("nasdaq", "S20")), np.log(messer.markt["nasdaq"].ziel(20))
     ab = int(np.argmax(np.isfinite(neu) & np.isfinite(alt)))
     q, d = neu[ab:] - alt[ab:], z[ab:] - alt[ab:]
     da = np.isfinite(d)
     b, c = np.polyfit(d[da], q[da], 1)
     rest = q - c - b * np.where(da, d, d[da].mean())
-    return dict(ab=ab, lnq=q, d=np.where(da, d - d[da].mean(), 0.0), rest=rest - rest.mean(), b=float(b), var_d=float(d[da].var()), var_rest=float(rest[da].var()))
+    an, sprung = bremse_greift(messer)
+    return dict(ab=ab, lnq=q, d=np.where(da, d - d[da].mean(), 0.0), rest=rest - rest.mean(), b=float(b), var_d=float(d[da].var()), var_rest=float(rest[da].var()),
+                absturz=(an & (sprung > SPRUNG))[ab:])
 
 
 def erfinde(u: dict, stufe, versatz: int) -> np.ndarray:
     """lnq einer erfundenen Messung: Anteil a der Zukunft richtig, dazu die Irrtümer der echten Messung an anderer Stelle. `stufe` = Weg zur Zukunft.
     Der Fehler hat dann die Varianz (1 - a)² var(d) + var(Rest), daraus folgt a. Reicht das nicht (sehr guter Weg), schrumpfen die Irrtümer."""
-    v, faktor_rest = u["var_rest"] / u["var_d"], 1.0
+    v, faktor_rest, d = u["var_rest"] / u["var_d"], 1.0, u["d"]
+    if stufe == BLIND:
+        stufe, d = 0.25, np.where(u["absturz"], 0.0, d)
     if isinstance(stufe, str):
         a = {"ohne Können": 0.0, "so gut wie unsere": u["b"]}[stufe]
     else:
         frei = (1 - stufe) ** 2 - v
         a, faktor_rest = (1 - np.sqrt(frei), 1.0) if frei >= 0 else (1.0, (1 - stufe) / np.sqrt(v))
-    return a * u["d"] + faktor_rest * np.roll(u["rest"], versatz)
+    return a * d + faktor_rest * np.roll(u["rest"], versatz)
 
 
 def gewinn_probe(messer: ms.Messer, art: str, zahl: int = ZUEGE) -> dict:
@@ -356,7 +369,6 @@ def eichen(messer: ms.Messer, art: str, erfunden: int = ERFUNDEN, zahl: int = ZU
 # ---------------------------------------------------------------------------
 # Nebenfragen, entscheiden nichts
 ANTEILE = (0.05, 0.10, 0.25, 0.50, 1.0)
-SPRUNG = np.log(1.5)             # „starker Anstieg": Die nächsten 20 Tage schwanken mehr als anderthalbmal so stark wie die letzten 20
 
 
 def geschenkt(messer: ms.Messer) -> dict:
@@ -387,14 +399,21 @@ def gleichlauf(x, y) -> float:
 
 def alle_messungen(messer: ms.Messer, zahl: int = ZUEGE) -> dict:
     """Jede der 22 Messungen in A, mit eigenem k je Markt, immer über dieselben Tage: die zwei Zeiträume, die entscheiden (der lange beginnt, wenn die letzte
-    Messung da ist), samt Gewinn-Probe. Dazu die Kurs-Messungen in neun Märkten, die mit Optionen in den USA. S20 ist A."""
+    Messung da ist), samt Gewinn-Probe. Dazu die Kurs-Messungen in neun Märkten, die mit Optionen in den USA. S20 ist A.
+    Woran hängt der Calmar? `gleichlauf_weg`: an der Vorhersage im selben Zeitraum. `gleichlauf_absturz`: daran, wie viel mehr als S20 die Messung an den
+    Absturz-Tagen anzeigt (`absturz`). Das zweite ist hinterher gerechnet und erklärt nur."""
     alle, spalte = ms.MESSUNGEN, lambda korb, a, n: gewichte(taktik(a, faktor(messer, a, n)), korb)[:, korb.kern]
-    zz = orte(messer, *alle)
+    zz, (an, d), t = orte(messer, *alle), bremse_greift(messer), messer.markt["nasdaq"].tage
+    lnq = [np.log(faktor(messer, a) * messer.sigma("nasdaq", a)) - np.log(messer.sigma("nasdaq", "S20")) for a in alle]
     zeiten = {}
     for ort, (korb, von, bis) in zz.items():
         X = np.stack([spalte(korb, a, "nasdaq") for a in alle], axis=1)
-        zeiten[ort] = dict(von=str(von)[:10], calmar=viele(korb, X, von, bis, schwelle(A))["calmar"], calmar_doppelt=viele(korb, X, von, bis, schwelle(A), 2 * rechner.KOSTEN)["calmar"])
-    lnq = [np.log(faktor(messer, a) * messer.sigma("nasdaq", a)) - np.log(messer.sigma("nasdaq", "S20")) for a in alle]
+        calmar, doppelt = (viele(korb, X, von, bis, schwelle(A), n * rechner.KOSTEN)["calmar"] for n in (1, 2))
+        i = an & (d > SPRUNG) & (t >= tag(von)) & (t <= tag(bis))
+        absturz = [float(np.exp(q[i].mean()) - 1) if i.any() else 0.0 for q in lnq]
+        guete = tabelle(messer, ["nasdaq"], alle, von, bis)["weg"]
+        zeiten[ort] = dict(von=str(von)[:10], calmar=calmar, calmar_doppelt=doppelt, weg=guete, absturz=absturz, absturz_tage=int(i.sum()), gleichlauf_weg=gleichlauf(guete, calmar),
+                           gleichlauf_absturz=gleichlauf(absturz, calmar))
     ab = int(np.argmax(np.isfinite(lnq).all(axis=0)))
     f = Falschzeit(messer, "nasdaq", list(zz.values()), ab)
     v = f.ziehe(np.random.default_rng([SAAT, 1]), zahl)
@@ -410,28 +429,25 @@ def alle_messungen(messer: ms.Messer, zahl: int = ZUEGE) -> dict:
                 start = max(erster_tag(korb, messer, a) for a in arten)
                 von[n], calmar[n] = str(start)[:10], viele(korb, np.stack([spalte(korb, a, n) for a in arten], axis=1), start, PRUEFEN[1], schwelle(A))["calmar"]
         maerkte[gruppe] = dict(arten=arten, von=von, calmar=calmar, weg=wege, gleichlauf={n: gleichlauf(wege[n], calmar[n]) for n in namen})
-    guete = tabelle(messer, ["nasdaq"], alle, *PRUEFEN)["weg"]
-    return dict(arten=alle, zeiten=zeiten, probe=[None if a == "S20" else f.probe(q[ab:], v)["p"] for a, q in zip(alle, lnq)], maerkte=maerkte, weg_nasdaq=guete,
-                gleichlauf_etf=gleichlauf(guete, zeiten[ECHT]["calmar"]))
+    return dict(arten=alle, zeiten=zeiten, probe=[None if a == "S20" else f.probe(q[ab:], v)["p"] for a, q in zip(alle, lnq)], maerkte=maerkte)
 
 
 def warum(messer: ms.Messer, art: str) -> dict:
     """Hinterher gerechnet, erklärt nur: An welchen Tagen fehlt der echten Messung, was einer gleich guten erfundenen hilft? `ist` und `soll` sagen, um wie
     viel die echte und die erfundene Messung (ohne Irrtum) dort über S20 liegen. `mit_wissen`: Calmar gegen A, wenn die echte nur an diesen Tagen so viel
     wüsste wie die erfundene."""
-    u, m = zutaten(messer, art, faktor(messer, art)), messer.markt["nasdaq"]
-    ab, q, S = u["ab"], u["lnq"], messer.sigma("nasdaq", "S20")
-    a, z = np.log(S)[ab:], np.log(m.ziel(20))[ab:]
-    d = np.where(np.isfinite(z), z - a, 0.0)
-    soll, an = q.mean() + u["b"] * u["d"], (m.trend()[ab:] > 0) & (a > np.log(A["schwankung"]["ziel"]))
+    u, m, S = zutaten(messer, art, faktor(messer, art)), messer.markt["nasdaq"], messer.sigma("nasdaq", "S20")
+    ab, q, absturz = u["ab"], u["lnq"], u["absturz"]
+    an, d = (x[ab:] for x in bremse_greift(messer))
+    soll = q.mean() + u["b"] * u["d"]
     f = Falschzeit(messer, "nasdaq", list(orte(messer, art).values()), ab)
     out = dict(art=art, tage=len(d), echt=f.verhaeltnis(q)[0], erfunden=f.verhaeltnis(soll)[0], bremse_an=float(an.mean()), gruppen={}, herkunft={})
-    for name, i in (("Bremse greift, starker Anstieg", an & (d > SPRUNG)), ("Bremse greift, Anstieg", an & (d > 0)), ("Bremse greift, Rückgang", an & (d <= 0)), ("Bremse offen oder kein Trend", ~an)):
+    for name, i in (("Absturz-Tage", absturz), ("Bremse greift, es wird unruhiger", an & (d > 0)), ("Bremse greift, es wird ruhiger", an & (d <= 0)), ("Bremse offen oder kein Trend", ~an)):
         w = np.flatnonzero(i)
         neu = np.concatenate([[True], np.diff(w) > 20]) if len(w) else np.zeros(0, bool)
         ist, erfunden = (float(np.exp(x[i].mean()) - 1) if len(w) else None for x in (q, soll))
         out["gruppen"][name] = dict(tage=len(w), beginn=[str(datum(m.tage[ab + j]).date()) for j in w[neu]], ist=ist, soll=erfunden, mit_wissen=f.verhaeltnis(np.where(i, soll, q))[0])
-    for name, x in (("ein Viertel Zukunft", d), ("nur Anstiege", np.maximum(d, 0)), ("nur Rückgänge", np.minimum(d, 0))):
+    for name, x in (("ein Viertel Zukunft", d), ("ohne die Absturz-Tage", np.where(absturz, 0.0, d)), ("nur Anstiege", np.maximum(d, 0)), ("nur Rückgänge", np.minimum(d, 0))):
         s = np.full(len(S), np.nan)
         s[ab:] = S[ab:] * np.exp(0.25 * x)
         out["herkunft"][name] = f.verhaeltnis(0.25 * x + np.log(ms.gleicher_einsatz(m, s, S)))[0]
