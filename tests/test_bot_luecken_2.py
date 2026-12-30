@@ -1920,12 +1920,47 @@ def test_99_start_gleich_nach_dem_kill_switch_und_der_stop_hatte_verkauft():
         assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 94.5)], (eingetragen, geschlossen(e))
 
 
+def test_100_eben_eine_aktie_zu_viel_eingetragen():
+    """Jemand hat gerade 3 eigene Aktien eingetragen, im Depot liegen aber nur die 2 des Bots. Die Zahl stimmt also nicht. Am Stop muss der Bot trotzdem sofort
+    verkaufen. Glaubte er der Datei, wartete er damit bis zu zehn Minuten, ohne Stop im Markt"""
+    b, e = position(2.0)
+    minuten(e, 1)
+    eintragen(e, {AAA: 3.0})
+    b.kurs(AAA, 94.9)
+    minuten(e, 1)
+    assert verkauft(b) == [2.0] and trade(e, AAA) is None, (b.orders, MELDUNGEN)
+
+
+def test_101_kill_switch_und_das_storno_klemmt_beim_erledigten_stop():
+    """Der Stop im Markt hat eben alles verkauft. Dann drueckt jemand den Kill-Switch, und Trading 212 beantwortet das Storno nur mit Fehlern. Der Bot sieht nach:
+    Der Stop liegt nicht mehr im Markt. Vergisst er ihn dann nicht, steht in der Antwort, der Mensch muesse ihn in der App noch loeschen"""
+    b, e = position(2.0)
+    minuten(e, 1)
+    b.kurs(AAA, 94.5)
+    b.stoere("DELETE", "", 500, mal=99)
+    r = e.kill()
+    assert not verkauft(b) and not b.depot and trade(e, AAA) is None and r["closed_positions"] == [AAA] and not r["errors"], r
+
+
+def test_102_mensch_verkauft_seine_aktien_und_spaeter_kommt_der_stop():
+    """Ein Mensch verkauft seine 3 Aktien und nimmt sie aus der Datei. Minuten spaeter verkauft der Stop die 2 des Bots. Gemeldet wird nur der Stop. Suchte der Bot
+    danach noch nach einem Handverkauf, faende er den alten und schriebe, jemand habe seine Stuecke verkauft"""
+    b, e = position(2.0, 3.0)
+    minuten(e, 1)
+    mensch(b, -3.0)
+    eintragen(e, {})
+    minuten(e, 5)
+    b.kurs(AAA, 94.5)
+    minuten(e, 2)
+    assert trade(e, AAA) is None and not b.depot and gemeldet(f"Verkauf {AAA}") == 1 and not gemeldet("von Hand verkauft"), MELDUNGEN
+
+
 # ================================================================ Absturz
 def absturz(*a, **k):
     raise KeyboardInterrupt("Stromausfall")
 
 
-def test_100_absturz_nach_dem_eintrag_eines_teilverkaufs():
+def test_103_absturz_nach_dem_eintrag_eines_teilverkaufs():
     """Der Stop im Markt verkauft nur 1,2 von 2 Aktien. Der Bot traegt sie aus und stuerzt ab, bevor er den erledigten Stop vergisst. Nach dem Neustart
     liegt der Kurs unter dem Stop: Er verkauft die uebrigen 0,8. Zaehlte der alte Stop dabei noch einmal, gaelten sie als schon verkauft und laegen ohne
     Stop und ohne Eintrag im Depot"""
