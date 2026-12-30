@@ -29,7 +29,8 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
                         Berichte: taktik-suche-1.md bis -6.md. Ab Suche 3 hat jede ihr eigenes Programm (runde3.py, runde4.py, runde6.py)
   aktien/               Suche mit Einzelaktien (backtest-aktien-2026-12-27.md), gegen/: Gegenrechnungen mit eigenem Code (gegenrechnung-*.md)
   uebung/               Zeugnis für den Übungslauf: rechnet jeden Tag und jede Order nach (uebungslauf.md)
-  etf_papier.py         Papierkonten der Index-Taktiken, zielgewichte.py: ihre Regeln, dieselben wie im Bot
+  etf_papier.py         Papierkonten der ETF-Taktiken (A, H1, D), zielgewichte.py: ihre Regeln, A und H1 dieselben wie im Bot. Einmal am Abend:
+                        python -m sim.etf_papier abend (betrieb.md)
   kerzen/               Kerzen-Archiv auf Olivers PC (betrieb.md)
   lab/                  Taktik-Labor: python -m sim.lab daten | run <taktik|alle> --daten echt|zufall|beide | abgleich
     daten.py              Lader: 1-Min.-Kerzen (Alpaca IEX, Rückfall Yahoo), Tageskerzen (Datenhub oder Yahoo), EUR/USD -> data/lab/lab.db
