@@ -47,7 +47,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 ## Betrieb
 - [ ] **Sauberer Bot auf dem Server bis 2027-01-03**, der mit der bis dahin besten Taktik handelt (Ziel Oliver 2026-12-27). Der Reihe nach: Härtung und ETF-Modus geprüft, Replay und Mutationstests grün, Start mit dem Übungskonto (erledigt 2026-12-30), Umzug auf den Server (erledigt 2026-12-30, 14:00), jetzt: sauberer Übungslauf ab 2027-01-04 (was „sauber“ heißt und das Zeugnis dazu: `wissen/uebungslauf.md`, Vorschlag, **Dilara entscheidet**). Echtes Geld erst auf Dilaras Ansage im Chat, erst Mac aus, dann Server an. (in Arbeit: Oliver, COS-Thread)
 - [ ] **Übungsbot auf dem Server, Skripte (PR #27):** Einrichten, Umschalten, Zurücknehmen, Status. Ändert am Server nichts, solange niemand sie dort startet. Fertig, alle zehn Punkte aus dem Review von Dilaras Claude sind drin, Generalprobe auf einem Ubuntu-Rechner von GitHub bestanden. Seit 2026-12-30 auf dem Server im Einsatz, kommen mit PR #43 nach `main`. Offen: PR #49 (ein zweiter Schlüssel, der nur nachsehen darf, dann muss Oliver nicht jedes Mal die Passphrase eingeben). (in Arbeit: Oliver, COS-Thread)
-- [ ] Oliver: Dashboard auf dem Server einmal per SSH-Tunnel ansehen (Dienst läuft seit 2026-12-14 ohne Handel).
+- [ ] Oliver: den Übungsbot auf dem Server einmal ansehen. Auf dem Desktop im Ordner „Trade Bot“ erst „Server-Freigabe“ öffnen, dann „Übungsbot ansehen“ (neu seit 2026-12-30, ausprobiert).
 - [ ] Dilaras Zugang zum Server: Sie erzeugt einen eigenen SSH-Schlüssel und schickt nur den öffentlichen Teil.
 - [ ] Dilara: prüfen, ob das alte GitHub-Token, das in einem Screenshot zu sehen war, gelöscht ist.
 - [ ] 2FA bei Hetzner und GitHub bestätigen.
