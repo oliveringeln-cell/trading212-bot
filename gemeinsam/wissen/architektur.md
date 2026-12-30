@@ -25,6 +25,7 @@ tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings
   test_trading212_api.py    was Trading 212 wirklich antwortet (gemessen 2026-12-27), test_marktdaten_prozess.py: Kursabruf
   nachbau_t212.py       nachgebautes Trading 212 mit virtueller Uhr, für neue Tests von Abläufen. fake_broker.py: einfacher Ersatz
   test_befunde_pr19.py, test_etf_befunde.py   jeder Fund der Prüfungen vom 2026-12-28 als kleiner Ablauf
+  test_etf_luecken.py, test_bot_luecken.py    weitere Abläufe für ETF-Modus und Swing-Teil, gefunden mit den Mutationstests (mutationstests.md)
   test_zufall.py        Zufallstest: erfundene Abläufe mit Netzfehlern, Abstürzen, Kill-Switch, Verspätungen und einem Menschen, der im selben
                         Titel handelt. Der Nachbau führt Buch, wem jedes Stück gehört, und prüft feste Regeln. Dazu alle Startwerte, die schon
                         einmal einen Fehler gezeigt haben. Mehr davon: python tests/nachbau_swing.py --laeufe 2000 --ab 5000 --prozesse 6

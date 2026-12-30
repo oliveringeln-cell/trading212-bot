@@ -6,13 +6,20 @@ Orders) und die Felder von /equity/positions sind noch nach der Doku nachgebaut.
 
 Die Uhr ist virtuell: time.sleep() laesst nur die virtuelle Zeit laufen. So lassen sich Ablaeufe ueber Minuten in
 Sekunden durchspielen, samt Ereignissen, die nebenher passieren (Order wird nach 12 s ausgefuehrt)."""
-import json, logging, multiprocessing.connection, multiprocessing.pool, pathlib, sys, tempfile, time
+import json, logging, multiprocessing.connection, multiprocessing.pool, os, pathlib, sys, tempfile, time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WURZEL))
+
+# Alle Wegwerf-Ordner liegen in einem gemeinsamen Ordner, der am Ende des Programms verschwindet. Unterprozesse erben ihn, tests/alle.py gibt
+# seinen eigenen vor. Ohne das lagen nach einem Tag Zufallslaeufe ueber 300.000 Ordner im Temp-Verzeichnis, und der Speicher wurde knapp.
+if "BOT_TEST_TEMP" not in os.environ:
+    _TEMP = tempfile.TemporaryDirectory(prefix="bot-test-", ignore_cleanup_errors=True)
+    os.environ.update({name: _TEMP.name for name in ("BOT_TEST_TEMP", "TEMP", "TMP", "TMPDIR")})
+    tempfile.tempdir = _TEMP.name
 
 import httpx
 import numpy as np
@@ -63,6 +70,8 @@ class VirtuelleZeit(datetime):
 
 
 app.journal.datetime = VirtuelleZeit
+# Auch der Bot nennt als Kaufzeit die virtuelle. Mit der echten laege sie weit vor allen Orders, und jede Order davor galte als eine danach.
+be.BotEngine._kaufzeit = staticmethod(lambda: VirtuelleZeit.now(timezone.utc).isoformat())
 logging.disable(logging.CRITICAL)
 MELDUNGEN = []
 be.notify = lambda titel, text="", **k: MELDUNGEN.append((titel, text))
@@ -342,8 +351,10 @@ class T212:
         ganz = o["filledQuantity"] * (1 if o["quantity"] > 0 else -1)            # Verkaeufe mit Minuszeichen (gemessen 2026-12-28)
         return {"order": {**order, "filledQuantity": ganz}, "fill": {"id": o["id"] * 100, "type": "TRADE", "price": o["_kurs"], "quantity": ganz}}
 
+    schluessel = "test"                               # ein anderer heisst: anderes Konto, oder ein neuer Schluessel fuer dasselbe
+
     def client(self):
-        c = Trading212Client("test", "test", "https://demo.invalid/api/v0")
+        c = Trading212Client(self.schluessel, "test", "https://demo.invalid/api/v0")
         c._client = httpx.Client(base_url="https://demo.invalid/api/v0", transport=httpx.MockTransport(self.handler))
         return c
 

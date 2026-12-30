@@ -117,6 +117,7 @@ class Verbindung(sqlite3.Connection):
             S.gestoert_bis = max(S.gestoert_bis, S.journal_bis)
             WELT.schlafen(5.0)
             if S.journal_bis > Uhr.mono:
+                S.journal_weg = True
                 raise sqlite3.OperationalError("database is locked")
         return super().execute(sql, *a)
 
@@ -232,7 +233,7 @@ class ZBroker(n.T212MitBuch):
         echt = tc.httpx.Client
         tc.httpx.Client = lambda **k: None                      # spart je Neustart das Laden der Zertifikate
         try:
-            c = tc.Trading212Client("test", "test", "https://demo.invalid/api/v0")
+            c = tc.Trading212Client(self.schluessel, "test", "https://demo.invalid/api/v0")
         finally:
             tc.httpx.Client = echt
         c._client = httpx.Client(base_url="https://demo.invalid/api/v0", transport=httpx.MockTransport(self.handler))
@@ -321,6 +322,8 @@ class ZBroker(n.T212MitBuch):
         if o["quantity"] > 0:
             self.groesste[o["ticker"]] = max(self.groesste[o["ticker"]], q)
         o["_plan"] = plan
+        # was der Bot da wissen konnte, siehe fuelle: Schwieg die Historie, oder war das Journal im Kill-Switch nicht lesbar?
+        o["_gesendet"] = Uhr.mono, S.kill_laeuft, Uhr.mono - S.historie_weg < 5 or S.kill_laeuft and S.journal_weg
         teil = round(q * 0.4, 2)
         for s, m in {"normal": [(0.4, q)], "zwei_teile": [(0.3, teil), (0.6, q - teil)], "langsam": [(12, q)], "sehr_langsam": [(45, q)], "teil": [(1, teil), (25, q - teil)],
                      "teil_spaet": [(1, teil), (150, q - teil)], "teil_nie": [(1, teil)], "teil_verworfen": [(1, teil)],
@@ -384,14 +387,20 @@ class ZBroker(n.T212MitBuch):
                 # Stuecke des Menschen. Das kann der Bot nicht verhindern, erst nach ein paar Durchlaeufen muss der Stop angepasst sein.
                 letzte, wann = S.hand_vom_bot[t]
                 zu_schnell = o["type"] == "STOP" and o["id"] <= letzte and Uhr.mono < max(wann, S.gestoert_bis) + 300
+                # Bei Marktorders zaehlt der Moment des Sendens, ausgefuehrt wird manchmal erst Minuten spaeter
+                gesendet, im_kill, stumm = o.get("_gesendet") or (Uhr.mono, False, False)
+                gesendet = Uhr.mono if o["type"] == "STOP" else gesendet
                 # Auch das nicht: Er verkauft Stuecke des Bots und kauft gleich selbst welche, waehrend der Bot gerade verkauft.
-                getauscht = Uhr.mono - wann < 120 and Uhr.mono - S.hand_gekauft[t] < 60
+                getauscht = gesendet - wann < 120 and gesendet - S.hand_gekauft[t] < 60
                 # Im Notfall schuetzt er nur die bestaetigten: Beim Kill-Switch ist der Stop weg, und die Historie antwortet nicht. Dann
-                # verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf).
-                stumm = Uhr.mono - S.historie_weg < 5
-                notfall = S.kill_laeuft and stumm and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
-                if notfall:
+                # verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf, hinterher hier).
+                # Ebenso, wenn das Journal nicht lesbar ist: Dann geht raus, was ueber die Zahl in der Datei hinausgeht, und er sagt, dass man
+                # in der App nachsehen soll.
+                notfall = im_kill and stumm and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
+                if notfall and S.kill_laeuft:
                     S.zu_viel.add(t)
+                elif notfall:
+                    notfall = bool(S.kills) and gewarnt(S.kills[-1][1], t)
                 if not S.alles_erlaubt and not zu_schnell and not getauscht and not notfall:
                     verstoss("I3b" if S.bestaetigt.get(t) else "I3u", f"{dazu - ab:g} Stueck {t} eines Menschen verkauft (Order {o['id']} {o['type']})")
         for k in bes:
@@ -487,8 +496,14 @@ def absturz(pause):
     S.e, S.kill_laeuft = None, False
     WELT.prozess_toeten()
     S.zaehler["absturz"] += 1
-    S.neustart_um = Uhr.mono + pause
-    Uhr.wecker.append((S.neustart_um, lambda: prozess_start() if S.e is None and not S.ende else None))
+    nr, S.neustart_um = S.zaehler["absturz"], Uhr.mono + pause
+    # Fallen zwei Abstuerze zusammen, startet nur der letzte den Bot wieder. Sonst liefen zwei Prozesse auf einem Konto
+    Uhr.wecker.append((S.neustart_um, lambda: prozess_start() if S.e is None and not S.ende and S.zaehler["absturz"] == nr else None))
+
+
+def gewarnt(antwort, t):
+    """Sagt die Antwort des Kill-Switch, dass vom Titel t vielleicht zu viel verkauft wurde?"""
+    return any(t in text and ("zu viel" in text or "Journal nicht lesbar" in text) for text in antwort["errors"])
 
 
 def knopf(name, alles=False):
@@ -502,11 +517,11 @@ def knopf(name, alles=False):
         if name == "kill":
             if alles:
                 S.alles_erlaubt = True
-            S.kill_laeuft = True
+            S.kill_laeuft, S.journal_weg = True, False
             r = e.kill(liquidate_all=alles)
             S.kill_laeuft = False
             for t in S.zu_viel:
-                if not any(t in text and "zu viel" in text for text in r["errors"]):
+                if not gewarnt(r, t):
                     verstoss("I3b", f"Kill-Switch hat Stuecke eines Menschen in {t} verkauft und sagt es nicht: {r}")
             S.zu_viel.clear()
             if "Notverkauf ist abgebrochen" in str(r["errors"]):
@@ -534,11 +549,16 @@ def am_punkt(k, fn):
 
 # ---------------------------------------------------------------- Der Mensch
 def eigene_schreiben():
+    """Hat er keine eigenen Stuecke, loescht er die Datei oft, statt {} zu speichern. Beides muss dasselbe bedeuten."""
     S.bestaetigt = {t: m for t, m in ((t, S.b.besitz[t]["mensch"]) for t in TITEL) if m > 1e-4}
     datei = S.ordner / "eigene_bestaende.json"
+    S.datei_um = Uhr.mono
+    if not S.bestaetigt and S.loeschen.random() < 0.5:
+        datei.unlink(missing_ok=True)
+        spur("MENSCH loescht eigene_bestaende.json")
+        return
     datei.write_text(json.dumps(S.bestaetigt), encoding="utf-8")
     os.utime(datei, (time.time(), time.time()))                 # der Bot fragt, wann die Datei zuletzt gespeichert wurde
-    S.datei_um = Uhr.mono
     spur(f"MENSCH schreibt eigene_bestaende.json {S.bestaetigt}")
 
 
@@ -835,6 +855,13 @@ def lebendig():
         b.kurs_setzen(x, (n.KURS[x] + n.SETUP[SYM[x]].stop) / 2)
     b.kurs_setzen(t, n.KURS[t])
     WELT.schlafen(420)
+    for _ in range(14):                                         # mitten im Durchlauf steht im Dashboard kurz nur das Kaufsignal: noch einmal hinsehen
+        if b.besitz[t]["bot"] > 1e-4 or "steht noch in data/eigene_bestaende.json" in str((S.e.state.last_signals.get(t) or {}).get("reason")):
+            break
+        WELT.schlafen(5)
+    if b.besitz[t]["bot"] <= 1e-4 and "steht noch in data/eigene_bestaende.json" in str((S.e.state.last_signals.get(t) or {}).get("reason")):
+        eigene_schreiben()                                      # er hat seine Stuecke laengst verkauft und liest jetzt im Dashboard, woran es liegt
+        WELT.schlafen(420)
     if b.besitz[t]["bot"] <= 1e-4 and S.e.state.status.name == "DAILY_LIMIT":
         S.zaehler["not_aus"] += 1
         return
@@ -861,10 +888,11 @@ def lauf(sz, mit_spur=False):
     Uhr.basis = datetime(j, m, t, 10, 5, tzinfo=NY).timestamp() - 1000.0
     WELT = W.Welt(Uhr)
     S = SimpleNamespace(b=None, e=None, ordner=pathlib.Path(tempfile.mkdtemp(prefix="zufall_")), verstoesse={}, meldungen=[], spur=[] if mit_spur else None,
-                        event=-1, journal_bis=0.0, journal_art="", gestoert_bis=0.0, yahoo_bis=0.0, kerzen_alt=0, kerzen_alt_bis=0.0, bruch={},
+                        event=-1, journal_bis=0.0, journal_art="", journal_weg=False, gestoert_bis=0.0, yahoo_bis=0.0, kerzen_alt=0, kerzen_alt_bis=0.0, bruch={},
                         nackt={t: None for t in TITEL}, nackt_max=0.0, ende=False, start_fehler=0, kills=[], gekillt=None, alles_erlaubt=False,
                         bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL}, zu_viel=set(), historie_weg=-1e9,
                         hand_gekauft={t: -1e9 for t in TITEL}, mehrdeutig={}, teile=random.Random(sz["seed"]) if sz.get("historie") else None,
+                        loeschen=random.Random(f"Datei loeschen {sz['seed']}"),
                         zaehler={"absturz": 0, "kill": 0, "freigabe": 0, "not_aus": 0, "lebendig": 0, "kein_titel_frei": 0},
                         settings={**n.SET, "swing_reentry_cooldown_days": sz["sperrfrist"], "entry_order_type": sz["order"], "poll_interval_seconds": 60})
     be.notify, be.fetch_candles, be.fetch_next_earnings = melden, kerzen, lambda s, timeout_seconds=20: None

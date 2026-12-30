@@ -1048,14 +1048,17 @@ def test_a35_zweiter_verkauf_wird_storniert():
 def test_a36_teilverkauf_ohne_antwort():
     """Die Zahl in eigene_bestaende.json ist veraltet, deshalb verkauft der Bot vorsichtig nur einen Teil. Der kommt an, aber der Bot stirbt
     vor der Antwort, oder sie geht verloren. Vorher suchte er danach nur einen Verkauf der vollen Menge, fand keinen und verkaufte alles
-    noch einmal, auch Stuecke des Menschen. Jetzt steht die gesendete Menge im Vermerk."""
+    noch einmal, auch Stuecke des Menschen. Jetzt steht die gesendete Menge im Vermerk.
+    Ohne Stop im Markt: Mit ihm weiss der Bot, dass seine Stuecke noch alle da sind (siehe H19), und verkauft gleich alles."""
+    ohne_stop = {**SET, "swing_broker_stop_enabled": False}
     for fall in ("stirbt vor der Antwort", "Antwort verloren"):
         for verzug in (0.0, 45.0, 200.0):
             b, e, o = gekauft(EIGEN)
             ganz = b.gehoert("bot")
+            e.broker_stops.cancel(A)
             b.auto_stop = False
             b.von_hand_verkaufen(A, 0.5)                 # eigene, die Datei berichtigt er nicht
-            e = bot(b, o, wl=NUR_A)[0]; tick(e)          # frisch gestartet, deshalb neben eigenen Stuecken vorsichtig
+            e = bot(b, o, ohne_stop, NUR_A)[0]; tick(e)  # frisch gestartet, deshalb neben eigenen Stuecken vorsichtig
             b.hist_verzug = b.verzug = verzug
             senden = e.client.place_market_order
             def stirbt(*a, **k):
@@ -1069,7 +1072,7 @@ def test_a36_teilverkauf_ohne_antwort():
             try:
                 tick(e)
             except Absturz:
-                e = bot(b, o, wl=NUR_A)[0]
+                e = bot(b, o, ohne_stop, NUR_A)[0]
             b.bei_post = lambda x: None
             assert len(verkaufs_posts(b)) == 1 and abs(verkaufs_posts(b)[0]["quantity"]) < ganz, (fall, verkaufs_posts(b))
             for _ in range(20):
@@ -1300,11 +1303,12 @@ def test_a46_anderes_konto_im_selben_ordner():
     b, e, o = gekauft()
     datei = o / "konto.json"
     merk = json.loads(datei.read_text(encoding="utf-8"))
-    assert list(merk) == ["konto"] and len(merk["konto"]) == 16, merk
+    assert set(merk) == {"konto", "schluessel"} and all(len(x) == 16 for x in merk.values()), merk      # nur Fingerabdruecke
 
     def konto(nummer, server="demo.invalid", ordner=o, antwort=None):
         """Neustart mit anderen Schluesseln. Im neuen Konto hat ein Mensch genauso viele Stuecke, wie im Journal stehen."""
         n = broker(T212MitBuch)
+        n.schluessel = "neu"
         n.von_hand_kaufen(A, 1.53)
         n.bei_get = lambda pfad, k: (antwort or httpx.Response(200, json={"currencyCode": "EUR", "id": nummer})) if pfad == "/equity/account/info" else None
         x, _ = bot(n, ordner, wl=NUR_A)

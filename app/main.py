@@ -92,6 +92,8 @@ def _auto_start_if_configured() -> None:
             logger.info("Auto-Start aktiv (auto_start=true): Bot-Engine %s.", "gestartet" if get_engine().is_running() else "bleibt aus")
         else:
             logger.info("Auto-Start deaktiviert (auto_start=false): Bot-Engine bleibt gestoppt, bis manuell gestartet wird.")
+            if env_settings.t212_api_key and env_settings.t212_api_secret:
+                get_engine().ohne_auto_start()      # meldet sich nur, wenn noch etwas offen ist
     except Exception as exc:
         logger.error("Auto-Start fehlgeschlagen: %s", exc)
         state.set_error(f"Auto-Start fehlgeschlagen, der Bot läuft NICHT: {exc}")

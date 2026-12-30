@@ -11,6 +11,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -21,13 +22,17 @@ MINUTEN = 30                                    # laenger darf keine Datei brauc
 
 def lauf(datei: pathlib.Path) -> tuple[str, bool, float, str]:
     beginn = time.time()
-    try:
-        r = subprocess.run([sys.executable, str(datei)], cwd=WURZEL, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                           timeout=MINUTEN * 60)
-        gut, ausgabe = r.returncode == 0, r.stdout
-    except subprocess.TimeoutExpired as exc:
-        gut, ausgabe = False, f"{exc.stdout or ''}\nnach {MINUTEN} Minuten abgebrochen"
+    # Jede Datei bekommt einen eigenen Temp-Ordner, der danach verschwindet. Sonst bleiben nach jedem Durchgang hunderte Wegwerf-Ordner liegen.
+    # Ein Rechenkern je Prozess reicht: Ohne die Grenze reserviert numpy in jedem Prozess Speicher fuer alle Kerne.
+    with tempfile.TemporaryDirectory(prefix="bot-tests-", ignore_cleanup_errors=True) as temp:
+        umgebung = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", **os.environ, "PYTHONIOENCODING": "utf-8",
+                    **{name: temp for name in ("BOT_TEST_TEMP", "TEMP", "TMP", "TMPDIR")}}
+        try:
+            r = subprocess.run([sys.executable, str(datei)], cwd=WURZEL, env=umgebung, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, encoding="utf-8", errors="replace", timeout=MINUTEN * 60)
+            gut, ausgabe = r.returncode == 0, r.stdout
+        except subprocess.TimeoutExpired as exc:
+            gut, ausgabe = False, f"{exc.stdout or ''}\nnach {MINUTEN} Minuten abgebrochen"
     return datei.name, gut, time.time() - beginn, ausgabe
 
 

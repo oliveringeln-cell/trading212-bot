@@ -16,7 +16,7 @@ def iso(ts=None):
 
 
 class FakeBroker:
-    server = "demo.trading212.com"
+    server, schluessel = "demo.trading212.com", "test"
 
     def __init__(self, waehrung="USD", bar=1000.0):
         self.waehrung = waehrung      # Waehrung der Aktien, das Konto ist immer EUR
