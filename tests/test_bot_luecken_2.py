@@ -18,7 +18,7 @@ from test_bot_luecken import AAA, DEPOT, beide, depot_hinkt, eintragen, mensch, 
 from test_bot_stop import BRUCH, trend_position
 
 from app import state_file
-from app.trading212_client import Trading212ApiError, Trading212Client, order_ausgang
+from app.trading212_client import Trading212ApiError, Trading212Client, order_ausgang, orders_laut_historie
 
 HISTORIE, OFFENE = "/history/orders", "/equity/orders"
 BBB, CCC = "BBB_US_EQ", "CCC_US_EQ"
@@ -303,7 +303,7 @@ def test_18_trend_ausstieg_nicht_geprueft():
     assert gemeldet(f"Trend-Ausstieg {AAA} heute nicht geprüft") == 1 and trade(e, AAA), MELDUNGEN
 
 
-def test_20_teilverkauf_neben_eigenen_kommt_verspaetet_an():
+def test_19_teilverkauf_neben_eigenen_kommt_verspaetet_an():
     """Der Bot haelt 2, der Mensch 3. Der loescht in der App den Stop des Bots und verkauft eine eigene, in seiner Datei steht noch 3. Der Kurs faellt
     unter den Stop, die Historie antwortet nicht. Nach zehn Minuten verkauft der Bot nur eine, mehr ist nicht sicher seine. Trading 212 fuehrt die
     Order erst eine Minute spaeter aus, oder die Antwort darauf geht verloren. Der Bot erkennt sie an ihrer Nummer oder an ihrer Menge, traegt sie aus
@@ -327,7 +327,7 @@ def test_20_teilverkauf_neben_eigenen_kommt_verspaetet_an():
         assert verkauft(b) == [1.0, 1.0] and b.menge(AAA) == 2.0 and trade(e, AAA) is None, (antwort, verkauft(b), b.depot, trade(e, AAA), MELDUNGEN)
 
 
-def test_21_storno_scheitert_und_der_stop_hat_schon_verkauft():
+def test_20_storno_scheitert_und_der_stop_hat_schon_verkauft():
     """Der Stop im Markt hat eben die 2 des Bots verkauft, Depot und Historie zeigen es erst in zwei Minuten. Daneben liegen 3 eigene des Menschen. Der
     Bot will selbst verkaufen und vorher den Stop stornieren, aber das Storno scheitert an einem Serverfehler. In der Liste der offenen Orders steht
     der Stop nicht mehr: Er hat wohl ausgeloest, also wartet der Bot. Sonst verkaufte er 2 des Menschen"""
@@ -346,7 +346,7 @@ def test_21_storno_scheitert_und_der_stop_hat_schon_verkauft():
     assert not verkauft(b) and b.menge(AAA) == 3.0 and [t["exit_price"] for t in geschlossen(e)] == [94.5], (verkauft(b), geschlossen(e))
 
 
-def test_22_kein_stop_solange_ein_verkauf_von_hand_nur_halb_belegt_ist():
+def test_21_kein_stop_solange_ein_verkauf_von_hand_nur_halb_belegt_ist():
     """Der Bot haelt 2, der Mensch 3. Der loescht in der App den Stop des Bots, der Bot merkt es. Bevor er einen neuen setzt, verkauft der Mensch die 2 des
     Bots und speichert seine Datei noch einmal. In der Historie steht vielleicht noch nicht alles, also traegt der Bot sie erst im naechsten Durchlauf
     aus. Bis dahin setzt er keinen Stop: Der laege auf den Stuecken des Menschen"""
@@ -364,7 +364,7 @@ def test_22_kein_stop_solange_ein_verkauf_von_hand_nur_halb_belegt_ist():
     assert not b.stops(AAA) and trade(e, AAA) is None and b.menge(AAA) == 3.0 and not verkauft(b), (b.stops(AAA), trade(e, AAA), verkauft(b))
 
 
-def test_23_storno_bestaetigt_und_der_stop_hat_trotzdem_verkauft():
+def test_22_storno_bestaetigt_und_der_stop_hat_trotzdem_verkauft():
     """Der Bot will verkaufen und storniert vorher seinen Stop. Trading 212 bestaetigt das, im selben Moment hat der Stop die 2 des Bots aber noch
     verkauft. Die Historie zeigt es, ihre naechsten Antworten sind wieder aelter, und auch das Depot hinkt zwei Minuten nach. Daneben liegen 3 eigene des
     Menschen. Der Bot merkt sich, dass der Stop noch verkauft hat, und wartet. Sonst verkaufte er noch einmal 2, und das waeren die des Menschen"""
@@ -384,7 +384,7 @@ def test_23_storno_bestaetigt_und_der_stop_hat_trotzdem_verkauft():
     assert not verkauft(b) and b.menge(AAA) == 3.0 and [t["exit_price"] for t in geschlossen(e)] == [94.72], (verkauft(b), b.depot, geschlossen(e))
 
 
-def test_24_stop_hat_verkauft_und_daneben_liegen_nicht_eingetragene():
+def test_23_stop_hat_verkauft_und_daneben_liegen_nicht_eingetragene():
     """Ein Mensch hat 3 Stueck desselben Titels gekauft und nirgends eingetragen. Der Stop im Markt verkauft die 2 des Bots. Die Order-Historie antwortet
     ein paar Minuten lang nicht, oder sie zeigt den Verkauf erst nach acht Minuten. Im Depot liegen noch 3. Der Bot weiss, dass sein Stop verschwunden ist,
     und wartet auf die Historie. Sonst verkaufte er 2 des Menschen"""
@@ -404,7 +404,7 @@ def test_24_stop_hat_verkauft_und_daneben_liegen_nicht_eingetragene():
         assert not verkauft(b) and [t["exit_price"] for t in geschlossen(e)] == [94.5], (antwortet, verkauft(b), geschlossen(e))
 
 
-def test_25_mensch_verkauft_die_des_bots_trotz_stop():
+def test_24_mensch_verkauft_die_des_bots_trotz_stop():
     """Der Bot haelt 2, der Mensch 3. Ohne den Stop des Bots zu loeschen verkauft er 2, das geht, denn 3 sind frei. Er meint die des Bots und speichert
     seine Datei noch einmal: 3. Kurz darauf faellt der Kurs unter den Stop, die Historie zeigt seinen Verkauf erst nach fuenf Minuten. Der Bot storniert
     seinen Stop, und dass der noch dalag, beweist diesmal nichts: Er wartet auf die Historie und verkauft nichts. Sonst traefe es 2 des Menschen"""
@@ -420,7 +420,7 @@ def test_25_mensch_verkauft_die_des_bots_trotz_stop():
     assert not verkauft(b) and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.depot, trade(e, AAA))
 
 
-def test_26_stop_hat_verkauft_und_die_historie_zeigt_es_erst_nach_einer_halben_stunde():
+def test_25_stop_hat_verkauft_und_die_historie_zeigt_es_erst_nach_einer_halben_stunde():
     """Der Stop im Markt verkauft die 2 des Bots, daneben liegen 3 eigene, die der Mensch eingetragen hat. Die Historie antwortet, zeigt den Verkauf aber
     erst nach einer halben Stunde. Nach zehn Minuten wartet der Bot nicht mehr darauf, verkauft aber hoechstens, was neben den 3 noch da ist, also nichts.
     Sonst verkaufte er 2 des Menschen"""
@@ -435,7 +435,7 @@ def test_26_stop_hat_verkauft_und_die_historie_zeigt_es_erst_nach_einer_halben_s
     assert not verkauft(b) and [t["exit_price"] for t in geschlossen(e)] == [94.5], (verkauft(b), geschlossen(e))
 
 
-def test_27_verkauf_angenommen_und_das_depot_kommt_leer_an():
+def test_26_verkauf_angenommen_und_das_depot_kommt_leer_an():
     """Trading 212 hat den Verkauf angenommen, ausgefuehrt ist er nicht: Er liegt noch offen da, oder der Broker verwirft ihn gerade. In dem Moment kommt
     das Depot leer an. Das heisst nicht, dass alles verkauft ist. Der Trade bleibt offen, sonst laegen die Aktien ohne Stop und ohne Eintrag im Depot"""
     for verworfen in (False, True):
@@ -460,7 +460,7 @@ def test_27_verkauf_angenommen_und_das_depot_kommt_leer_an():
         assert leer and trade(e, AAA) and not geschlossen(e), (verworfen, leer, geschlossen(e))
 
 
-def test_28_titel_steht_nicht_mehr_auf_der_watchlist():
+def test_27_titel_steht_nicht_mehr_auf_der_watchlist():
     """Der Bot haelt noch 2 Stueck einer Aktie, die nicht mehr auf der Watchlist steht. Nach unbekannten Stuecken sucht er dort nicht mehr. Ein Mensch
     hat 2 dazugekauft und nicht eingetragen. Der Kurs bricht kurz ein und steigt dann, der Bot will seinen Stop hoeher setzen. Trading 212 bestaetigt das
     Storno, der alte Stop hat aber gerade verkauft. Im Depot liegt mehr, als dem Bot gehoert, also sieht er erst nach, was aus dem alten wurde. Sonst
@@ -482,7 +482,7 @@ def test_28_titel_steht_nicht_mehr_auf_der_watchlist():
     assert b.menge(AAA) == 2.0 and not b.stops(AAA) and not verkauft(b), (b.depot, b.stops(AAA), verkauft(b))
 
 
-def test_29_teilverkauf_des_stops_und_das_journal_ist_gesperrt():
+def test_28_teilverkauf_des_stops_und_das_journal_ist_gesperrt():
     """Der Stop im Markt verkauft nur 1,2 von 2 Stueck, daneben liegen 3 eigene, und das Depot hinkt nach. Das Journal laesst sich nicht beschreiben. Solange
     der Bot die 1,2 nicht austragen kann, sendet er nichts. Sonst verkaufte er jede Minute noch einmal den Rest, bald aus den Stuecken des Menschen. Danach
     traegt er sie zum echten Kurs aus und verkauft im selben Durchlauf die uebrigen 0,8"""
@@ -501,7 +501,7 @@ def test_29_teilverkauf_des_stops_und_das_journal_ist_gesperrt():
     assert verkauft(b) == [0.8] and b.menge(AAA) == 3.0 and teile == [(0.8, 94.9, "broker"), (1.2, 94.72, "broker")], (verkauft(b), b.depot, teile)
 
 
-def test_30_zweiter_versuch_laesst_den_stop_des_menschen_liegen():
+def test_29_zweiter_versuch_laesst_den_stop_des_menschen_liegen():
     """Der Bot haelt 2, der Mensch auch 2, eingetragen oder nicht, und fuer seine liegt ein eigener Stop im Markt. Der Bot will verkaufen, Trading 212
     lehnt ab: Die Stuecke sind nach dem Storno noch nicht frei. Vor dem zweiten Versuch sucht der Bot nach einem vergessenen Stop von sich. Den des
     Menschen laesst er liegen, obwohl die Menge gleich ist, sonst waeren dessen Stuecke ohne Schutz. Nur bei „Alles verkaufen“ muss auch der weg"""
@@ -519,7 +519,7 @@ def test_30_zweiter_versuch_laesst_den_stop_des_menschen_liegen():
             assert [o["id"] for o in b.stops(AAA)] == [seiner] and b.menge(AAA) == 2.0 and trade(e, AAA) is None, (eingetragen, b.stops(AAA), b.depot)
 
 
-def test_31_kill_switch_mitten_im_durchlauf():
+def test_30_kill_switch_mitten_im_durchlauf():
     """Jemand drueckt den Kill-Switch, waehrend der Bot gerade selbst verkaufen oder einen neuen Stop setzen will. Ab da handelt nur noch der Kill-Switch,
     der Durchlauf sendet nichts mehr. Sonst ginge der Verkauf zweimal raus, oder es laege ein neuer Stop auf den Stuecken des Menschen"""
     b, e = position(2.0)
@@ -535,7 +535,7 @@ def test_31_kill_switch_mitten_im_durchlauf():
     assert verkauft(b) == [2.0] and not b.stops(AAA) and b.menge(AAA) == 3.0, (verkauft(b), b.stops(AAA))
 
 
-def test_32_position_weg_und_kein_stop_gemerkt():
+def test_31_position_weg_und_kein_stop_gemerkt():
     """Eine Aktie ist aus dem Depot verschwunden, die Historie weiss nichts davon, etwa nach einer Uebernahme. Einen Stop dazu hat der Bot nicht. Nach zehn
     Durchlaeufen schliesst er den Trade. Sonst belegte der fuer immer einen Platz, und der Bot kaufte nichts mehr"""
     b, e = position()
@@ -546,7 +546,7 @@ def test_32_position_weg_und_kein_stop_gemerkt():
     assert trade(e, AAA) is None and not verkauft(b), MELDUNGEN
 
 
-def test_33_verkauf_abgelehnt_und_das_depot_kommt_leer_an():
+def test_32_verkauf_abgelehnt_und_das_depot_kommt_leer_an():
     """Trading 212 lehnt den Verkauf ab, weil die Aktien noch reserviert sind, und nennt dabei den Bestand. Genau da kommt das Depot leer an. Der Bot glaubt
     der Ablehnung und versucht es noch einmal. Sonst stuende im Journal „schon geschlossen“, und die Aktien laegen ohne Stop im Depot"""
     b, e = position(2.0)
@@ -560,7 +560,7 @@ def test_33_verkauf_abgelehnt_und_das_depot_kommt_leer_an():
     assert verkauft(b) == [2.0, 2.0] and not b.depot and trade(e, AAA) is None, (verkauft(b), b.depot, trade(e, AAA))
 
 
-def test_34_trend_ausstieg_wird_am_selben_tag_nachgeholt():
+def test_33_trend_ausstieg_wird_am_selben_tag_nachgeholt():
     """Die Aktie hat unter ihrem 10-Tage-Mittel geschlossen, der Bot will raus. Das prueft er nur einmal am Tag. Trading 212 nimmt den Verkauf an und
     verwirft ihn dann, fuehrt nur die Haelfte aus, oder es liegt noch ein Verkauf des Menschen offen da. Der Ausstieg gilt erst als erledigt, wenn alles
     verkauft ist. Sonst hielte der Bot die Aktien bis zum naechsten Tag"""
@@ -586,7 +586,7 @@ def test_34_trend_ausstieg_wird_am_selben_tag_nachgeholt():
 
 
 # ================================================================ Kaufvermerk, Beenden
-def test_35_kaputter_kaufvermerk_haelt_den_stop_nicht_auf():
+def test_34_kaputter_kaufvermerk_haelt_den_stop_nicht_auf():
     """In data/order_unklar.json fehlen Angaben zum vorgemerkten Kauf oder die Uhrzeit, die Datei wurde von Hand bearbeitet. Der Bot kauft nichts, verwaltet
     seine offene Aktie aber weiter: Faellt der Kurs unter den Stop, verkauft er. Sonst braeche jeder Durchlauf an dieser Stelle ab"""
     for sperre in ({"kauf": {"order_id": "1"}}, {"art": "bestand"}, {"art": "bestand", "zeit": 5}, {"art": "bestand", "zeit": "gestern"}):
@@ -598,7 +598,7 @@ def test_35_kaputter_kaufvermerk_haelt_den_stop_nicht_auf():
         assert verkauft(b) == [1.0] and trade(e, AAA) is None and e._order_unklar_lesen(), (sperre, verkauft(b), trade(e, AAA))
 
 
-def test_36_keine_verbindung_beim_kauf():
+def test_35_keine_verbindung_beim_kauf():
     """Beim Kauf kommt keine Verbindung zustande, es ging sicher nichts raus. Der Bot gibt den Vermerk gleich frei und kauft im naechsten Durchlauf. Unter
     einem Euro nimmt Trading 212 keine Order an, die sendet er gar nicht erst"""
     x = kaufsignal()
@@ -612,7 +612,7 @@ def test_36_keine_verbindung_beim_kauf():
     assert x.b.menge(AAA) and trade(x.e, AAA), x.b.gesendet
 
 
-def test_37_kauf_storniert_und_die_historie_schweigt():
+def test_36_kauf_storniert_und_die_historie_schweigt():
     """Die Limit-Order kommt nicht zum Zug, der Bot storniert sie. Die Historie antwortet nicht. Liegt auch anderthalb Minuten danach nichts Neues im Depot,
     ist sicher nichts gekauft, und die Kaufsperre geht weg. Sonst kaufte er gar nichts mehr, bis die Historie zurueck ist"""
     x = kaufsignal()
@@ -624,7 +624,7 @@ def test_37_kauf_storniert_und_die_historie_schweigt():
     assert not x.b.depot and x.e._order_unklar_lesen() is None, x.e._order_unklar_lesen()
 
 
-def test_38_programm_wird_beendet():
+def test_37_programm_wird_beendet():
     """Der Dienst wird gestoppt. Laeuft gerade eine Order, wartet der Bot auf sie, aber nicht laenger als erlaubt. Ab dem ersten Moment kauft er nichts Neues.
     Auch nach dem Kill-Switch und ganz ohne Wartezeit endet er sauber"""
     def besetzt(schloss, sekunden: float):
@@ -656,8 +656,8 @@ def test_38_programm_wird_beendet():
     assert e.herunterfahren(5.0) is True
 
 
-# ================================================================ Kauf mit Zwischenfall
-def test_39_mensch_kauft_im_selben_moment_dieselbe_aktie():
+# ================================================================ Kauf: Absturz, fehlende Antwort, Sperre
+def test_38_mensch_kauft_im_selben_moment_dieselbe_aktie():
     """Waehrend der Kauf des Bots laeuft, kauft ein Mensch fuenf Stueck derselben Aktie. Im Depot liegt dann mehr, als der Bot bestellt hat. Es zaehlt, was
     die Historie zu seiner Order sagt. Antwortet sie nicht, gilt hoechstens die bestellte Menge, und der Bot berichtigt sie, sobald es geht. Sonst stuenden
     Aktien des Menschen im Journal, und der Bot verkaufte sie irgendwann"""
@@ -693,7 +693,7 @@ def test_39_mensch_kauft_im_selben_moment_dieselbe_aktie():
             assert not schweigt or anteil != 0.5 or t["entry_price"] == 108.6, (wo, t["entry_price"])
 
 
-def test_40_kill_oder_pause_im_letzten_moment_vor_dem_kauf():
+def test_39_kill_oder_pause_im_letzten_moment_vor_dem_kauf():
     """Jemand drueckt Pause oder den Kill-Switch, waehrend der Bot gerade kauft: direkt vor der Marktorder, oder waehrend Trading 212 die Limit-Order
     ablehnt. Danach geht keine Order mehr raus. Sonst haette der Bot nach dem Kill-Switch wieder eine Aktie, und niemand passte auf sie auf"""
     for art in ("market", "limit"):
@@ -708,7 +708,7 @@ def test_40_kill_oder_pause_im_letzten_moment_vor_dem_kauf():
             assert not x.b.depot and not [a for a, _ in x.b.gesendet if a == "market"] and not x.e._order_unklar_lesen(), (art, schalter, x.b.gesendet)
 
 
-def test_41_kauf_angenommen_und_in_der_app_storniert():
+def test_40_kauf_angenommen_und_in_der_app_storniert():
     """Trading 212 nimmt den Kauf an, und ein Mensch storniert ihn in der App. Der Bot kann ihn dann nicht mehr selbst stornieren. Es kommt kein Trade ins
     Journal, auch keiner ueber null Stueck: Der belegte den einzigen Platz. Drueckt jemand den Kill-Switch, wartet der Bot nicht weiter auf den Kauf,
     sondern storniert ihn sofort"""
@@ -727,7 +727,7 @@ def test_41_kauf_angenommen_und_in_der_app_storniert():
     assert zeiten["DELETE"] - zeiten["POST"] < 10.0, zeiten
 
 
-def test_42_absturz_nach_dem_kauf():
+def test_41_absturz_nach_dem_kauf():
     """Der Bot kauft und stuerzt ab, bevor der Kauf im Journal steht. Dort stehen aeltere Trades, einer davon aus dem Trockenlauf ohne Order-Nummer. Im Depot
     liegt noch eine andere Aktie, und bis zum Neustart kauft ein Mensch vielleicht dieselbe dazu. Der Bot traegt genau seinen Kauf nach, zum Kurs seiner
     Order, und setzt dafuer den Stop. Sonst laege seine Aktie ohne Stop im Depot"""
@@ -766,7 +766,7 @@ def test_42_absturz_nach_dem_kauf():
             assert [-o["quantity"] for o in x.b.stops(AAA)] == [soll] and gemeldet("nachgetragen") == 1, (ohne_antwort, dazu, x.b.stops(AAA))
 
 
-def test_43_antwort_auf_den_kauf_fehlt_und_die_order_liegt_noch_da():
+def test_42_antwort_auf_den_kauf_fehlt_und_die_order_liegt_noch_da():
     """Beim Kauf fehlt die Antwort, auch die offenen Orders sind nicht abrufbar. Die Order ist angekommen, aber noch nicht ausgefuehrt. Der Bot findet sie im naechsten Durchlauf und storniert sie, sonst
     kaufte sie irgendwann am Tag, lange nach dem Signal. Danach ist die Kaufsperre wieder weg. Die Kauforder eines Menschen im selben Titel bleibt liegen"""
     x = kaufsignal()
@@ -782,7 +782,7 @@ def test_43_antwort_auf_den_kauf_fehlt_und_die_order_liegt_noch_da():
     assert [o["status"] for o in x.b.orders[:2]] == ["CANCELLED", "NEW"] and x.e._order_unklar_lesen() is None, (x.b.orders, x.e._order_unklar_lesen())
 
 
-def test_44_erinnerung_an_die_kaufsperre():
+def test_43_erinnerung_an_die_kaufsperre():
     """Solange nichts gekauft werden darf, erinnert der Bot daran: alle 24 Stunden, wenn unbekannte Aktien im Depot liegen, alle 6, wenn ein Kauf unklar ist.
     Dann sagt er auch, ob in dem Titel etwas liegt, das niemandem gehoert. Stimmt die Zahl nicht, gibt ein Mensch die Sperre frei, und eine gekaufte Aktie bleibt
     ohne Stop. Laesst sich die Sperre nicht speichern, gilt sie trotzdem, und der Bot holt es nach: Ohne Datei koennte sie niemand freigeben"""
@@ -819,7 +819,7 @@ def test_44_erinnerung_an_die_kaufsperre():
     assert not e._order_unklar_sperre(S, [])
 
 
-def test_45_unbekannte_aktien_die_zeile_fuer_die_datei():
+def test_44_unbekannte_aktien_die_zeile_fuer_die_datei():
     """Neben den 2 Aktien des Bots liegen 3, die niemand eingetragen hat. In der Meldung steht die fertige Zeile fuer data/eigene_bestaende.json mit genau 3.
     Wer sie mit einer zu grossen Zahl speichert, nimmt dem Bot seine Aktien weg: Er verkaufte sie dann auch am Stop nicht mehr"""
     b, e = position(2.0, watchlist=[{"yf_symbol": "AAA", "t212_ticker": AAA, "name": "AAA", "market": "US"}])
@@ -840,7 +840,7 @@ def zwei_titel(menge: float = 2.0):
     return b, e
 
 
-def test_46_titel_fehlt_im_depot_und_daneben_liegen_andere():
+def test_45_titel_fehlt_im_depot_und_daneben_liegen_andere():
     """AAA fehlt eine Viertelstunde lang im Depot, andere Aktien sind zu sehen. Liegt der Stop dazu noch im Markt, sind die Stuecke noch da, und der Trade
     bleibt offen. Sonst naehme der Bot den Stop weg und kaufte die naechste Aktie. Ist auch der Stop weg, traegt er den Trade aus, obwohl noch Geld in
     anderen Aktien steckt, sonst waere der Platz fuer immer belegt. Was ein Mensch in der Zeit von BBB verkauft, traegt er wie immer aus. Drueckt in dem
@@ -866,7 +866,7 @@ def test_46_titel_fehlt_im_depot_und_daneben_liegen_andere():
         assert trade(e, BBB) is None and b.menge(CCC) == 7.0, (fall, geschlossen(e), MELDUNGEN)
 
 
-def test_47_kill_switch_die_zweite_aktie_auch():
+def test_46_kill_switch_die_zweite_aktie_auch():
     """Bei AAA sendet der Kill-Switch nichts: Der Verkauf ist schon unterwegs, der Stop im Markt hat wohl gerade verkauft, oder das Journal ist nicht lesbar
     und der Stop weg. BBB verkauft er trotzdem. Sonst bliebe sie liegen, und nach dem Kill-Switch passt kein Durchlauf mehr auf sie auf"""
     for fall in ("unterwegs", "Stop hat verkauft", "ohne Journal"):
@@ -891,7 +891,7 @@ def journal_kaputt(*a, **k):
     raise sqlite3.DatabaseError("database disk image is malformed")
 
 
-def test_48_kill_switch_ohne_journal_sagt_was_noch_da_ist():
+def test_47_kill_switch_ohne_journal_sagt_was_noch_da_ist():
     """Das Journal ist nicht lesbar. Der Kill-Switch verkauft, was sicher dem Bot gehoert, und nennt den Rest mit Stueckzahl. Was ein Mensch als seins eingetragen
     hat, zaehlt nicht dazu: Sonst verkaufte er in der App seine eigenen Aktien, weil der Bot es ihm gesagt hat"""
     for alles in (False, True):
@@ -912,7 +912,7 @@ def test_48_kill_switch_ohne_journal_sagt_was_noch_da_ist():
     assert "ob noch etwas liegt" in text and not b.depot, text
 
 
-def test_49_kill_switch_nach_unterbrochenem_kauf():
+def test_48_kill_switch_nach_unterbrochenem_kauf():
     """Der Bot ist mitten im Kauf abgestuerzt, die Aktie liegt im Depot, aber nicht im Journal. Jemand drueckt den Kill-Switch, und das Depot antwortet nicht
     gleich. Er versucht es noch einmal, findet den Kauf und verkauft ihn mit. Geht dabei oder beim Aufraeumen der Stops etwas schief, verkauft er
     trotzdem und sagt, was er verkauft hat"""
@@ -935,7 +935,7 @@ def kaputt(*a, **k):
     raise RuntimeError("kaputt")
 
 
-def test_50_journal_gesperrt_und_die_naechste_aktie_faellt():
+def test_49_journal_gesperrt_und_die_naechste_aktie_faellt():
     """Der Stop im Markt hat AAA verkauft, das Journal laesst sich gerade nicht beschreiben. Im selben Durchlauf faellt BBB unter seinen Stop: Der Bot
     verkauft BBB trotzdem. Sonst schuetzte er keine Aktie mehr, solange die Datenbank gesperrt ist. Den Verkauf von AAA traegt er danach nach"""
     b, e = zwei_titel()
@@ -949,7 +949,7 @@ def test_50_journal_gesperrt_und_die_naechste_aktie_faellt():
     assert trade(e, AAA) is None and trade(e, BBB) is None and len(verkauft(b)) == 1 and b.depot == {CCC: [7.0, 50.0]}, (b.depot, verkauft(b))
 
 
-def test_51_trend_ausstieg_waehrend_der_mensch_verkauft():
+def test_50_trend_ausstieg_waehrend_der_mensch_verkauft():
     """Der Bot will raus, weil der Trend gebrochen ist. In derselben Minute hat ein Mensch von der Aktie verkauft, und es steht noch nicht fest, ob welche des
     Bots dabei waren, oder das Journal laesst sich nicht beschreiben. Der Bot wartet und verkauft in der naechsten Minute. Sonst gaelte der Ausstieg als
     erledigt, und er hielte die Aktie bis zum naechsten Tag"""
@@ -970,7 +970,7 @@ def test_51_trend_ausstieg_waehrend_der_mensch_verkauft():
         assert verkauft(b) == [2.0] and trade(e, AAA) is None and b.menge(AAA) == 3.0, (antwort, verkauft(b), b.depot)
 
 
-def test_52_start_nach_dem_kill_switch():
+def test_51_start_nach_dem_kill_switch():
     """Nach dem Kill-Switch haengt der alte Durchlauf noch in einer Abfrage. Wer jetzt auf Start drueckt, bekommt eine Meldung, und es startet nichts: Zwei
     Durchlaeufe zugleich kauften und verkauften alles doppelt. Kommt waehrend des Wartens noch ein Kill, bleibt der Bot aus. Sonst laeuft er wieder, auch
     eine Pause von vorher gilt nicht mehr, und nach einem Neustart des Programms bleibt es dabei"""
@@ -998,7 +998,7 @@ def test_52_start_nach_dem_kill_switch():
     assert not e._pause_event.is_set() and not e._stop_event.is_set() and e._letzter_schalter()[0] == "start" and not gemeldet("Pause gilt weiter")
 
 
-def test_53_schleife_meldet_fehler_und_nimmt_neue_einstellungen():
+def test_52_schleife_meldet_fehler_und_nimmt_neue_einstellungen():
     """Die Schleife liest vor jedem Durchlauf die Einstellungen neu, auch fuer die Groesse der Kaeufe, und wartet so lange, wie dort steht. Antwortet Trading 212
     dreimal in Folge nicht, meldet sie das einmal, nicht bei jedem Aussetzer. Einen Programmfehler meldet sie sofort. Sonst erfaehrt niemand, dass der
     Bot gerade auf nichts aufpasst"""
@@ -1018,7 +1018,7 @@ def test_53_schleife_meldet_fehler_und_nimmt_neue_einstellungen():
     assert gewartet == [45] * 9 and [titel.split(": ")[1] for titel, _ in MELDUNGEN] == ["API-Fehler", "Fehler"] and "seit 3 Versuchen" in MELDUNGEN[0][1], (gewartet, MELDUNGEN)
 
 
-def test_54_der_kauf_steht_erst_nur_in_der_historie():
+def test_53_der_kauf_steht_erst_nur_in_der_historie():
     """Der Kauf ist ausgefuehrt, das Depot zeigt ihn aber erst nach zwei Minuten. Stornieren geht nicht mehr, und die Historie kennt ihn: Der Bot traegt ihn
     mit dem echten Kurs ein. Mit dem Signalkurs stimmten Gewinn und Ziel nicht"""
     x = kaufsignal()
@@ -1028,7 +1028,7 @@ def test_54_der_kauf_steht_erst_nur_in_der_historie():
     assert (t["quantity"], t["entry_price"]) == (x.b.orders[0]["quantity"], 108.6), t
 
 
-def test_55_historie_schweigt_laenger_als_zehn_minuten():
+def test_54_historie_schweigt_laenger_als_zehn_minuten():
     """Der Bot hat seine Order storniert, im selben Moment hat ein Mensch eine halbe Aktie gekauft, und die Historie antwortet nicht. Nach zehn Minuten gibt der
     Bot die Kaufsperre frei: Im Depot liegt nichts Neues. Hat er den Trade vorher schon wieder verkauft, loest sich die Sperre, sobald die Historie antwortet.
     Sonst kaufte er nichts mehr, bis jemand die Datei loescht"""
@@ -1054,7 +1054,7 @@ def test_55_historie_schweigt_laenger_als_zehn_minuten():
         assert x.e._order_unklar_lesen() is None, (verkaufen, x.e._order_unklar_lesen())
 
 
-def test_56_neustart_gleich_nachdem_der_stop_verschwunden_ist():
+def test_55_neustart_gleich_nachdem_der_stop_verschwunden_ist():
     """Der Stop im Markt hat die 2 Aktien des Bots verkauft, die Historie zeigt es erst nach fuenf Minuten. Daneben liegen 3, die niemand eingetragen hat. Der
     Bot wollte selbst verkaufen, fand seinen Stop nicht mehr und wird jetzt neu gestartet. Er weiss trotzdem noch, dass offen ist, was aus dem Stop wurde, und
     wartet auf die Historie. Sonst verkaufte er Aktien des Menschen. Steht in der Datei Unsinn, startet er trotzdem"""
@@ -1074,7 +1074,7 @@ def test_56_neustart_gleich_nachdem_der_stop_verschwunden_ist():
         assert bot(b, ordner=e.ordner).broker_stops.verschwunden == {}, unsinn
 
 
-def test_57_etf_modus_und_eine_alte_swing_position():
+def test_56_etf_modus_und_eine_alte_swing_position():
     """Umgestellt auf den ETF-Modus, eine Aktie aus dem Swing-Modus ist noch offen. Der Bot passt weiter auf ihren Stop auf, kauft aber keine neuen Aktien, auch
     wenn ein Kaufsignal da ist. Im Swing-Modus haette er gekauft"""
     for modus in ("swing", "etf"):
@@ -1089,7 +1089,7 @@ def test_57_etf_modus_und_eine_alte_swing_position():
         assert trade(x.e, CCC) is None and verkauft(x.b) == [1.0], (modus, verkauft(x.b))
 
 
-def test_58_unklarer_kauf_wird_nach_fuenf_minuten_gemeldet():
+def test_57_unklarer_kauf_wird_nach_fuenf_minuten_gemeldet():
     """Der Bot hat seine Kauforder storniert, die Historie antwortet nicht, und im Depot liegen auf einmal 5 Aktien. Fuenf Minuten lang versucht er es selbst,
     dann sagt er Bescheid. Sonst erfuehre erst nach sechs Stunden jemand, dass der Bot nichts mehr kauft und die Aktien keinen Stop haben"""
     x = kaufsignal()
@@ -1105,7 +1105,7 @@ def test_58_unklarer_kauf_wird_nach_fuenf_minuten_gemeldet():
     assert x.e._sperr_text.startswith("Keine neuen Käufe. Kaufsperre: "), "das steht dann auch im Dashboard"
 
 
-def test_59_verkauf_abgelehnt_und_die_datei_stimmt_nicht():
+def test_58_verkauf_abgelehnt_und_die_datei_stimmt_nicht():
     """Der Bot haelt 2. In data/eigene_bestaende.json stehen 3 Aktien des Menschen, er hat aber nur eine oder gar keine. Der Kurs faellt unter den Stop, und
     Trading 212 lehnt den Verkauf erst einmal ab, weil die Aktien noch fuer den Stop reserviert sind. Die 2 sind noch da, also versucht der Bot es weiter. Hielte
     er sie fuer verkauft, laegen sie ohne Stop und ohne Eintrag im Depot. Fehlen wirklich welche, und niemand weiss warum, verkauft er nach zehn Minuten, was dann
@@ -1132,7 +1132,7 @@ def test_59_verkauf_abgelehnt_und_die_datei_stimmt_nicht():
         assert gemeldet(text) == gemeldet("fehlen Stücke") == 1 and trade(e, AAA)["quantity"] == 2.0, (eigene, MELDUNGEN)
 
 
-def test_60_verkauf_in_der_app_storniert():
+def test_59_verkauf_in_der_app_storniert():
     """Der Bot will am Stop verkaufen, und die Order wird storniert, bevor sie ausgefuehrt ist. Sobald die Historie das zeigt, verkauft er neu, spaetestens nach
     zwei Minuten, statt zehn Minuten zu warten. So lange laege die Aktie ohne Stop da"""
     b, e = position(2.0)
@@ -1145,7 +1145,7 @@ def test_60_verkauf_in_der_app_storniert():
     assert verkauft(b) == [2.0, 2.0] and trade(e, AAA) is None and "waren da" not in geschlossen(e)[0]["exit_reason"], (verkauft(b), geschlossen(e))
 
 
-def test_61_keine_alten_fassungen():
+def test_60_keine_alten_fassungen():
     """Kaufsperre, gemerkte Stops und der zuletzt gedrueckte Knopf haben keine Sicherungskopie. Der Bot naehme sie, sobald die Datei kaputt ist, und hielte sich
     an einen Stand von frueher: „Start“ statt „Kill-Switch“ oder einen Stop, den es nicht mehr gibt"""
     x = kaufsignal()
@@ -1158,7 +1158,7 @@ def test_61_keine_alten_fassungen():
     assert trade(x.e, AAA) is None and len(x.b.kaeufe()) == 1 and not kopien, [p.name for p in x.e.ordner.iterdir()]
 
 
-def test_62_stop_nachziehen_mit_hindernissen():
+def test_61_stop_nachziehen_mit_hindernissen():
     """Der Kurs steigt, und der Bot ersetzt seinen Stop im Markt durch einen hoeheren. Der neue liegt danach sofort da, auch wenn die Historie gerade nicht
     antwortet (niemand sonst haelt den Titel, also muss er nicht nachsehen) oder Trading 212 die Aktien erst nach fuenf Sekunden freigibt und den ersten Versuch
     ablehnt. Auch der zweite Versuch ist ein Verkauf, kein Kauf. Laesst sich der alte nicht stornieren, bleibt er liegen, und das wird gemeldet"""
@@ -1181,7 +1181,7 @@ def test_62_stop_nachziehen_mit_hindernissen():
         assert offen == [("STOP", -2.0)] and b.stops(AAA)[0]["stopPrice"] > 95.0, (hindernis, offen, b.stops(AAA))
 
 
-def test_63_stop_hat_verkauft_und_der_kurs_steigt_wieder():
+def test_62_stop_hat_verkauft_und_der_kurs_steigt_wieder():
     """Der Bot haelt 2, ein Mensch ebenfalls 2, hat aber nichts eingetragen. Der Stop im Markt verkauft die 2 des Bots, gleich danach steht der Kurs wieder
     darueber. Im Depot liegen noch genauso viele, wie im Journal stehen, aber es sind die des Menschen. Der Bot weiss aus der Historie oder von Trading 212, dass
     sein Stop verkauft hat, und setzt keinen neuen. Der verkaufte beim naechsten Rueckgang die 2 des Menschen. In den offenen Orders fehlte der Stop vorher schon
@@ -1207,7 +1207,7 @@ def test_63_stop_hat_verkauft_und_der_kurs_steigt_wieder():
         assert not gemeldet("Stop im Markt fehlgeschlagen"), (wie, MELDUNGEN)
 
 
-def test_64_zwei_titel_und_ein_stop_ist_geloescht():
+def test_63_zwei_titel_und_ein_stop_ist_geloescht():
     """Der Bot haelt AAA und BBB. Ein Mensch loescht in der App den Stop von BBB. Nach fuenf Minuten sieht der Bot nach seinen Stops und setzt ihn neu, egal, wie es
     um den von AAA steht: Er liegt noch, er hat gerade verkauft, er ist spurlos verschwunden, oder die Historie antwortet beim ersten Mal nicht"""
     for aaa in ("liegt", "verkauft", "verschwunden", "keine Antwort"):
@@ -1225,7 +1225,7 @@ def test_64_zwei_titel_und_ein_stop_ist_geloescht():
         assert len(b.stops(BBB)) == 1, (aaa, b.stops(BBB), e.broker_stops.orders)
 
 
-def test_65_uhr_des_rechners_geht_falsch():
+def test_64_uhr_des_rechners_geht_falsch():
     """Die Uhr geht zehn Minuten nach. Der Bot kauft dann nichts und meldet es, denn das Handelsfenster stimmt nicht, und eine Order ohne Antwort waere nicht
     wiederzufinden. Offene Trades verkauft er trotzdem am Stop. Geht sie wieder richtig, kauft er. Gemeldet wird alle sechs Stunden"""
     x = kaufsignal()
@@ -1241,7 +1241,7 @@ def test_65_uhr_des_rechners_geht_falsch():
     assert verkauft(b) == [2.0] and trade(e, AAA) is None, (verkauft(b), MELDUNGEN)
 
 
-def test_66_not_aus_gilt_weiter():
+def test_65_not_aus_gilt_weiter():
     """Das Konto liegt mehr als 10 % unter seinem Hoch, der Bot kauft nichts mehr. Das sagt er auch nach einem Neustart, einmal am Tag und mit Grund. Ist die
     Datei dazu kaputt, sperrt er zur Sicherheit, schreibt sie neu und sagt warum. Sonst wuesste niemand, warum er nie wieder kauft"""
     def neu(ordner=None):
@@ -1272,7 +1272,7 @@ def test_66_not_aus_gilt_weiter():
     assert gemeldet("Not-Aus-Datei unlesbar") == len(MELDUNGEN) == 2, MELDUNGEN
 
 
-def test_67_tagesstart_von_heute_ist_kaputt():
+def test_66_tagesstart_von_heute_ist_kaputt():
     """Der Startwert von heute frueh ist nicht lesbar: Heute kauft der Bot nichts mehr, denn er weiss nicht, wie viel er schon verloren hat. Der Durchlauf geht
     trotzdem weiter, sonst waeren die offenen Trades ohne Schutz. Morgen gilt wieder ein neuer Startwert"""
     for kaputt in ({"start": 1000.0}, {"start": None, "grenze_erreicht": False}, {"start": "viel", "grenze_erreicht": False}, None):
@@ -1289,7 +1289,7 @@ def test_67_tagesstart_von_heute_ist_kaputt():
         assert not e.risk_manager.daily_limit_hit and "Tagesverlust" not in e.ruhe_grund, (kaputt, e.ruhe_grund)
 
 
-def test_68_kill_switch_verkauft_genau_was_dem_bot_gehoert():
+def test_67_kill_switch_verkauft_genau_was_dem_bot_gehoert():
     """Kill-Switch, waehrend die Zahlen nicht zusammenpassen: Die Datei des Menschen nennt zu viele Aktien, der Stop im Markt hat eben schon einen Teil verkauft,
     im Depot fehlt eine halbe, oder Journal und Historie sind beide nicht lesbar. Verkauft wird immer nur, was dem Bot gehoert, und zwar alles davon. Was
     uebrig bleibt, steht weiter im Journal und in der Antwort. Nach dem Kill-Switch laeuft kein Durchlauf mehr, der es nachholt"""
@@ -1331,7 +1331,7 @@ def test_68_kill_switch_verkauft_genau_was_dem_bot_gehoert():
 
 
 # ================================================================ Antworten von Trading 212
-def test_69_uhrzeit_in_den_antworten():
+def test_68_uhrzeit_in_den_antworten():
     """In jeder Antwort von Trading 212 steht dessen Uhrzeit. Geht der Rechner zehn Minuten nach, merkt der Bot es daran und kauft nichts. Steht dort einmal
     Unsinn oder nichts, gilt der letzte Vergleich, und der Durchlauf geht weiter"""
     x = kaufsignal()
@@ -1357,7 +1357,7 @@ def test_69_uhrzeit_in_den_antworten():
     assert abs(x.e.client.uhr_abstand) < 2 and len(x.b.kaeufe()) == 1, (x.e.client.uhr_abstand, x.b.gesendet)
 
 
-def test_70_halbe_antworten():
+def test_69_halbe_antworten():
     """Trading 212 schickt ein Depot, in dem ein Titel oder eine Stueckzahl fehlt, oder etwas ganz anderes als eine Liste. Das ist ein Fehler, kein leeres
     Depot. Sonst hielte der Bot seine Aktie fuer verkauft, naehme den Stop weg und kaufte die naechste"""
     b, e = position(2.0)
@@ -1369,7 +1369,7 @@ def test_70_halbe_antworten():
         fehler(Trading212ApiError, e.client.get_account_cash)
 
 
-def test_71_die_richtige_order_in_der_historie():
+def test_70_die_richtige_order_in_der_historie():
     """Der Bot sucht in der Historie eine Order, deren Nummer er nicht kennt. Zu spaete, stornierte und schon gebuchte ueberspringt er. Laeuft die neueste passende
     noch, wartet er, statt eine aeltere dafuer zu halten. Der Preis darf gerundet sein, mehr nicht. Schickt Trading 212 eine Zeile je Teilausfuehrung, zaehlen
     alle zusammen. Sonst buchte er einen Trade mit einer fremden Order aus oder verkaufte noch einmal"""
@@ -1398,7 +1398,7 @@ def test_71_die_richtige_order_in_der_historie():
         assert Trading212Client._order_matches(o, "LIMIT", {"ticker": AAA, "quantity": 1.0, "limitPrice": gesendet}, um(1)) == passt, (gesendet, dort)
 
 
-def test_72_stueckelung_laesst_sich_nicht_speichern():
+def test_71_stueckelung_laesst_sich_nicht_speichern():
     """Der Bot will 1,55 Aktien verkaufen, Trading 212 erlaubt nur noch eine Nachkommastelle und lehnt ab. Der Bot sendet 1,5. Das klappt auch, wenn er sich die
     Stellen nicht merken kann, weil die Datei woanders offen ist. Sonst scheiterte jeder Verkauf und die Aktien laegen ohne Stop da"""
     b, e = position(1.55)
@@ -1410,7 +1410,11 @@ def test_72_stueckelung_laesst_sich_nicht_speichern():
     assert verkauft(b) == [1.55, 1.5] and b.menge(AAA) == 0.05, (verkauft(b), b.depot)
 
 
-def test_73_waehrung_unbekannt():
+def keine_antwort():
+    raise Trading212ApiError("Trading 212 antwortet nicht")
+
+
+def test_72_waehrung_unbekannt():
     """Kennt der Bot die Waehrung einer Aktie nicht, rechnet er mit der Umtauschgebuehr, lieber zu teuer als zu billig. Die Waehrung des Kontos fragt er einmal,
     ohne Antwort gilt Euro"""
     b, e = position()
@@ -1425,10 +1429,17 @@ def test_73_waehrung_unbekannt():
         assert c.get_account_currency() == waehrung and c.get_account_currency() == waehrung, konto
 
 
-def keine_antwort():
-    raise Trading212ApiError("Trading 212 antwortet nicht")
+def test_73_verkauf_in_der_historie():
+    """Dass eine Order ein Verkauf war, steht in der Historie zweimal: als Seite und als Minuszeichen. Fehlt eins davon, gilt das andere. Sonst zaehlte ein Verkauf
+    des Menschen als Kauf. Eine Uhrzeit ohne Zeitzone ist UTC, nicht die Zeit des Rechners"""
+    for order in ({"side": "SELL", "quantity": 2.0}, {"quantity": -2.0}, {"side": "SELL", "quantity": -2.0}):
+        zeile = {"id": 1, "ticker": AAA, "status": "FILLED", "filledQuantity": 2.0, "creationTime": "2026-07-10T15:00:00", **order}
+        gefunden, vollstaendig = orders_laut_historie(SimpleNamespace(get_order_history=lambda limit: {"items": [{"order": zeile}]}), AAA, 0.0)
+        assert vollstaendig and [(ausgang.menge, bestellt, wann) for ausgang, bestellt, wann in gefunden] == [
+            (2.0, -2.0, datetime(2026, 7, 10, 15, tzinfo=timezone.utc).timestamp())], (order, gefunden)
 
 
+# ================================================================ Order ohne Antwort, Trockenlauf, unbekannte Aktien, alte Daten
 def test_74_verkauf_ohne_antwort_und_der_kurs_steigt_wieder():
     """Der Bot haelt 2, ein Mensch 3 und hat nichts eingetragen. Der Bot verkauft am Stop, die Antwort bleibt aus, und die Historie zeigt den Verkauf erst nach
     fuenf oder erst nach sechzehn Minuten. Gleich danach steht der Kurs wieder ueber dem Stop. Im Depot liegen 3, mehr als im Journal stehen. Bis die Historie
@@ -1685,7 +1696,7 @@ def absturz(*a, **k):
     raise KeyboardInterrupt("Stromausfall")
 
 
-def test_19_absturz_nach_dem_eintrag_eines_teilverkaufs():
+def test_87_absturz_nach_dem_eintrag_eines_teilverkaufs():
     """Der Stop im Markt verkauft nur 1,2 von 2 Aktien. Der Bot traegt sie aus und stuerzt ab, bevor er den erledigten Stop vergisst. Nach dem Neustart
     liegt der Kurs unter dem Stop: Er verkauft die uebrigen 0,8. Zaehlte der alte Stop dabei noch einmal, gaelten sie als schon verkauft und laegen ohne
     Stop und ohne Eintrag im Depot"""

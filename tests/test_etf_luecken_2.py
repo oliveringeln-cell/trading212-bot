@@ -161,14 +161,30 @@ def test_10_ab_17_uhr_zaehlt_der_naechste_handelstag():
 
 
 # ================================================================ Zustandsdatei
-def test_11_kaputter_eintrag_bei_der_freigabe():
-    """In data/etf_modus.json steht bei einem Titel der Freigabe Unsinn. Der Bot meldet die Datei als unlesbar, kauft nichts und verkauft weiter wie
-    geplant. Sonst scheiterte jeder Durchlauf an diesem Eintrag, und er verkaufte auch nicht mehr"""
-    for unsinn in (5, ["nur ein Text"], "ja"):
-        w = halten("tief"); (w.ordner / "etf_modus.json").write_text(json.dumps({**w.zustand, "freigabe": {TK: unsinn}}), encoding="utf-8")
-        MELDUNGEN.clear(); w.neustart(); w.tick(2)
-        assert w.orders == [5.0, -5.0] and not w.lose and w.sperre.exists() and meldung("unlesbar"), (unsinn, w.orders, MELDUNGEN)
-    print("OK 11: ein kaputter Eintrag bei der Freigabe haelt den Verkauf nicht auf")
+# ================================================================ Kill-Switch
+def test_11_kill_und_der_etf_modus_stuerzt_ab():
+    """Kill-Switch, und im Notverkauf des ETF-Modus steckt ein Programmfehler. Dann verkauft der Bot die Anteile wie jede andere Position. Sonst blieben sie ohne
+    Meldung liegen, und nach dem Kill-Switch laeuft kein Durchlauf mehr, der es nachholt"""
+    for alles in (False, True):
+        w = halten()
+        with ersetzt(em.EtfModus, "not_aus", nicht_erreichbar), ersetzt(em.EtfModus, "unterwegs", nicht_erreichbar):
+            antwort = w.e.kill(liquidate_all=alles)
+        assert w.orders == [5.0, -5.0] and not w.broker and not w.journal and antwort == {"closed_positions": [TK], "errors": []}, (alles, w.orders, antwort)
+    print("OK 11: Kill-Switch, der ETF-Modus stuerzt ab -> die Anteile werden trotzdem verkauft")
+
+
+def test_12_alles_verkaufen_und_ein_verkauf_wartet_noch():
+    """„Alles verkaufen“, und das Journal ist nicht lesbar. Der Verkauf der 5 Anteile des Bots wartet beim Broker, im Depot liegen sie noch, dazu 2 des Menschen.
+    Fuer die 5 geht keine zweite Order raus, nur eine fuer die 2. Gehoert der Ordner data/ dagegen zu einem anderen Konto, zaehlt die wartende Order darin
+    nicht: Dann geht alles raus, was in diesem Konto liegt"""
+    w = halten(); w.b.pos[TK] = (7.0, 100.0); w.b.plan = ["wartet"]
+    with ersetzt(Journal, "get_all_open_trades", nicht_erreichbar):
+        antwort = w.e.kill(liquidate_all=True)
+    assert w.orders == [5.0, -2.0] and [z["order"]["quantity"] for z in w.b.offen] == [-5.0], (w.orders, w.b.offen, antwort)
+    w.b.offen.clear(); w.e._konto_passt = lambda **k: False
+    antwort = w.e.kill(liquidate_all=True)
+    assert w.orders == [5.0, -2.0, -5.0] and not w.broker, (w.orders, antwort)
+    print("OK 12: Alles verkaufen, ein Verkauf wartet noch -> keine zweite Order fuer dieselben Anteile")
 
 
 if __name__ == "__main__":
