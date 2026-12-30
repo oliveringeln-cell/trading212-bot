@@ -22,6 +22,10 @@ sys.stdout.reconfigure(encoding="utf-8")
 from sim.generalprobe import __main__ as gp
 from sim.generalprobe import bot, broker
 
+# HTTPServer fragt beim Start nach dem Namen des Rechners. Auf dem Mac bei GitHub kommt die Antwort erst nach 35 Sekunden, so lange wartet
+# hier kein Test. Gebraucht wird der Name nicht.
+socket.getfqdn = lambda name="": name
+
 T = gp.TITEL
 
 # Das Ersatzprogramm: ein Dashboard, das sagt, was in data/verhalten.json steht.
@@ -30,6 +34,7 @@ import json, os, pathlib, signal, sys, time
 sys.path.insert(0, {str(WURZEL)!r})
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from sim.generalprobe.bot import ende_mit_der_regie
+import socket; socket.getfqdn = lambda name="": name
 ende_mit_der_regie(int(os.environ["PROBE_LEITUNG"]))
 v = lambda: json.loads(pathlib.Path("data/verhalten.json").read_text())
 class A(BaseHTTPRequestHandler):
@@ -84,7 +89,7 @@ class Regie(gp.Probe):
             self.prozess.kill()
 
 
-def warte(bedingung, sekunden: float = 10.0) -> bool:
+def warte(bedingung, sekunden: float = 30.0) -> bool:
     ende = time.monotonic() + sekunden
     while time.monotonic() < ende:
         if bedingung():
