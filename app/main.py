@@ -30,6 +30,7 @@ from app.config import (
     save_watchlist,
 )
 from app.notifications import notify
+from app import tagesbericht
 from app.schemas import KillSwitchRequest, SettingsUpdate, WatchlistItem
 from app.journal import Journal
 from app.state import BotState
@@ -141,9 +142,33 @@ def _auto_start_if_configured() -> None:
         notify("Trading212-Bot: Auto-Start fehlgeschlagen", f"Der Bot läuft NICHT, offene Trades verwaltet gerade niemand: {exc}")
 
 
+def _tagesbericht_daten(settings: dict):
+    """Für den Wächter der Tagesmeldung: liest nur. Legt keine Engine an (ohne Schlüssel wäre das ein Fehler), nimmt keine Sperre."""
+    engine = _engine
+    info = {"angelegt": engine is not None, "thread_lebt": bool(engine and engine.is_running()),
+            "ruhe_grund": getattr(engine, "ruhe_grund", "") or "", "sperr_text": getattr(engine, "_sperr_text", None),
+            "kill_fehler": getattr(engine, "_kill_fehler", None)}
+    try:
+        trades = _journal_lesen(lambda j: j.to_dict_list(j.get_trades(limit=10_000)))
+    except HTTPException:
+        trades = []
+        info["journal_fehler"] = True
+    return state.snapshot(), info, trades, etf_stand(settings, engine)
+
+
+_waechter = tagesbericht.Waechter(DATA_DIR / "tagesbericht.json", load_settings, _tagesbericht_daten)
+
+
+@app.on_event("startup")
+def _tagesbericht_starten() -> None:
+    """Eigener Thread, unabhängig vom Handel: meldet auch, wenn der Handels-Thread hängt. Ohne tagesbericht_enabled tut er nichts."""
+    _waechter.starten()
+
+
 @app.on_event("shutdown")
 def _sauber_beenden() -> None:
     """Das Programm wird beendet (Dienst gestoppt, Strg+C): erst eine laufende Order fertig werden lassen (siehe BotEngine.herunterfahren)."""
+    _waechter.anhalten()
     if _engine is not None:
         _engine.herunterfahren()
 
