@@ -36,7 +36,7 @@ from app.state import BotState, BotStatus
 from app.strategy.base import SignalAction, Strategy
 from app.strategy.ema_rsi_macd import EmaRsiMacdStrategy
 from app.strategy.swing_pullback import SwingPullbackStrategy, SwingSetup
-from app.trading212_client import Trading212ApiError, Trading212Client
+from app.trading212_client import OrderNotSentError, OrderStatusUnknownError, Trading212ApiError, Trading212Client
 
 logger = logging.getLogger("bot_engine")
 
@@ -106,6 +106,9 @@ class BotEngine:
         self._invalid_tickers: set[str] = set()
         # Nach nicht ausgefuehrter Limit-Order: Ticker bis zu diesem Zeitpunkt (time.time()) nicht erneut versuchen.
         self._no_fill_until: dict[str, float] = {}
+        # Unklarer Kauf: bis zur Pruefung durch einen Menschen keine neuen Einstiege (siehe _order_unklar_sperre).
+        self._order_unklar_ram: Optional[dict] = None     # Kopie im Speicher, falls die Datei nicht schreibbar ist
+        self._order_unklar_erinnert = 0.0                 # Zeitpunkt der letzten Erinnerung
         # Alter der letzten Kerze je Ticker in Minuten (Messung der Datenverzoegerung; Yahoo liefert Xetra ~15 Min. verzoegert).
         self._data_age: dict[str, float] = {}
         # --- Swing-Modus (Tageskerzen) ---
@@ -266,6 +269,7 @@ class BotEngine:
 
         trading_paused = daily_limit_hit or self._pause_event.is_set()
         trading_paused = self._equity_kill_halt(equity, settings) or trading_paused
+        trading_paused = self._order_unklar_sperre(settings, positions) or trading_paused
 
         if str(settings.get("strategy_mode", "intraday")) == "swing":
             self._tick_swing(settings, positions, equity, cash.free, trading_paused)
@@ -596,9 +600,90 @@ class BotEngine:
         """Kauft und gibt (order_id, menge, fill_preis, notiz) zurueck - oder None, wenn nichts gekauft wurde.
         'limit': Preisobergrenze = Signalpreis + entry_limit_buffer_pct. Wird nicht in
         entry_fill_timeout_seconds ausgefuehrt (Kurs schon davongelaufen), wird storniert -> kein Einstieg.
-        Faellt bei Fehlern der Limit-Order auf eine Marktorder zurueck. Fill-Preis = echter Durchschnittskurs."""
+        Lehnt der Broker die Limit-Order ab, folgt eine Marktorder. Fill-Preis = echter Durchschnittskurs.
+        Ist unklar, ob beim Broker etwas gekauft wurde (OrderStatusUnknownError), wird NICHTS nachgekauft und
+        alle neuen Einstiege ruhen, bis ein Mensch nachgesehen hat (siehe _order_status_unknown)."""
         if self.dry_run:
             return None, quantity, price, "dry_run"
+        if self._order_unklar_lesen() is not None:
+            return None   # auch innerhalb desselben Durchlaufs: nach einem unklaren Kauf kein weiterer Kauf
+        try:
+            return self._buy_inner(t212_ticker, quantity, price, settings)
+        except OrderStatusUnknownError as exc:
+            self._order_status_unknown(t212_ticker, exc, settings)
+            return None
+        except OrderNotSentError as exc:
+            # Sicher nichts beim Broker: kein Kauf, keine Sperre. Der naechste Durchlauf prueft das Signal neu.
+            logger.warning("Kauf %s nicht gesendet (%s). Naechster Versuch im naechsten Durchlauf.", t212_ticker, exc)
+            return None
+
+    # -- Sperre nach unklarem Kauf ---------------------------------------------------------
+    # Grund (Entscheidung Dilara 2026-12-18): Nach einem Kauf mit unbekanntem Ausgang liegt beim Broker vielleicht
+    # eine Position, von der das Journal nichts weiss und die keinen Stop hat. Erlaubt ist hoechstens 1 Position.
+    # Deshalb ruhen ALLE neuen Einstiege, bis ein Mensch nachgesehen hat. Offene Trades werden weiter verwaltet.
+    # Die Sperre steht in data/order_unklar.json und gilt deshalb auch nach einem Neustart.
+    # Freigabe: Datei loeschen (oder "gesperrt" auf false setzen).
+    @staticmethod
+    def _order_unklar_datei():
+        return JOURNAL_DB_FILE.parent / "order_unklar.json"
+
+    def _order_unklar_lesen(self) -> Optional[dict]:
+        """Aktive Sperre oder None. Ist die Datei da, aber unlesbar, gilt die Sperre (im Zweifel nicht kaufen)."""
+        path = self._order_unklar_datei()
+        try:
+            if path.exists():
+                info = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(info, dict) and info.get("gesperrt") is False:
+                    self._order_unklar_ram = None      # vom Menschen freigegeben
+                    return None
+                return info if isinstance(info, dict) else {"ticker": "?", "grund": "Datei unlesbar"}
+        except Exception:
+            logger.warning("order_unklar.json nicht lesbar - Sperre gilt.", exc_info=True)
+            return {"ticker": "?", "grund": "Datei unlesbar"}
+        if self._order_unklar_ram is not None and self._order_unklar_ram.get("gespeichert"):
+            self._order_unklar_ram = None              # Datei wurde geloescht = freigegeben
+        return self._order_unklar_ram                  # nur noch gesetzt, wenn die Datei nie geschrieben werden konnte
+
+    def _order_status_unknown(self, t212_ticker: str, exc: Exception, settings: dict) -> None:
+        """Kauf mit unklarem Ausgang: Sperre setzen, dauerhaft speichern, Mensch benachrichtigen."""
+        info = {"gesperrt": True, "ticker": t212_ticker, "zeit": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "grund": str(exc)[:500]}
+        path = self._order_unklar_datei()
+        try:
+            path.write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+            info["gespeichert"] = True
+        except Exception:
+            logger.exception("order_unklar.json nicht schreibbar - Sperre gilt nur bis zum Neustart.")
+        self._order_unklar_ram = info
+        self._order_unklar_erinnert = time.time()
+        logger.error("Kauf %s: Ausgang unklar (%s). KEINE neuen Einstiege, bis ein Mensch in der Trading-212-App "
+                     "nachgesehen und %s geloescht hat.", t212_ticker, exc, path)
+        notify(f"Trading212-Bot: Kauf {t212_ticker} unklar - bitte prüfen",
+               "Der Bot weiß nicht, ob gekauft wurde, und kauft bis zur Prüfung nichts mehr. Bitte in der App nachsehen: "
+               "Eine Position oder Order dort steht NICHT im Journal und hat keinen Stop. Danach data/order_unklar.json löschen.",
+               enabled=settings.get("desktop_notifications_enabled", True))
+
+    def _order_unklar_sperre(self, settings: dict, positions: list) -> bool:
+        """True, solange die Sperre nach einem unklaren Kauf gilt. Erinnert alle 6 Stunden und sagt dazu, ob beim
+        Broker inzwischen eine Position in diesem Titel liegt."""
+        info = self._order_unklar_lesen()
+        if info is None:
+            return False
+        if time.time() - self._order_unklar_erinnert > 6 * 3600:
+            self._order_unklar_erinnert = time.time()
+            tk = info.get("ticker", "?")
+            da = any(p.ticker == tk and abs(p.quantity) > 0 for p in positions)
+            im_journal = self.journal.get_open_trade_for_ticker(tk) is not None
+            lage = (f"In {tk} liegt eine Position OHNE Eintrag im Journal und ohne Stop." if da and not im_journal
+                    else f"In {tk} ist keine unbekannte Position zu sehen.")
+            logger.warning("Einstiege gesperrt seit %s: Kauf %s unklar. %s Freigabe: %s loeschen.",
+                           info.get("zeit", "?"), tk, lage, self._order_unklar_datei())
+            notify("Trading212-Bot: Einstiege gesperrt", f"Kauf {tk} unklar. {lage} Bitte prüfen, dann data/order_unklar.json löschen.",
+                   enabled=settings.get("desktop_notifications_enabled", True))
+        return True
+
+    def _buy_inner(self, t212_ticker: str, quantity: float, price: float, settings: dict):
+        """Eigentlicher Kauf (siehe _buy). Wirft OrderStatusUnknownError, sobald unklar ist, ob gekauft wurde."""
         if str(settings.get("entry_order_type", "limit")) != "limit":
             order = self.client.place_market_order(t212_ticker, quantity)
             return order.order_id, quantity, self._fill_price(t212_ticker, price), "Marktorder"
@@ -608,14 +693,24 @@ class BotEngine:
         limit_price = round(price * (1 + buffer_pct / 100.0), 2)
         try:
             order = self.client.place_limit_order(t212_ticker, quantity, limit_price)
+        except (OrderStatusUnknownError, OrderNotSentError):
+            # Unklar: Die Limit-Order liegt evtl. schon beim Broker, eine Marktorder hinterher waere ein Doppelkauf.
+            # Nicht gesendet: kein Netz oder Rate-Limit, also kein Grund, auf die Preisgrenze zu verzichten.
+            raise
         except Trading212ApiError as exc:
             logger.warning("Limit-Order fuer %s abgelehnt (%s) - nutze Marktorder.", t212_ticker, exc)
             order = self.client.place_market_order(t212_ticker, quantity)
             return order.order_id, quantity, self._fill_price(t212_ticker, price), "Marktorder (Limit abgelehnt)"
 
+        # Ab hier liegt eine Order beim Broker. Kein Fehler darf dazu fuehren, dass sie vergessen wird:
+        # Entweder wissen wir am Ende sicher "gekauft" oder "nicht gekauft", oder es gilt als unklar.
         waited = 0.0
         while True:
-            pos = self.client.get_position(t212_ticker)
+            try:
+                pos = self.client.get_position(t212_ticker)
+            except Exception as exc:   # kurzer Aussetzer beim Nachsehen: weiter warten, Order laeuft ja
+                logger.warning("Position %s gerade nicht abrufbar: %s", t212_ticker, exc)
+                pos = None
             if pos is not None and pos.quantity >= quantity * 0.999:
                 return order.order_id, pos.quantity, pos.average_price or price, f"Limit-Order @ {limit_price:.2f} ausgefuehrt"
             if waited >= timeout:
@@ -623,15 +718,33 @@ class BotEngine:
             time.sleep(2.0)
             waited += 2.0
 
+        storniert = False
         try:
             if order.order_id:
                 self.client.cancel_order(order.order_id)
+                storniert = True
         except Exception:
             logger.warning("Stornieren der Limit-Order %s nicht moeglich (evtl. gerade ausgefuehrt).", order.order_id, exc_info=True)
-        time.sleep(1.0)
-        pos = self.client.get_position(t212_ticker)
-        if pos is not None and pos.quantity > 0:
-            return order.order_id, pos.quantity, pos.average_price or price, f"Limit-Order @ {limit_price:.2f} teilweise/spaet ausgefuehrt"
+
+        # Nach dem Storno nachsehen, ob doch (teilweise) gekauft wurde. Klappte das Storno nicht, wurde die Order
+        # vermutlich gerade ausgefuehrt: dann mehrmals nachsehen, bis die Position auftaucht.
+        lesbar = False
+        for versuch in range(3):
+            time.sleep(1.0 if versuch == 0 else 3.0)
+            try:
+                pos = self.client.get_position(t212_ticker)
+                lesbar = True
+            except Exception as exc:
+                logger.warning("Position %s nach dem Storno nicht abrufbar: %s", t212_ticker, exc)
+                continue
+            if pos is not None and pos.quantity > 0:
+                return order.order_id, pos.quantity, pos.average_price or price, f"Limit-Order @ {limit_price:.2f} teilweise/spaet ausgefuehrt"
+            if storniert:
+                break   # storniert und keine Position: sicher nicht gekauft
+        if not storniert or not lesbar:
+            raise OrderStatusUnknownError(
+                f"Limit-Order {order.order_id} {t212_ticker} x{quantity:g}: "
+                f"{'storniert, aber Position nicht abrufbar' if storniert else 'nicht stornierbar und keine Position zu sehen'}")
         cooldown_min = float(settings.get("entry_retry_cooldown_minutes", 5))
         self._no_fill_until[t212_ticker] = time.time() + cooldown_min * 60.0
         logger.info("Kein Einstieg bei %s: Limit-Order @ %.2f nicht ausgefuehrt (Kurs ueber Limit), storniert. "
@@ -794,6 +907,13 @@ class BotEngine:
                 order = self.client.place_market_order(t212_ticker, -abs(quantity))
                 order_id = order.order_id
                 price, price_source = self._sell_fill_price(order_id, t212_ticker, quantity, cash_before, price)
+            except OrderStatusUnknownError:
+                # Unklar, ob verkauft wurde. Kein sofortiger zweiter Versuch hier. Im naechsten Durchlauf prueft
+                # _manage_swing_trade erst die Broker-Position: Ist sie weg, wird nicht erneut verkauft.
+                notify(f"Trading212-Bot: Verkauf {t212_ticker} unklar - bitte prüfen",
+                       "Die Antwort von Trading 212 fehlte. Der Bot prüft im nächsten Durchlauf die Position.",
+                       enabled=settings.get("desktop_notifications_enabled", True))
+                raise
             except Trading212ApiError as exc:
                 if "selling-equity-not-owned" not in str(exc):
                     raise
