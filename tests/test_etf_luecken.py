@@ -3566,6 +3566,21 @@ def test_229_ein_hauch_zu_wenig_und_der_mensch_verkauft():
     print("OK 229: ein Hauch zu wenig im Depot -> ein Verkauf von Hand wird trotzdem gebucht")
 
 
+def test_230_beim_eintragen_ging_die_uhr_nach():
+    """Der Bot haelt 5 Stueck und ist gerade aus. Ein Mensch hat 2 eigene gekauft, eingetragen und wieder verkauft. Spaeter kauft er 1,5 und traegt auch die
+    ein. Dabei geht die Uhr des Rechners elf Minuten nach: Es sieht aus, als haette er die Zahl schon vor dem Kauf gespeichert. Er verkauft die
+    1,5 wieder und kauft 4 andere. Dann laeuft der Bot wieder, und die Uhr stimmt. Von seinen 5 fehlt keins, also traegt er auch keins aus."""
+    w = halten()
+    mensch(w, 2.0); Uhr.weiter(120); w.eigene(2.0); Uhr.weiter(120); mensch(w, -2.0); Uhr.weiter(1800)
+    mensch(w, 1.5); Uhr.weiter(120 - 660); w.eigene(1.5); Uhr.weiter(660 + 120)
+    mensch(w, -1.5); Uhr.weiter(120); mensch(w, 4.0); Uhr.weiter(120)
+    w.neustart(); w.tick(20)
+    assert not w.verkauft() and w.journal == vom_bot(w) == 5.0 and not meldung("von Hand verkauft"), (w.verkauft(), MELDUNGEN)
+    w.eigene(4.0); Boerse.lage = "tief"; morgen(w)
+    assert vom_bot(w) == 0.0 and w.broker == 4.0 and not w.lose, (w.orders, w.broker)
+    print("OK 230: Uhr ging beim Eintragen nach -> dem Bot fehlt nichts, er traegt nichts aus")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()

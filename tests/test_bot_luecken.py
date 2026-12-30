@@ -965,5 +965,48 @@ def test_54_alles_verkaufen_und_der_erste_versuch_wird_abgelehnt():
         assert verkauft(b) == versuche and not b.depot and not r["errors"] and trade(e, AAA) is None, (text, verkauft(b), b.depot, r)
 
 
+def test_55_zwei_mal_am_selben_tag_im_selben_titel():
+    """Der Bot haelt 2 Aktien, der Stop im Markt ist ausgeschaltet. Ein Mensch kauft eine und traegt nichts ein, der Kurs faellt unter den Stop, und
+    der Bot wartet. Der Kurs erholt sich. Vierzig Minuten spaeter verkauft der Mensch die 2 des Bots, kauft 4 fuer sich, und der Kurs faellt
+    wieder. In der Historie steht das erst zwei Minuten spaeter. Das ist ein neuer Fall, der Bot wartet noch einmal: Jetzt zu verkaufen hiesse,
+    2 Aktien des Menschen zu verkaufen. Dann traegt er dessen Verkauf ein"""
+    ohne = {**S, "swing_broker_stop_enabled": False}
+    b, e, _ = beide([], [], st=ohne)
+    mensch(b, 1.0)["um"] += 1200
+    minuten(e, 1, ohne)
+    b.titel[AAA]["kurs"] = 90.0
+    minuten(e, 1, ohne)
+    assert not verkauft(b) and trade(e, AAA), "der erste Fall: Er wartet"
+    b.titel[AAA]["kurs"] = 100.0
+    minuten(e, 40, ohne)
+    seiner = mensch(b, -2.0)
+    seiner["um"] += 120
+    mensch(b, 4.0)["um"] += 120
+    b.titel[AAA]["kurs"] = 90.0
+    minuten(e, 8, ohne)
+    assert not verkauft(b) and b.menge(AAA) == 5.0 and trade(e, AAA) is None, (verkauft(b), b.menge(AAA), trade(e, AAA))
+    assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, seiner["fillPrice"])], geschlossen(e)
+
+
+def test_56_in_der_ablehnung_steht_dass_nur_noch_die_des_menschen_da_ist():
+    """Der Bot haelt 2 Aktien, ein Mensch eine eigene, der Stop im Markt ist ausgeschaltet. Der Kurs faellt unter den Stop, und im selben Moment
+    verkauft der Mensch in der App die 2 des Bots. Depot und Historie zeigen das noch nicht, nur in der Ablehnung von Trading 212 steht, dass
+    noch eine Aktie da ist. Das ist die des Menschen: Der Bot versucht es nicht mit einer kleineren Zahl. Er wartet und traegt den Verkauf
+    ein, sobald er in der Historie steht"""
+    ohne = {**S, "swing_broker_stop_enabled": False}
+    b, e, _ = beide([], [1.0, {AAA: 1.0}, ..., ..., ...], st=ohne)
+    b.titel[AAA]["kurs"] = 94.9
+    depot_hinkt(b, e, 60)
+    seiner = mensch(b, -2.0)
+    seiner["um"] += 120
+    b.stoere("POST", "/market", (400, "selling-equity-not-owned, owned: 1.0"))
+    e._tick(ohne)
+    assert verkauft(b) == [2.0, 2.0] and b.menge(AAA) == 1.0 and trade(e, AAA), (verkauft(b), b.menge(AAA), trade(e, AAA))
+    UHR.vor(minutes=1)
+    minuten(e, 8, ohne)
+    assert verkauft(b) == [2.0, 2.0] and b.menge(AAA) == 1.0 and trade(e, AAA) is None, (verkauft(b), b.menge(AAA), trade(e, AAA))
+    assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, seiner["fillPrice"])], geschlossen(e)
+
+
 if __name__ == "__main__":
     alle(globals(), "weitere Ablaeufe im Swing-Teil")
