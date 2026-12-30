@@ -44,7 +44,7 @@ from app.strategy.ema_rsi_macd import EmaRsiMacdStrategy
 from app.strategy.etf_ziel import ist_etf_trade
 from app.strategy.swing_pullback import SwingPullbackStrategy, SwingSetup
 from app.trading212_client import (OrderAusgang, OrderNotSentError, OrderStatusUnknownError, Trading212ApiError,
-                                   Trading212Client, order_ausgang, orders_laut_historie, von_mensch, zahl)
+                                   Trading212Client, herkunft, order_ausgang, orders_laut_historie, von_mensch, zahl)
 
 logger = logging.getLogger("bot_engine")
 
@@ -2459,15 +2459,17 @@ class BotEngine:
     def _gehandelt(self, tk: str, seit: float, bekannt: Callable[[], Collection[str]]) -> bool:
         """Wurde in diesem Titel seit `seit` gekauft oder verkauft, ohne dass es im Journal steht? Dann ist eine andere Stueckzahl beim selben
         Betrag kein Aktiensplit: Eben hat der Stop verkauft, oder ein Mensch in der App, und gleich danach hat ein Mensch fuer fast denselben
-        Betrag gekauft. Was sich aufhebt, zaehlt nicht, und Kaeufe ueber die API auch nicht, die sind vom Bot. Antwortet die Historie nicht,
-        gilt es als Split: Bliebe das Journal beim alten Stop, verkaufte der Bot nach einem echten sofort."""
+        Betrag gekauft. Was sich aufhebt, zaehlt nicht, und Kaeufe ueber die API auch nicht, die sind vom Bot. Was Trading 212 selbst gebucht
+        hat, erst recht nicht: Das kann der Split sein. Antwortet die Historie nicht, gilt es als Split: Bliebe das Journal beim alten Stop,
+        verkaufte der Bot nach einem echten sofort."""
         try:
             orders, schon = orders_laut_historie(self.client, tk, seit)[0], bekannt()
         except Exception:
             logger.warning("%s: sieht nach einem Aktiensplit aus. Ob gehandelt wurde, ist offen, die Order-Historie ist nicht abrufbar.", tk, exc_info=True)
             return False
         return abs(sum(v.menge if bestellt > 0 else -v.menge for v, bestellt, _ in orders
-                       if v.order_id not in schon and (bestellt < 0 or von_mensch(v.eintrag) is not False))) > 1e-4
+                       if v.order_id not in schon and herkunft(v.eintrag) != "SYSTEM"
+                       and (bestellt < 0 or von_mensch(v.eintrag) is not False))) > 1e-4
 
     _VON_HAND = "Abgleich: von Hand verkauft"      # so heisst der Grund im Journal
 

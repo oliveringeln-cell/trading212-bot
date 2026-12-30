@@ -2213,5 +2213,42 @@ def test_117_aktiensplit_und_andere_orders_in_der_historie():
         assert nah(trade(e, AAA)["quantity"], 2.2) and gemeldet("Aktiensplit") == 1 and not verkauft(b), (was, dict(trade(e, AAA)), MELDUNGEN)
 
 
+def test_118_der_aktiensplit_steht_selbst_in_der_historie():
+    """Aus 2 Aktien zu 100 werden 2,2 zu 90,91. Laut Doku stehen Aktiensplits mit in der Order-Historie, gemessen hat es noch niemand. Vermutlich als Verkauf der
+    alten 2 und Kauf der neuen 2,2, vielleicht auch nur mit den 0,2, die dazukamen. Vielleicht heisst die Art auch nicht "Aktiensplit", und nur der Absender verraet,
+    dass Trading 212 selbst gebucht hat. Jedes Mal bleibt es ein Split, und der Bot verkauft nichts. Verkauft danach ein Mensch 0,5 in der App, traegt der Bot genau
+    die aus: Die Zeilen des Splits sind kein Handel. Sonst hielte er die alten 2 fuer von Hand verkauft"""
+    for art, von, zeilen in (("STOCK_SPLIT", "SYSTEM", (-2.0, 2.2)), ("STOCK_SPLIT", None, (-2.0, 2.2)), ("STOCK_SPLIT", "SYSTEM", (0.2,)),
+                             ("STOCK_DISTRIBUTION", None, (0.2,)), ("TRADE", "SYSTEM", (-2.0, 2.2))):
+        frisch()
+        b, e = position(2.0)
+        b._zeige = lambda o: {**Broker._zeige(o), **({"initiatedFrom": o.get("von", "API")} if o.get("von", "API") else {})}
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        for menge in zeilen:
+            b.orders.append({"id": 5000 + len(b.orders), "ticker": AAA, "type": "MARKET", "side": "BUY" if menge > 0 else "SELL", "status": "FILLED", "quantity": menge,
+                             "filledQuantity": menge, "fillPrice": 100.0 if menge < 0 else 90.91, "um": UHR.jetzt, "von": von, "art": art,
+                             "createdAt": UHR.wann().strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"})
+        b.depot[AAA], b.titel[AAA]["kurs"] = [2.2, 90.91], 90.91
+        minuten(e, 5)
+        assert nah(trade(e, AAA)["quantity"], 2.2) and gemeldet("Aktiensplit") == 1 and not verkauft(b), (art, von, zeilen, dict(trade(e, AAA)), MELDUNGEN)
+        assert [-o["quantity"] for o in b.stops(AAA)] == [2.2] and not geschlossen(e), (art, von, zeilen, b.stops(AAA))
+        if art != "TRADE":
+            mensch(b, -0.5)
+            minuten(e, 5)
+            assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(0.5, 90.91)] and nah(trade(e, AAA)["quantity"], 1.7), (art, von, zeilen, geschlossen(e))
+            assert [-o["quantity"] for o in b.stops(AAA)] == [1.7] and not verkauft(b), (art, von, zeilen, b.stops(AAA))
+
+
+def test_119_firma_uebernommen():
+    """Die Firma wird uebernommen: Die 2 Aktien sind weg, Trading 212 zahlt 130 Dollar je Stueck und schreibt eine eigene Art in die Order-Historie. Das zaehlt wie ein
+    Verkauf, mit diesem Kurs. Sonst schloesse der Bot den Trade erst nach zehn Minuten, und zum geschaetzten Kurs von 94,72"""
+    b, e = position(2.0)
+    b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+    mensch(b, -2.0, von="SYSTEM").update(art="CASH_AND_STOCK_ACQUISITION", fillPrice=130.0)
+    minuten(e, 2)
+    assert trade(e, AAA) is None and [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 130.0)] and not verkauft(b), (geschlossen(e), MELDUNGEN)
+
+
 if __name__ == "__main__":
     alle(globals(), "noch mehr Ablaeufe im Swing-Teil")

@@ -624,6 +624,9 @@ class Trading212Client:
 HISTORIE_ANZAHL = 50      # mehr gibt Trading 212 je Abfrage nicht her
 # In diesen Zustaenden laeuft eine Order noch. Was bis dahin ausgefuehrt ist, zaehlt erst, wenn sie fertig ist.
 LAEUFT_NOCH = {"LOCAL", "UNCONFIRMED", "CONFIRMED", "NEW", "PARTIALLY_FILLED", "REPLACING", "CANCELLING"}
+# Diese Arten (fill.type) stehen laut Doku auch in der Order-Historie, gemessen hat es noch niemand: Trading 212 teilt Aktien oder schenkt welche
+# dazu. Gehandelt hat dabei niemand. Eine Uebernahme (STOCK_ACQUISITION) steht nicht hier: Danach sind die Aktien weg wie nach einem Verkauf.
+KEIN_HANDEL = {"STOCK_SPLIT", "STOCK_DISTRIBUTION", "CUSTOM_STOCK_DISTRIBUTION", "STOCK_DIVIDENDS", "SCRIP_STOCK_DIVIDENDS", "SPIN_OFF", "EQUITY_RIGHTS"}
 
 
 def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[str] = None, menge: float = 0.0,
@@ -674,7 +677,9 @@ def _historie(client) -> tuple[list[tuple[dict, dict, float]], int]:
     """Die letzten Orders, neueste zuerst: [(Rohdaten, Order, ausgefuehrte Stueck mit dem Vorzeichen des Brokers)], und die Zahl der
     Zeilen, die Trading 212 geschickt hat. Jede Order kommt nur einmal vor: Schickt er eine Zeile je Teilausfuehrung, zaehlen alle
     zusammen, mit dem mittleren Kurs. Eine Order, die noch laeuft, zaehlt mit 0 Stueck. Gemessen am 2026-12-28 an 50 Orders: eine Zeile
-    je Order, Verkaeufe mit Minuszeichen. Eine Teilausfuehrung war nicht dabei, deshalb kommt der Bot mit beidem zurecht."""
+    je Order, Verkaeufe mit Minuszeichen. Eine Teilausfuehrung war nicht dabei, deshalb kommt der Bot mit beidem zurecht.
+    Aktiensplits und Gratisaktien (KEIN_HANDEL) kommen hier nicht vor. Sonst hielte der Bot bei einem Split die alten Stuecke fuer von Hand
+    verkauft und die neuen fuer von Hand gekauft."""
     history = client.get_order_history(limit=HISTORIE_ANZAHL)
     items = history.get("items", history.get("data")) if isinstance(history, dict) else history
     if not isinstance(items, list):
@@ -687,10 +692,12 @@ def _historie(client) -> tuple[list[tuple[dict, dict, float]], int]:
             je_order.setdefault(str(order.get("id") or f"Zeile {platz}"), []).append((item, order, fill))
     orders = []
     for zeilen in je_order.values():
+        gehandelt = [fill for _, _, fill in zeilen if str(fill.get("type") or "").upper() not in KEIN_HANDEL]
+        if not gehandelt:
+            continue
         item, order, fill = zeilen[0]
         zustand = {str(o.get("status") or "").upper() for _, o, _ in zeilen}
-        teile = [(zahl(f.get("quantity")) or 0.0, zahl(f.get("price")) or 0.0) for _, _, f in zeilen
-                 if str(f.get("type") or "TRADE").upper() == "TRADE"]      # kein Aktiensplit, keine Umbuchung
+        teile = [(zahl(f.get("quantity")) or 0.0, zahl(f.get("price")) or 0.0) for f in gehandelt]
         # Unter filledQuantity steht die ganze Order oder nur der Teil dieser Zeile: Es gilt die groessere Zahl.
         stueck = max([*(zahl(o.get("filledQuantity")) or 0.0 for _, o, _ in zeilen), sum(menge for menge, _ in teile)], key=abs)
         if not stueck and "FILLED" in zustand:
@@ -705,12 +712,16 @@ def _historie(client) -> tuple[list[tuple[dict, dict, float]], int]:
     return orders, len(items)
 
 
-def von_mensch(eintrag: dict) -> Optional[bool]:
-    """Kam diese Order aus der App oder von der Webseite (True) oder ueber die API, also vom Bot (False)? None = steht nicht dabei.
-    Das Feld initiatedFrom steht in jeder Order (gemessen 2026-12-28), laut Doku: API, IOS, ANDROID, WEB, SYSTEM oder AUTOINVEST."""
+def herkunft(eintrag: dict) -> str:
+    """Wer hat diese Order gegeben? Laut Doku API (der Bot), IOS, ANDROID, WEB, AUTOINVEST, INSTRUMENT_AUTOINVEST oder SYSTEM (Trading 212 selbst).
+    Leer = steht nicht dabei. In der Order-Historie steht es in jeder Order (gemessen 2026-12-28)."""
     order = eintrag["order"] if isinstance(eintrag.get("order"), dict) else eintrag
-    herkunft = str(order.get("initiatedFrom") or "").upper()
-    return herkunft != "API" if herkunft else None
+    return str(order.get("initiatedFrom") or "").upper()
+
+
+def von_mensch(eintrag: dict) -> Optional[bool]:
+    """Kam diese Order aus der App oder von der Webseite (True) oder ueber die API, also vom Bot (False)? None = steht nicht dabei."""
+    return herkunft(eintrag) != "API" if herkunft(eintrag) else None
 
 
 def _abrunden(menge: float, stellen: int) -> float:

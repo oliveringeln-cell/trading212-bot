@@ -281,7 +281,8 @@ class Broker:
             fertig = [o for o in self.orders if o["status"] == "CANCELLED"
                       or o["status"] == "FILLED" and UHR.jetzt - o["um"] >= self.historie_nach_s]
             return ok({"items": [{"order": {**self._zeige(o), "filledQuantity": o.get("filledQuantity", 0)},
-                                  **({"fill": {"price": o["fillPrice"], "quantity": o["filledQuantity"]}} if o["status"] == "FILLED" else {})}
+                                  **({"fill": {"price": o["fillPrice"], "quantity": o["filledQuantity"],
+                                               **({"type": o["art"]} if "art" in o else {})}} if o["status"] == "FILLED" else {})}
                                  for o in fertig[::-1][:anzahl]]})
         if pfad == "/equity/metadata/instruments":
             return ok([{"ticker": t, "currencyCode": x["waehrung"], "minTradeQuantity": x["schritt"]}

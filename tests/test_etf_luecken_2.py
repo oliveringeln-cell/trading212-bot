@@ -295,6 +295,25 @@ def test_17_alles_von_hand_verkauft_und_fuer_denselben_betrag_gekauft():
     print("OK 17: alles von Hand verkauft und fuer denselben Betrag gekauft -> kein Split")
 
 
+def test_18_der_aktiensplit_steht_selbst_in_der_historie():
+    """Aus 5 Stueck zu 100 Euro werden 10 zu 50. Laut Doku stehen Aktiensplits mit in der Order-Historie, gemessen hat es noch niemand: vermutlich als Verkauf der alten 5
+    und Kauf der neuen 10, oder nur mit den 5, die dazukamen. Der Bot erkennt den Split trotzdem. Verkauft danach ein Mensch 3 in der App, traegt er genau die aus"""
+    for art, von, zeilen in (("STOCK_SPLIT", "SYSTEM", (-5.0, 10.0)), ("STOCK_SPLIT", None, (-5.0, 10.0)), ("STOCK_SPLIT", "SYSTEM", (5.0,)), ("TRADE", "SYSTEM", (-5.0, 10.0))):
+        w = halten()
+        for nr, menge in enumerate(zeilen):
+            zeile = w.b._zeile(f"split{nr}", TK, menge, "FILLED", menge, 100.0 if menge < 0 else 50.0)
+            zeile["fill"]["type"] = art
+            zeile["order"].pop("initiatedFrom", None)
+            zeile["order"].update({"initiatedFrom": von} if von else {})
+            w.b.historie.append(zeile)
+        w.b.pos[TK] = (10.0, 50.0); Boerse.kurs = 50.0; w.tick(3)
+        assert w.journal == 10.0 and meldung("Aus 5 wurden 10 Stück") and not w.sperre.exists() and w.orders == [5.0], (art, von, zeilen, w.journal, w.orders, MELDUNGEN)
+        if art != "TRADE":
+            mensch(w, -3.0); w.tick(6)
+            assert w.verkauft() == [(3.0, 50.0)] and w.journal == 7.0 and w.broker == 7.0, (art, von, zeilen, w.verkauft(), w.journal, MELDUNGEN)
+    print("OK 18: ein Aktiensplit in der Order-Historie ist kein Handel")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()
