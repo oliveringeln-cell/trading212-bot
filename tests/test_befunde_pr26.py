@@ -1243,6 +1243,96 @@ def test_h23_alles_verkaufen_gleich_nach_dem_stop():
     print("OK H23: alles verkaufen gleich nach dem Stop -> es bleibt nichts liegen")
 
 
+# ================================================================ H24) Er verkauft so viele, wie der Bot hat, und laesst dessen Stop liegen
+def journal_unlesbar(e):
+    """Ein anderes Programm sperrt journal.db."""
+    def fehler(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    e.journal.get_all_open_trades = e.journal.get_open_trades = e.journal.get_trades = fehler
+
+
+def test_h24_von_hand_verkauft_und_der_stop_blieb_liegen():
+    """Er haelt 40 eigene, die Zahl stimmt. Er verkauft in der App die 1,53 des Bots, laesst dessen Stop liegen und speichert die Datei gleich danach,
+    wie es in betrieb.md steht. Die Historie zeigt seinen Verkauf erst spaeter. Weil der Stop bis eben im Markt lag, hielt der Bot seine Stuecke fuer
+    noch vorhanden und verkaufte 1,53 von den 40 (Zufallstest 15003292). Reserviert ist aber nur eine Stueckzahl: Wer selbst genug hat, kann trotz des
+    Stops verkaufen."""
+    for hinkt in (0.0, 60.0, 120.0):
+        for wer in ("Kurs faellt", "Kill-Switch", "Kill-Switch, Journal gesperrt"):
+            b, e, o = gekauft(40.0)
+            for _ in range(12):
+                tick(e)                               # die Datei ist jetzt aelter als 10 Minuten
+            stopp = journal(e)[0]["stop_loss"]
+            b.hist_verzug = hinkt
+            b.von_hand_verkaufen(A, 1.53, stops_weg=False)
+            Uhr.vor(5)
+            eigene(o, {A: 40.0})
+            Uhr.vor(5)
+            if wer == "Kurs faellt":
+                b.kurs_setzen(A, round(stopp * 0.9985, 2))      # unter dem Software-Stop, der im Markt liegt etwas tiefer
+                for _ in range(14):
+                    tick(e)
+                assert not journal(e), (hinkt, journal(e))
+            else:
+                if "Journal" in wer:
+                    journal_unlesbar(e)
+                for pause in (0, 60):                 # er drueckt zweimal
+                    Uhr.vor(pause)
+                    e.kill()
+                    Uhr.vor(8)
+            assert b.bestand(A) == 40.0, f"{wer}, Historie {hinkt:g} s spaeter: {40.0 - b.bestand(A):g} Stueck des Menschen verkauft"
+    print("OK H24: von Hand verkauft, der Stop des Bots blieb liegen -> seine eigenen bleiben unberuehrt")
+
+
+def test_h24b_falsche_zahl_eben_gespeichert():
+    """Gegenprobe: Er hat gerade eingetragen, was die App anzeigt, also seine 40 samt den 1,53 des Bots. Verkauft hat niemand. Dann wartet der Bot hoechstens
+    10 Minuten nach dem Speichern. Der Kill-Switch auch, und er sagt, was zu tun ist."""
+    for wer in ("Kurs faellt", "Kill-Switch"):
+        b, e, o = gekauft(40.0)
+        for _ in range(12):
+            tick(e)
+        eigene(o, {A: 41.53})
+        tick(e)
+        if wer == "Kurs faellt":
+            b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] * 0.9985, 2))
+            beginn = Uhr.mono
+            while journal(e) and Uhr.mono - beginn < 1800.0:
+                tick(e)
+            assert 0 < Uhr.mono - beginn <= 690.0, f"verkauft erst nach {Uhr.mono - beginn:g} s"      # 10 Minuten und ein Durchlauf
+        else:
+            r = e.kill()
+            assert b.bestand(A) == 41.53 and "nicht gesendet" in str(r["errors"]) and "auch nach 10 Minuten nicht" in str(r["errors"]), r
+            Uhr.vor(600)
+            r = e.kill()
+            Uhr.vor(5)
+            assert not r["errors"], r
+        assert b.bestand(A) == 40.0 and not journal(e) and not b.stops(), (wer, b.bestand(A), journal(e), b.stops())
+    print("OK H24b: eben eine zu hohe Zahl gespeichert -> der Bot verkauft spaetestens nach 10 Minuten")
+
+
+# ================================================================ H25) Kein neuer Stop, wenn der Kurs schon darunter liegt
+def test_h25_der_stop_pendelt_nicht():
+    """Der Kurs liegt knapp unter dem Stop, die Zahl in der Datei ist zu hoch, und die Historie antwortet nicht. Dann darf der Bot nicht verkaufen, seinen Stop
+    im Markt hat er dafuer aber schon storniert. Im naechsten Durchlauf legte er ihn neu und stornierte ihn gleich wieder, jede Minute von vorn. Erholt sich
+    der Kurs, muss wieder einer liegen."""
+    b, e, o = gekauft(40.0)
+    for _ in range(12):
+        tick(e)
+    b.bei_get = lambda pfad, n: "502" if pfad == "/equity/history/orders" else None
+    eigene(o, {A: 41.53})
+    tick(e)
+    b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] * 0.9985, 2))
+    vorher = len(b.posts)
+    for _ in range(30):
+        tick(e)
+    assert len(b.posts) == vorher and b.bestand(A) == 41.53, [(x["type"], x["quantity"]) for x in b.posts[vorher:]]
+    b.kurs_setzen(A, KURS[A])
+    b.bei_get = lambda pfad, n: None
+    for _ in range(3):
+        tick(e)
+    assert [abs(x["quantity"]) for x in b.stops()] == [1.53] and im_journal(e) == 1.53 and not verkaufs_posts(b), (b.stops(), journal(e))
+    print("OK H25: Kurs unter dem Stop, und der Bot muss noch warten -> er setzt und storniert nicht jede Minute einen Stop")
+
+
 if __name__ == "__main__":
     wahl = sys.argv[1:]
     for name, fn in list(globals().items()):

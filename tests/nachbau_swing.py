@@ -117,6 +117,7 @@ class Verbindung(sqlite3.Connection):
             S.gestoert_bis = max(S.gestoert_bis, S.journal_bis)
             WELT.schlafen(5.0)
             if S.journal_bis > Uhr.mono:
+                S.journal_weg = True
                 raise sqlite3.OperationalError("database is locked")
         return super().execute(sql, *a)
 
@@ -321,7 +322,8 @@ class ZBroker(n.T212MitBuch):
         if o["quantity"] > 0:
             self.groesste[o["ticker"]] = max(self.groesste[o["ticker"]], q)
         o["_plan"] = plan
-        o["_gesendet"] = Uhr.mono, S.kill_laeuft, Uhr.mono - S.historie_weg < 5       # was der Bot da wissen konnte, siehe fuelle
+        # was der Bot da wissen konnte, siehe fuelle: Schwieg die Historie, oder war das Journal im Kill-Switch nicht lesbar?
+        o["_gesendet"] = Uhr.mono, S.kill_laeuft, Uhr.mono - S.historie_weg < 5 or S.kill_laeuft and S.journal_weg
         teil = round(q * 0.4, 2)
         for s, m in {"normal": [(0.4, q)], "zwei_teile": [(0.3, teil), (0.6, q - teil)], "langsam": [(12, q)], "sehr_langsam": [(45, q)], "teil": [(1, teil), (25, q - teil)],
                      "teil_spaet": [(1, teil), (150, q - teil)], "teil_nie": [(1, teil)], "teil_verworfen": [(1, teil)],
@@ -392,11 +394,13 @@ class ZBroker(n.T212MitBuch):
                 getauscht = gesendet - wann < 120 and gesendet - S.hand_gekauft[t] < 60
                 # Im Notfall schuetzt er nur die bestaetigten: Beim Kill-Switch ist der Stop weg, und die Historie antwortet nicht. Dann
                 # verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf, hinterher hier).
+                # Ebenso, wenn das Journal nicht lesbar ist: Dann geht raus, was ueber die Zahl in der Datei hinausgeht, und er sagt, dass man
+                # in der App nachsehen soll.
                 notfall = im_kill and stumm and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
                 if notfall and S.kill_laeuft:
                     S.zu_viel.add(t)
                 elif notfall:
-                    notfall = bool(S.kills) and any(t in text and "zu viel" in text for text in S.kills[-1][1]["errors"])
+                    notfall = bool(S.kills) and gewarnt(S.kills[-1][1], t)
                 if not S.alles_erlaubt and not zu_schnell and not getauscht and not notfall:
                     verstoss("I3b" if S.bestaetigt.get(t) else "I3u", f"{dazu - ab:g} Stueck {t} eines Menschen verkauft (Order {o['id']} {o['type']})")
         for k in bes:
@@ -497,6 +501,11 @@ def absturz(pause):
     Uhr.wecker.append((S.neustart_um, lambda: prozess_start() if S.e is None and not S.ende and S.zaehler["absturz"] == nr else None))
 
 
+def gewarnt(antwort, t):
+    """Sagt die Antwort des Kill-Switch, dass vom Titel t vielleicht zu viel verkauft wurde?"""
+    return any(t in text and ("zu viel" in text or "Journal nicht lesbar" in text) for text in antwort["errors"])
+
+
 def knopf(name, alles=False):
     e = S.e
     if e is None:
@@ -508,11 +517,11 @@ def knopf(name, alles=False):
         if name == "kill":
             if alles:
                 S.alles_erlaubt = True
-            S.kill_laeuft = True
+            S.kill_laeuft, S.journal_weg = True, False
             r = e.kill(liquidate_all=alles)
             S.kill_laeuft = False
             for t in S.zu_viel:
-                if not any(t in text and "zu viel" in text for text in r["errors"]):
+                if not gewarnt(r, t):
                     verstoss("I3b", f"Kill-Switch hat Stuecke eines Menschen in {t} verkauft und sagt es nicht: {r}")
             S.zu_viel.clear()
             if "Notverkauf ist abgebrochen" in str(r["errors"]):
@@ -879,7 +888,7 @@ def lauf(sz, mit_spur=False):
     Uhr.basis = datetime(j, m, t, 10, 5, tzinfo=NY).timestamp() - 1000.0
     WELT = W.Welt(Uhr)
     S = SimpleNamespace(b=None, e=None, ordner=pathlib.Path(tempfile.mkdtemp(prefix="zufall_")), verstoesse={}, meldungen=[], spur=[] if mit_spur else None,
-                        event=-1, journal_bis=0.0, journal_art="", gestoert_bis=0.0, yahoo_bis=0.0, kerzen_alt=0, kerzen_alt_bis=0.0, bruch={},
+                        event=-1, journal_bis=0.0, journal_art="", journal_weg=False, gestoert_bis=0.0, yahoo_bis=0.0, kerzen_alt=0, kerzen_alt_bis=0.0, bruch={},
                         nackt={t: None for t in TITEL}, nackt_max=0.0, ende=False, start_fehler=0, kills=[], gekillt=None, alles_erlaubt=False,
                         bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL}, zu_viel=set(), historie_weg=-1e9,
                         hand_gekauft={t: -1e9 for t in TITEL}, mehrdeutig={}, teile=random.Random(sz["seed"]) if sz.get("historie") else None,

@@ -908,16 +908,18 @@ def test_p10e_mensch_verkauft_nur_eigene_stuecke():
     assert len(journal(e)) == 1 and journal(e)[0]["stop_loss"] > vorher, "der Bot selbst zieht seinen Stop weiter nach"
     assert [x["stopPrice"] for x in b.stops()] == [alt], "der im Markt bleibt, wo er ist, bis die Zahl in der Datei stimmt"
     unter_den_stop(b, e)
-    # Bis eben lag sein Stop ueber alle 1,53 Stuecke des Bots im Markt. Also hat sie niemand verkauft, und er verkauft sie gleich ganz
+    # Die Datei ist erst ein paar Minuten alt, ihre Zahl gilt also noch: Ein Teil bleibt liegen, hoechstens 10 Minuten nach dem Speichern
     tick(e)
+    assert im_journal(e) == 1.0 and b.bestand(A) == 1.53, (journal(e), b.bestand(A))
+    for _ in range(10):
+        tick(e)
     assert not journal(e) and b.bestand(A) == 0.53, (journal(e), b.bestand(A))
 
     b, e, o = gekauft(1.53, settings={**SET, "swing_broker_stop_enabled": False})
     b._bestand(A, -1.0, b.kurs[A])
     tick(e); tick(e); tick(e)
     unter_den_stop(b, e)
-    # Ohne Stop im Markt ist offen, wessen Stuecke fehlen. Die Datei ist erst ein paar Minuten alt, ihre Zahl gilt also noch: Ein Teil bleibt
-    # liegen, hoechstens 10 Minuten nach dem Speichern
+    # Ohne Stop im Markt gilt dasselbe
     tick(e)
     assert im_journal(e) == 1.0 and b.bestand(A) == 1.53, (journal(e), b.bestand(A))
     for _ in range(10):
