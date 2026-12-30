@@ -94,6 +94,12 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 ## Nicht im Repo
 `settings.local.json`, `.env`, `data/` (Journal, Kerzen, Broker-Stops), `.venv/`, Backups. Jeder Rechner hat also sein eigenes Journal. Die `.env` nie über Git oder Chat weitergeben.
 
+## Bevor ein neuer Bot-Stand läuft
+Für Übungskonto und Server, vor jedem Neustart mit neuem Code:
+1. Alle Tests in `tests/` grün, mindestens `test_engine_paths.py` und `test_swing.py`.
+2. **Generalprobe:** `python -m sim.generalprobe --stand <Commit> --plan kurz`. Dauert rund 55 Minuten, braucht kein Konto und muss mit „Alles in Ordnung“ enden. Anleitung: `generalprobe.md`.
+3. Nach Änderungen am ETF-Modus dazu die Störungsläufe aus `replay.md` (rund 35 Minuten).
+
 ## Kursdaten für das Taktik-Labor (Alpaca)
 - Für 1-Minuten-Kerzen (`python -m sim.lab daten`) reicht ein **Alpaca-Paper-Schlüssel**. Ein Live- oder Brokerkonto ist nicht nötig. Der kostenlose Datenzugang liefert IEX-Kurse.
 - Variablen: `ALPACA_API_KEY_ID` und `ALPACA_API_SECRET_KEY`, nur in die lokale `.env` (Namen in `.env.example`).
@@ -101,7 +107,7 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 
 ## Kerzen-Archiv (Olivers PC, seit 2026-12-19)
 - Sammelt Kurse dauerhaft: `python -m sim.kerzen holen` (Code `sim/kerzen/archiv.py`, seit 2026-12-27 auf `main`, PR #9). Quelle Yahoo und Wikipedia, kein Schlüssel, kein Broker.
-- Inhalt: Watchlist plus Indizes, Index-ETFs (USD und EUR/UCITS), Hebel-ETFs, VIX, EUR/USD in 1m (rund 30 Tage zurück), 5m (60 Tage), 1h (2 Jahre), 1d (ab 1990). Dazu Tageskerzen aller heutigen und früheren S&P-500-Titel, die Yahoo noch liefert, Splits, Dividenden und die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976.
+- Inhalt: Watchlist plus Indizes, Index-ETFs (USD und EUR/UCITS), Hebel-ETFs, VIX, EUR/USD in 1m (rund 30 Tage zurück), 5m (60 Tage), 1h (2 Jahre), 1d (ab 1990). Dazu Tageskerzen der S&P-500-Titel von heute, Splits, Dividenden und die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976. **Titel, die vor Dezember 2026 aus dem Index gefallen sind, fehlen** (nachgezählt am 2026-12-29: 526 Titel mit Tageskerzen, das sind die heutigen Mitglieder plus ETFs und Indizes). Wer nur damit eine Aktien-Taktik rechnet, rechnet mit den Überlebenden, das Ergebnis ist also zu gut. Wer ab jetzt herausfällt, wird weiter gesammelt.
 - Datenbank `C:\Users\olive\trading212-daten\kerzen.db` (außerhalb der Arbeitsordner, nicht im Repo), Protokoll `kerzen.log` daneben, Sicherungen in `sicherung\`. Der Pfad kommt aus der Umgebungsvariable `KERZEN_DB`, ohne sie nimmt der Code `data/kerzen/kerzen.db`.
 - Windows-Aufgabe `trading212-kerzen-archiv`: täglich 23:30, holt verpasste Läufe nach dem Einschalten nach. Sie läuft aus dem Arbeitsordner `oliver-kerzen-archiv`, der deshalb bleiben muss. Lücken entstehen erst, wenn der PC mehr als rund 25 Tage keinen Lauf schafft. Der erste Lauf jedes Monats holt alle Tageskerzen ab 1990 neu und schließt so alte Löcher.
 - **Immer über `lesen` lesen, nie direkt mit SQL** (gemessen 2026-12-27): Yahoo rechnet Splits in Tageskerzen ein, in Intraday-Kurse nur teilweise, in Intraday-Volumen nie. Die Umrechnung passiert erst in `lesen`.

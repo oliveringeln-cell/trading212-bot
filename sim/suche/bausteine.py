@@ -5,7 +5,9 @@
 Reihenfolge beim Rechnen, egal in welcher Reihenfolge sie notiert sind:
   1 Kern        trend | momentum | rotation     wie viel Prozent des Kontos in welche Anlage (mehrere Kerne: Mittelwert)
                 geteilt | trend_je_anlage       Familien D und E, seit 2026-12-27 dazu, die anderen Bausteine sind unverändert
+                warner                          Familien F, G, H, seit 2026-12-29: investiert, solange der Frühwarner nicht warnt
   2 Schwankung  schwankung                      Einsatz kürzen, wenn der Markt stark schwankt
+                warner_bremse                   Einsatz kürzen, solange der Frühwarner warnt (F, G, H)
   3 Ausweichen  ausweich                        freies Geld in Gold oder Anleihen, solange sie steigen
   4 Geldmarkt   geldmarkt                       der Rest in den Geldmarkt-ETF, solange er mehr bringt als er kostet
   5 Takt        takt                            nur wöchentlich oder monatlich entscheiden (fehlt = täglich)
@@ -233,6 +235,34 @@ def _schwankung(W, p, korb):
     return W
 
 
+# Familien F, G, H: Frühwarner aus einer anderen Quelle als dem Kurs (Reihen: warner.py)
+WARNT_WENN = {"breite200": "unter", "breite50": "unter", "hochtief10": "unter", "aufschlag": "über", "anstieg": "über", "kurve": "unter",
+              "angst": "über", "vix126": "über", "vixreal": "unter"}
+
+
+def _warnung(p, korb) -> tuple[np.ndarray, np.ndarray]:
+    """(warnt, bekannt) je Handelstag. Ohne Wert gibt es weder eine Warnung noch eine Entwarnung."""
+    w, name = korb.welt, p["art"] + str(p.get("laenge", ""))
+    werte, karte = w.warner[name]
+    x = w.merke(("warner", name), lambda: np.where(karte >= 0, werte[np.maximum(karte, 0)], np.nan) if len(werte) else np.full(w.T, np.nan))
+    with np.errstate(invalid="ignore"):
+        return (x > p["grenze"] if WARNT_WENN[p["art"]] == "über" else x < p["grenze"]), np.isfinite(x)
+
+
+def _kern_warner(p, korb):
+    """Nur der Frühwarner: ganz investiert, solange er nicht warnt. Unbekannt = nicht investiert."""
+    warnt, bekannt = _warnung(p, korb)
+    W = np.zeros((korb.welt.T, korb.welt.K))
+    W[:, korb.kern] = bekannt & ~warnt
+    return W
+
+
+def _warner_bremse(W, p, korb):
+    """Bei Warnung bleibt vom Soll nur `rest` %. Unbekannt = keine Bremse."""
+    W[_warnung(p, korb)[0]] *= p["rest"] / 100
+    return W
+
+
 # 3 Ausweichen
 def _ausweich(W, p, korb):
     """Der freie Teil geht zu gleichen Teilen an die Ausweich-Anlagen, aber nur an die im Aufwärtstrend."""
@@ -289,6 +319,8 @@ registriere("geteilt", 1, _kern_geteilt, lambda p: zahlen(KANDIDAT_A) + zahlen(r
 registriere("trend_je_anlage", 1, _kern_trend_je_anlage, lambda p: len(p["laengen"]) + 1)
 for _b in ("geteilt", "trend_je_anlage"):
     BAUSTEINE[_b]["alle"] = True
+registriere("warner", 1, _kern_warner, lambda p: 2)                     # Länge der Kennzahl und Grenze
+registriere("warner_bremse", 2, _warner_bremse, lambda p: 3)            # dazu der Rest
 
 
 # ---------------------------------------------------------------------------
