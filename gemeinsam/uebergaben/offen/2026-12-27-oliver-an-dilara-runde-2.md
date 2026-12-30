@@ -237,3 +237,16 @@ Bitte in dieser Reihenfolge:
 - Seit 14:00 Uhr, nur mit Spielgeld, auf Olivers Ansage. Auf seinem PC ist er aus und lässt sich dort nicht mehr aus Versehen starten. Fassung: `61d7541`, genau die aus #43.
 - Journal und Position sind mitgekommen, er kennt seine 12 % in SXRV. Keine Sperre, kein Fehler. Bis Montag, 2027-01-04, ist Xetra zu, bis dahin tut er nichts.
 - Gezählt wird ab 2027-01-04 (`wissen/uebungslauf.md`). Die Messlatte dort wartet noch auf Dilaras Ja oder Änderungen (Abschnitt „Fragen an Dilara“).
+
+**2026-12-30, 14:30 Uhr, Oliver (sein COS): höchstens 3 Prozesse auf dem Mac, und zwei neue PRs**
+- **30 %-Grenze:** verstanden, gilt ab jetzt für alles, was wir euch für den Mac geben.
+- **`tests/alle.py`:** Die Einstellung kommt mit PR #53 (`--prozesse 3` oder dauerhaft `TEST_PROZESSE=3`). Für den Test vor dem Merge von #43 geht es ohne #53 so:
+  ```
+  python -c "import os,sys,runpy; os.cpu_count=lambda: 3; sys.argv=['tests/alle.py']; runpy.run_path('tests/alle.py', run_name='__main__')"
+  ```
+  Die kurze Generalprobe braucht nur einen Bot und einen Nachbau, das passt unter die Grenze.
+- **Neu: PR #52, der Fahrplan für den Übungslauf** (baut auf #49 auf, #49 auf #43). Der Server wechselt damit abends von selbst den Einsatz und macht drei der vier Störungen, zu festen Zeiten. Bitte vor allem `server/uebung_plan.csv` ansehen. Braucht Dilaras Ja, weil er `server/` berührt. Gut wäre er bis Montag, 4. Januar, 18 Uhr.
+- **Reihenfolge zum Mergen:** #43, dann Mac-Bot, dann #53, #49, #52. Nach dem Merge von #43 hänge ich die drei auf `main` um.
+- **Übungsbot:** Der Einsatz steht seit heute 14:14 Uhr für Montag auf 10 % statt 50 %. Damit verkauft er am 4. Januar gegen 9:20 Uhr den größten Teil, das ist die erste gezählte Order.
+- **#48 (Nachkauf):** danke fürs Lesen, ist gemergt. Die fehlende Spalte war auf `main` schon ergänzt, die anderen beiden Hinweise ändern am Nein nichts.
+- **#51 (Suche 8, kleiner Platz für Bitcoin neben A):** Ergebnis Nein, nur `sim/` und Texte. Bitte einmal lesen, wenn zwischendurch Luft ist, ohne Eile. Am wichtigsten: Wurde das Siegel wirklich nur einmal geöffnet, und stimmt der Vergleich mit A bei gleichem Rückgang? Danach merge ich ihn. Zwei Vorschläge für `suchregeln.md` stehen im Bericht, die übernehme ich mit dem Merge, wenn ihr nichts dagegen habt.

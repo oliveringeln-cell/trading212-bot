@@ -102,6 +102,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 ## Trading-212-API: Erste ausgeführte Order im Übungskonto (gemessen 2026-12-30)
 Der Bot kaufte um 12:58 Uhr SXRVd_EQ zum Marktpreis:
 - **Tempo:** nach 1 Sekunde ausgeführt, nach höchstens 3 Sekunden im Depot, nach höchstens 4 in der Historie.
+- **Reihenfolge der Historie:** neueste Order zuerst (alle 11 Orders im Übungskonto).
 - **Kurs:** genau der Briefkurs von Xetra in dieser Minute (Spanne 2,6 Basispunkte). Also so, als hätte die Order wirklich an der Börse gelegen.
 - **Kosten:** `walletImpact.netValue` = Kurs × Menge, also keine Gebühr. `fxRate` = 1, `taxes` = leere Liste.
 - `fill.tradingMethod` = `OTC`. Ob das echte Konto genauso ausführt, ist offen.

@@ -36,9 +36,9 @@ Es gibt drei Urteile: **SAUBER** (alles erfüllt), **NOCH OFFEN** (nichts falsch
 | Wann | Was |
 |---|---|
 | erledigt am 2026-12-30 | Start auf dem PC um 12:57, Umzug auf den Server um 14:00 |
-| Tag 1 (2027-01-04) | Ab hier wird gezählt. Ab 9:15 Uhr handelt der Bot, wenn er weit genug vom Ziel weg ist |
+| Tag 1 (2027-01-04) | Ab hier wird gezählt. Der Einsatz steht seit 2026-12-30 auf 10 %, der Bot verkauft also gegen 9:20 Uhr den größten Teil |
 | jeden Abend nach 18 Uhr | Zeugnis ausstellen und die Zeilen mit „verletzt“ ansehen |
-| Tag 2 bis 9 | jeden Abend den Einsatz umstellen, damit der Bot am nächsten Morgen handelt (nächster Abschnitt) |
+| Tag 1 bis 7 | jeden Abend den Einsatz umstellen, damit der Bot am nächsten Morgen handelt (nächster Abschnitt). Das und drei der vier Störungen soll der Server selbst machen: PR #52 |
 | dazwischen | die vier Störungen, höchstens eine am Tag |
 | nach Tag 20 | letztes Zeugnis hier eintragen. Dilara entscheidet |
 
@@ -81,7 +81,7 @@ python -m sim.uebung zeugnis --ordner ORDNER_DES_BOTS --schluessel SCHLUESSELDAT
 
 Es entstehen drei Dateien in `data/uebungszeugnis/<Datum>/` (anders mit `--ziel`): `zeugnis.md` mit dem Urteil, `tage.csv` mit einer Zeile je Tag und `orders.csv` mit einer Zeile je Order. Darin stehen keine Geldbeträge, Kurse, Stückzahlen und Order-Nummern. Sie dürfen ins Repo.
 
-Auf dem Server (noch nicht ausprobiert, geht erst mit einer Fassung, die `sim/uebung/` enthält):
+Auf dem Server (ausprobiert am 2026-12-30, dauert 20 Sekunden, der Bot lief dabei weiter):
 ```
 sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/tradebot/uebungsbot-pakete/aktuell/bin/python \
   -m sim.uebung zeugnis --ordner . --schluessel .env --ziel /tmp/zeugnis --ab 2027-01-04 --einsatz 50,10
@@ -90,13 +90,14 @@ sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/
 ## Noch nie am echten Trading 212 gemessen
 | Frage | Warum wichtig | So messen wir es | Ergebnis |
 |---|---|---|---|
-| Steht in der Order-Historie die neueste Order zuerst? | Geht eine Antwort verloren, sucht der Bot seine Order dort | Zeugnis mit Schlüssel, Zeile „Trading 212“, sobald es zwei Orders gibt | offen |
+| Steht in der Order-Historie die neueste Order zuerst? | Geht eine Antwort verloren, sucht der Bot seine Order dort | Zeugnis mit Schlüssel, Zeile „Trading 212“, sobald es zwei Orders gibt | **ja**, bei allen 11 Orders im Übungskonto (2026-12-30) |
 | Steht bei offenen Orders, wer sie aufgegeben hat (`initiatedFrom`)? | Nur so kann der Bot eigene und fremde Orders unterscheiden | In der App (Übungskonto) für eine beliebige andere Aktie eine Kauf-Limit-Order 30 % unter dem Kurs anlegen, Zeugnis ausstellen, Order löschen. Zeile „Trading 212“ | offen |
 | Wie viele Sekunden, bis Depot und Historie eine Ausführung zeigen? | So lange darf der Bot nicht glauben, die Order sei verloren | `orders.csv`, Spalte `sekunden_bis_gemeldet`. Der Bot meldet eine Order, sobald er sie dort sieht. Die Zahl ist also eine Obergrenze | Depot höchstens 3, Historie höchstens 4 Sekunden (erste Order, 2026-12-30) |
 | Wie viele Sekunden von der Order bis zur Ausführung? | Zeigt, ob die Order wirklich sofort läuft | `orders.csv`, Spalte `sekunden_bis_ausgefuehrt` (auf eine Sekunde genau) | 1 Sekunde (erste Order, 2026-12-30, 12:58 Uhr) |
 | Wie weit liegen An- und Verkaufskurs um 9:15 Uhr auseinander? | So viel kosten ein Kauf und ein Verkauf zusammen, auch ohne Gebühren | An drei Tagen um 9:15 Uhr beide Kurse in der App ablesen: (Kaufkurs − Verkaufskurs) / Verkaufskurs × 10.000 = Basispunkte. Mit dem Punkt „Kosten“ vergleichen | offen |
 
 ## Grenzen
+- Der Server startet den Bot auch von selbst neu: nach einem Update um 02:30 Uhr UTC (ganzer Server) oder zwischen 6 und 7 Uhr UTC (nur die betroffenen Dienste, gesehen am 2026-12-30 um 06:11). Beides liegt vor dem Handel und ist harmlos. Im Log steht es als Neustart, das ist keine der vier Störungen.
 - Ob das Übungskonto Orders genauso ausführt wie das echte Konto, weiß niemand. Kosten und Tempo dort sind ein Anhaltspunkt, kein Beweis.
 - Den Kurs im Moment der Order schätzt das Werkzeug aus 5-Minuten-Kerzen. Bei einer einzelnen Order kann das einige Basispunkte danebenliegen. Der Mittelwert zählt.
 - Der Bot und die zweite Rechnung nehmen beide die Nasdaq-Kurse von Yahoo. Ist dort ein Kurs falsch, merkt es keine von beiden.
