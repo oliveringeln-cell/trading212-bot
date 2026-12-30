@@ -2285,5 +2285,57 @@ def test_121_rest_den_keine_order_verkaufen_kann():
         assert gemeldet("unbekannte Stücke") == 1, (danach, MELDUNGEN)
 
 
+def nach_split(**mehr):
+    """Der Bot hat 0,55 Aktien, dann kommt ein Split 3 zu 2. Er hat jetzt 0,825, sein Stop liegt mit 0,82 im Markt: Trading 212 nimmt hier zwei Nachkommastellen an"""
+    frisch()
+    b, e = position(0.55, watchlist=[{"yf_symbol": "AAA", "t212_ticker": AAA, "name": "AAA", "market": "US"}], **mehr)
+    for o in b.stops(AAA):
+        o.update(status="CANCELLED", um=UHR.jetzt)
+    b.depot[AAA], b.titel[AAA]["kurs"] = [0.825, 66.67], 66.67
+    minuten(e, 3)
+    assert nah(trade(e, AAA)["quantity"], 0.825) and [-o["quantity"] for o in b.stops(AAA)] == [0.82], (dict(trade(e, AAA)), b.stops(AAA))
+    return b, e
+
+
+def test_122_von_hand_verkauft_bis_auf_einen_rest():
+    """Wie 121, aber ein Mensch verkauft die 0,82 in der App. Der Trade ist damit zu. Frueher verwaltete der Bot die uebrigen 0,005 weiter: Er versuchte jede Minute, sie zu
+    verkaufen oder einen Stop dafuer zu setzen, und Trading 212 lehnte jedes Mal ab"""
+    b, e = nach_split()
+    b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+    mensch(b, -0.82)
+    b.gesendet.clear()
+    minuten(e, 12)
+    assert trade(e, AAA) is None and [(round(t["quantity"], 6), t["exit_price"]) for t in geschlossen(e)] == [(0.825, 66.67)], (geschlossen(e), MELDUNGEN)
+    assert not b.gesendet and gemeldet("unbekannte Stücke") == 1 and gemeldet("von Hand verkauft") == 1 and not gemeldet("klappt nicht"), (b.gesendet, MELDUNGEN)
+
+
+def test_123_ein_rest_steht_noch_im_journal():
+    """Steht so ein Rest von 0,005 noch als offener Trade im Journal, etwa von einem aelteren Stand des Bots, und der Kurs liegt unter dem Stop: Der Bot versucht den Verkauf
+    einmal, Trading 212 lehnt ab und nennt die erlaubten Stellen. Dann traegt er ihn aus und meldet die Stuecke, statt es jede Minute wieder zu versuchen. 0,015 Aktien
+    verkauft er dagegen bis auf den Rest"""
+    for liegt in (0.005, 0.015):
+        b, e = nach_split()
+        e.journal.scale_trade(trade(e, AAA)["id"], liegt / 0.825)
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        e.broker_stops.forget(AAA)
+        e.client._stellen.clear()                                # nach einem Neustart ohne data/stueckelung.json
+        b.depot[AAA], b.titel[AAA]["kurs"] = [liegt, 66.67], 55.0
+        b.gesendet.clear()
+        minuten(e, 12)
+        versuche = [k["quantity"] for art, k in b.gesendet if art == "market"]
+        assert trade(e, AAA) is None and len(versuche) <= 2 and not gemeldet("klappt nicht"), (liegt, b.gesendet, geschlossen(e), MELDUNGEN)
+        assert nah(b.menge(AAA), 0.005) and gemeldet("unbekannte Stücke") == 1, (liegt, b.depot, MELDUNGEN)
+
+
+def test_124_kill_switch_nennt_den_rest():
+    """Der Kill-Switch verkauft 0,82 von 0,825. Was liegen bleibt, steht in seiner Antwort: Bei einem teuren Titel sind das schnell ein paar Euro, und danach laeuft kein Bot
+    mehr, der es meldet. Frueher hiess es nur „Geschlossen“"""
+    b, e = nach_split()
+    r = e.kill()
+    assert r["closed_positions"] == [AAA] and nah(b.menge(AAA), 0.005) and trade(e, AAA) is None, (r, b.depot)
+    assert len(r["errors"]) == 1 and "0.005 Stück liegen noch im Depot" in r["errors"][0], r
+
+
 if __name__ == "__main__":
     alle(globals(), "noch mehr Ablaeufe im Swing-Teil")
