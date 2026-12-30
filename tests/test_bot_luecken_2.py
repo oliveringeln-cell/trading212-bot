@@ -15,6 +15,7 @@ from test_bot_luecken import AAA, DEPOT, beide, depot_hinkt, eintragen, mensch, 
 from test_bot_stop import BRUCH, trend_position
 
 from app import state_file
+from app.trading212_client import Trading212ApiError
 
 HISTORIE, OFFENE = "/history/orders", "/equity/orders"
 BBB, CCC = "BBB_US_EQ", "CCC_US_EQ"
@@ -582,13 +583,14 @@ def test_34_trend_ausstieg_wird_am_selben_tag_nachgeholt():
 
 # ================================================================ Kaufvermerk, Beenden
 def test_35_kaputter_kaufvermerk_haelt_den_stop_nicht_auf():
-    """In data/order_unklar.json fehlen Angaben zum vorgemerkten Kauf, die Datei wurde von Hand bearbeitet. Der Bot kauft nichts, verwaltet seine offene
-    Aktie aber weiter: Faellt der Kurs unter den Stop, verkauft er. Sonst braeche jeder Durchlauf an dieser Stelle ab"""
-    b, e = position()
-    e._kaufsperre_setzen("BBB_US_EQ", "Test", kauf={"order_id": "1"})
-    b.titel[AAA]["kurs"] = 94.9
-    minuten(e, 1)
-    assert verkauft(b) == [1.0] and trade(e, AAA) is None and e._order_unklar_lesen(), (verkauft(b), trade(e, AAA))
+    """In data/order_unklar.json fehlen Angaben zum vorgemerkten Kauf oder die Uhrzeit, die Datei wurde von Hand bearbeitet. Der Bot kauft nichts, verwaltet
+    seine offene Aktie aber weiter: Faellt der Kurs unter den Stop, verkauft er. Sonst braeche jeder Durchlauf an dieser Stelle ab"""
+    for sperre in ({"kauf": {"order_id": "1"}}, {"art": "bestand"}, {"art": "bestand", "zeit": 5}, {"art": "bestand", "zeit": "gestern"}):
+        b, e = position()
+        e._order_unklar_schreiben({"gesperrt": True, "ticker": BBB, "grund": "Test", **sperre})
+        b.titel[AAA]["kurs"] = 94.9
+        minuten(e, 1)
+        assert verkauft(b) == [1.0] and trade(e, AAA) is None and e._order_unklar_lesen(), (sperre, verkauft(b), trade(e, AAA))
 
 
 def test_36_keine_verbindung_beim_kauf():
@@ -657,7 +659,7 @@ def test_39_mensch_kauft_im_selben_moment_dieselbe_aktie():
     for was, anteil in (("alles gekauft", 1.0), ("halb gekauft", 0.5), ("nicht gekauft", 0.0), ("in der App storniert", 0.0)):
         for schweigt in (False, True):
             x = kaufsignal()
-            x.b.limit_nach_s, x.b.limit_anteil = 1.0 if anteil else 9999.0, anteil
+            x.b.limit_nach_s, x.b.limit_anteil, x.b.titel[AAA]["kurs"] = 1.0 if anteil else 9999.0, anteil, 108.6
             if schweigt:
                 x.b.stoere("GET", HISTORIE, 500, mal=9999)
 
@@ -674,7 +676,7 @@ def test_39_mensch_kauft_im_selben_moment_dieselbe_aktie():
             t = trade(x.e, AAA)
             assert (t and t["quantity"]) == (bestellt if schweigt else round(bestellt * anteil, 6) or None), (wo, t)
             if not schweigt and anteil:
-                assert t["entry_price"] == 108.5, (wo, t["entry_price"])
+                assert t["entry_price"] == 108.6, (wo, t["entry_price"])
             if not schweigt and anteil == 1.0:
                 assert not [m for _, m, _, _ in x.b.anfragen if m == "DELETE"], (wo, "wartet und storniert, obwohl schon alles gekauft ist")
             x.b.stoerungen.clear()
@@ -683,7 +685,7 @@ def test_39_mensch_kauft_im_selben_moment_dieselbe_aktie():
             t, soll = trade(x.e, AAA), round(bestellt * anteil, 6)
             assert (t["quantity"] if t else 0.0) == soll and x.b.menge(AAA) == round(5.0 + soll, 6), (wo, t, x.b.depot)
             assert [-o["quantity"] for o in x.b.stops(AAA)] == ([soll] if soll else []) and not verkauft(x.b), (wo, x.b.stops(AAA))
-            assert not schweigt or anteil != 0.5 or t["entry_price"] == 108.5, (wo, t["entry_price"])
+            assert not schweigt or anteil != 0.5 or t["entry_price"] == 108.6, (wo, t["entry_price"])
 
 
 def test_40_kill_oder_pause_im_letzten_moment_vor_dem_kauf():
@@ -926,6 +928,112 @@ def test_49_kill_switch_nach_unterbrochenem_kauf():
 
 def kaputt(*a, **k):
     raise RuntimeError("kaputt")
+
+
+def test_50_journal_gesperrt_und_die_naechste_aktie_faellt():
+    """Der Stop im Markt hat AAA verkauft, das Journal laesst sich gerade nicht beschreiben. Im selben Durchlauf faellt BBB unter seinen Stop: Der Bot
+    verkauft BBB trotzdem. Sonst schuetzte er keine Aktie mehr, solange die Datenbank gesperrt ist. Den Verkauf von AAA traegt er danach nach"""
+    b, e = zwei_titel()
+    b.kurs(AAA, 94.5)
+    b.titel[BBB]["kurs"] = 94.9
+    auf = journal_gesperrt(e)
+    minuten(e, 1)
+    assert [(o["ticker"], -o["quantity"]) for art, o in b.gesendet if art == "market"] == [(BBB, 2.0)] and trade(e, AAA), b.gesendet
+    auf()
+    minuten(e, 2)
+    assert trade(e, AAA) is None and trade(e, BBB) is None and len(verkauft(b)) == 1 and b.depot == {CCC: [7.0, 50.0]}, (b.depot, verkauft(b))
+
+
+def test_51_trend_ausstieg_waehrend_der_mensch_verkauft():
+    """Der Bot will raus, weil der Trend gebrochen ist. In derselben Minute hat ein Mensch von der Aktie verkauft, und es steht noch nicht fest, ob welche des
+    Bots dabei waren, oder das Journal laesst sich nicht beschreiben. Der Bot wartet und verkauft in der naechsten Minute. Sonst gaelte der Ausstieg als
+    erledigt, und er hielte die Aktie bis zum naechsten Tag"""
+    ohne = {**S, "swing_broker_stop_enabled": False}
+    for antwort in (None, True):
+        b, e, _ = trend_position(BRUCH)
+        eintragen(e, {AAA: 3.0})
+        b.depot[AAA][0] += 3.0
+        b.titel[AAA]["kurs"] = 101.0
+        UHR.vor(minutes=1)
+        echt = e._handverkauf_buchen
+        e._handverkauf_buchen = lambda *a: antwort
+        e._tick(ohne)
+        assert not verkauft(b) and trade(e, AAA), (antwort, verkauft(b))
+        e._handverkauf_buchen = echt
+        UHR.vor(minutes=1)
+        minuten(e, 1, ohne)
+        assert verkauft(b) == [2.0] and trade(e, AAA) is None and b.menge(AAA) == 3.0, (antwort, verkauft(b), b.depot)
+
+
+def test_52_start_nach_dem_kill_switch():
+    """Nach dem Kill-Switch haengt der alte Durchlauf noch in einer Abfrage. Wer jetzt auf Start drueckt, bekommt eine Meldung, und es startet nichts: Zwei
+    Durchlaeufe zugleich kauften und verkauften alles doppelt. Kommt waehrend des Wartens noch ein Kill, bleibt der Bot aus"""
+    b, e = position()
+    e.kill()
+    alt = e._thread = SimpleNamespace(join=lambda timeout: None, is_alive=lambda: True)
+    e.start()
+    assert e._thread is alt and e._stop_event.is_set() and "alte Durchlauf" in e.state.last_error, e.state.last_error
+    b, e = position()
+    e.kill()
+    alt = e._thread = SimpleNamespace(join=lambda timeout: e.kill(), is_alive=lambda: False)
+    e.start()
+    assert e._thread is alt and e._stop_event.is_set() and e._letzter_schalter()[0] == "kill"
+
+
+def test_53_schleife_meldet_fehler_und_nimmt_neue_einstellungen():
+    """Die Schleife liest vor jedem Durchlauf die Einstellungen neu, auch fuer die Groesse der Kaeufe, und wartet so lange, wie dort steht. Antwortet Trading 212
+    dreimal in Folge nicht, meldet sie das einmal, nicht bei jedem Aussetzer. Einen Programmfehler meldet sie sofort. Sonst erfaehrt niemand, dass der
+    Bot gerade auf nichts aufpasst"""
+    st = {**S, "poll_interval_seconds": 45, "risk_per_trade_pct": 0.5}
+    b, e = position(einstellungen=st)
+    st["risk_per_trade_pct"], geplant, gewartet = 0.25, ["", "api", "api", "", "api", "api", "api", "api", "fehler"], []
+
+    def durchlauf(settings):
+        assert e.risk_manager.settings["risk_per_trade_pct"] == 0.25
+        was = geplant.pop(0)
+        if not geplant:
+            e._stop_event.set()
+        if was:
+            raise Trading212ApiError("Zeit abgelaufen") if was == "api" else ValueError("kaputt")
+    e._tick, e._stop_event.wait = durchlauf, gewartet.append
+    e._run_loop()
+    assert gewartet == [45] * 9 and [titel.split(": ")[1] for titel, _ in MELDUNGEN] == ["API-Fehler", "Fehler"] and "seit 3 Versuchen" in MELDUNGEN[0][1], (gewartet, MELDUNGEN)
+
+
+def test_54_der_kauf_steht_erst_nur_in_der_historie():
+    """Der Kauf ist ausgefuehrt, das Depot zeigt ihn aber erst nach zwei Minuten. Stornieren geht nicht mehr, und die Historie kennt ihn: Der Bot traegt ihn
+    mit dem echten Kurs ein. Mit dem Signalkurs stimmten Gewinn und Ziel nicht"""
+    x = kaufsignal()
+    x.b.titel[AAA]["kurs"], x.b.depot_nach_s = 108.6, 120.0
+    x.e._tick(x.st)
+    t = trade(x.e, AAA)
+    assert (t["quantity"], t["entry_price"]) == (x.b.orders[0]["quantity"], 108.6), t
+
+
+def test_55_historie_schweigt_laenger_als_zehn_minuten():
+    """Der Bot hat seine Order storniert, im selben Moment hat ein Mensch eine halbe Aktie gekauft, und die Historie antwortet nicht. Nach zehn Minuten gibt der
+    Bot die Kaufsperre frei: Im Depot liegt nichts Neues. Hat er den Trade vorher schon wieder verkauft, loest sich die Sperre, sobald die Historie antwortet.
+    Sonst kaufte er nichts mehr, bis jemand die Datei loescht"""
+    for verkaufen in (False, True):
+        x = kaufsignal()
+        x.b.limit_nach_s = 9999.0
+        x.b.stoere("GET", HISTORIE, 500, mal=9999)
+        kurz_davor(x.e.client, "cancel_order", lambda: mensch(x.b, 0.5))
+        x.e._tick(x.st)
+        UHR.vor(minutes=1)
+        minuten(x.e, 2, x.st)
+        assert trade(x.e, AAA)["quantity"] == 0.5 and x.e._order_unklar_lesen()["kauf"]["rest"] is True
+        if verkaufen:
+            x.k.jetzt["AAA"] = (99.0, 1.0)
+            x.b.titel[AAA]["kurs"] = 99.0
+            minuten(x.e, 2, x.st)
+            assert trade(x.e, AAA) is None and x.e._order_unklar_lesen(), (trade(x.e, AAA), MELDUNGEN)
+            x.b.stoerungen.clear()
+            minuten(x.e, 1, x.st)
+        else:
+            minuten(x.e, 10, x.st)
+            assert trade(x.e, AAA)["quantity"] == 0.5
+        assert x.e._order_unklar_lesen() is None, (verkaufen, x.e._order_unklar_lesen())
 
 
 # ================================================================ Absturz
