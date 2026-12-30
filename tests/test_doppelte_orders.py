@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import httpx
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 import app.broker_stop as bs
 import app.trading212_client as tc

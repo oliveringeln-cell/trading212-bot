@@ -4,13 +4,11 @@
 3. get_engine() legt auch bei gleichzeitigen Anfragen nur eine Engine an
 Kein Netzwerk, kein Konto, kein Bot-Start. Arbeitet nur in einem Temp-Ordner.
 Start:  python tests/test_main_schwaechen.py   (aus dem Projektordner, venv aktiv)"""
-import os, pathlib, sys, tempfile, threading, time
-for k in list(os.environ):
-    if k.upper().startswith(("T212_", "ENABLE_LIVE", "DASHBOARD_")):
-        del os.environ[k]
+import pathlib, sys, tempfile, threading, time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 import app.main as m
 from fastapi.testclient import TestClient
