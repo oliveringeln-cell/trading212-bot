@@ -18,13 +18,19 @@ from __future__ import annotations
 
 import base64
 import logging
+import math
 import re
 import time
 from datetime import datetime, timezone
 from dataclasses import dataclass
-from typing import Any, Optional
+from decimal import ROUND_DOWN, Decimal
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from typing import Any, Collection, Optional
 
 import httpx
+
+from app import state_file
 
 logger = logging.getLogger("t212_client")
 
@@ -51,7 +57,7 @@ class OrderNotSentError(Trading212ApiError):
 
 
 class _AntwortUnklar(Exception):
-    """Nur intern: Eine Order-Anfrage ist rausgegangen, die Antwort fehlt, ist unlesbar oder ein Serverfehler (5xx).
+    """Nur intern: Eine Order-Anfrage ist rausgegangen, die Antwort fehlt, ist unlesbar oder ein Serverfehler (408, 5xx).
     Dann weiss niemand, ob der Broker die Order angelegt hat. Wird in `_place_order` behandelt."""
 
 
@@ -85,6 +91,15 @@ class OrderResult:
     order_id: Optional[str]
     status: str
     raw: dict
+    menge: float = 0.0   # wirklich gesendete Stueckzahl mit Vorzeichen. Kann kleiner sein als verlangt (siehe _place_order)
+
+
+@dataclass
+class OrderAusgang:
+    """Was laut Order-Historie aus einer Order geworden ist (siehe order_ausgang)."""
+    order_id: str
+    menge: float        # ausgefuehrte Stueck. 0 = storniert oder abgelehnt, also sicher nichts gekauft oder verkauft
+    eintrag: dict       # Rohdaten, z. B. fuer den Ausfuehrungskurs
 
 
 class Trading212Client:
@@ -100,6 +115,7 @@ class Trading212Client:
             "Content-Type": "application/json",
         }
         self._base_url = base_url.rstrip("/")
+        self.server = httpx.URL(self._base_url).host      # demo.trading212.com oder live.trading212.com
         self._client = httpx.Client(base_url=self._base_url, headers=self._headers, timeout=timeout)
         # Cache fuer Instrumenten-Metadaten (u.a. minTradeQuantity) - aendert sich praktisch
         # nie waehrend eines Bot-Laufs, daher nicht bei jeder Order neu abfragen.
@@ -107,6 +123,12 @@ class Trading212Client:
         self._instruments_cache_ts: float = 0.0
         self._account_currency: Optional[str] = None
         self._last_call: dict[str, float] = {}
+        self.uhr_abstand: Optional[float] = None      # so viele Sekunden geht dieser Rechner nach (+) oder vor (-), siehe _uhr_vergleichen
+        self._pfad: dict[str, str] = {}      # welcher Pfad zuletzt geantwortet hat (siehe _abfrage)
+        # Gelernte Nachkommastellen je Titel (siehe erlaubte_stellen). Die Datei setzt BotEngine: data/stueckelung.json.
+        self.stueckelung_datei: Optional[Path] = None      # None = nur im Speicher
+        self._stellen: Optional[dict[str, int]] = None
+        self._vergeben: set[str] = set()      # IDs aller Orders, die dieser Client gesendet hat (siehe _find_sent_order)
 
     # Wie lange nach einer verlorenen Order-Antwort gewartet wird, bevor wir beim Broker nachsehen.
     # Grund: Eine gerade angelegte Order taucht evtl. erst nach ein, zwei Sekunden in den Listen auf.
@@ -127,12 +149,14 @@ class Trading212Client:
           Bei Orders (is_order=True) NICHT: Die Order kann trotzdem angekommen sein. Dann wird
           `_AntwortUnklar` geworfen und `_place_order` sieht beim Broker nach.
           Ausnahme: Kam die Verbindung nie zustande (httpx.ConnectError), ging nichts raus -> `_NichtGesendet`.
+          Dauerte schon der Verbindungsaufbau zu lange, ging auch nichts raus -> `OrderNotSentError`.
+        - Serverfehler (408, 5xx): Nur Stornos werden wiederholt, denn zweimal stornieren schadet nicht.
         """
         last_exc: Exception | None = None
-        had_connection_error = False   # gab es in diesem Aufruf schon einen Verbindungsfehler?
-        # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, portfolio und offene Orders 1/5 s, sonst 1/1 s)
+        # Mindestabstand je GET-Endpunkt (T212: cash 1 Aufruf/2 s, Kontostand neu, Positionen und offene Orders 1/5 s, sonst 1/1 s)
         if method.upper() == "GET":
-            gap = 2.2 if path.endswith("/account/cash") else 5.2 if path.endswith(("/portfolio", "/equity/orders")) else 1.1
+            gap = (2.2 if path.endswith("/account/cash")
+                   else 5.2 if path.endswith(("/portfolio", "/positions", "/account/summary", "/equity/orders")) else 1.1)
             last = self._last_call.get(path, 0.0)
             now = time.monotonic()
             if now - last < gap:
@@ -144,14 +168,16 @@ class Trading212Client:
             except httpx.HTTPError as exc:
                 if is_order and isinstance(exc, httpx.ConnectError):
                     raise _NichtGesendet(f"{type(exc).__name__}: {exc}") from exc
+                if is_order and isinstance(exc, (httpx.ConnectTimeout, httpx.PoolTimeout)):
+                    raise OrderNotSentError(f"keine Verbindung zu Trading 212, nichts gesendet ({type(exc).__name__})") from exc
                 if is_order:
                     # Nicht blind wiederholen: Die Order kann beim Broker angekommen sein,
                     # nur die Antwort ging verloren. Pruefung uebernimmt _place_order.
                     raise _AntwortUnklar(f"{type(exc).__name__}: {exc}") from exc
                 last_exc = exc
-                had_connection_error = True
                 time.sleep(1.5 * (attempt + 1))
                 continue
+            self._uhr_vergleichen(resp)
 
             if resp.status_code == 429:
                 reset = resp.headers.get("x-ratelimit-reset", "")
@@ -166,15 +192,14 @@ class Trading212Client:
                 time.sleep(wait_s)
                 continue
 
-            if is_order and resp.status_code >= 500:
-                # Serverfehler (z. B. 502/504 Gateway-Timeout): Auch hier kann die Order angekommen sein.
+            if is_order and (resp.status_code == 408 or resp.status_code >= 500):
+                # Serverfehler (z. B. 502/504 Gateway-Timeout) oder 408 "Timed-out" (laut API-Doku bei jeder Order
+                # moeglich): Auch hier kann die Order angekommen sein.
                 raise _AntwortUnklar(f"HTTP {resp.status_code}")
 
-            if method.upper() == "DELETE" and resp.status_code == 404 and had_connection_error:
-                # Storno nach Verbindungsfehler wiederholt, jetzt "nicht gefunden": Sehr wahrscheinlich
-                # hat der erste Versuch die Order schon storniert. Das ist kein Fehler.
-                logger.info("Storno %s: Order nach Wiederholung nicht mehr gefunden, gilt als storniert.", path)
-                return None
+            if method.upper() == "DELETE" and (resp.status_code == 408 or resp.status_code >= 500) and attempt + 1 < max_retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
 
             if resp.status_code >= 400:
                 try:
@@ -200,6 +225,32 @@ class Trading212Client:
             raise OrderNotSentError(f"Order nicht angenommen: {max_retries}x Rate-Limit (HTTP 429)", status_code=429)
         raise Trading212ApiError(f"Request fehlgeschlagen nach {max_retries} Versuchen: {last_exc}")
 
+    def _uhr_vergleichen(self, resp: httpx.Response) -> None:
+        """In jeder Antwort steht die Uhrzeit des Servers (Kopfzeile „Date“, gemessen 2026-12-28)."""
+        try:
+            self.uhr_abstand = parsedate_to_datetime(resp.headers["date"]).timestamp() - time.time()
+        except (KeyError, TypeError, ValueError):
+            pass                                  # steht nicht dabei: Dann gilt der letzte Vergleich
+
+    # Trading 212 hat diese Abfragen umbenannt. Am 2026-12-27 antworteten beide Fassungen, die Doku nennt nur noch die neue.
+    NEUER_PFAD = {"/equity/portfolio": "/equity/positions", "/equity/account/cash": "/equity/account/summary",
+                  "/equity/account/info": "/equity/account/summary"}
+
+    def _abfrage(self, alt: str) -> Any:
+        """Fragt den alten Pfad. Gibt es ihn nicht mehr (HTTP 404 oder 410), dann den neuen. Welcher geantwortet hat, wird gemerkt
+        und beim naechsten Mal zuerst gefragt. Jeder andere Fehler geht unveraendert an den Aufrufer."""
+        erst = self._pfad.get(alt, alt)
+        try:
+            return self._request("GET", erst)
+        except Trading212ApiError as exc:
+            if exc.status_code not in (404, 410):
+                raise
+        dann = self.NEUER_PFAD[alt] if erst == alt else alt
+        data = self._request("GET", dann)
+        logger.warning("%s gibt es bei Trading 212 nicht mehr, ab jetzt %s.", erst, dann)
+        self._pfad[alt] = dann
+        return data
+
     def close(self) -> None:
         self._client.close()
 
@@ -207,32 +258,46 @@ class Trading212Client:
     # Account
     # ------------------------------------------------------------------
     def get_account_cash(self) -> AccountCash:
-        data = self._request("GET", "/equity/account/cash") or {}
-        return AccountCash(
-            free=float(data.get("free", 0.0)),
-            total=float(data.get("total", 0.0)),
-            invested=float(data.get("invested", 0.0)),
-            ppl=float(data.get("ppl", 0.0)),
-            result=float(data.get("result", 0.0)),
-            raw=data,
-        )
+        """Kontostand. Fehlt das freie Geld oder der Gesamtwert (leere oder halbe Antwort), gibt es einen Fehler statt einer Null:
+        Mit 0 Euro Bargeld hielte der ETF-Modus seinen Anteil fuer doppelt so gross und wuerde verkaufen."""
+        data = self._abfrage("/equity/account/cash") or {}
+        if not isinstance(data, dict):
+            raise Trading212ApiError(f"Kontostand in unbekanntem Format: {str(data)[:200]}")
+        werte = data
+        if isinstance(data.get("cash"), dict):      # neue Fassung
+            depot = data.get("investments") or {}
+            werte = {"free": data["cash"].get("availableToTrade"), "total": data.get("totalValue"), "invested": depot.get("totalCost"),
+                     "ppl": depot.get("unrealizedProfitLoss"), "result": depot.get("realizedProfitLoss")}
+        if zahl(werte.get("free")) is None or zahl(werte.get("total")) is None:
+            raise Trading212ApiError("Kontostand unvollstaendig: freies Geld oder Gesamtwert fehlt")
+        return AccountCash(raw=data, **{feld: zahl(werte.get(feld)) or 0.0 for feld in ("free", "total", "invested", "ppl", "result")})
 
     def get_account_info(self) -> dict:
-        return self._request("GET", "/equity/account/info") or {}
+        data = self._abfrage("/equity/account/info") or {}
+        return data if "currencyCode" in data else {**data, "currencyCode": data.get("currency")}      # neue Fassung: "currency"
 
     # ------------------------------------------------------------------
     # Portfolio / Positionen
     # ------------------------------------------------------------------
     def get_portfolio(self) -> list[Position]:
-        data = self._request("GET", "/equity/portfolio") or []
+        """Alle Positionen im Depot. Ist die Antwort leer oder unlesbar, gibt es einen Fehler statt einer leeren Liste:
+        Sonst hielte der Bot seine Position fuer verkauft und wuerde sie nicht mehr verwalten."""
+        data = self._abfrage("/equity/portfolio")
+        if not isinstance(data, list):
+            raise Trading212ApiError(f"Positionen in unbekanntem Format: {str(data)[:200]}")
         positions = []
         for item in data:
+            ticker = item.get("ticker") or (item.get("instrument") or {}).get("ticker")      # neue Fassung: unter "instrument"
+            menge = zahl(item.get("quantity"))
+            if not ticker or menge is None:
+                raise Trading212ApiError(f"Position ohne Titel oder Stueckzahl: {str(item)[:200]}")
+            wirkung = item.get("walletImpact") or {}
             positions.append(Position(
-                ticker=item.get("ticker", ""),
-                quantity=float(item.get("quantity", 0.0)),
-                average_price=float(item.get("averagePrice", 0.0)),
-                current_price=float(item.get("currentPrice", 0.0)),
-                ppl=float(item.get("ppl", 0.0)),
+                ticker=ticker,
+                quantity=menge,
+                average_price=zahl(item.get("averagePrice", item.get("averagePricePaid"))) or 0.0,
+                current_price=zahl(item.get("currentPrice")) or 0.0,
+                ppl=zahl(item.get("ppl", wirkung.get("unrealizedProfitLoss"))) or 0.0,
                 raw=item,
             ))
         return positions
@@ -277,32 +342,47 @@ class Trading212Client:
             return None
         return set(self._instruments_cache.keys())
 
-    def get_min_trade_quantity(self, ticker: str) -> float:
-        """Kleinste handelbare Stueckzahl / Mengen-Schrittgroesse fuer ein Instrument.
+    STELLEN_UNBEKANNT = 2
+    # Am Uebungskonto gemessen (2026-12-27). Beim Nasdaq-ETF (rund 1.500 Euro je Stueck) waeren 0,01 Stueck schon 15 Euro.
+    STELLEN_GEMESSEN = {"SXRVd_EQ": 5, "AAPL_US_EQ": 4, "SXR8d_EQ": 4, "EQQQm_EQ": 4, "XNASd_EQ": 3}
 
-        Trading212 lehnt Kauf-/Verkaufsorders mit zu vielen Nachkommastellen mit dem Fehler
-        'quantity-precision-mismatch' ab - und zwar pro Instrument unterschiedlich (manche
-        Aktien erlauben z.B. nur 4 Nachkommastellen, andere 5 oder nur ganze Stueck). Die
-        von Trading212 gelieferte minTradeQuantity gibt genau diese Schrittgroesse vor.
-        Fallback, falls keine Metadaten verfuegbar sind (z.B. Netzwerkfehler oder Ticker
-        nicht in der lokal gecachten Instrumentenliste gefunden): 1.0 (ganze Stueck) - das
-        ist der einzige Wert, der garantiert fuer JEDES Instrument ein gueltiges Vielfaches
-        ist, egal wie fein/grob die tatsaechlich erlaubte Praezision ist (0.0001 waere z.B.
-        falsch fuer ein Instrument, das nur ganze Stuecke oder nur 2 Nachkommastellen
-        erlaubt). Konsequenz im Fallback-Fall: die Positionsgroesse wird ggf. auf 0
-        abgerundet und der Trade faellt aus - das ist beabsichtigt und sicherer als ein
-        von Trading212 abgelehnter 'quantity-precision-mismatch'-Order-Versuch."""
-        info = self.get_instrument_metadata(ticker)
-        if info:
-            raw = info.get("minTradeQuantity")
+    def erlaubte_stellen(self, ticker: str) -> int:
+        """So viele Nachkommastellen darf die Stueckzahl dieses Titels haben. Trading 212 nennt die Zahl nicht vorab, sondern nur
+        im Fehler, wenn eine Order zu genau war. _place_order lernt sie daraus und merkt sie in data/stueckelung.json. Das
+        Gelernte geht vor. Sonst gilt STELLEN_GEMESSEN, und wenn der Titel dort fehlt: 2 (0,01 Stueck)."""
+        if self._stellen is None:
+            inhalt = state_file.lesen(self.stueckelung_datei)[1] if self.stueckelung_datei else {}
+            self._stellen = {tk: n for tk, n in inhalt.items() if type(n) is int and 0 <= n <= 8}      # Unlesbares neu lernen
+        return self._stellen.get(ticker, self.STELLEN_GEMESSEN.get(ticker, self.STELLEN_UNBEKANNT))
+
+    def menge_abrunden(self, ticker: str, menge: float) -> float:
+        """Stueckzahl auf die erlaubten Stellen ABrunden (Richtung null, das Vorzeichen bleibt)."""
+        return _abrunden(menge, self.erlaubte_stellen(ticker))
+
+    def _stellen_lernen(self, ticker: str, gesendet: float, fehler: Trading212ApiError) -> int:
+        """Liest die erlaubten Stellen aus der Ablehnung ("invalid quantity precision 5"). Steht dort keine brauchbare Zahl,
+        gilt eine Stelle weniger als gesendet."""
+        bisher = max(0, -Decimal(repr(gesendet)).normalize().as_tuple().exponent)
+        treffer = re.search(r"invalid quantity precision (\d+)", str(fehler))
+        stellen = int(treffer[1]) if treffer and int(treffer[1]) < bisher else max(bisher - 1, 0)
+        self.erlaubte_stellen(ticker)      # laedt die Datei, falls noch nicht geschehen
+        self._stellen[ticker] = stellen
+        logger.warning("%s: Trading 212 erlaubt %d Nachkommastellen bei der Stueckzahl (gesendet waren %d).", ticker, stellen, bisher)
+        if self.stueckelung_datei:
             try:
-                value = float(raw)
-                if value > 0:
-                    return value
-            except (TypeError, ValueError):
-                pass
-        logger.warning("Keine minTradeQuantity fuer %s gefunden, nutze sicheren Fallback 1.0 (ganze Stueck).", ticker)
-        return 1.0
+                state_file.schreiben(self.stueckelung_datei, self._stellen, mit_sicherung=False)
+            except Exception:
+                logger.warning("stueckelung.json nicht schreibbar - gilt nur bis zum Neustart.", exc_info=True)
+        return stellen
+
+    def get_min_trade_quantity(self, ticker: str) -> float:
+        """Schrittweite der Stueckzahl fuer einen Titel, z. B. 0.01.
+
+        Frueher stand sie als minTradeQuantity in den Instrumentendaten. Seit Dezember 2026 fehlt das Feld bei allen Titeln.
+        Dann gilt, was der Bot aus frueheren Ablehnungen gelernt hat, sonst 0,01 (siehe erlaubte_stellen). Ist das fuer einen
+        Titel noch zu genau, lehnt der Broker die Order ab, und _place_order sendet sie abgerundet noch einmal."""
+        wert = zahl((self.get_instrument_metadata(ticker) or {}).get("minTradeQuantity"))
+        return wert if wert and wert > 0 else 10.0 ** -self.erlaubte_stellen(ticker)
 
     def get_account_currency(self) -> str:
         """Kontowaehrung (ISO 4217, z.B. 'EUR'), gecacht - aendert sich praktisch nie.
@@ -375,18 +455,31 @@ class Trading212Client:
     #      - gefunden  -> diese Order zurueckgeben.
     #      - sonst     -> OrderStatusUnknownError. Auch "nicht gefunden" reicht NICHT fuer ein zweites Senden,
     #                     denn eine ausgefuehrte Order kann in den Listen verspaetet auftauchen.
-    #   Einzige Ausnahme: Kam die Verbindung nie zustande (ConnectError), ist nichts rausgegangen.
-    #   Dann gibt es genau einen zweiten Versuch, danach OrderNotSentError.
+    #   Zwei Ausnahmen, beide ohne Risiko fuer eine doppelte Order, je genau ein zweiter Versuch:
+    #   Kam die Verbindung nie zustande (ConnectError), ist nichts rausgegangen. Danach OrderNotSentError.
+    #   Hatte die Stueckzahl zu viele Nachkommastellen, hat der Broker sie abgelehnt. Dann abgerundet noch einmal.
 
     def _place_order(self, order_type: str, path: str, body: dict) -> OrderResult:
+        """Sendet die Order. OrderResult.menge ist die wirklich gesendete Stueckzahl: Sie ist kleiner als verlangt, wenn der
+        Broker weniger Nachkommastellen erlaubt."""
         name = f"{order_type} {body.get('ticker')} x{body.get('quantity')}"
         sent_at = time.time()
         for attempt in (1, 2):
             try:
                 data = self._request("POST", path, json_body=body, is_order=True) or {}
                 if isinstance(data, dict) and data.get("id") is not None:
-                    return self._order_result(data)
+                    self._vergeben.add(str(data["id"]))
+                    return self._order_result(data, body["quantity"])
                 raise _AntwortUnklar("Antwort ohne Order-ID")
+            except Trading212ApiError as exc:
+                if "quantity-precision-mismatch" not in str(exc):
+                    raise
+                weniger = _abrunden(body["quantity"], self._stellen_lernen(body["ticker"], body["quantity"], exc))
+                if attempt == 2 or not weniger or weniger == body["quantity"]:
+                    raise
+                body = {**body, "quantity": weniger}
+                name = f"{order_type} {body['ticker']} x{weniger}"
+                time.sleep(2.0)      # Limit- und Stop-Orders: hoechstens eine je 2 s
             except _NichtGesendet as exc:
                 if attempt == 1:
                     logger.warning("Order %s: keine Verbindung (%s), nichts gesendet. Ein zweiter Versuch folgt.", name, exc)
@@ -400,6 +493,8 @@ class Trading212Client:
         verdict, found = self._find_sent_order(order_type, body, sent_at)
         if verdict == "found":
             logger.warning("Order %s ist trotz fehlender Antwort beim Broker angekommen (Order %s).", name, found.order_id)
+            found.menge = body["quantity"]
+            self._vergeben.add(str(found.order_id))
             return found
         lage = "beim Broker nicht gefunden" if verdict == "missing" else "beim Broker nicht pruefbar"
         msg = (f"Order {name}: unklar, ob sie bei Trading 212 angekommen ist ({lage}). "
@@ -408,15 +503,17 @@ class Trading212Client:
         raise OrderStatusUnknownError(msg)
 
     @staticmethod
-    def _order_result(data: dict) -> OrderResult:
+    def _order_result(data: dict, menge: float = 0.0) -> OrderResult:
         return OrderResult(order_id=str(data.get("id")) if data.get("id") is not None else None,
-                           status=data.get("status", "UNKNOWN"), raw=data)
+                           status=data.get("status", "UNKNOWN"), raw=data, menge=menge)
 
     def _find_sent_order(self, order_type: str, body: dict, sent_at: float) -> tuple[str, Optional[OrderResult]]:
         """Sucht beim Broker nach der Order, deren Antwort verloren ging.
         Rueckgabe: ("found", Order) | ("missing", None) | ("unclear", None).
         "missing" gibt es nur, wenn BEIDE Listen (offene Orders und Historie) abrufbar waren
-        und darin nichts Passendes steht. Bei jedem Zweifel lautet das Ergebnis "unclear"."""
+        und darin nichts Passendes steht. Bei jedem Zweifel lautet das Ergebnis "unclear".
+        Eine Order, die der Bot schon kennt, ist es nicht: Er verkauft die Haelfte, und gleich darauf verkauft der Kill-Switch
+        genauso viele Stuecke. Kommt die zweite Order nie an, stuende hier sonst noch einmal die erste."""
         time.sleep(self.ORDER_CHECK_WAIT_S)
         not_before = sent_at - self.ORDER_MATCH_WINDOW_S
         unclear = False
@@ -430,6 +527,8 @@ class Trading212Client:
         if not isinstance(open_orders, list):
             return "unclear", None
         for item in open_orders:
+            if isinstance(item, dict) and str(item.get("id")) in self._vergeben:
+                continue
             match = self._order_matches(item, order_type, body, not_before)
             if match == "yes":
                 return "found", self._order_result(item)
@@ -451,6 +550,8 @@ class Trading212Client:
         for item in items:
             # Die Historie liefert je nach API-Version die Order direkt oder verpackt unter "order".
             order = item.get("order") if isinstance(item, dict) and isinstance(item.get("order"), dict) else item
+            if isinstance(order, dict) and str(order.get("id")) in self._vergeben:
+                continue
             match = self._order_matches(order, order_type, body, not_before)
             if match == "yes":
                 return "found", self._order_result(order)
@@ -462,10 +563,10 @@ class Trading212Client:
     @staticmethod
     def _order_matches(order: Any, order_type: str, body: dict, not_before: float) -> str:
         """Ist `order` (aus einer Broker-Liste) die Order, die wir gesendet haben?
-        "yes" = gleicher Ticker, gleiche Art, gleiche Menge und nach dem Senden angelegt.
+        "yes" = gleicher Ticker, gleiche Art, gleiche Menge, gleicher Preis und nach dem Senden angelegt.
         "maybe" = sieht passend aus, aber die Anlage-Zeit ist nicht lesbar.
-        "no" = passt nicht."""
-        if not isinstance(order, dict) or order.get("ticker") != body.get("ticker"):
+        "no" = passt nicht, oder ein Mensch hat sie in der App oder auf der Webseite gesendet."""
+        if not isinstance(order, dict) or order.get("ticker") != body.get("ticker") or von_mensch(order):
             return "no"
         if str(order.get("status") or "").upper() in ("CANCELLED", "CANCELLING", "REJECTED"):
             return "no"   # z. B. der gerade ersetzte alte Stop: gleiche Menge, aber nicht mehr aktiv
@@ -480,6 +581,11 @@ class Trading212Client:
                 return "no"
         except (TypeError, ValueError):
             return "maybe"
+        # Preis: Der eben ersetzte alte Stop hat dieselbe Menge. Nennt die Liste keinen Preis, entscheidet der Rest.
+        for feld in ("limitPrice", "stopPrice"):
+            gesendet, dort = zahl(body.get(feld)), zahl(order.get(feld))
+            if gesendet and dort and abs(dort - gesendet) > max(0.005, gesendet * 0.0005):      # etwas Spielraum fuers Runden
+                return "no"
         # Richtung: Ein Kauf und kurz danach ein Verkauf derselben Menge duerfen nicht verwechselt werden.
         side = str(order.get("side") or "").upper()          # laut API-Doku "BUY" oder "SELL"
         if side in ("BUY", "SELL"):
@@ -489,14 +595,15 @@ class Trading212Client:
             return "no"
         elif soll < 0 < qty:
             return "maybe"                                   # Verkauf gesucht, Richtung in der Liste nicht erkennbar
-        created = _parse_time(order.get("creationTime") or order.get("createdAt") or order.get("dateCreated"))
+        created = _angelegt(order)
         if created is None:
             return "maybe"
         return "yes" if created >= not_before else "no"
 
     def cancel_order(self, order_id: str) -> None:
-        """Storniert eine offene Order. Darf bei Verbindungsfehlern wiederholt werden: zweimal
-        stornieren schadet nicht. Ein "nicht gefunden" nach einer Wiederholung gilt als Erfolg."""
+        """Storniert eine offene Order. Darf bei Verbindungsfehlern wiederholt werden: zweimal stornieren schadet nicht.
+        Fehler 404 (entity-not-found) heisst nur "nicht mehr offen": storniert ODER ausgefuehrt. Trading 212 antwortet in
+        beiden Faellen gleich (gemessen 2026-12-27). Der Aufrufer muss dann Bestand und Historie ansehen."""
         self._request("DELETE", f"/equity/orders/{order_id}")
 
     def get_open_orders(self) -> list[dict]:
@@ -507,6 +614,117 @@ class Trading212Client:
         if cursor:
             params["cursor"] = cursor
         return self._request("GET", "/equity/history/orders", params=params) or {}
+
+
+HISTORIE_ANZAHL = 50      # mehr gibt Trading 212 je Abfrage nicht her
+# In diesen Zustaenden laeuft eine Order noch. Was bis dahin ausgefuehrt ist, zaehlt erst, wenn sie fertig ist.
+LAEUFT_NOCH = {"LOCAL", "UNCONFIRMED", "CONFIRMED", "NEW", "PARTIALLY_FILLED", "REPLACING", "CANCELLING"}
+
+
+def order_ausgang(client, *, order_id: Optional[str] = None, ticker: Optional[str] = None, menge: float = 0.0,
+                  seit: float = 0.0, bis: float = float("inf"), nur_ausgefuehrt: bool = False,
+                  ohne: Collection[str] = (), limit: Optional[float] = None) -> Optional[OrderAusgang]:
+    """Sieht in der Order-Historie nach, was aus einer Order geworden ist. Gesucht wird ueber die Order-ID. Ist keine
+    bekannt, dann ueber Titel, bestellte Menge (+ Kauf, - Verkauf), Limit-Preis und den Zeitraum, in dem sie angelegt wurde.
+    None = steht (noch) nicht als erledigt in der Historie. Das heisst NICHT, dass nichts passiert ist.
+    nur_ausgefuehrt: stornierte und abgelehnte Orders ueberspringen (z. B. ersetzte Stops derselben Menge).
+    ohne: Order-IDs, die nicht gemeint sein koennen (gehoeren schon zu einem anderen Trade).
+    Wirft, wenn die Historie nicht abrufbar oder nicht lesbar ist."""
+    for item, order, stueck in _historie(client)[0]:
+        if order_id is not None:
+            if str(order_id) not in {str(item.get("id")), str(order.get("id")), str(order.get("parentOrder"))}:
+                continue
+        else:
+            typ = str(order.get("type") or "").upper()        # jede Order-Art zaehlt, auch eine schon stornierte
+            gesucht = {"ticker": ticker, "quantity": menge, "limitPrice": limit}
+            if (Trading212Client._order_matches({**order, "status": None}, typ, gesucht, seit) != "yes"
+                    or _angelegt(order) > bis):
+                continue
+        if (nur_ausgefuehrt and not stueck) or str(order.get("id")) in ohne:
+            continue
+        if stueck or str(order.get("status") or "").upper() in ("CANCELLED", "REJECTED"):
+            return OrderAusgang(str(order.get("id")), abs(stueck), item)
+        return None
+    return None
+
+
+def orders_laut_historie(client, ticker: str, seit: float,
+                         ohne: Collection[str] = ()) -> tuple[list[tuple[OrderAusgang, float, float]], bool]:
+    """Alle ausgefuehrten Orders eines Titels, neueste zuerst, egal wer sie gesendet hat (Bot, App, Webseite):
+    [(Ausgang, bestellte Menge, angelegt um)], Verkaeufe mit Minuszeichen. ohne: Order-IDs, die nicht zaehlen (schon gebucht).
+    Dazu: Reicht die Historie bis `seit` zurueck? Sonst fehlen evtl. die aeltesten davon.
+    Wirft, wenn sie nicht abrufbar oder nicht lesbar ist."""
+    gefunden, zuletzt = [], None
+    orders, zeilen = _historie(client)
+    for item, order, stueck in orders:
+        zuletzt = _angelegt(order)
+        bestellt = zahl(order.get("quantity", order.get("orderedQuantity"))) or stueck
+        verkauf = str(order.get("side") or "").upper() == "SELL" or bestellt < 0
+        if order.get("ticker") == ticker and stueck and str(order.get("id")) not in ohne and (_angelegt(order) or 0.0) >= seit:
+            gefunden.append((OrderAusgang(str(order.get("id")), abs(stueck), item), -abs(bestellt) if verkauf else abs(bestellt), _angelegt(order) or 0.0))
+    return gefunden, zeilen < HISTORIE_ANZAHL or (zuletzt is not None and zuletzt < seit)
+
+
+def _historie(client) -> tuple[list[tuple[dict, dict, float]], int]:
+    """Die letzten Orders, neueste zuerst: [(Rohdaten, Order, ausgefuehrte Stueck mit dem Vorzeichen des Brokers)], und die Zahl der
+    Zeilen, die Trading 212 geschickt hat. Jede Order kommt nur einmal vor: Schickt er eine Zeile je Teilausfuehrung, zaehlen alle
+    zusammen, mit dem mittleren Kurs. Eine Order, die noch laeuft, zaehlt mit 0 Stueck. Gemessen am 2026-12-28 an 50 Orders: eine Zeile
+    je Order, Verkaeufe mit Minuszeichen. Eine Teilausfuehrung war nicht dabei, deshalb kommt der Bot mit beidem zurecht."""
+    history = client.get_order_history(limit=HISTORIE_ANZAHL)
+    items = history.get("items", history.get("data")) if isinstance(history, dict) else history
+    if not isinstance(items, list):
+        raise Trading212ApiError(f"Order-Historie in unbekanntem Format: {str(history)[:200]}")
+    je_order: dict[str, list[tuple[dict, dict, dict]]] = {}
+    for platz, item in enumerate(items):
+        if isinstance(item, dict):
+            order = item["order"] if isinstance(item.get("order"), dict) else item      # je nach API-Version verpackt oder direkt
+            fill = item["fill"] if isinstance(item.get("fill"), dict) else {}
+            je_order.setdefault(str(order.get("id") or f"Zeile {platz}"), []).append((item, order, fill))
+    orders = []
+    for zeilen in je_order.values():
+        item, order, fill = zeilen[0]
+        zustand = {str(o.get("status") or "").upper() for _, o, _ in zeilen}
+        teile = [(zahl(f.get("quantity")) or 0.0, zahl(f.get("price")) or 0.0) for _, _, f in zeilen
+                 if str(f.get("type") or "TRADE").upper() == "TRADE"]      # kein Aktiensplit, keine Umbuchung
+        # Unter filledQuantity steht die ganze Order oder nur der Teil dieser Zeile: Es gilt die groessere Zahl.
+        stueck = max([*(zahl(o.get("filledQuantity")) or 0.0 for _, o, _ in zeilen), sum(menge for menge, _ in teile)], key=abs)
+        if not stueck and "FILLED" in zustand:
+            stueck = zahl(order.get("quantity", order.get("orderedQuantity"))) or 0.0
+        if zustand <= LAEUFT_NOCH:
+            stueck = 0.0
+        mit_kurs = [(abs(menge), kurs) for menge, kurs in teile if menge and kurs]
+        if len(zeilen) > 1 and mit_kurs:
+            mittel = sum(menge * kurs for menge, kurs in mit_kurs) / sum(menge for menge, _ in mit_kurs)
+            item = {**item, "fill": {**fill, "quantity": stueck, "price": mittel}}
+        orders.append((item, order, stueck))
+    return orders, len(items)
+
+
+def von_mensch(eintrag: dict) -> Optional[bool]:
+    """Kam diese Order aus der App oder von der Webseite (True) oder ueber die API, also vom Bot (False)? None = steht nicht dabei.
+    Das Feld initiatedFrom steht in jeder Order (gemessen 2026-12-28), laut Doku: API, IOS, ANDROID, WEB, SYSTEM oder AUTOINVEST."""
+    order = eintrag["order"] if isinstance(eintrag.get("order"), dict) else eintrag
+    herkunft = str(order.get("initiatedFrom") or "").upper()
+    return herkunft != "API" if herkunft else None
+
+
+def _abrunden(menge: float, stellen: int) -> float:
+    # Dezimal statt binaer, sonst wird aus 0.29 (binaer 0.28999...) eine 0.28. round() faengt Rechenreste wie 0.7 * 0.1 ab.
+    return float(Decimal(repr(round(float(menge), 9))).quantize(Decimal(1).scaleb(-stellen), rounding=ROUND_DOWN))
+
+
+def zahl(value: Any) -> Optional[float]:
+    """Zahl oder None, wenn der Wert fehlt oder unlesbar ist (auch bei NaN)."""
+    try:
+        zahl = float(value)
+    except (TypeError, ValueError):
+        return None
+    return zahl if math.isfinite(zahl) else None
+
+
+def _angelegt(order: dict) -> Optional[float]:
+    """Wann die Order angelegt wurde. Das Feld heisst je nach API-Version anders."""
+    return _parse_time(order.get("creationTime") or order.get("createdAt") or order.get("dateCreated"))
 
 
 def _parse_time(value: Any) -> Optional[float]:

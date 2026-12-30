@@ -1,0 +1,38 @@
+# Dienst für den Übungs-Bot (Spielgeld). Eingerichtet von server/uebungsbot.sh, nicht von Hand kopieren.
+[Unit]
+Description=Trading-212-Bot im Uebungskonto (Spielgeld)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=tradebot
+Group=tradebot
+WorkingDirectory=/opt/tradebot/uebungsbot
+# Was hier steht, gewinnt gegen die .env: Dieser Dienst kann kein echtes Geld benutzen, egal was in der .env steht.
+Environment=ENABLE_LIVE_TRADING=false DASHBOARD_HOST=127.0.0.1 DASHBOARD_PORT=8010
+Environment=PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8 XDG_CACHE_HOME=/var/cache/tradebot-uebung
+CacheDirectory=tradebot-uebung
+ExecStartPre=/opt/tradebot/uebungsbot-pakete/aktuell/bin/python server/pruefe_uebung.py
+ExecStart=/opt/tradebot/uebungsbot-pakete/aktuell/bin/python run.py
+
+# Nach jedem Ende neu starten: erst nach 15 s, bei Dauerfehlern in immer größeren Abständen bis 10 Minuten.
+Restart=always
+RestartSec=15
+RestartSteps=6
+RestartMaxDelaySec=600
+# Beim Stoppen wartet der Bot bis zu 50 s, bis eine laufende Order fertig und gebucht ist (BotEngine.herunterfahren).
+# Ist er nach 90 s immer noch da, wird er hart beendet. Der nächste Start sieht dann nach, was aus der Order wurde.
+KillMode=mixed
+TimeoutStopSec=90
+
+# Der Dienst darf nur in seinen eigenen Ordner schreiben und den anderen Diensten nicht den Speicher wegnehmen.
+ProtectSystem=strict
+ReadWritePaths=/opt/tradebot/uebungsbot
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=1200M
+
+[Install]
+WantedBy=multi-user.target
