@@ -37,19 +37,20 @@ def _wege(t: dict) -> dict:
 
 def _alle(W: dict, N: dict) -> list[str]:
     lernen, pruefen = (_wege(x["kurs"]) | {k: v for k, v in _wege(x["optionen"]).items() if k in ms.OPTIONEN} for x in (W, N["pruefen"]))
-    a, zeilen = N["alle"], []
+    a, zeilen, gegen = N["alle"], [], lambda x: f"{z(100 * (x - 1), 0, True)} %"
     e, l = a["zeiten"][ECHT], a["zeiten"][LANG]
     for i, art in enumerate(a["arten"]):
         m = a["maerkte"]["kurs" if art in ms.KURS else "optionen"]
         j = m["arten"].index(art)
         besser = sum(c[j] > c[0] for c in m["calmar"].values())
-        zeilen.append([i + 1, art, WAS[art], pz(lernen[art]), pz(pruefen[art]), z(e["calmar"][i], 3), z(e["calmar_doppelt"][i], 3), z(l["calmar"][i], 3), z(l["calmar_doppelt"][i], 3),
+        zeilen.append([i + 1, art, WAS[art], pz(lernen[art]), pz(pruefen[art]), z(e["calmar"][i], 3), *(("", "") if art == "S20" else (gegen(a["gegen_a"][i][0]), gegen(a["ohne_2020"][i][0]))), z(e["calmar_doppelt"][i], 3), z(l["calmar"][i], 3), z(l["calmar_doppelt"][i], 3),
                        "" if art == "S20" else f"{besser} von {len(m['calmar'])}", "" if a["probe"][i] is None else pz(a["probe"][i]), "" if art == "S20" else f"{z(100 * e['absturz'][i], 0, True)} %"])
-    lauf = list(a["maerkte"]["kurs"]["gleichlauf"].values())
-    return tabelle(["Nr.", "Kürzel", "Messung", "Weg bis 2012", "Weg 2013–2020", "Calmar ETF 2013–2020", "doppelte Kosten", f"Calmar ab {a['zeiten'][LANG]['von'][:4]}", "doppelte Kosten", "besser als A in", "Gewinn-Probe", "gegen S20 an den Absturz-Tagen ab 2013"], zeilen) + [
+    lauf, (echt, ohne) = list(a["maerkte"]["kurs"]["gleichlauf"].values()), ([x[0] for x in a[k][1:]] for k in ("gegen_a", "ohne_2020"))
+    return tabelle(["Nr.", "Kürzel", "Messung", "Weg bis 2012", "Weg 2013–2020", "Calmar ETF 2013–2020", "gegen A", "gegen A ohne Februar bis April 2020", "doppelte Kosten", f"Calmar ab {a['zeiten'][LANG]['von'][:4]}", "doppelte Kosten", "besser als A in", "Gewinn-Probe", "gegen S20 an den Absturz-Tagen ab 2013"], zeilen) + [
         "Gleichlauf der Rangfolgen (1 = dieselbe Reihenfolge, 0 = kein Zusammenhang) der 22 Messungen: " + ", ".join(
             f"{ORT[o]} Calmar und Vorhersage {z(x['gleichlauf_weg'])}, Calmar und Anzeige an den {x['absturz_tage']} Absturz-Tagen {z(x['gleichlauf_absturz'])}" for o, x in a["zeiten"].items())
         + f". Neun Märkte, 16 Messungen, Calmar und Vorhersage: im Mittel {z(sum(lauf) / len(lauf))}, von {z(min(lauf))} bis {z(max(lauf))}.",
+        f"ETF 2013–2020, Calmar gegen A: von {z(min(echt), 3)} bis {z(max(echt), 3)}. Zeigt jede Messung nur von Februar bis April 2020 dasselbe wie A: von {z(min(ohne), 3)} bis {z(max(ohne), 3)}.",
         "Märkte in ihrer Währung, Calmar gegen A: " + "; ".join(f"{NAME[n]} ab {m['von'][n][:4]} " + ", ".join(f"{k} {z(x / c[0])}" for k, x in zip(m["arten"][1:], c[1:])) for m in [a["maerkte"]["optionen"]] for n, c in m["calmar"].items()) + ".", ""]
 
 

@@ -6,7 +6,7 @@
   python -m sim.suche.runde9 probe        dieselbe Korrektur zur falschen Zeit, und findet diese Probe überhaupt etwas?  [--prozesse 3]
   python -m sim.suche.runde9 neben        Nebenfragen: alle Messungen in A, geschenkte Zukunft, anderes Fehlermaß, warum das Ergebnis so ist
   python -m sim.suche.runde9 text         alle Tabellen als Markdown (rechnet nichts)
-  python -m sim.suche.runde9 alles        alles nacheinander, rund zehn Minuten
+  python -m sim.suche.runde9 alles        alles nacheinander, rund sechs Minuten
 
 Reihenfolge fest eingebaut: Ohne Anmeldung rechnet nichts, und der Gewinn kommt erst dran, wenn die Wahl gespeichert ist.
 Alles bis 2020-12-31, das Siegel bleibt dabei zu.
@@ -387,6 +387,12 @@ def geschenkt(messer: ms.Messer) -> dict:
     return {name: dict(orte=x, mittel=np.mean(list(x.values()), axis=0)) for name, x in out.items()}
 
 
+def im_corona_absturz(tage: np.ndarray) -> np.ndarray:
+    """Februar bis April 2020: In diese Zeit fällt der größte Rücksetzer von A seit 2013, an ihm hängt der Calmar beim ETF."""
+    _, von, bis = ABSTUERZE[-1]
+    return (tage >= tag(von)) & (tage <= tag(bis))
+
+
 def rang(x) -> np.ndarray:
     """Platz jedes Werts, der kleinste bekommt 0."""
     return np.argsort(np.argsort(np.asarray(x), kind="stable"), kind="stable")
@@ -401,7 +407,8 @@ def alle_messungen(messer: ms.Messer, zahl: int = ZUEGE) -> dict:
     """Jede der 22 Messungen in A, mit eigenem k je Markt, immer über dieselben Tage: die zwei Zeiträume, die entscheiden (der lange beginnt, wenn die letzte
     Messung da ist), samt Gewinn-Probe. Dazu die Kurs-Messungen in neun Märkten, die mit Optionen in den USA. S20 ist A.
     Woran hängt der Calmar? `gleichlauf_weg`: an der Vorhersage im selben Zeitraum. `gleichlauf_absturz`: daran, wie viel mehr als S20 die Messung an den
-    Absturz-Tagen anzeigt (`absturz`). Das zweite ist hinterher gerechnet und erklärt nur."""
+    Absturz-Tagen anzeigt (`absturz`). `ohne_2020`: Calmar gegen A, wenn die Messung nur von Februar bis April 2020 dasselbe zeigt wie S20 (`gegen_a`: in
+    echt). Die letzten beiden sind hinterher gerechnet und erklären nur."""
     alle, spalte = ms.MESSUNGEN, lambda korb, a, n: gewichte(taktik(a, faktor(messer, a, n)), korb)[:, korb.kern]
     zz, (an, d), t = orte(messer, *alle), bremse_greift(messer), messer.markt["nasdaq"].tage
     lnq = [np.log(faktor(messer, a) * messer.sigma("nasdaq", a)) - np.log(messer.sigma("nasdaq", "S20")) for a in alle]
@@ -416,7 +423,7 @@ def alle_messungen(messer: ms.Messer, zahl: int = ZUEGE) -> dict:
                            gleichlauf_absturz=gleichlauf(absturz, calmar))
     ab = int(np.argmax(np.isfinite(lnq).all(axis=0)))
     f = Falschzeit(messer, "nasdaq", list(zz.values()), ab)
-    v = f.ziehe(np.random.default_rng([SAAT, 1]), zahl)
+    v, corona = f.ziehe(np.random.default_rng([SAAT, 1]), zahl), im_corona_absturz(t[ab:])
     maerkte = {}
     for gruppe, arten, namen in (("kurs", ms.KURS, ms.NAMEN), ("optionen", ["S20", *ms.OPTIONEN], USA)):
         w = tabelle(messer, namen, arten, "1900-01-01", PRUEFEN[1])["je_zelle"]
@@ -429,7 +436,8 @@ def alle_messungen(messer: ms.Messer, zahl: int = ZUEGE) -> dict:
                 start = max(erster_tag(korb, messer, a) for a in arten)
                 von[n], calmar[n] = str(start)[:10], viele(korb, np.stack([spalte(korb, a, n) for a in arten], axis=1), start, PRUEFEN[1], schwelle(A))["calmar"]
         maerkte[gruppe] = dict(arten=arten, von=von, calmar=calmar, weg=wege, gleichlauf={n: gleichlauf(wege[n], calmar[n]) for n in namen})
-    return dict(arten=alle, zeiten=zeiten, probe=[None if a == "S20" else f.probe(q[ab:], v)["p"] for a, q in zip(alle, lnq)], maerkte=maerkte)
+    return dict(arten=alle, zeiten=zeiten, probe=[None if a == "S20" else f.probe(q[ab:], v)["p"] for a, q in zip(alle, lnq)], maerkte=maerkte,
+                gegen_a=[f.verhaeltnis(q[ab:])[0] for q in lnq], ohne_2020=[f.verhaeltnis(np.where(corona, 0.0, q[ab:]))[0] for q in lnq])
 
 
 def warum(messer: ms.Messer, art: str) -> dict:
@@ -447,7 +455,8 @@ def warum(messer: ms.Messer, art: str) -> dict:
         neu = np.concatenate([[True], np.diff(w) > 20]) if len(w) else np.zeros(0, bool)
         ist, erfunden = (float(np.exp(x[i].mean()) - 1) if len(w) else None for x in (q, soll))
         out["gruppen"][name] = dict(tage=len(w), beginn=[str(datum(m.tage[ab + j]).date()) for j in w[neu]], ist=ist, soll=erfunden, mit_wissen=f.verhaeltnis(np.where(i, soll, q))[0])
-    for name, x in (("ein Viertel Zukunft", d), ("ohne die Absturz-Tage", np.where(absturz, 0.0, d)), ("nur Anstiege", np.maximum(d, 0)), ("nur Rückgänge", np.minimum(d, 0))):
+    for name, x in (("ein Viertel Zukunft", d), ("ohne die Absturz-Tage", np.where(absturz, 0.0, d)), ("ohne Februar bis April 2020", np.where(im_corona_absturz(m.tage[ab:]), 0.0, d)),
+                    ("nur Anstiege", np.maximum(d, 0)), ("nur Rückgänge", np.minimum(d, 0))):
         s = np.full(len(S), np.nan)
         s[ab:] = S[ab:] * np.exp(0.25 * x)
         out["herkunft"][name] = f.verhaeltnis(0.25 * x + np.log(ms.gleicher_einsatz(m, s, S)))[0]

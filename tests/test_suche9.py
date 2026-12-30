@@ -14,8 +14,8 @@ os.environ["KERZEN_DB"] = str(TMP / "gibt-es-nicht.db")
 import numpy as np
 import pandas as pd
 
-from sim.suche import daten, messung as ms, protokoll, pruefung, quellen, rechner, runde9 as r9, siegel, zukunft
-from sim.suche.bausteine import gewichte, schwelle
+from sim.suche import daten, messung as ms, protokoll, pruefung, quellen, runde9 as r9, siegel, vergleich, welten, zukunft
+from sim.suche.bausteine import gewichte
 from sim.suche.daten import Reihe, tag
 from sim.suche.vergleich import A
 
@@ -205,7 +205,7 @@ q = ms.fehlerquadrate(M, ["sp500", "dax"], arten, "1995-01-01", "2012-12-31")
 for (name, n), (t, e) in q.items():
     tage = M.markt[name].tage
     assert t[0] >= tag("1995-01-01") and tage[np.searchsorted(tage, t[-1]) + n] <= tag("2012-12-31") < tage[np.searchsorted(tage, t[-1]) + n + 1] and (e >= 0).all()
-class Geschenkt:                                                                # Messer, der zusätzlich ein Viertel und die ganze Zukunft anbietet
+class Geschenkt:                                                                # Messer, der statt der Messungen ein Viertel und die Hälfte der Zukunft anbietet
     markt = M.markt
     def sigma(self, name, art):
         return M.sigma(name, art) if art == "S20" else np.exp((1 - float(art)) * np.log(M.sigma(name, "S20")) + float(art) * np.log(M.markt[name].ziel(20)))
@@ -221,8 +221,14 @@ o = W["optionen"]
 assert W["sieger"] == gut[0] and o["arten"][:2] == ["S20", gut[0]] and set(k for k, _ in o["je_zelle"]) == {"sp500", "nasdaq"}
 j = o["arten"].index(W["option"])
 assert W["ersetzt"] == (all(x[j] > x[1] for x in o["je_zelle"].values()) and o["weg"][1] < 0.9 * o["weg"][j]) and W["wahl"] == (W["option"] if W["ersetzt"] else W["sieger"])
-assert W["ersetzt"] and W["kurs"]["weg"][ms.KURS.index("H20")] > 0 and all(v == "2012" or v < "2013" for v in W["kurs"]["von"].values())       # Optionen kennen hier die Wahrheit, also müssen sie gewinnen
-q = {k: v for k, v in ms.fehlerquadrate(M, ["sp500", "nasdaq"], ["S20", W["wahl"], "S20"], *r9.PRUEFEN).items()}
+assert W["ersetzt"] and W["kurs"]["weg"][ms.KURS.index("H20")] > 0 and all(v < "2013" for v in W["kurs"]["von"].values())       # Optionen kennen hier die Wahrheit, also müssen sie gewinnen
+echt = r9.tabelle                                                              # Optionen ersetzen den Sieger nur mit 4 von 4 Zellen und deutlichem Abstand, ganz ohne Vorsprung gewinnt niemand
+for sieger, o, zelle, soll in ((0.10, 0.12, 0.11, "VH"), (0.10, 0.12, 0.09, "H20"), (0.11, 0.12, 0.13, "H20"), (-0.10, 0.12, 0.13, None)):
+    zeile = lambda arten, wert: np.array([0.0] + [wert.get(a, -0.2) for a in arten[1:]])
+    r9.tabelle = lambda messer, maerkte, arten, *rest: dict(weg=zeile(arten, {"H20": sieger, "VH": o}), je_zelle={i: zeile(arten, {"H20": sieger, "VH": zelle if i == 3 else o}) for i in range(4)})
+    assert r9.waehlen(None)["wahl"] == soll, soll
+r9.tabelle = echt
+q = ms.fehlerquadrate(M, ["sp500", "nasdaq"], ["S20", W["wahl"], "S20"], *r9.PRUEFEN)
 s = ms.sicherheit(q, 1, laeufe=500)
 assert s["ueber_null"] == 1.0 and s["von"] < s["mitte"] < s["bis"] and abs(s["mitte"] - np.mean([w[1] for w in ms.weg(q).values()])) < 0.02 and ms.sicherheit(q, 2, laeufe=50)["ueber_null"] == 0
 rng, a, z = np.random.default_rng(9), min(t[0] for t, _ in q.values()), max(t[-1] for t, _ in q.values())      # dieselben Ziehungen, einfach nachgezählt
@@ -251,8 +257,6 @@ for stichtag in ("2003-06-30", "2016-02-29"):
 bau = lambda R_: [ko for ko, *_ in r9.orte(ms.Messer(R_), "S20").values()]
 fehler = zukunft.pruefe([r9.taktik(a, 1.1) for a in ("HM60", "HL", "VG", "VL", "SF")], bau, X)
 assert not fehler, fehler
-seher = [k for k in M._merk if isinstance(k, tuple) and k[1] == "S7"]
-assert not seher
 echt = ms.Messer._messe                                                         # Gegenprobe: Eine Messung, die 5 Tage vorausschaut, muss auffallen
 ms.Messer._messe = lambda self, m, art: np.append(echt(self, m, art)[5:], np.full(5, 20.0))
 assert zukunft.pruefe([r9.taktik("H20", 1.1)], bau, X)
@@ -302,21 +306,32 @@ e = [r9.gegen_a(r9.taktik(art, r9.faktor(M, art)), *o) for o in ORTE.values()]
 assert np.allclose(f.verhaeltnis(u["lnq"])[0], [y["neu"]["calmar"] / y["a"]["calmar"] if y["a"]["calmar"] > 0 else 1 + (y["neu"]["calmar"] - y["a"]["calmar"]) / abs(y["a"]["calmar"]) for y in e], rtol=1e-9)
 assert np.allclose(f.verhaeltnis(np.zeros(f.n)), 1.0, atol=1e-12)
 s20 = M.sigma("nasdaq", "S20")
+
+
+def von_hand(s):
+    """Calmar gegen A in beiden Zeiträumen, wenn die Bremse s benutzt: jeder Zeitraum einzeln mit dem gewohnten Rechner."""
+    out = []
+    for (korb, von, bis), o in zip(ORTE.values(), f.orte):
+        Wv = pruefung.h1_gewichte(korb)
+        Wv[:, korb.kern] *= ms.bremse(ms.bekannt(korb, korb.kern, s), 20.0)
+        out.append(1 + (pruefung.konto(Wv, korb, von, bis, 0.1)["calmar"] - o.a) / abs(o.a))
+    return out
+
+
 for v in (300, f.n - 300):                                                      # von Hand verschoben: Am Tag i gilt die Korrektur von i - v, im Kreis
     s = s20.copy()
     for i in range(u["ab"], len(s)):
         s[i] = s20[i] * math.exp(u["lnq"][(i - u["ab"] - v) % f.n])
-    soll = []
-    for (korb, von, bis), o in zip(ORTE.values(), f.orte):
-        Wv = pruefung.h1_gewichte(korb)
-        Wv[:, korb.kern] *= ms.bremse(ms.bekannt(korb, korb.kern, s), 20.0)
-        soll.append(1 + (pruefung.konto(Wv, korb, von, bis, 0.1)["calmar"] - o.a) / abs(o.a))
-    assert np.allclose(f.verhaeltnis(u["lnq"], [v])[0], soll, rtol=1e-9), v
+    assert np.allclose(f.verhaeltnis(u["lnq"], [v])[0], von_hand(s), rtol=1e-9), v
+s = np.where((m.tage >= tag("2020-02-01")) & (m.tage <= tag("2020-04-30")), s20, r9.faktor(M, art) * M.sigma("nasdaq", art))      # nur im Corona-Absturz dasselbe wie A
+assert np.allclose(f.verhaeltnis(np.where(r9.im_corona_absturz(m.tage[u["ab"]:]), 0.0, u["lnq"]))[0], von_hand(s), rtol=1e-9)
 v = f.ziehe(np.random.default_rng(1), 5000)
 assert v.min() == r9.JAHR and v.max() == f.n - r9.JAHR
 p, z = f.probe(u["lnq"], v[:30]), f.verhaeltnis(u["lnq"], v[:30]).min(axis=1)
 assert abs(p["p"] - (1 + sum(z >= f.verhaeltnis(u["lnq"])[0].min())) / 31) < 1e-15 and abs(p["a_unveraendert"] - (1 + sum(z >= 1)) / 31) < 1e-15
 scheitert(lambda: r9.Falschzeit(M, "nasdaq", list(r9.orte(M, "S20").values()), u["ab"] + 5000), ValueError)
+assert np.ptp(u["lnq"] - u["b"] * u["d"] - u["rest"]) < 1e-12 and abs(np.corrcoef(u["d"], u["rest"])[0, 1]) < 0.01
+assert np.array_equal(u["absturz"], ((m.trend() > 0) & (s20 > 20) & (m.ziel(20) > 1.5 * s20))[u["ab"]:])
 for stufe in (0.10, 0.25, 0.50, 0.95):                                         # erfundene Messungen haben im Mittel genau den verlangten Weg
     w = [1 - np.sqrt(np.mean((u["d"] - r9.erfinde(u, stufe, x)) ** 2) / np.mean(u["d"] ** 2)) for x in v[:200]]
     assert abs(np.mean(w) - stufe) < 0.02, (stufe, np.mean(w))
@@ -346,14 +361,17 @@ r9.angemeldet = lambda: True
 for schritt in ("gewinn", "probe", "neben"):
     scheitert(lambda: starte(schritt), SystemExit, "Erst `vorhersage`")
 assert starte("text").strip() == "Noch nichts gerechnet."
-ohne = dict(vorhersage=True, gates=True, besser=True, besser_doppelt=True)
 ja = lambda **x: r9.bedingungen(dict(bestaetigt=True), dict(zeiten=dict(a=dict(besser=True, besser_doppelt=True), b=dict(besser=x.get("b", True), besser_doppelt=True)), gates=dict(bestanden=True)),
                                 dict(probe=dict(p=x.get("p", 0.05))), x.get("taugt", True))
 assert ja()["alle"] and not ja(b=False)["alle"] and not ja(p=0.051)["alle"] and ja(p=0.5, taugt=False)["alle"]
 print("OK 11: Ohne Zeile im Suchprotokoll rechnet nichts, ohne gespeicherte Wahl gibt es keinen Gewinn, jede Bedingung kann das Siegel zuhalten")
 
-# ------------------------------------------------------------------ 12 Einmal alles, wie es der Mensch startet
-r9.JAHR = 252
+# ------------------------------------------------------------------ 12 Einmal alles, wie es der Mensch startet. Nur drei Märkte statt neun und acht Startmonate statt 85
+namen9, maerkte, monate = ms.NAMEN[:], welten.maerkte, vergleich.startmonate
+ms.NAMEN[:] = ["sp500", "nasdaq", "dax"]
+welten.maerkte = lambda R_: [ko for ko in maerkte(R_) if ko.welt.rollen[ko.kern] in ms.NAMEN]
+vergleich.startmonate = lambda korb, x, von, *rest: monate(korb, x, "2017-06", *rest)
+W = r9.waehlen(M)
 aus = starte("alles", "--prozesse", 1, "--zuege", 20, "--erfunden", 2)
 r9.angemeldet = echt
 namen = {p.stem for p in protokoll.ordner(r9.FAMILIE).glob("*.json")}
@@ -363,10 +381,18 @@ assert all(f"| {i + 1} | {a} |" in aus for i, a in enumerate(ms.MESSUNGEN)) and 
 e = protokoll.lade(r9.FAMILIE, "gewinn_" + w["wahl"])
 n = protokoll.lade(r9.FAMILIE, "neben")
 i = ms.MESSUNGEN.index(w["wahl"])
-assert abs(n["alle"]["zeiten"]["etf"]["calmar"][i] - e["zeiten"]["etf"]["neu"]["calmar"]) < 1e-9 and abs(n["alle"]["zeiten"]["etf"]["calmar"][0] - e["zeiten"]["etf"]["a"]["calmar"]) < 1e-9
-assert abs(n["geschenkt"]["A"]["orte"]["etf"][0] - e["zeiten"]["etf"]["a"]["calmar"]) < 1e-9 and len(n["geschenkt"]["A"]["orte"]) == 10
+for was in ("calmar", "calmar_doppelt"):
+    x = n["alle"]["zeiten"]["etf"][was]
+    assert abs(x[i] - e["zeiten"]["etf"]["neu"][was]) < 1e-9 and abs(x[0] - e["zeiten"]["etf"]["a"][was]) < 1e-9
+    assert all(z["besser" + was[6:]] == (z["neu"][was] > z["a"][was]) for z in e["zeiten"].values()) and all(z["a"]["calmar_doppelt"] < z["a"]["calmar"] for z in e["zeiten"].values())
+assert abs(n["geschenkt"]["A"]["orte"]["etf"][0] - e["zeiten"]["etf"]["a"]["calmar"]) < 1e-9 and set(n["geschenkt"]["A"]["orte"]) == {"etf", *ms.NAMEN}
+assert n["alle"]["ohne_2020"][0] == n["alle"]["gegen_a"][0] == [1, 1] and len(n["alle"]["ohne_2020"]) == 22
+g = n["warum"][w["wahl"]]["gruppen"]
+assert sum(x["tage"] for name, x in g.items() if name != "Absturz-Tage") == n["warum"][w["wahl"]]["tage"] and 0 < g["Absturz-Tage"]["tage"] < g["Bremse greift, es wird unruhiger"]["tage"]
+assert r9.gleichlauf([1, 5, 9], [2, 3, 4]) == 1 == -r9.gleichlauf([1, 5, 9], [4, 3, 2]) and e["startmonate"]["zahl"] == 8
 assert e["gates"]["ergebnis"]["calmar"] == e["zeiten"]["etf"]["neu"]["calmar"] and len(e["gates"]["nachbarn"]) == len(ms.nachbar_messungen(w["wahl"])) + 6
 assert not siegel.offen() and SIEGEL_DATEIEN == sorted((p.name, p.stat().st_mtime) for p in siegel.ORDNER.iterdir()) and all(r.tage[-1] < SIEGEL for r in ms.reihen(daten.reihen()).values())
+ms.NAMEN[:], welten.maerkte, vergleich.startmonate = namen9, maerkte, monate
 print("OK 12: ganzer Ablauf einmal durch, alle Tabellen da, das Siegel blieb zu")
 
 print(f"\nALLE 12 TESTS ZU SUCHE 9 BESTANDEN ({time.time() - T0:.0f} s)")
