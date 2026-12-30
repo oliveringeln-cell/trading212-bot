@@ -4,6 +4,8 @@ Nur von Dilara oder Oliver bestätigt. Neueste oben. Überholtes nicht löschen,
 
 | Datum | Wer | Entscheidung | Grund | Status |
 |---|---|---|---|---|
+| 2026-12-30 | Dilara (im Chat) | **Ja zu PR #43** (enthält #30, #35, #36, #38, #40). Merge, sobald Oliver ihn aus dem Entwurf nimmt und die Tests grün sind. **Danach Mac-Live-Bot auf diesen Stand aktualisieren und neu starten** (vorher `tests/alle.py`). Gleiche Taktik und Risikowerte | Absicherung vor 2027-01-06, Server-Übungslauf mit genau diesem Stand | gilt |
+| 2026-12-30 | Dilara (im Chat) | Swing-Live-Bot auf dem Mac **läuft weiter**, bis der Server-Übungslauf mit der besten Taktik sauber war; dann neu entscheiden | Kauft wegen Marktfilter gerade nichts; Replay zeigt keinen Vorteil (−1,7 %) | gilt |
 | 2026-12-30 | Dilara | Mac-Live-Bot auf `main` `292a022` aktualisiert (gegenüber vorher nur PR #8 im Bot-Code, `settings.json` gleich) und neu gestartet. Vorher Tests `test_engine_paths`, `test_swing`, `test_doppelte_orders`, `test_settings_split` grün, keine offene Position | Absicherung gegen doppelte Orders vor 2027-01-06 aktiv | gilt |
 | 2026-12-30 | Dilara | PR #8 (Orders höchstens einmal, unklarer Kauf sperrt Einstiege) nach `main` gemergt (`adcc914`). Neustart des Mac-Bots damit **nicht** freigegeben | Review bestanden, Frist vor 2027-01-06 | gilt |
 | 2026-12-27 | Dilara | **Übungskonto:** Dilara erzeugt einen API-Schlüssel aus dem Übungskonto („Practice“) für den Server und gibt ihn nur direkt an Oliver (nie Chat, Repo, Screenshot) | Bot auf dem Server zuerst mit Spielgeld und echtem Order-Weg prüfen | gilt |

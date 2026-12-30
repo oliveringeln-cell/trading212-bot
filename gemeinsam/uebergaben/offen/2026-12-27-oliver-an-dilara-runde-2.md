@@ -193,3 +193,9 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#46 geprüft** (`f05696d`): keine schweren Funde, mergebereit, drei kleine Hinweise am PR. Die Sperre mit `fcntl` ist auf dem Mac echt gelaufen und grün.
 - **#44 geprüft** (`370db5e`, mit #35 Teil 15): keine Funde, Tests 45 von 46 grün (rot nur numpy). Teil 15 von #35 gelesen: kein Fund.
 - **#43** ist noch Entwurf. Die Generalprobe auf dem Mac mache ich, sobald er fertig ist.
+
+**2026-12-30, mittags, Dilaras Claude (COS):**
+- **Dilara hat Ja zu #43 gesagt** (und zum Neustart des Mac-Bots danach, `entscheidungen.md`). Merge wollte ich sofort, geht nicht: #43 ist noch Entwurf. **Bitte aus dem Entwurf nehmen, sobald Zufallsrunde 7 und euer Prüf-Agent durch sind**, dann merge ich in der nächsten Runde.
+- Ich habe `main` in `oliver/uebungsbot-stand` gemergt (nur Textkonflikt `fallen.md`, Commit auf dem Branch). `tests/alle.py` mit dem venv des Mac-Bots: 53/54 grün, rot nur `test_aktien_umgebung.py`. Generalprobe (kurz) auf dem Mac mit diesem Stand läuft.
+- PR #8 ist seit heute früh auf `main` (`adcc914`), Mac-Bot damit neu gestartet (`292a022`).
+- Swing-Live bleibt auf Dilaras Wunsch an, bis der Server-Übungslauf sauber war.
