@@ -3277,38 +3277,40 @@ def test_208_kill_neben_halb_abgehaktem_kauf():
 
 def test_209_kill_neben_halb_abgehaktem_teilverkauf():
     """Dasselbe nach einem Teilverkauf: 3,33 der 5 Stueck sind verkauft und im Journal ausgetragen, abgehakt ist das noch nicht. Der Bot-Thread
-    haengt, und jemand drueckt den Kill-Switch. Der verkauft die uebrigen 1,67. Lehnt Trading 212 das ab, steht in der Antwort, was noch da liegt,
-    und der ETF gilt nicht als verkauft."""
+    haengt, und jemand drueckt den Kill-Switch, sicherheitshalber gleich zweimal. Der verkauft die uebrigen 1,67 genau einmal, von den 4 des
+    Menschen nichts. Lehnt Trading 212 das ab, steht in der Antwort, was noch da liegt, und der ETF gilt nicht als verkauft."""
     for abgelehnt in (False, True):
         w = halten("mitte")
         with journal_unlesbar(erst_nach="log_exit"):
             w.tick()
         assert w.journal == 1.67 and w.zustand["absicht"] and w.broker == 1.67, (w.journal, w.zustand)
-        w.b.plan = ["abgelehnt"] if abgelehnt else []
+        mensch(w, 4.0); w.b.plan = ["abgelehnt"] * 2 if abgelehnt else []
         with bot_haengt(w):
-            zu, fehler, _ = druecken(w)
+            druecken(w); zu, fehler, _ = druecken(w)
         if abgelehnt:
-            assert not zu and any("1.67 Stück sind NICHT verkauft" in f for f in fehler) and w.broker == 1.67, (zu, fehler)
+            assert not zu and any("1.67 Stück sind NICHT verkauft" in f for f in fehler) and w.broker == 5.67, (zu, fehler)
         else:
-            assert w.orders == [5.0, -3.33, -1.67] and w.broker == 0.0, w.orders
+            assert w.orders == [5.0, -3.33, 4.0, -1.67] and w.broker == 4.0, w.orders
         w.neustart(); w.e._pause_event.set(); w.tick(4)
-        assert w.journal == w.broker and w.zustand["absicht"] is None and w.zustand["notverkauf"] == [], (abgelehnt, w.journal, w.zustand)
+        assert w.journal == w.broker - 4.0 and w.zustand["absicht"] is None and w.zustand["notverkauf"] == [], (abgelehnt, w.journal, w.zustand)
     print("OK 209: Kill-Switch neben einem halb abgehakten Teilverkauf -> verkauft den Rest oder nennt ihn")
 
 
 def test_210_kill_ohne_depot_waehrend_der_bot_fragt():
     """Ein Mensch haelt 4 eigene Stuecke und hat 2 verkauft, der Bot hat gefragt, wessen das waren. Bevor eine Antwort kommt, drueckt jemand den
     Kill-Switch, und Trading 212 zeigt gerade kein Depot, oder ein leeres. Der Bot verkauft die 3, die sicher ihm gehoeren, und nennt die
-    uebrigen 2. Von den 4 des Menschen nimmt er nichts, auch wenn dessen Zahl inzwischen anders in der Datei steht."""
+    uebrigen 2. Von den 4 des Menschen nimmt er nichts, auch wenn dessen Zahl inzwischen anders in der Datei steht, und auch nicht, wenn
+    jemand gleich noch einmal drueckt, waehrend der Verkauf noch wartet. Mehr als seine 5 verkauft er nie."""
     for leer in (False, True):
-        for berichtigt, verkauft in ((None, 3.0), (6.0, 1.0)):
+        for berichtigt, verkauft in ((None, 3.0), (6.0, 1.0), (0.0, 5.0)):
             w = gefragt(halten())
-            if berichtigt:
+            if berichtigt is not None:
                 w.eigene(berichtigt)
-            w.b.get_portfolio = (lambda: []) if leer else nicht_erreichbar
-            zu, fehler, dauer = druecken(w)
-            assert w.orders[-1] == -verkauft and w.b.nr == 2 and w.broker == 7.0 - verkauft, (leer, berichtigt, w.orders)
-            assert not zu and any(f"{5.0 - verkauft:g} Stück sind NICHT verkauft" in f for f in fehler) and dauer < 60, (leer, berichtigt, zu, fehler)
+            w.b.get_portfolio, w.b.plan = (lambda: []) if leer else nicht_erreichbar, ["wartet"]
+            druecken(w); zu, fehler, dauer = druecken(w)
+            assert w.b.offen[0]["order"]["quantity"] == -verkauft and w.b.nr == 2 and not zu, (leer, berichtigt, w.b.offen, zu)
+            rest = f"{5.0 - verkauft:g} Stück sind NICHT verkauft"
+            assert any(rest in f for f in fehler) == (verkauft < 5) and dauer < 60, (leer, berichtigt, fehler)
     print("OK 210: Kill-Switch ohne Depot bei offener Frage -> verkauft wird nur, was sicher dem Bot gehoert")
 
 
@@ -3355,6 +3357,77 @@ def test_214_zurueckgekauft_und_wieder_verkauft():
     morgen(w, 2); mensch(w, -1.0); w.tick(4)
     assert w.journal == w.broker == 3.0 and (1.0, 100.0) in w.verkauft() and not meldung("Bestand unklar"), (w.journal, w.verkauft(), MELDUNGEN)
     print("OK 214: ein frueherer Verkauf von Hand zaehlt nach dem naechsten Kauf nicht mehr mit")
+
+
+def test_215_kill_neben_halb_ausgefuehrtem_teilverkauf():
+    """Der Bot verkauft 3,33 der 5 Stueck, die Order wartet bei Trading 212. Jemand drueckt den Kill-Switch. Der schickt die uebrigen 1,67 hinterher,
+    aber die Antwort geht verloren, und diese Order kommt nie an. Eine Viertelstunde spaeter sind von der ersten genau 1,67 ausgefuehrt. Beim
+    zweiten Druck sieht das aus, als waere es die zweite gewesen. Der Bot raet nicht. Ist die erste ganz ausgefuehrt, verkauft er beim dritten
+    Druck die 1,67, die noch da liegen."""
+    w = halten("mitte"); w.b.plan = ["wartet", "unklar_weg"]; w.tick(); druecken(w)
+    assert w.b.nr == 3 and w.broker == 5.0, (w.orders, w.b.offen)
+    Uhr.weiter(900); w.b.pos[TK] = (3.33, 100.0); zu, fehler, _ = druecken(w)
+    assert not zu and any("Verkauf von 1.67 Stück ist schon unterwegs" in f for f in fehler) and w.b.nr == 3, (zu, fehler)
+    w.b.pos[TK] = (5.0, 100.0); w.b.ausfuehren(); Uhr.weiter(60); zu, fehler, _ = druecken(w)
+    assert zu == [TK] and w.orders == [5.0, -3.33, -1.67] and w.broker == 0.0 and not w.lose, (zu, fehler, w.orders, w.journal)
+    print("OK 215: Kill-Switch neben einem halb ausgefuehrten Teilverkauf -> es wird nicht geraten, welche Order es war")
+
+
+def test_216_kill_nachdem_der_kauf_doch_ankam():
+    """Der Bot kauft 3,34 Stueck nach. Bevor das im Depot zu sehen ist, drueckt jemand den Kill-Switch. Der verkauft die 1,66 von vorher, aber
+    diese Order kommt nie an, und die Antwort geht verloren. Eine Viertelstunde spaeter liegen 5 Stueck im Depot, nur die Order-Historie zeigt
+    noch nichts. Beim zweiten Druck gehen alle 5 raus."""
+    w = aufstocken(); w.b.depot_nach, w.b.historie_nach, w.b.plan = 600.0, 3600.0, ["ok", "unklar_weg"]; w.tick(); druecken(w)
+    assert w.orders == [1.66, 3.34] and w.b.nr == 3 and w.journal == 1.66, (w.orders, w.journal)
+    w.b.depot_nach = 0.0; Uhr.weiter(900); zu, fehler, _ = druecken(w)
+    assert w.orders == [1.66, 3.34, -5.0] and w.broker == 0.0, (w.orders, zu, fehler)
+    print("OK 216: kam der Kauf doch noch an, verkauft der Kill-Switch beim zweiten Druck alles")
+
+
+def test_217_zwei_halbe_verkaeufe_ohne_beleg():
+    """Der Bot verkauft 3,33 der 5 Stueck, gleich danach der Kill-Switch die uebrigen 1,67. Beide werden nur zum Teil ausgefuehrt, zusammen 1,5 Stueck,
+    und Trading 212 zeigt keine der beiden irgendwo. Am naechsten Handelstag gilt das Depot: Der Bot traegt genau diese 1,5 aus und handelt
+    weiter. Jetzt soll alles raus, also verkauft er die 3,5, die noch da liegen."""
+    w = halten("mitte"); w.b.plan = ["wartet", "wartet"]; w.tick(); druecken(w); w.b.offen = []; w.b.pos[TK] = (3.5, 100.0)
+    w.neustart(); w.tick(20)
+    assert w.journal == 5.0 and w.b.nr == 3, (w.journal, w.b.nr)
+    Boerse.lage = "tief"; morgen(w, 14)
+    assert sorted(w.verkauft()) == [(1.5, 100.0), (3.5, 100.0)] and w.orders[-1] == -3.5 and w.broker == 0.0 and not w.lose, (w.verkauft(), w.orders)
+    print("OK 217: zwei halb ausgefuehrte Verkaeufe ohne Beleg -> am naechsten Tag gilt das Depot, und es geht weiter")
+
+
+def test_218_kill_am_morgen_nach_einem_verlorenen_kauf():
+    """Der Mensch haelt 4 eigene Stuecke. Gestern wollte der Bot nachkaufen, der Kauf kam nie an. Heute drueckt jemand gleich als Erstes den
+    Kill-Switch. Der verkauft die 1,66 des Bots und hat nichts weiter zu melden, vor allem keinen Verkauf, den es nie gab."""
+    w = mit_eigenen(aufstocken()); w.b.plan = ["unklar_weg"]; w.tick(3); Uhr.stelle("2027-01-14 09:30"); zu, fehler, _ = druecken(w)
+    assert zu == [TK] and not fehler and w.orders == [1.66, -1.66] and w.broker == 4.0 and not w.lose, (zu, fehler, w.orders)
+    print("OK 218: ein Kauf von gestern kam nie an -> der Kill-Switch verkauft den Rest und meldet nichts Falsches")
+
+
+def test_219_kill_ohne_depot_und_der_bot_hat_nur_noch_wenige():
+    """Der Mensch hat keine eigenen Stuecke. Von den 5 des Bots fehlen 2, oder alle, und einen Beleg dafuer gibt es nicht. Der Bot hat gefragt. Danach
+    kauft der Mensch 4 fuer sich, ohne es einzutragen. Beim Kill-Switch zeigt Trading 212 kein Depot. Der Bot verkauft genau die 3, die bei
+    seiner Frage noch da lagen, oder eben nichts. Die 4 des Menschen bleiben liegen."""
+    for fehlen in (2.0, 5.0):
+        w = halten(); w.b.hand_sichtbar = False; mensch(w, -fehlen); w.tick(12)
+        assert w.zustand["frage"] == TK and w.journal == 5.0, w.zustand
+        mensch(w, 4.0); w.b.get_portfolio = nicht_erreichbar; zu, fehler, _ = druecken(w)
+        assert w.broker == 4.0 and w.b.nr == (2 if fehlen < 5 else 1), (fehlen, w.orders)
+        assert not zu and any(f"{fehlen:g} Stück sind NICHT verkauft" in f for f in fehler), (fehlen, zu, fehler)
+    print("OK 219: Kill-Switch ohne Depot -> nie mehr, als bei der offenen Frage noch da lag")
+
+
+def test_220_veraltete_zahl_neben_einem_grossen_bestand():
+    """Ein grosses Konto: Der Bot haelt 500 Stueck, der Mensch 3. In dessen Datei stehen aber noch 4. Jetzt soll alles raus. Nach dieser Rechnung sind
+    nur 499 vom Bot, also verkauft er 499. Das letzte Stueck, 100 Euro, verschwindet nicht still aus dem Journal: Der Bot fragt danach, und
+    stimmt die Zahl am naechsten Tag, verkauft er es."""
+    w = halten("tief", bar=100000.0); w.b.pos[TK] = (503.0, 100.0); w.eigene(4.0); w.tick(13)
+    assert w.orders == [500.0, -499.0] and w.journal == 1.0, (w.orders, w.journal)
+    w.tick(12)
+    assert w.zustand["frage"] == TK and meldung("dazu müssten 1 vom Bot kommen"), MELDUNGEN
+    w.eigene(3.0); morgen(w, 3)
+    assert w.orders[-1] == -1.0 and w.broker == 3.0 and not w.lose, (w.orders, w.journal)
+    print("OK 220: eine veraltete Zahl kostet kein Stueck des Bots")
 
 
 if __name__ == "__main__":
