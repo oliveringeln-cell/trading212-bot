@@ -76,6 +76,11 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
     einsatz = Counter(f"{t['einsatz_pct']:.0f} %" for t in geprueft).most_common()
     punkt("Ziel richtig gerechnet", f"an {len(geprueft) - len(falsch)} von {len(geprueft)} Tagen, an {n - len(geprueft)} nannte der Bot keins. Einsatz: "
           + (", ".join(f"{e} an {k} Tagen" for e, k in einsatz) or "–"), falsch, offen=not geprueft)
+    verglichen = [t for t in tage if t["nasdaq_kurse"] != "nur Yahoo"]
+    anders = [f"{t['tag']} ({t['nasdaq_kurse'].partition(': ')[2]})" for t in verglichen if t["nasdaq_kurse"] != "gleich"]
+    punkte.append(("Nasdaq-Kurse", "nur berichtet", "nur von Yahoo, die US-Notenbank war nicht zu erreichen" if tage and not verglichen else
+                   f"Yahoo und US-Notenbank ergeben an {len(verglichen) - len(anders)} von {len(verglichen)} Tagen dasselbe Ziel"
+                   + (f", verschieden: {', '.join(anders[:25])}" if anders else ""), ()))
 
     kosten, zur_eroeffnung = rundreise("kosten_bp"), rundreise("zur_eroeffnung_bp")
     punkt("Kosten", "zu wenige Orders gemessen" if kosten is None else f"{kosten:.1f} Basispunkte je Rundreise gegenüber dem Kurs im Moment der Order "
