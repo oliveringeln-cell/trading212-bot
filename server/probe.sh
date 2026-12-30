@@ -70,6 +70,7 @@ darf_nicht "gibt es nicht" bot einrichten 01234567890123456789012345678901234567
 darf_nicht "älter als dieses Skript" bot einrichten "$URALT"
 darf_nicht "steht noch nicht in main" bot einrichten "$ROT"
 bot einrichten "$START"
+muss test "$(sudo find /tmp -maxdepth 1 -user tradebot | wc -l)" = 0           # die Tests haben hinter sich aufgeräumt
 darf_nicht "gibt es schon" bot einrichten "$START"
 muss test "$(fassung)" = "$START"
 muss test "$(systemctl is-active tradebot-uebung || true)" = inactive

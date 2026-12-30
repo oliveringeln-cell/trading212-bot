@@ -90,8 +90,9 @@ vorbereiten() {                         # $1 = voller Commit. Holt seine Pakete,
   als git -C "$KLON" worktree add --quiet --detach "$PRUEFORDNER" "$1" >&2 || stop "$PRUEFORDNER lässt sich nicht anlegen"
   ort=$(umgebung "$PRUEFORDNER") || exit 1
   aus=$(mktemp)
-  for t in $TESTS; do                   # die Tests benutzen Wegwerf-Ordner, nie data/, und kein Konto
-    if als env -C "$PRUEFORDNER" PYTHONIOENCODING=utf-8 "$ort/bin/python" -W ignore "tests/$t.py" >"$aus" 2>&1; then
+  als mkdir "$PRUEFORDNER/wegwerf" || stop "$PRUEFORDNER/wegwerf lässt sich nicht anlegen"
+  for t in $TESTS; do                   # die Tests benutzen Wegwerf-Ordner, nie data/, und kein Konto. Sie verschwinden mit dem Prüfordner
+    if als env -C "$PRUEFORDNER" TMPDIR="$PRUEFORDNER/wegwerf" PYTHONIOENCODING=utf-8 "$ort/bin/python" -W ignore "tests/$t.py" >"$aus" 2>&1; then
       sag "Test $t grün"
     else
       tail -25 "$aus" >&2; rm -f "$aus"; stop "Test $t ist rot. Am Übungs-Bot wurde nichts geändert."
