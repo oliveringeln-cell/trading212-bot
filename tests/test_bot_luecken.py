@@ -837,5 +837,63 @@ def test_47_verkauf_von_hand_ist_lange_her():
     assert verkauft(b) == [1.5] and b.menge(AAA) == 1.0 and trade(e, AAA) is None, (b.gesendet, b.menge(AAA), trade(e, AAA))
 
 
+# ================================================================ data/konto.json ist weg oder unlesbar
+def fremdes_konto(e):
+    """In der .env stehen jetzt die Schluessel eines anderen, leeren Kontos, und data/konto.json ist samt Kopie unlesbar."""
+    for name in ("konto.json", "konto.json.bak"):
+        (e.ordner / name).write_text("kaputt", encoding="utf-8")
+    fremd = Broker()
+    return fremd, bot(fremd, ordner=e.ordner)
+
+
+def test_48_leeres_fremdes_konto():
+    """Der Ordner data/ gehoert zu einem anderen Konto, in diesem liegt nichts. Der Bot ruht und traegt die Position im Journal nicht als
+    verkauft aus. Das gilt auch, wenn vorher jemand den Kill-Switch gedrueckt hat: Der verkauft hier nichts und erklaert das Konto nicht
+    fuer das richtige"""
+    for kill in (False, True):
+        frisch()
+        fremd, e = fremdes_konto(position()[1])
+        if kill:
+            e.kill()
+            e = bot(fremd, ordner=e.ordner)
+        for _ in range(15):
+            e._tick(S)
+            UHR.vor(minutes=1)
+        assert trade(e, AAA) and not fremd.stops() and gemeldet("anderes Konto"), (kill, geschlossen(e), MELDUNGEN)
+
+
+def test_49_konto_datei_geloescht_und_der_stop_verkauft():
+    """Ein Mensch hat data/konto.json geloescht, und beim ersten Durchlauf danach nennt Trading 212 die Kontonummer nicht. Eine Minute spaeter
+    verkauft der Stop im Markt die einzige Position. Das leere Depot heisst nicht "anderes Konto": Der Bot traegt den Verkauf ein"""
+    b, e = position()
+    for name in ("konto.json", "konto.json.bak"):
+        (e.ordner / name).unlink(missing_ok=True)
+    e = bot(b, ordner=e.ordner)
+    b.stoere("GET", "/equity/account/info", (500, "klemmt"))
+    e._tick(S)
+    UHR.vor(minutes=1)
+    b.kurs(AAA, 94.5)
+    e._tick(S)
+    assert trade(e, AAA) is None and geschlossen(e)[0]["exit_price"] == 94.5 and not gemeldet("anderes Konto"), (geschlossen(e), MELDUNGEN)
+
+
+def test_50_fremdes_konto_und_das_depot_klemmt():
+    """Ob der Ordner data/ zu diesem Konto gehoert, zeigt nur noch das Depot, und genau diese Abfrage scheitert jedes Mal. Der Bot macht in dem
+    Durchlauf nichts weiter: Er bucht nichts aus und sendet nichts"""
+    fremd, e = fremdes_konto(position()[1])
+    echt, dran = e.client.get_portfolio, [0]
+
+    def jedes_zweite_mal_nicht():
+        dran[0] += 1
+        if dran[0] % 2 == 0:
+            raise Trading212ApiError("503 gerade nicht erreichbar", 503)
+        return echt()
+    e.client.get_portfolio = jedes_zweite_mal_nicht
+    for _ in range(15):
+        assert "gerade nicht erreichbar" in str(fehler(Trading212ApiError, e._tick, S))
+        UHR.vor(minutes=1)
+    assert trade(e, AAA) and not fremd.gesendet, (geschlossen(e), fremd.gesendet)
+
+
 if __name__ == "__main__":
     alle(globals(), "weitere Ablaeufe im Swing-Teil")
