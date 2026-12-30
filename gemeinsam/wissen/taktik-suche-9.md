@@ -28,14 +28,19 @@ Jeder Tag liefert einen Tageswert: bei S die quadrierte Tagesrendite, bei H ln(H
 | 13, 14 | HM, HM60 | Hoch-Tief, Mittel aus 1, 5, 20 Tagen und aus 5, 20, 60 Tagen |
 | 15 | HF | wie HG94, ein fallender Tag zählt doppelt so viel wie ein steigender |
 | 16 | HL | Hoch-Tief mit gelernten Gewichten: Ausgleichsrechnung in Logarithmen aus 1, 5, 20, 60 Tagen und dem eigenen langen Durchschnitt, Ziel sind die nächsten 20 Tage. Jeden 1. Januar neu aus allen neun Märkten und allen bis dahin abgeschlossenen Fenstern, ab 2013 eingefroren |
-| 17 | V | Optionen: ^VIX für den S&P 500, ^VXN für den Nasdaq (Yahoo, beginnt es dort erst nach 2001, dann FRED) |
+| 17 | V | Optionen: ^VIX für den S&P 500, VXN für den Nasdaq (FRED `VXNCLS`, ab Februar 2001) |
 | 18–21 | VS, VH, VG, VM | je zur Hälfte V und S20, H20, HG94, HM (geometrisches Mittel) |
 | 22 | VL | wie HL, dazu V, gelernt aus den beiden US-Märkten |
 
 ## Schritt 1: Daten
 - **Unechter Tag:** Hoch oder Tief fehlt, Hoch = Tief, oder Hoch und Tief liegen beide genau auf Eröffnung, Schluss oder Vortagesschluss. Ein Kalenderjahr mit mehr als 20 % unechten Tagen fällt weg und wird im Bericht genannt.
+- **Zu weite Spanne:** Ein Jahr fällt auch weg, wenn Hoch und Tief im Mittel mehr Schwankung anzeigen als die Schlusskurse (Jahresmittel des Tageswerts H über dem von S). Bei gleichzeitig gemessenen Kursen kommt das nicht vor.
 - In echten Jahren gilt an einem Tag ohne brauchbares Hoch und Tief der Tageswert S. Dasselbe bei einer Spanne über 20 % und einer Tagesrendite unter 5 % (Datenfehler, wird genannt).
 - Messungen unter 1 % im Jahr gelten als 1 %. Kurse nur bis 2020-12-31.
+
+**Zwei Änderungen nach der Datenprüfung, vor der ersten Vorhersage-Rechnung (Anmeldung: Commit `6c15427`)**
+1. Der VXN kommt von FRED statt von Yahoo. Yahoo hat bis September 2003 Werte nach der alten Formel der Börse, im Mittel 11 % höher. Seitdem sind beide gleich.
+2. Die Regel „zu weite Spanne“ kam dazu. Beim S&P 500 zeigen Hoch und Tief 1962 bis 1981 das 1,3- bis 4,5-Fache der Schwankung aus den Schlusskursen, danach und in allen anderen Märkten und Jahren das 0,5- bis 0,9-Fache. Vermutlich wurden sie früher aus den Hochs und Tiefs der einzelnen Aktien zusammengesetzt. Ein solcher Bruch hätte jede Hoch-Tief-Messung zu Unrecht schlecht aussehen lassen.
 
 ## Schritt 2: Wer sagt am besten voraus?
 - **Ziel:** die Schwankung der nächsten 10 und der nächsten 20 Tage, gerechnet wie bei A.
