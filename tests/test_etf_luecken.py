@@ -3215,17 +3215,26 @@ def test_205_journal_klemmt_beim_austragen():
 def test_206_eigene_und_stuecke_des_bots_in_einer_order():
     """Der Mensch hat schon 2 eigene Stuecke, als der Bot 5 kauft. Er verkauft 3 auf einmal, seine 2 und eines vom Bot, und berichtigt seine
     Datei: Der Bot traegt genau eines aus. Am naechsten Tag verkauft der Mensch noch eines vom Bot: wieder genau eines, auch nach einem
-    Neustart. Von beiden Verkaeufen erfaehrt er."""
-    for neustart in (False, True):
-        w = Welt(); Uhr.stelle("2027-01-12 09:30"); mensch(w, 2.0); w.eigene(2.0); Boerse.lage = "hoch"; w.am("2027-01-12 10:00")
-        assert w.journal == 5.0 and w.broker == 7.0, w.orders
-        w.am("2027-01-13 10:00"); mensch(w, -3.0); w.eigene(0.0); w.tick(4)
-        assert w.verkauft() == [(1.0, 100.0)] and w.journal == 4.0, (neustart, w.verkauft())
-        if neustart:
-            w.neustart()
-        morgen(w, 2); mensch(w, -1.0); w.tick(4)
-        assert w.verkauft() == [(1.0, 100.0)] * 2 and w.journal == w.broker == 3.0, (neustart, w.verkauft(), w.broker)
-        assert sum(f"{TK} von Hand verkauft" in titel for titel, _ in MELDUNGEN) == 2 and w.b.nr == 1, (neustart, MELDUNGEN)
+    Neustart. Von beiden Verkaeufen erfaehrt er. Dasselbe, wenn er seine 2 erst nach dem Bot gekauft und nie eingetragen hat."""
+    for eingetragen in (True, False):
+        for neustart in (False, True):
+            w = Welt(); Boerse.lage = "hoch"; Uhr.stelle("2027-01-12 09:30")
+            if eingetragen:
+                mensch(w, 2.0); w.eigene(2.0)
+            w.am("2027-01-12 10:00")
+            if not eingetragen:
+                mensch(w, 2.0)
+            assert w.journal == 5.0 and w.broker == 7.0, (eingetragen, w.orders)
+            w.am("2027-01-13 10:00"); mensch(w, -3.0)
+            if eingetragen:
+                w.eigene(0.0)
+            w.tick(4)
+            assert w.verkauft() == [(1.0, 100.0)] and w.journal == 4.0, (eingetragen, neustart, w.verkauft())
+            if neustart:
+                w.neustart()
+            morgen(w, 2); mensch(w, -1.0); w.tick(4)
+            assert w.verkauft() == [(1.0, 100.0)] * 2 and w.journal == w.broker == 3.0, (eingetragen, neustart, w.verkauft(), w.broker)
+            assert sum(f"{TK} von Hand verkauft" in titel for titel, _ in MELDUNGEN) == 2 and w.b.nr == 1, (eingetragen, neustart, MELDUNGEN)
     print("OK 206: eigene und Stuecke des Bots zusammen verkauft -> ausgetragen wird nur, was dem Bot gehoerte, auch beim zweiten Mal")
 
 
@@ -3336,6 +3345,16 @@ def test_213_historie_zeigt_nur_die_zweite_order_des_menschen():
     Boerse.lage = "tief"; morgen(w, 4)
     assert w.orders[-1] == -5.0 and w.broker == 2.0 and not w.lose, w.orders
     print("OK 213: zeigt die Order-Historie erst einen Teil, traegt der Bot nichts aus")
+
+
+def test_214_zurueckgekauft_und_wieder_verkauft():
+    """Ein Mensch verkauft 2 der 5 Stueck des Bots und gibt sie frei. Am naechsten Tag kauft der Bot nach, danach verkauft der Mensch noch einmal
+    eines. Das erste Mal ist laengst erledigt und zaehlt nicht mehr mit: Der Bot traegt genau dieses eine aus."""
+    w = halten(); mensch(w, -2.0); w.tick(4); w.sperre.unlink(); morgen(w, 3); hatte = w.journal
+    assert w.b.nr == 2 and hatte == w.broker == 4.0, (w.orders, hatte)          # der halbe Kontostand, der ist jetzt kleiner
+    morgen(w, 2); mensch(w, -1.0); w.tick(4)
+    assert w.journal == w.broker == 3.0 and (1.0, 100.0) in w.verkauft() and not meldung("Bestand unklar"), (w.journal, w.verkauft(), MELDUNGEN)
+    print("OK 214: ein frueherer Verkauf von Hand zaehlt nach dem naechsten Kauf nicht mehr mit")
 
 
 if __name__ == "__main__":
