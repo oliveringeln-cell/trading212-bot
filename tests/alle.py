@@ -3,6 +3,7 @@
 Start (aus dem Projektordner):
     python tests/alle.py                 alle Dateien
     python tests/alle.py swing etf       nur Dateien, deren Name eines der Woerter enthaelt
+    python tests/alle.py --prozesse 3    hoechstens drei zugleich (sonst bis zu 8). Dauerhaft fuer einen Rechner: Umgebungsvariable TEST_PROZESSE=3
 
 Am Ende steht, was rot ist, mit den letzten Zeilen der Ausgabe. Rueckgabewert 0 = alles gruen, sonst die Zahl der roten Dateien.
 Dasselbe laeuft auf GitHub bei jedem Pull Request (.github/workflows/tests.yml), dort unter Linux mit den Versionen des Servers.
@@ -36,8 +37,20 @@ def lauf(datei: pathlib.Path) -> tuple[str, bool, float, str]:
     return datei.name, gut, time.time() - beginn, ausgabe
 
 
+def aufruf(argv: list[str], umgebung) -> tuple[list[str], int]:
+    """(Woerter fuer die Dateinamen, wie viele Dateien zugleich). Was in der Zeile steht, gilt vor der Umgebungsvariable."""
+    woerter, zugleich = list(argv), umgebung.get("TEST_PROZESSE") or max(2, min(8, os.cpu_count() or 2))
+    if "--prozesse" in woerter:
+        i = woerter.index("--prozesse")
+        zugleich = woerter[i + 1] if i + 1 < len(woerter) else ""
+        del woerter[i:i + 2]
+    if not str(zugleich).isdigit() or int(zugleich) < 1:
+        raise SystemExit("Hinter --prozesse (oder in TEST_PROZESSE) muss eine Zahl ab 1 stehen.")
+    return woerter, int(zugleich)
+
+
 def main() -> int:
-    woerter = sys.argv[1:]
+    woerter, zugleich = aufruf(sys.argv[1:], os.environ)
     dateien = [d for d in sorted((WURZEL / "tests").glob("test_*.py")) if not woerter or any(w in d.name for w in woerter)]
     if not dateien:
         print(f"Keine Testdatei passt zu: {' '.join(woerter)}")
@@ -52,7 +65,7 @@ def main() -> int:
             rot.append(name)
             print("      " + "\n      ".join(ausgabe.strip().splitlines()[-25:]), flush=True)
 
-    with ThreadPoolExecutor(max_workers=max(2, min(8, os.cpu_count() or 2))) as pool:
+    with ThreadPoolExecutor(max_workers=zugleich) as pool:
         for ergebnis in pool.map(lauf, zusammen):
             zeige(ergebnis)
     for d in allein:
