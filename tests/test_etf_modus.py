@@ -1403,7 +1403,9 @@ def test_62_verkauf_von_hand_ohne_beleg():
     assert w.sperre.exists() and w.zustand["frage"] == TK and meldung("Im Journal stehen 5 Stück SXRVd_EQ, im Depot liegen 3"), MELDUNGEN
     w.neustart(); w.tick(5)
     assert w.journal == 5.0 and w.orders == [5.0, -2.0], "ohne Antwort passiert nichts, auch nach einem Neustart"
-    w.sperre.unlink(); w.tick()
+    w.sperre.unlink(); w.tick(2)
+    assert w.journal == 5.0, "nach der Freigabe sieht er noch dreimal hin, ob das Depot dabei bleibt"
+    w.tick()
     w.gleich()
     assert w.journal == 3.0 and not w.sperre.exists() and w.zustand["frage"] is None and meldung("angepasst")
     w.tick(2)
@@ -1421,7 +1423,7 @@ def test_63_eigene_und_bot_stuecke_im_selben_etf():
         if berichtigt:                                        # er hat eines von seinen verkauft
             w.eigene(3.0); w.tick()
         else:                                                 # er hat eines vom Bot verkauft
-            w.sperre.unlink(); w.tick()
+            w.sperre.unlink(); w.tick(3)
         assert w.journal == (5.0 if berichtigt else 4.0) and not w.sperre.exists() and w.zustand["frage"] is None, (berichtigt, w.journal)
         Boerse.lage = "tief"; w.am("2027-01-14 10:00", 2)
         assert w.broker == (3.0 if berichtigt else 4.0) and not w.lose, (berichtigt, w.broker)
@@ -1588,7 +1590,7 @@ def test_73_frage_mit_neuen_zahlen():
     assert "im Depot liegen 2" in grund() and len(MELDUNGEN) == 1 and meldung("im Depot liegen 2"), (grund(), MELDUNGEN)
     w.sperre.write_text("kaputt", encoding="utf-8"); w.tick(5)
     assert w.journal == 5.0, "eine unlesbare Datei gilt nicht als Freigabe"
-    w.sperre.unlink(); w.tick()
+    w.sperre.unlink(); w.tick(3)
     assert w.journal == 2.0 and w.zustand["frage"] is None
     # Stimmt der Bestand wieder, zieht der Bot die Frage zurueck.
     w = halten(); w.b.hand_sichtbar = False; w.b.mensch(TK, -2.0); w.tick(12)

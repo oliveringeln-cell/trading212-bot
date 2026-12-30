@@ -1784,7 +1784,8 @@ class BotEngine:
         Stuecke fehlen und offen ist, warum, und auch nicht, wenn data/eigene_bestaende.json juenger als 10 Minuten ist. Er hat dann gerade
         gehandelt. Waren Stuecke des Bots dabei, und die Historie zeigt es noch nicht, traefe ein hoeherer Stop seine eigenen.
         Liegt gar keiner mehr (er musste ihn loeschen, um zu verkaufen), kommt erst ein neuer, wenn feststeht, was er verkauft hat (siehe
-        _verkauf_offen)."""
+        _verkauf_offen). Auch nicht, wenn der Kurs schon unter dem Stop liegt: Gleich danach will der Bot verkaufen und stornierte ihn wieder, jede
+        Minute von vorn."""
         if not self._broker_stop_on(settings) or not stop or self._stop_event.is_set():      # der Kill-Switch verkauft gleich
             return
         if ticker in self._nicht_gebucht:      # die Stuecke sind verkauft, nur das Journal weiss es noch nicht. Ein Stop traefe die eines Menschen
@@ -1797,7 +1798,8 @@ class BotEngine:
         unruhig = unsicher or eigene > 0 and (fehlt or time.time() - self._eigene_gespeichert() < self.broker_stops.UNGEKLAERT_S)
         had = self.broker_stops.record(ticker) is not None
         res = self.broker_stops.sync(ticker, menge, float(stop), float(live), nachziehen=not unruhig,
-                                     setzen=not unsicher, mensch=self._mensch_dabei(ticker, settings) or (depot or 0.0) > menge * 1.001,
+                                     setzen=not unsicher and (had or live > stop),
+                                     mensch=self._mensch_dabei(ticker, settings) or (depot or 0.0) > menge * 1.001,
                                      offset_pct=float(settings.get("swing_broker_stop_offset_pct", 0.3)))
         if res == "error":
             now = time.time()
@@ -1895,8 +1897,11 @@ class BotEngine:
         # Bis eben waren die Stuecke des Bots fuer seinen Stop reserviert, verkauft hat sie also niemand. Passt das Depot nicht zum Journal, stimmt die
         # Zahl in eigene_bestaende.json nicht. Das gilt, bis sich eine der drei Zahlen aendert: Geht der Verkauf gleich nicht raus, liegt ja auch kein
         # Stop mehr im Markt, und der naechste Versuch darf nicht wieder von vorn raetseln.
+        # Es gilt nicht in den 10 Minuten, nachdem ein Mensch die Datei gespeichert hat. Reserviert ist nur eine Stueckzahl: Haelt er selbst genug, kann er
+        # trotz des Stops so viele verkaufen, wie der Bot hat. Dann meint er dessen Stuecke, und seine Zahl stimmt.
         zahlen = zahlen or self._stand.get(t212_ticker, (None,))[0]
-        if zahlen and stop["qty"] >= zahlen[2] - 1e-6:
+        frisch = time.time() - self._eigene_gespeichert() < self.broker_stops.UNGEKLAERT_S
+        if zahlen and stop["qty"] >= zahlen[2] - 1e-6 and not frisch:
             self._stand[t212_ticker] = zahlen, time.monotonic(), math.inf
         if not self._mensch_dabei(t212_ticker, settings):
             return
@@ -2005,7 +2010,7 @@ class BotEngine:
                 if letzter is None and time.time() - frueher["zeit"] < self.broker_stops.UNGEKLAERT_S:
                     return "wartet", None                      # angenommen, aber noch in keiner Liste
                 if letzter is not None and not letzter.menge:
-                    self._verkauf_unklar.pop(t212_ticker)      # verworfen, verkauft hat er nichts: Der naechste ist sicher kein zweiter
+                    self._verkauf_unklar.pop(t212_ticker, None)      # verworfen, verkauft hat er nichts: Der naechste ist sicher kein zweiter
             stop_ausgang = order_ausgang(self.client, order_id=stop_id) if stop_id else None
             if warten and stop_ausgang is None:
                 return "wartet", None                          # Stop liegt noch da, oder er hat ausgeloest und die Historie hinkt nach
@@ -2705,7 +2710,7 @@ class BotEngine:
                 logger.exception("Fehler beim Liquidieren von %s", ticker)
                 errors.append(f"{ticker}: {exc}{'' if ticker in self.broker_stops.orders else ' Die Position hat jetzt keinen Stop im Markt.'}"
                               + (" Im Depot liegt nicht, was der Bot erwartet, und die Order-Historie zeigt noch nicht, warum. Bitte in ein paar "
-                                 "Minuten noch einmal drücken, spätestens nach 10, oder in der App verkaufen."
+                                 "Minuten noch einmal drücken. Geht es auch nach 10 Minuten nicht, bitte in der App verkaufen."
                                  if self._verkauf_offen(ticker) else ""))
             finally:
                 if ticker in self.broker_stops.verschwunden:      # Der Notverkauf wartet nicht darauf, nach dem naechsten Start gilt es wieder

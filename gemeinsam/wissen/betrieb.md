@@ -33,7 +33,7 @@ Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der
 - **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Solange ein Titel der Watchlist dort steht, kauft der Bot ihn nicht, auch wenn du keine Stücke mehr hast. Die Datei zu löschen wirkt genauso wie `{}`. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
 - **Du verkaufst Stücke des Bots:** zuerst in der App seinen Stop stornieren, dann verkaufen, dann die Datei speichern, auch wenn sich darin nichts ändert. Der Bot trägt sie aus. Verkaufst du genau so viele, wie er hat, versteht er es auch ohne die Datei. Hast du gar keine eigenen, brauchst du die Datei nie. Bis er den Verkauf in der Order-Historie sieht, legt er keinen neuen Stop in den Markt und schützt den Rest selbst. Meist sind das ein bis zwei Minuten.
 - **Der Bot verkauft gerade** (Meldung „Verkauf … wartet“): nicht zusätzlich in der App verkaufen.
-- In den 10 Minuten nach dem Speichern ist der Bot vorsichtig. Er verkauft nur, was über deine Zahl hinausgeht, und zieht seinen Stop im Markt nicht nach. Liegt im Depot weniger, als nach deiner Zahl da sein müsste, bleibt der Stop im Markt auch danach stehen, bis die Zahl stimmt.
+- In den 10 Minuten nach dem Speichern ist der Bot vorsichtig. Er verkauft nur, was über deine Zahl hinausgeht, auch beim Kill-Switch, und zieht seinen Stop im Markt nicht nach. Danach verkauft er seine Stücke ganz, auch wenn deine Zahl zu hoch ist: Lag sein Stop bis eben über allen im Markt, hat sie niemand verkauft.
 - Eine unbekannte Position behalten und nur `order_unklar.json` löschen reicht nicht: Nach zwei Durchläufen sperrt der Bot wieder.
 
 ## Wo die Meldungen ankommen

@@ -107,11 +107,15 @@ class EtfModus:
     def __init__(self, engine: "be.BotEngine"):
         self.e = engine
         zustand, self.st = state_file.lesen(self._datei())
-        notverkauf = self.st.get("notverkauf") or []
+        notverkauf, frei = self.st.get("notverkauf") or [], self.st.get("freigabe") or {}
         offen = [self.st.get("absicht"), *(notverkauf if isinstance(notverkauf, list) else [notverkauf])]
-        self._unlesbar = zustand == state_file.KAPUTT or not all(a is None or _vollstaendig(a) for a in offen)      # siehe tick
-        if self._unlesbar:
+        orders_ok = zustand != state_file.KAPUTT and all(a is None or _vollstaendig(a) for a in offen)
+        frei_ok = isinstance(frei, dict) and all(isinstance(x, list) and len(x) == 2 for x in frei.values())      # siehe _freigabe_fehlt
+        self._unlesbar = not (orders_ok and frei_ok)      # siehe tick
+        if not orders_ok:
             self.st.update(absicht=None, notverkauf=[])
+        if not frei_ok:
+            self.st["freigabe"] = None
         self._order_lock = engine._order_lock    # dieselbe Sperre wie in der Engine: nie zugleich mit dem Kill-Switch (@be._einzeln)
         self._naechster_datenversuch = 0.0
         self._gemeldet: dict[str, str] = {}      # Meldungstyp -> Tag, damit jede Meldung nur einmal am Tag kommt
@@ -345,8 +349,8 @@ class EtfModus:
                     knapp[tk] = im_depot if menge > 0 else knapp.get(tk, im_depot)
             elif tk in knapp:
                 menge = 0.0
-            elif self.st.get("frage") == tk:
-                damals = zahl(self.st.get("frage_depot")) or 0.0
+            elif self.st.get("frage") == tk and (zahl(self.st.get("frage_depot")) or 0.0) > 0:      # 0: Das Depot kommt schon laenger leer an
+                damals = zahl(self.st["frage_depot"])
                 menge = min(soll, damals - eigene.get(tk, 0.0) - laeuft)
                 if menge > 0:
                     knapp[tk] = damals
@@ -697,7 +701,8 @@ class EtfModus:
         gefragt, stand = self.st.get("frage") == tk, zahl(self.st.get("frage_depot"))
         frei = gefragt and not self._frage_offen(tk)
         if frei and zahl(self.st.get("frage_eigene")) is None:      # gerade freigegeben: So viele eigene stehen dabei in der Datei
-            self.st["frage_eigene"] = eigene
+            self.st["frage_eigene"], n = eigene, 1
+            self._fehlt_seit[tk] = (n, fehlt)      # von vorn zaehlen: Hat er eben noch einmal gehandelt, zeigt das Depot es vielleicht noch nicht
             self._speichern(pflicht=False)
         if n < 3:
             return
@@ -744,7 +749,8 @@ class EtfModus:
         Bot danach suchen konnte. Dann gehoert ihm weniger, als im Journal steht, und sein naechster Verkauf traefe Stuecke des Menschen. Das zeigt
         nur die Order-Historie. Der Bot sieht dort nach, wenn das Depot drei Durchlaeufe lang gleich bleibt, und dann alle zehn Minuten wieder,
         denn sie kann nachhinken. Gebucht wird nur, wenn sie genau erklaert, was im Depot liegt.
-        True = in diesem Durchlauf nicht handeln: Er hat noch nicht nachsehen koennen oder gerade etwas gebucht."""
+        True = in diesem Durchlauf nicht handeln: Er hat noch nicht nachsehen koennen oder gerade etwas gebucht. Auf eine Historie, die gar nicht
+        antwortet, wartet er hoechstens FRAGE_NACH Durchlaeufe, sonst ginge ein faelliger Verkauf nie raus."""
         zahlen, jetzt = (journal, depot, eigene), be.time.monotonic()
         alt, n, naechster = self._mehr.get(tk, (None, 0, 0.0))
         n, naechster = (n + 1, naechster) if alt == zahlen else (1, float("-inf"))
@@ -753,7 +759,7 @@ class EtfModus:
             return n < 3
         beleg = self._handverkauf(tk, journal, depot, settings)
         if beleg is None:
-            return naechster == float("-inf")      # hat er zu diesen Zahlen schon einmal nachgesehen, haelt ihn das nicht auf
+            return naechster == float("-inf") and n < FRAGE_NACH      # hat er zu diesen Zahlen schon einmal nachgesehen, haelt ihn das nicht auf
         if beleg[2] and beleg[3]:
             self._handverkauf_buchen(tk, *beleg[:3], settings, aktiv)      # klappt das nicht, versucht er es im naechsten Durchlauf wieder
             return True
@@ -813,12 +819,13 @@ class EtfModus:
     def _handverkauf(self, tk: str, journal: float, depot: float, settings: dict) -> Optional[tuple[float, str, float, bool]]:
         """Hat ein Mensch Stuecke des Bots verkauft (App, Webseite)? (Kurs, Order-IDs, Stueck, erklaert), 0 Stueck = nein. erklaert: Zusammen mit
         seinen uebrigen Orders passt dann genau, was im Depot liegt. None = die Order-Historie ist nicht abrufbar.
-        Was davon schon im Journal steht, zaehlt mit: In derselben Order kann er auch eigene verkauft haben."""
+        Was davon schon im Journal steht, zaehlt mit: In derselben Order kann er auch eigene verkauft haben. Was vor dem letzten Kauf ausgetragen
+        wurde, nicht: Dessen Order liegt noch frueher und kommt in der Rechnung gar nicht vor."""
         try:
             seit = self._letzter_stand(tk)
             daneben = (self.st.get("daneben") or {}).get(tk) or [None, None]
             schon = [t for t in self.e.journal.get_trades(limit=200) if t["ticker"] == tk and t["exit_reason"] == VON_HAND
-                     and datetime.fromisoformat(t["exit_time"]).timestamp() >= seit]
+                     and datetime.fromisoformat(t["exit_time"]).timestamp() >= seit + UHR_SPIELRAUM_S]
             ausgetragen = {nr for t in schon for nr in str(t["t212_exit_order_id"] or "").split(",")} - {""}
             kurs, ids, stueck, _, erklaert = self.e._handverkauf(
                 tk, journal, depot, seit, self._bekannte_ids() - ausgetragen, self._letzter_kurs(tk), settings,
@@ -1248,6 +1255,7 @@ class EtfModus:
                 logger.warning("ETF-Modus: Depot oder Order-Historie nicht abrufbar (%s), Klaerung im naechsten Durchlauf", exc)
                 return
             if not glatt and any(x is not a and x["ticker"] == a["ticker"] and not self._ueberfaellig(x, jetzt) for x in self._offene()):
+                self._noch_abwarten(a, was, menge, jetzt, settings, not_aus)      # sagt es dem Menschen
                 return                         # vielleicht war es die andere Order, erst zum Teil ausgefuehrt. Das zeigt nur die Historie
             if self._noch_abwarten(a, was, menge, jetzt, settings, not_aus):
                 return
@@ -1435,7 +1443,7 @@ class EtfModus:
                                          stop_loss=0.0, take_profit=0.0, t212_entry_order_id=a["order_id"], signal_price=a["kurs"],
                                          # der Moment der Order, nicht des Eintrags: Kauft oder verkauft ein Mensch dazwischen, zaehlt das mit
                                          entry_time=datetime.fromtimestamp(float(a["zeit"]), timezone.utc).isoformat())
-            if kauf:
+            if kauf and self._lose(tk):            # leer: Der Kill-Switch hat sie schon wieder verkauft, und das ist zuerst gebucht
                 self._daneben_merken(tk, a["vorher"] - a["journal_vorher"])
             # Steht der Kauf davor noch nicht im Journal, gibt es dort auch noch nichts zu schliessen: Er kommt zuerst dran
             gebucht = kauf or (not kauf_davor and (offen <= 1e-6 or self._verkauf_buchen(tk, offen, preis, grund, a["order_id"], quelle, settings)))
