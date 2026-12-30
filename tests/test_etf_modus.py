@@ -689,6 +689,7 @@ def test_25_fremde_stuecke():
     w.b.mensch(TK, 5.0)                                      # Mensch besitzt schon 5 Stueck
     w.tick(3)
     assert w.orders == [5.0] and w.sperre.exists() and meldung("unbekannte Stücke") and meldung(f'{{"{TK}": 5.0}}'), (w.orders, MELDUNGEN)
+    assert meldung("Hast du vorher Stücke des Bots verkauft"), "ohne den Hinweis traegt er dann zu wenige ein"
     w.eigene(5.0); w.tick(3)                                 # er bestaetigt sie als seine: weiter geht es
     assert w.orders == [5.0, 2.5] and w.journal == 2.5 and not w.sperre.exists(), w.orders
     Boerse.lage = "tief"; w.am("2027-01-13 10:00", 3)

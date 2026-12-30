@@ -70,6 +70,8 @@ class VirtuelleZeit(datetime):
 
 
 app.journal.datetime = VirtuelleZeit
+# Auch der Bot nennt als Kaufzeit die virtuelle. Mit der echten laege sie weit vor allen Orders, und jede Order davor galte als eine danach.
+be.BotEngine._kaufzeit = staticmethod(lambda: VirtuelleZeit.now(timezone.utc).isoformat())
 logging.disable(logging.CRITICAL)
 MELDUNGEN = []
 be.notify = lambda titel, text="", **k: MELDUNGEN.append((titel, text))

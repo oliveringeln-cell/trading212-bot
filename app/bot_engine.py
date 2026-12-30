@@ -1475,6 +1475,7 @@ class BotEngine:
             zeile = json.dumps({**eigene, tk: round(da - vom_bot, 6)})
             return (f"Bei Trading 212 liegen {da:g} Stück {tk}, der Bot kennt {vom_bot:g}. Bis das geklärt ist, kauft er nichts "
                     f"Neues. Gehören sie dir? Dann diese Zeile in data/eigene_bestaende.json speichern: {zeile} "
+                    f"(Hast du vorher Stücke des Bots verkauft, sind es so viele mehr: Zahl erhöhen.) "
                     f"Sonst in der App verkaufen, ein paar Minuten danach kauft der Bot von selbst wieder.")
 
         sperre = self._order_unklar_lesen()
