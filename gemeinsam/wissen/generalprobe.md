@@ -78,6 +78,6 @@ Ein Prüf-Agent hat ihr am 2026-12-29 absichtlich kaputte Bots vorgesetzt. Mehre
 - Das nachgebaute Trading 212 antwortet so, wie wir die Schnittstelle gemessen haben (`architektur.md`). Verhält sich die echte anders, merkt es die Probe nicht. Das zeigt erst das Übungskonto.
 - Sie spielt nur, wenn die Taktik kaufen will. Liegt der Nasdaq längere Zeit unter allen Durchschnitten, meldet sie „nicht spielbar“. Findet sie weniger als drei passende Tage, steht im Bericht, was nicht geprüft ist.
 - Die Sperre von Trading 212 gilt für das Programm selbst, nicht für die kleinen Prozesse, die Kurse abrufen. Die fragen nur Yahoo und bekommen weder die Adresse noch einen Schlüssel.
-- Depot und Historie zeigen eine Ausführung hier nach 2 und 4 Sekunden. Der echte Wert ist noch nicht gemessen.
+- Depot und Historie zeigen eine Ausführung hier nach 2 und 4 Sekunden. Im Übungskonto waren es bei der ersten Order höchstens 3 und 4 Sekunden (2026-12-30).
 - Nur der ETF-Modus. Der Swing-Modus hat dafür den Replay (`replay.md`).
 - Bei `--plan kurz` ist nur die Uhr des Bots verstellt. Pausen und Zeitgrenzen sind echt.

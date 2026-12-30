@@ -1,6 +1,6 @@
 # Übungslauf: Wann ist er „sauber“?
 
-Stand: 2026-12-30 · Oliver · Werkzeug: `sim/uebung/` · Test: `tests/test_uebung.py` · **Es gab noch keinen Lauf.**
+Stand: 2026-12-30 · Oliver · Werkzeug: `sim/uebung/` · Test: `tests/test_uebung.py` · **Der Bot handelt seit 2026-12-30 im Übungskonto, gezählt wird ab dem 2027-01-04.**
 
 **Kurz:** Bevor der Bot echtes Geld bekommt, handelt er ein paar Wochen mit Spielgeld im Übungskonto von Trading 212. Dilara gibt echtes Geld erst nach einem sauberen Übungslauf frei (`entscheidungen.md`, 2026-12-27). Hier steht, was „sauber“ heißen soll. Ein Programm rechnet jeden Tag und jede Order nach und schreibt ein **Zeugnis**. Von Hand rechnet niemand.
 
@@ -92,8 +92,8 @@ sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/
 |---|---|---|---|
 | Steht in der Order-Historie die neueste Order zuerst? | Geht eine Antwort verloren, sucht der Bot seine Order dort | Zeugnis mit Schlüssel, Zeile „Trading 212“, sobald es zwei Orders gibt | offen |
 | Steht bei offenen Orders, wer sie aufgegeben hat (`initiatedFrom`)? | Nur so kann der Bot eigene und fremde Orders unterscheiden | In der App (Übungskonto) für eine beliebige andere Aktie eine Kauf-Limit-Order 30 % unter dem Kurs anlegen, Zeugnis ausstellen, Order löschen. Zeile „Trading 212“ | offen |
-| Wie viele Sekunden, bis Depot und Historie eine Ausführung zeigen? | So lange darf der Bot nicht glauben, die Order sei verloren | `orders.csv`, Spalte `sekunden_bis_gemeldet`. Der Bot meldet eine Order, sobald er sie dort sieht. Die Zahl ist also eine Obergrenze | offen |
-| Wie viele Sekunden von der Order bis zur Ausführung? | Zeigt, ob die Order wirklich sofort läuft | `orders.csv`, Spalte `sekunden_bis_ausgefuehrt` (auf eine Sekunde genau) | offen |
+| Wie viele Sekunden, bis Depot und Historie eine Ausführung zeigen? | So lange darf der Bot nicht glauben, die Order sei verloren | `orders.csv`, Spalte `sekunden_bis_gemeldet`. Der Bot meldet eine Order, sobald er sie dort sieht. Die Zahl ist also eine Obergrenze | Depot höchstens 3, Historie höchstens 4 Sekunden (erste Order, 2026-12-30) |
+| Wie viele Sekunden von der Order bis zur Ausführung? | Zeigt, ob die Order wirklich sofort läuft | `orders.csv`, Spalte `sekunden_bis_ausgefuehrt` (auf eine Sekunde genau) | 1 Sekunde (erste Order, 2026-12-30, 12:58 Uhr) |
 | Wie weit liegen An- und Verkaufskurs um 9:15 Uhr auseinander? | So viel kosten ein Kauf und ein Verkauf zusammen, auch ohne Gebühren | An drei Tagen um 9:15 Uhr beide Kurse in der App ablesen: (Kaufkurs − Verkaufskurs) / Verkaufskurs × 10.000 = Basispunkte. Mit dem Punkt „Kosten“ vergleichen | offen |
 
 ## Grenzen
@@ -111,4 +111,4 @@ sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/
 ## Ergebnisse
 | Zeugnis vom | Bot-Stand | gezählt ab | Urteil | Was auffiel |
 |---|---|---|---|---|
-| – | – | – | – | noch kein Lauf |
+| noch keins | `39d020c` | zählt noch nicht | – | Probetag 2026-12-30: um 12:57 gestartet, um 12:58 genau eine Order, 12 % in SXRV, wie die Taktik es wollte. Kein Fehler, keine Sperre. Gezählt wird ab 2027-01-04, weil der Bot bis dahin den fertigen Stand von PR #43 bekommt |

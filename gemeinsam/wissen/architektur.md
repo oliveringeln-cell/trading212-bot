@@ -74,7 +74,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Storno:** Erfolg = HTTP 200 mit leerer Antwort. Ein zweites Storno und das Lesen einer nicht mehr offenen Order geben beide 404 (`entity-not-found`). Ein 404 heißt also nur „nicht mehr offen“, nicht „storniert“: Die Order kann auch ausgeführt sein.
 - **Verlauf:** Jede Zeile steckt in `{"order": {...}}`. `createdAt` ist dort auf volle Sekunden gekürzt und in UTC, in der Order-Antwort stehen Millisekunden und eine Zeitzone. Stornierte Orders erscheinen sofort als `CANCELLED`.
 - **Grenzen für Aufrufe:** Limit- und Stop-Order 1 je 2 s, Liste offener Orders 1 je 5 s, Börsenzeiten 1 je 30 s, Verlauf 20 je Minute.
-- Offen: Antwort einer ausgeführten Order (Kurs, Gebühr). Wird an einem Handelstag im Übungskonto gemessen.
+- **Erste ausgeführte Order** (Bot im Übungskonto, 2026-12-30, 12:58 Uhr, Kauf SXRVd_EQ zum Marktpreis): nach 1 Sekunde ausgeführt, nach höchstens 3 Sekunden im Depot, nach höchstens 4 in der Historie. `fill.tradingMethod` = `OTC`, `walletImpact.netValue` = Kurs × Menge (keine Gebühr), `fxRate` = 1, `taxes` = leere Liste. Ob das echte Konto genauso ausführt, ist offen.
 
 ## Trading-212-API: Order-Historie (gemessen 2026-12-28, Live-Konto, ein GET mit `sim/lab/historie_format.py` aus PR #29)
 `GET /equity/history/orders?limit=50`, die letzten 50 Orders, alle vom Bot (`initiatedFrom` API), Kauf und Verkauf, Limit und Markt:
