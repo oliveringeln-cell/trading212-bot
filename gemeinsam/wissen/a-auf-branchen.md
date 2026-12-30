@@ -49,6 +49,21 @@ Der Haken: Nach kurzen Einbrüchen kommt A zu spät zurück. Von den zehn Einbr�
 
 „Je Risiko besser“ heißt: Jahresrendite geteilt durch größten Rücksetzer ist höher als beim Halten.
 
+## Wie oft löst der Not-Aus aus?
+Der Not-Aus bei 10 % unter dem Hoch verkauft nichts. Er sperrt nur neue Käufe, bis ein Mensch ihn freigibt. Mit 50 % Einsatz hätte er so oft ausgelöst:
+
+| | Nasdaq in Euro, 1972–2020 | US-Gesamtmarkt, 1927–2020 |
+|---|---|---|
+| Not-Aus | 8-mal, etwa alle 6 Jahre | 6-mal, etwa alle 16 Jahre |
+| Rendite, Freigabe am nächsten Tag | 5,4 % im Jahr | 4,2 % |
+| Freigabe nach einem Monat | 5,3 % | 4,2 % |
+| Freigabe nach einem Jahr | 4,8 % | 4,3 % |
+| **nie freigegeben** | **0,4 %** | **0,2 %** |
+
+- **Er wird irgendwann auslösen, und das ist kein Fehler des Bots.** Teuer wird es nur, wenn niemand ihn freigibt. Deshalb muss die Meldung bei einem Menschen ankommen (Tagesmeldung, PR #40).
+- **Den Einsatz automatisch senken, wenn das Konto dem Not-Aus nahe kommt, lohnt sich nicht.** Neun Varianten gerechnet („Abstands-Bremse“ im Suchprotokoll): Auf dem Nasdaq brachten alle weniger als ein kleinerer fester Einsatz mit demselben Rücksetzer.
+- Wer den Not-Aus fast nie sehen will, braucht rund 30 % Einsatz statt 50 %: einmal in 49 Jahren, dafür 3,3 statt 5,4 % im Jahr. Das entscheidet Dilara.
+
 ## Was daraus folgt
 - A bleibt die Taktik des Bots. Der Grund ist der kleinere Verlust in langen Krisen, nicht eine höhere Rendite.
 - Wer in guten Jahren mit dem Index vergleicht, wird enttäuscht sein. Das ist kein Fehler des Bots.
