@@ -3569,16 +3569,39 @@ def test_229_ein_hauch_zu_wenig_und_der_mensch_verkauft():
 def test_230_beim_eintragen_ging_die_uhr_nach():
     """Der Bot haelt 5 Stueck und ist gerade aus. Ein Mensch hat 2 eigene gekauft, eingetragen und wieder verkauft. Spaeter kauft er 1,5 und traegt auch die
     ein. Dabei geht die Uhr des Rechners elf Minuten nach: Es sieht aus, als haette er die Zahl schon vor dem Kauf gespeichert. Er verkauft die
-    1,5 wieder und kauft 4 andere. Dann laeuft der Bot wieder, und die Uhr stimmt. Von seinen 5 fehlt keins, also traegt er auch keins aus."""
+    1,5 wieder und kauft 2,1 andere. Dann laeuft der Bot wieder, und die Uhr stimmt. Von seinen 5 fehlt keins, also traegt er auch keins aus."""
     w = halten()
     mensch(w, 2.0); Uhr.weiter(120); w.eigene(2.0); Uhr.weiter(120); mensch(w, -2.0); Uhr.weiter(1800)
     mensch(w, 1.5); Uhr.weiter(120 - 660); w.eigene(1.5); Uhr.weiter(660 + 120)
-    mensch(w, -1.5); Uhr.weiter(120); mensch(w, 4.0); Uhr.weiter(120)
+    mensch(w, -1.5); Uhr.weiter(120); mensch(w, 2.1); Uhr.weiter(120)
     w.neustart(); w.tick(20)
     assert not w.verkauft() and w.journal == vom_bot(w) == 5.0 and not meldung("von Hand verkauft"), (w.verkauft(), MELDUNGEN)
-    w.eigene(4.0); Boerse.lage = "tief"; morgen(w)
-    assert vom_bot(w) == 0.0 and w.broker == 4.0 and not w.lose, (w.orders, w.broker)
+    w.eigene(2.1); Boerse.lage = "tief"; morgen(w)
+    assert vom_bot(w) == 0.0 and w.broker == 2.1 and not w.lose, (w.orders, w.broker)
     print("OK 230: Uhr ging beim Eintragen nach -> dem Bot fehlt nichts, er traegt nichts aus")
+
+
+def test_231_zweimal_gleich_viel_und_der_zweite_verkauf_fehlt_in_der_historie():
+    """Der Bot verkauft zweimal gleich viele Stuecke: erst die eine Haelfte und am Tag darauf die andere, oder von zwei ETFs kurz nacheinander alles.
+    Auf den zweiten Verkauf kommt keine Antwort, und in der Order-Historie taucht er nie auf. Im Depot fehlen die Stuecke aber. Am naechsten
+    Handelstag bucht der Bot ihn deshalb aus. Mit dem ersten Verkauf verwechselt er ihn nicht, und er fragt nicht nach."""
+    for zwei_titel in (False, True):
+        with zwei_etfs() as w:
+            Zwei.soll = {ETF: 0.4, ETF2: 0.4} if zwei_titel else {ETF: 0.5, ETF2: 0.0}; w.tick(4)
+            Zwei.soll = {ETF: 0.0, ETF2: 0.0} if zwei_titel else {ETF: 0.25, ETF2: 0.0}; w.am("2027-01-13 10:00", 1 if zwei_titel else 4)
+            assert len(w.b.orders) == (3 if zwei_titel else 2) and not w.zustand["absicht"], (zwei_titel, w.b.orders, w.zustand)
+            w.b.plan, w.b.historie_nach = ["unklar_da"], 1e12
+            if zwei_titel:
+                w.tick(12)
+            else:
+                Zwei.soll = {ETF: 0.0, ETF2: 0.0}; w.am("2027-01-14 10:00", 12)
+            menge = w.b.orders[-1]["stueck"]
+            assert menge == w.b.orders[-2]["stueck"] < 0 and not w.b.pos and w.zustand["absicht"], (zwei_titel, w.b.orders, w.zustand)
+            morgen(w, 12)
+            verkauft = [stueck for stueck, _ in w.verkauft()]
+            assert verkauft == [-menge, -menge] and not w.e.journal.get_all_open_trades() and not w.zustand.get("frage"), (zwei_titel, verkauft, MELDUNGEN)
+            assert not w.sperre.exists() and len(w.b.orders) == (4 if zwei_titel else 3), (zwei_titel, w.b.orders)
+    print("OK 231: zweimal gleich viel verkauft, der zweite fehlt in der Historie -> gebucht wird er trotzdem")
 
 
 if __name__ == "__main__":
