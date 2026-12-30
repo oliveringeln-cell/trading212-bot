@@ -5,10 +5,13 @@ und die Stellen rund um Orders, Stops, Groesse und Sperren, die noch niemand gem
 Echte Engine und echter Client vor einem nachgebauten Broker (tests/bot_hilfen.py). Kein Netz, kein Konto.
 Start:  python tests/test_bot_luecken_2.py   (aus dem Projektordner, venv aktiv)"""
 import sqlite3
+import threading
+import time
 
 import httpx
 from bot_hilfen import MELDUNGEN, S, UHR, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufsignal, nah, trade
 from test_bot_luecken import AAA, DEPOT, beide, depot_hinkt, eintragen, mensch, minuten, position, verkauft, verschwindet
+from test_bot_stop import BRUCH, trend_position
 
 from app import state_file
 
@@ -470,6 +473,174 @@ def test_28_titel_steht_nicht_mehr_auf_der_watchlist():
     UHR.vor(minutes=1)
     minuten(e, 5)
     assert b.menge(AAA) == 2.0 and not b.stops(AAA) and not verkauft(b), (b.depot, b.stops(AAA), verkauft(b))
+
+
+def test_29_teilverkauf_des_stops_und_das_journal_ist_gesperrt():
+    """Der Stop im Markt verkauft nur 1,2 von 2 Stueck, daneben liegen 3 eigene, und das Depot hinkt nach. Das Journal laesst sich nicht beschreiben. Solange
+    der Bot die 1,2 nicht austragen kann, sendet er nichts. Sonst verkaufte er jede Minute noch einmal den Rest, bald aus den Stuecken des Menschen. Danach
+    traegt er sie zum echten Kurs aus und verkauft im selben Durchlauf die uebrigen 0,8"""
+    b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    b.titel[AAA]["kurs"] = 94.9
+    depot_hinkt(b, e, 260.0)
+    b._fuehre_aus(b.stops(AAA)[0], 94.72, 0.6)
+    auf = journal_gesperrt(e)
+    minuten(e, 3)
+    assert not verkauft(b) and trade(e, AAA)["quantity"] == 2.0, (verkauft(b), trade(e, AAA)["quantity"])
+    auf()
+    e._tick(S)
+    teile = sorted((t["quantity"], t["exit_price"], t["exit_price_source"]) for t in geschlossen(e))
+    assert verkauft(b) == [0.8] and b.menge(AAA) == 3.0 and teile == [(0.8, 94.9, "broker"), (1.2, 94.72, "broker")], (verkauft(b), b.depot, teile)
+
+
+def test_30_zweiter_versuch_laesst_den_stop_des_menschen_liegen():
+    """Der Bot haelt 2, der Mensch auch 2, eingetragen oder nicht, und fuer seine liegt ein eigener Stop im Markt. Der Bot will verkaufen, Trading 212
+    lehnt ab: Die Stuecke sind nach dem Storno noch nicht frei. Vor dem zweiten Versuch sucht der Bot nach einem vergessenen Stop von sich. Den des
+    Menschen laesst er liegen, obwohl die Menge gleich ist, sonst waeren dessen Stuecke ohne Schutz. Nur bei „Alles verkaufen“ muss auch der weg"""
+    for eingetragen, alles in ((True, False), (False, False), (True, True)):
+        b, e, _ = beide([], [2.0, {AAA: 2.0} if eingetragen else ..., ..., ..., ...])
+        assert b._neue_order("STOP", {"ticker": AAA, "quantity": -2.0, "stopPrice": 80.0}).status_code == 200
+        b.orders[-1]["von"], seiner = "IOS", b.orders[-1]["id"]
+        e.watchlist_getter = lambda: [{"t212_ticker": AAA}]
+        b.titel[AAA]["kurs"], b.freigabe_s = 94.9, 2.0 if alles else 12.0
+        if alles:
+            antwort = e.kill(liquidate_all=True)
+            assert not b.depot and not b.stops(AAA), (b.depot, b.stops(AAA), antwort)
+        else:
+            minuten(e, 2)
+            assert [o["id"] for o in b.stops(AAA)] == [seiner] and b.menge(AAA) == 2.0 and trade(e, AAA) is None, (eingetragen, b.stops(AAA), b.depot)
+
+
+def test_31_kill_switch_mitten_im_durchlauf():
+    """Jemand drueckt den Kill-Switch, waehrend der Bot gerade selbst verkaufen oder einen neuen Stop setzen will. Ab da handelt nur noch der Kill-Switch,
+    der Durchlauf sendet nichts mehr. Sonst ginge der Verkauf zweimal raus, oder es laege ein neuer Stop auf den Stuecken des Menschen"""
+    b, e = position(2.0)
+    b.titel[AAA]["kurs"] = 94.9
+    kurz_davor(e, "_verkauf_lage", e._stop_event.set)
+    e._tick(S)
+    assert not verkauft(b) and trade(e, AAA), verkauft(b)
+    b, e = position(2.0, 3.0)
+    b.stops(AAA)[0].update(status="CANCELLED", um=UHR.jetzt)
+    e.broker_stops.forget(AAA)
+    kurz_davor(e, "_broker_stop_sync", e.kill)
+    e._tick(S)
+    assert verkauft(b) == [2.0] and not b.stops(AAA) and b.menge(AAA) == 3.0, (verkauft(b), b.stops(AAA))
+
+
+def test_32_position_weg_und_kein_stop_gemerkt():
+    """Eine Aktie ist aus dem Depot verschwunden, die Historie weiss nichts davon, etwa nach einer Uebernahme. Einen Stop dazu hat der Bot nicht. Nach zehn
+    Durchlaeufen schliesst er den Trade. Sonst belegte der fuer immer einen Platz, und der Bot kaufte nichts mehr"""
+    b, e = position()
+    b.stops(AAA)[0].update(status="CANCELLED", um=UHR.jetzt)
+    e.broker_stops.forget(AAA)
+    del b.depot[AAA]
+    minuten(e, 12)
+    assert trade(e, AAA) is None and not verkauft(b), MELDUNGEN
+
+
+def test_33_verkauf_abgelehnt_und_das_depot_kommt_leer_an():
+    """Trading 212 lehnt den Verkauf ab, weil die Aktien noch reserviert sind, und nennt dabei den Bestand. Genau da kommt das Depot leer an. Der Bot glaubt
+    der Ablehnung und versucht es noch einmal. Sonst stuende im Journal „schon geschlossen“, und die Aktien laegen ohne Stop im Depot"""
+    b, e = position(2.0)
+    b.titel[AAA]["kurs"] = 94.9
+
+    def nein():
+        b.stoere("GET", DEPOT, lambda: httpx.Response(200, json=[]))
+        return httpx.Response(400, json={"code": "selling-equity-not-owned", "detail": "Selling more equities than owned, owned: 2"})
+    b.stoere("POST", "/market", nein)
+    minuten(e, 2)
+    assert verkauft(b) == [2.0, 2.0] and not b.depot and trade(e, AAA) is None, (verkauft(b), b.depot, trade(e, AAA))
+
+
+def test_34_trend_ausstieg_wird_am_selben_tag_nachgeholt():
+    """Die Aktie hat unter ihrem 10-Tage-Mittel geschlossen, der Bot will raus. Das prueft er nur einmal am Tag. Trading 212 nimmt den Verkauf an und
+    verwirft ihn dann, fuehrt nur die Haelfte aus, oder es liegt noch ein Verkauf des Menschen offen da. Der Ausstieg gilt erst als erledigt, wenn alles
+    verkauft ist. Sonst hielte der Bot die Aktien bis zum naechsten Tag"""
+    ohne = {**S, "swing_broker_stop_enabled": False}
+    for was in ("verworfen", "halb", "wartet"):
+        b, e, _ = trend_position(BRUCH)
+        b.titel[AAA]["kurs"], echt = 101.0, b._fuehre_aus
+        if was == "verworfen":
+            b._fuehre_aus = lambda o, *a: o.update(status="REJECTED", um=UHR.jetzt)
+        elif was == "halb":
+            b._fuehre_aus = lambda o, kurs, anteil=1.0: echt(o, kurs, 0.5)
+        else:
+            b._fuehre_aus = lambda *a: None
+            assert b._neue_order("MARKET", {"ticker": AAA, "quantity": -0.5}).status_code == 200
+        e._tick(ohne)
+        assert trade(e, AAA) and b.depot, was
+        b._fuehre_aus = echt
+        if was == "wartet":
+            b.orders[-1].update(status="CANCELLED", um=UHR.jetzt)
+        UHR.vor(minutes=1)
+        minuten(e, 12, ohne)
+        assert trade(e, AAA) is None and not b.depot, (was, b.depot, trade(e, AAA), MELDUNGEN)
+
+
+# ================================================================ Kaufvermerk, Beenden
+def test_35_kaputter_kaufvermerk_haelt_den_stop_nicht_auf():
+    """In data/order_unklar.json fehlen Angaben zum vorgemerkten Kauf, die Datei wurde von Hand bearbeitet. Der Bot kauft nichts, verwaltet seine offene
+    Aktie aber weiter: Faellt der Kurs unter den Stop, verkauft er. Sonst braeche jeder Durchlauf an dieser Stelle ab"""
+    b, e = position()
+    e._kaufsperre_setzen("BBB_US_EQ", "Test", kauf={"order_id": "1"})
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(e, 1)
+    assert verkauft(b) == [1.0] and trade(e, AAA) is None and e._order_unklar_lesen(), (verkauft(b), trade(e, AAA))
+
+
+def test_36_keine_verbindung_beim_kauf():
+    """Beim Kauf kommt keine Verbindung zustande, es ging sicher nichts raus. Der Bot gibt den Vermerk gleich frei und kauft im naechsten Durchlauf. Unter
+    einem Euro nimmt Trading 212 keine Order an, die sendet er gar nicht erst"""
+    x = kaufsignal()
+    assert x.e._buy(AAA, 0.005, 100.0, x.st) is None and not x.b.gesendet and not x.e._order_unklar_lesen(), x.b.gesendet
+    x.b.stoere("POST", "/limit", "keine_verbindung", mal=99)
+    x.e._tick(x.st)
+    assert not x.b.depot and not x.e._order_unklar_lesen(), x.e._order_unklar_lesen()
+    x.b.stoerungen.clear()
+    UHR.vor(minutes=1)
+    x.e._tick(x.st)
+    assert x.b.menge(AAA) and trade(x.e, AAA), x.b.gesendet
+
+
+def test_37_kauf_storniert_und_die_historie_schweigt():
+    """Die Limit-Order kommt nicht zum Zug, der Bot storniert sie. Die Historie antwortet nicht. Liegt auch anderthalb Minuten danach nichts Neues im Depot,
+    ist sicher nichts gekauft, und die Kaufsperre geht weg. Sonst kaufte er gar nichts mehr, bis die Historie zurueck ist"""
+    x = kaufsignal()
+    x.b.limit_nach_s = 99999.0
+    x.b.stoere("GET", HISTORIE, 500, mal=99999)
+    minuten(x.e, 1, x.st)
+    assert x.b.gesendet and x.e._order_unklar_lesen(), x.b.gesendet          # die Order kann im selben Moment noch ausgefuehrt worden sein
+    minuten(x.e, 3, x.st)
+    assert not x.b.depot and x.e._order_unklar_lesen() is None, x.e._order_unklar_lesen()
+
+
+def test_38_programm_wird_beendet():
+    """Der Dienst wird gestoppt. Laeuft gerade eine Order, wartet der Bot auf sie, aber nicht laenger als erlaubt. Ab dem ersten Moment kauft er nichts Neues.
+    Auch nach dem Kill-Switch und ganz ohne Wartezeit endet er sauber"""
+    def besetzt(schloss, sekunden: float):
+        belegt = threading.Event()
+
+        def halten():
+            with schloss:
+                belegt.set()
+                time.sleep(sekunden)
+        faden = threading.Thread(target=halten)
+        faden.start()
+        belegt.wait()
+        return faden
+    for name in ("_schalter_lock", "_order_lock"):
+        for haelt, warten, fertig in ((0.2, 20.0, True), (0.6, 0.1, False)):
+            x = kaufsignal()
+            faden = besetzt(getattr(x.e, name), haelt)
+            assert x.e.herunterfahren(warten) is fertig, (name, haelt, warten)
+            faden.join()
+            if not fertig:
+                x.e._tick(x.st)
+                assert not x.b.gesendet, (name, x.b.gesendet)
+    b, e = position()
+    e.kill()
+    assert e.herunterfahren(0.0) is True
 
 
 # ================================================================ Absturz
