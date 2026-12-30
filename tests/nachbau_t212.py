@@ -6,13 +6,20 @@ Orders) und die Felder von /equity/positions sind noch nach der Doku nachgebaut.
 
 Die Uhr ist virtuell: time.sleep() laesst nur die virtuelle Zeit laufen. So lassen sich Ablaeufe ueber Minuten in
 Sekunden durchspielen, samt Ereignissen, die nebenher passieren (Order wird nach 12 s ausgefuehrt)."""
-import json, logging, multiprocessing.connection, multiprocessing.pool, pathlib, sys, tempfile, time
+import json, logging, multiprocessing.connection, multiprocessing.pool, os, pathlib, sys, tempfile, time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WURZEL))
+
+# Alle Wegwerf-Ordner liegen in einem gemeinsamen Ordner, der am Ende des Programms verschwindet. Unterprozesse erben ihn, tests/alle.py gibt
+# seinen eigenen vor. Ohne das lagen nach einem Tag Zufallslaeufe ueber 300.000 Ordner im Temp-Verzeichnis, und der Speicher wurde knapp.
+if "BOT_TEST_TEMP" not in os.environ:
+    _TEMP = tempfile.TemporaryDirectory(prefix="bot-test-", ignore_cleanup_errors=True)
+    os.environ.update({name: _TEMP.name for name in ("BOT_TEST_TEMP", "TEMP", "TMP", "TMPDIR")})
+    tempfile.tempdir = _TEMP.name
 
 import httpx
 import numpy as np

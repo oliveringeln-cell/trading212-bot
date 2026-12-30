@@ -1898,10 +1898,12 @@ class BotEngine:
         # Zahl in eigene_bestaende.json nicht. Das gilt, bis sich eine der drei Zahlen aendert: Geht der Verkauf gleich nicht raus, liegt ja auch kein
         # Stop mehr im Markt, und der naechste Versuch darf nicht wieder von vorn raetseln.
         # Es gilt nicht in den 10 Minuten, nachdem ein Mensch die Datei gespeichert hat. Reserviert ist nur eine Stueckzahl: Haelt er selbst genug, kann er
-        # trotz des Stops so viele verkaufen, wie der Bot hat. Dann meint er dessen Stuecke, und seine Zahl stimmt.
+        # trotz des Stops so viele verkaufen, wie der Bot hat. Dann meint er dessen Stuecke, und seine Zahl stimmt. Liegt im Depot schon weniger als seine
+        # Zahl, stimmt sie sicher nicht, oder das Depot zeigt seinen letzten Kauf noch nicht. Dann gilt der Stop auch in dieser Zeit.
+        # abs: Eine Zeit in der Zukunft ist nicht frisch (Datei von einem anderen Rechner, Uhr verstellt).
         zahlen = zahlen or self._stand.get(t212_ticker, (None,))[0]
-        frisch = time.time() - self._eigene_gespeichert() < self.broker_stops.UNGEKLAERT_S
-        if zahlen and stop["qty"] >= zahlen[2] - 1e-6 and not frisch:
+        frisch = abs(time.time() - self._eigene_gespeichert()) < self.broker_stops.UNGEKLAERT_S
+        if zahlen and stop["qty"] >= zahlen[2] - 1e-6 and not (frisch and zahlen[0] >= zahlen[1] - 1e-4):
             self._stand[t212_ticker] = zahlen, time.monotonic(), math.inf
         if not self._mensch_dabei(t212_ticker, settings):
             return
@@ -1945,7 +1947,7 @@ class BotEngine:
         Haelt ein Mensch eigene Stuecke im selben Titel, gilt das auch 10 Minuten lang, wenn
         - der Bot eben erst gestartet ist: Der vorige Prozess kann kurz davor verkauft haben, und die Historie zeigt es evtl. noch nicht.
         - eigene_bestaende.json eben erst gespeichert wurde: Dann hat er gerade gehandelt, und seine Zahl ist frisch.
-        Beides nicht, wenn der Stop des Bots bis eben im Markt lag (siehe _stop_stornieren): Dann sind seine Stuecke alle noch da."""
+        Beides nicht, wenn der Stop des Bots bis eben im Markt lag und das als Beweis gilt (siehe _stop_stornieren)."""
         if t212_ticker in self.broker_stops.verschwunden or t212_ticker in self._verkauf_unklar or self._verkauf_offen(t212_ticker):
             return True
         if self._stand.get(t212_ticker, (None, 0.0, 0))[2] == math.inf:
@@ -2711,7 +2713,7 @@ class BotEngine:
                 errors.append(f"{ticker}: {exc}{'' if ticker in self.broker_stops.orders else ' Die Position hat jetzt keinen Stop im Markt.'}"
                               + (" Im Depot liegt nicht, was der Bot erwartet, und die Order-Historie zeigt noch nicht, warum. Bitte in ein paar "
                                  "Minuten noch einmal drücken. Geht es auch nach 10 Minuten nicht, bitte in der App verkaufen."
-                                 if self._verkauf_offen(ticker) else ""))
+                                 if self._verkauf_offen(ticker) or "nicht gesendet" in str(exc) else ""))
             finally:
                 if ticker in self.broker_stops.verschwunden:      # Der Notverkauf wartet nicht darauf, nach dem naechsten Start gilt es wieder
                     self.broker_stops.unklar_merken(ticker, self.broker_stops.verschwunden[ticker][0])

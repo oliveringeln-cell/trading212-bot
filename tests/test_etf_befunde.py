@@ -3455,6 +3455,168 @@ def kaputte_freigabe_in_der_zustandsdatei():
     return urteil(schlimm, f"{len(schlimm)} von 12: {schlimm}")
 
 
+@fall
+def grund_von_vorhin_verschwindet():
+    """Um 9:15 Uhr hat Yahoo noch keinen Kurs von heute, denn er kommt 15 Minuten spaeter. Der Bot kauft dann gegen 9:20 Uhr. Im Dashboard stand danach
+    trotzdem den ganzen Tag „Im Weg: Keine Kursdaten“ (gefunden in der Generalprobe in echter Zeit). Klappt es dreimal nicht, bleibt der Grund stehen."""
+    schlimm = []
+
+    def im_weg(w):
+        return w.e._etf_modus()._hindernis
+
+    # 1. Fuenf Minuten kein Kurs, dann klappt der Kauf
+    w, d = welt((3, 3)), folge(2)
+    w.y.weg = lambda symbol, tf: symbol == ETF and tf == "5m" and berlin().hour * 60 + berlin().minute < 560
+    w.uhr(d[0], 555); w.tick(2)
+    vorher = im_weg(w)
+    w.uhr(d[0], 561)
+    while not w.b.posts and berlin().hour < 11:
+        w.tick(1)
+    unterwegs = im_weg(w)
+    w.tick(6); lage(w, f"[kein Kurs bis 9:20] vorher {vorher!r}, danach {im_weg(w)!r}")
+    if not vorher or unterwegs or im_weg(w) or not w.zustand.get("erledigt"):
+        schlimm.append(f"kein Kurs bis 9:20: vorher {vorher!r}, mit der Order {unterwegs!r}, danach {im_weg(w)!r}")
+
+    # 2. Der Tag ist erledigt, danach fehlen kurz Stuecke im Depot, und die Historie schweigt. Ist es geklaert, verschwindet auch dieser Grund
+    w.uhr(d[0], 700)
+    w.b.get_antwort = lambda pfad: httpx.Response(200, json=[]) if pfad == "/equity/portfolio" else None
+    w.tick(1)
+    mitten = im_weg(w)
+    w.b.get_antwort = lambda pfad: None
+    w.tick(3); lage(w, f"[Depot einmal leer] mittendrin {mitten!r}, danach {im_weg(w)!r}")
+    if not mitten or im_weg(w):
+        schlimm.append(f"Depot einmal leer: mittendrin {mitten!r}, danach {im_weg(w)!r}")
+    w.zu()
+
+    # 3. Trading 212 lehnt jeden Kauf ab: Nach drei Versuchen ist Schluss, und der Grund bleibt den ganzen Tag stehen
+    w = welt((3, 3))
+    w.b.antwort = ["post_abgelehnt"] * 9
+    w.uhr(d[0], 560); w.tick(8)
+    w.uhr(d[0], 900); w.tick(3); lage(w, f"[immer abgelehnt] {im_weg(w)!r}")
+    if not w.zustand.get("erledigt") or "KAUF" not in im_weg(w):
+        schlimm.append(f"immer abgelehnt: erledigt {w.zustand.get('erledigt')}, Grund {im_weg(w)!r}")
+    w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 3: {schlimm}")
+
+
+@fall
+def kill_nach_kauf_in_zwei_teilen():
+    """Ein Kauf wird in zwei Teilen ausgefuehrt. Die Historie zeigt ihn schon ganz, das Depot erst den ersten Teil, und genau da drueckt jemand den
+    Kill-Switch. Er verkauft, was zu sehen ist, und dieser Verkauf kommt nie an. Am naechsten Tag liegt alles noch da. Der Bot hielt den Verkauf trotzdem
+    fuer ausgefuehrt, trug die Stuecke aus und fragte, wem sie gehoeren (Zufallstest, Profil kill, Saaten 700106 und 700295)."""
+    schlimm, runden = [], 0
+    for teil in (0.27, 0.5, 0.6, 0.8):
+        for neustart in (False, True):
+            for angekommen in (False, True):                # Gegenprobe: Kam er an und die Historie zeigt es nie, muss der Bot die Stuecke austragen
+                if angekommen and teil == 0.5:              # genau die Haelfte: Das Depot sieht aus wie vorher, er fragt zu Recht nach
+                    continue
+                w, d = welt((3, 3, 3)), folge(3)
+                w.uhr(d[0], 560)
+                w.b.naechste = [[(1, teil, None), (200, 1, None)]]
+                w.b.verzug.update(pos=60)
+                w.tick(3)
+                ganz = w.b.orders[-1]["quantity"]
+                while w.b.bot < ganz - 1e-9:
+                    Uhr.vor(1)
+                w.b.antwort = ["post_504_da" if angekommen else "post_504_weg"]
+                if angekommen:                              # die Historie zeigt ab jetzt nichts Neues mehr
+                    w.b.bei_post = lambda o: w.b.verzug.update(hist=10**9)
+                r = w.e.kill()
+                name = f"erster Teil {teil:.0%}{', Neustart' if neustart else ''}{', Verkauf kam an' if angekommen else ''}"
+                sag(f"   [{name}] {r}")
+                verkauf = [round(q, 5) for _, q, _ in w.b.posts if q < 0]
+                w.b.verzug.update(pos=0)
+                if neustart:
+                    w.neustart()
+                else:
+                    w.e._stop_event.clear()
+                w.e._pause_event.set()                      # nur klaeren, nichts Neues kaufen
+                w.tick(10)
+                tag(w, d[1], n=14); lage(w, "naechster Tag"); ablauf(w)
+                runden += 1
+                # der erste Verkauf ging ueber den ersten Teil. Was danach noch an Verkaeufen kommt, ist in Ordnung, nur muss das Journal stimmen
+                if len(verkauf) != 1 or not passt(w) or w.zustand["notverkauf"] or any("unbekannte Stücke" in t for _, t, _ in w.meldungen):
+                    schlimm.append(f"{name}: Kauf {ganz:g}, Verkauf {verkauf}, Bot {w.b.bot:g}, Journal {w.journal:g}, {[t for _, t, _ in w.meldungen][-3:]}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
+@fall
+def kill_nach_neuen_eigenen():
+    """Der Mensch verkauft in der App alles, seine eigenen und die des Bots. Der Bot fragt nach. Danach kauft er neue fuer sich und traegt sie ein. Kommt gleich
+    danach der Kill-Switch, und das Depot zeigt den Kauf noch nicht oder antwortet gar nicht, verkaufte der Bot dieselbe Menge noch einmal, aus den neuen."""
+    schlimm, runden = [], 0
+    for vorher, neu in ((2.0, 5.0), (5.0, 5.0), (5.0, 9.0), (0.0, 5.0)):      # 5 und 5: Die Zahl in der Datei aendert sich dabei nicht
+        for freigabe in (False, True):
+            for depot in ("20 s spaeter", "HTTP 502"):
+                w, d = welt((3, 3), bar=10000.0), folge(2)
+                mit_eigenen(w, vorher, d[0])
+                tag(w, d[0])
+                hatte = w.b.bot
+                w.uhr(d[1], 600)
+                w.b.verzug.update(hist=1800)                # sonst faende er den Verkauf in der Historie und fragte nicht
+                w.b.mensch_handelt(-w.b.menge)
+                w.b.mensch, w.b.bot = 0.0, 0.0
+                w.b.einzahlen(20000.0)
+                w.tick(14)
+                gefragt = w.zustand.get("frage") == TK and w.zustand.get("frage_depot") == 0
+                if freigabe:
+                    w.sperre.unlink()
+                w.b.genommen = 0.0                          # was er ab jetzt kauft, gehoert ihm
+                w.b.verzug.update(pos=20 if "20" in depot else 0)
+                w.b.mensch_handelt(neu); Uhr.vor(3)
+                eigene_eintragen(w, neu); Uhr.vor(2)
+                if "502" in depot:
+                    bis = Uhr.mono + 30
+                    w.b.get_antwort = lambda pfad: "get_502" if pfad in ("/equity/portfolio", "/equity/positions") and Uhr.mono < bis else None
+                antworten = []
+                for pause in (0, 60):                       # er drueckt zweimal
+                    Uhr.vor(pause)
+                    antworten.append(w.e.kill())
+                    Uhr.vor(25)
+                runden += 1
+                name = f"hatte {vorher:g}, kauft {neu:g}, Depot {depot}{', Freigabe' if freigabe else ''}"
+                lage(w, f"[{name}]"); sag(f"    {antworten}"); ablauf(w)
+                if not gefragt or abs(w.b.menge - neu) > 1e-9 or "NICHT verkauft" not in str(antworten[0]["errors"]):
+                    schlimm.append(f"{name}: gefragt {gefragt}, Bot hatte {hatte:g}, dem Menschen fehlen {neu - w.b.menge:g}, {antworten[0]}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
+@fall
+def nach_der_freigabe_fragt_er_gleich_noch_einmal():
+    """Dem Bot fehlt ein Stueck, er hat gefragt. Am naechsten Tag steht ein Verkauf an. Der Mensch handelt noch einmal fuer sich, traegt es richtig ein und gibt
+    frei. Die Zahlen passen dann nicht mehr zur Frage, und solange der Bot darueber nachdenkt, verkauft er nichts: Das duerfen nicht wieder zehn Minuten sein."""
+    schlimm, runden = [], 0
+    for handelt in (1.0, -1.0):
+        w, d = welt((3, 3, 0), bar=10000.0), folge(3)
+        mit_eigenen(w, 5.0, d[0])
+        tag(w, d[0])
+        w.uhr(d[1], 990)
+        w.b.mensch_handelt(-1.0)                            # eines vom Bot, seine fuenf behaelt er
+        w.b.mensch, w.b.bot = 5.0, round(w.b.menge - 5.0, 5)
+        w.tick(14)
+        gefragt = w.zustand.get("frage") == TK
+        w.uhr(d[2], 600)
+        w.b.mensch_handelt(handelt); Uhr.vor(3)
+        eigene_eintragen(w, 5.0 + handelt)
+        w.sperre.unlink(missing_ok=True)
+        ab, beginn = len(w.b.posts), Uhr.mono
+        while len(w.b.posts) == ab and Uhr.mono - beginn < 1800:
+            w.tick(1)
+        nach = (Uhr.mono - beginn) / 60
+        for _ in range(40):                                 # die Zahlen stimmen, also gibt der Mensch jedes Mal gleich frei
+            w.sperre.unlink(missing_ok=True)
+            w.tick(1)
+        runden += 1
+        name = f"handelt {handelt:+g}"
+        lage(w, f"[{name}] Verkauf nach {nach:.0f} min"); ablauf(w)
+        if not gefragt or nach > 5 or w.b.bot > 1e-4 or not passt(w) or abs(w.b.mensch - 5.0 - handelt) > 1e-9:
+            schlimm.append(f"{name}: gefragt {gefragt}, Verkauf nach {nach:.0f} min, Bot {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g}")
+        w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
 # ------------------------------------------------------------------------------------------------ kleine Konten
 @fall
 def kleine_konten():

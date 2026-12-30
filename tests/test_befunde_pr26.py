@@ -7,11 +7,13 @@ Start:  python tests/test_befunde_pr26.py             alle Tests
         python tests/test_befunde_pr26.py test_h1     nur Tests, deren Name so beginnt"""
 import contextlib
 import json
+import os
 import pathlib
 import sqlite3
 import sys
 import tempfile
 import threading
+import time
 
 import httpx
 
@@ -1331,6 +1333,71 @@ def test_h25_der_stop_pendelt_nicht():
         tick(e)
     assert [abs(x["quantity"]) for x in b.stops()] == [1.53] and im_journal(e) == 1.53 and not verkaufs_posts(b), (b.stops(), journal(e))
     print("OK H25: Kurs unter dem Stop, und der Bot muss noch warten -> er setzt und storniert nicht jede Minute einen Stop")
+
+
+# ================================================================ H26) Datei eben gespeichert, die Zahl darin ist aber nachweislich zu hoch
+def test_h26_eben_gespeichert_und_im_depot_liegt_weniger():
+    """Seit H24 zaehlt der Stop im Markt 10 Minuten lang nicht als Beweis, wenn ein Mensch gerade eigene_bestaende.json gespeichert hat. Liegt im Depot aber
+    weniger als seine Zahl, stimmt die sicher nicht (oder das Depot hinkt nach), und der Bot muss verkaufen. Sonst liess er seine Stuecke ohne Stop liegen."""
+    # 1. Er verkauft 5 seiner 40 und speichert die alte Zahl, zum Beispiel weil er gerade einen anderen Titel eintraegt. Der Kurs faellt unter den Stop,
+    #    bevor die Historie seinen Verkauf zeigt. (Zeigt sie ihn schon, haelt der Bot ihn wegen der falschen Zahl fuer einen Verkauf seiner Stuecke.)
+    for hinkt in (60.0, 120.0, 300.0):
+        b, e, o = gekauft(40.0)
+        for _ in range(12):
+            tick(e)                                   # die Datei ist jetzt aelter als 10 Minuten
+        b.hist_verzug = hinkt
+        b.von_hand_verkaufen(A, 5.0, stops_weg=False)
+        Uhr.vor(5)
+        eigene(o, {A: 40.0, B: 2.0})
+        Uhr.vor(5)
+        b.kurs_setzen(A, round(journal(e)[0]["stop_loss"] * 0.9985, 2))
+        tick(e)
+        assert b.bestand(A) == 35.0 and not journal(e) and not b.stops(), (hinkt, b.bestand(A), journal(e))
+        assert "Hand" not in letzter_trade(e)["exit_reason"], letzter_trade(e)      # verkauft hat der Bot, nicht der Mensch
+
+    # 2. Er kauft 5 dazu und traegt sie richtig ein, das Depot zeigt sie erst nach 20 Sekunden. Der Kill-Switch verkauft beim ersten Druck.
+    b, e, o = gekauft(40.0)
+    for _ in range(12):
+        tick(e)
+    b.verzug = 20.0
+    b.von_hand_kaufen(A, 5.0)
+    Uhr.vor(3)
+    eigene(o, {A: 45.0})
+    Uhr.vor(5)
+    r = e.kill()
+    Uhr.vor(30)
+    assert r["closed_positions"] == [A] and not r["errors"] and b.bestand(A) == 45.0, (r, b.bestand(A))
+
+    # 3. Die Datei kam von einem anderen Rechner und ist laut Zeitstempel von morgen, die Zahl zaehlt die Stuecke des Bots mit
+    b, e, o = gekauft(40.0)
+    for _ in range(12):
+        tick(e)
+    eigene(o, {A: 41.53})
+    os.utime(o / "eigene_bestaende.json", (time.time() + 86400,) * 2)
+    for _ in range(3):
+        tick(e)
+    r = e.kill()
+    Uhr.vor(8)
+    assert r["closed_positions"] == [A] and b.bestand(A) == 40.0, (r, b.bestand(A))
+    print("OK H26: Datei eben gespeichert, im Depot liegt aber weniger als die Zahl darin -> der Bot verkauft trotzdem sofort")
+
+
+def test_h26b_kill_switch_sagt_dass_ein_zweiter_druck_hilft():
+    """Die Zahl ist seit langem zu hoch, und er speichert sie unveraendert noch einmal. Der Kill-Switch verkauft dann 10 Minuten lang nichts. In der Antwort
+    fehlte, dass man noch einmal druecken soll."""
+    b, e, o = gekauft(40.0)
+    eigene(o, {A: 41.53})
+    for _ in range(25):
+        tick(e)
+    eigene(o, {A: 41.53})
+    Uhr.vor(30)
+    r = e.kill()
+    assert b.bestand(A) == 41.53 and "nicht gesendet" in str(r["errors"]) and "noch einmal drücken" in str(r["errors"]), r
+    Uhr.vor(600)
+    r = e.kill()
+    Uhr.vor(8)
+    assert not r["errors"] and b.bestand(A) == 40.0, (r, b.bestand(A))
+    print("OK H26b: Kill-Switch verkauft nichts, weil die Datei eben gespeichert wurde -> er sagt, dass ein zweiter Druck hilft")
 
 
 if __name__ == "__main__":

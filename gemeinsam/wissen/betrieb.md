@@ -33,7 +33,7 @@ Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der
 - **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Solange ein Titel der Watchlist dort steht, kauft der Bot ihn nicht, auch wenn du keine Stücke mehr hast. Die Datei zu löschen wirkt genauso wie `{}`. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
 - **Du verkaufst Stücke des Bots:** zuerst in der App seinen Stop stornieren, dann verkaufen, dann die Datei speichern, auch wenn sich darin nichts ändert. Der Bot trägt sie aus. Verkaufst du genau so viele, wie er hat, versteht er es auch ohne die Datei. Hast du gar keine eigenen, brauchst du die Datei nie. Bis er den Verkauf in der Order-Historie sieht, legt er keinen neuen Stop in den Markt und schützt den Rest selbst. Meist sind das ein bis zwei Minuten.
 - **Der Bot verkauft gerade** (Meldung „Verkauf … wartet“): nicht zusätzlich in der App verkaufen.
-- In den 10 Minuten nach dem Speichern ist der Bot vorsichtig. Er verkauft nur, was über deine Zahl hinausgeht, auch beim Kill-Switch, und zieht seinen Stop im Markt nicht nach. Danach verkauft er seine Stücke ganz, auch wenn deine Zahl zu hoch ist: Lag sein Stop bis eben über allen im Markt, hat sie niemand verkauft.
+- In den 10 Minuten nach dem Speichern ist der Bot vorsichtig. Er verkauft nur, was über deine Zahl hinausgeht, auch beim Kill-Switch, und zieht seinen Stop im Markt nicht nach. Danach verkauft er seine Stücke ganz, auch wenn deine Zahl zu hoch ist: Lag sein Stop bis eben über allen im Markt, hat sie niemand verkauft. Speichere deshalb nie eine alte Zahl neu, wenn du gerade eigene verkauft hast: Der Bot hielte den Verkauf für einen seiner Stücke, trüge sie aus und ließe sie ohne Stop liegen.
 - Eine unbekannte Position behalten und nur `order_unklar.json` löschen reicht nicht: Nach zwei Durchläufen sperrt der Bot wieder.
 
 ## Wo die Meldungen ankommen
@@ -63,7 +63,7 @@ Auf den Bildschirm kommen sie nur auf dem Mac. Unter Windows und auf dem Server 
 Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo liefert für den Titel (oder den Index) keine Kerze vom letzten Handelstag. Der Bot kauft dann nicht und fragt alle 15 Minuten neu. Steht das bei allen Titeln länger als einen Tag: Yahoo ist gestört, oder die Börse hatte einen außerordentlichen freien Tag.
 
 ## Kill-Switch und Pause
-- Der Kill-Switch stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt.
+- Der Kill-Switch stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt. Ausnahme: Hast du in den 10 Minuten davor `eigene_bestaende.json` gespeichert, kann ein zweiter Druck nötig sein. Das steht dann in der Antwort.
 - Solange im Dashboard „Kill-Switch läuft“ steht, das Programm nicht beenden. Danach steht dort das Ergebnis.
 - Nennt die Antwort Fehler („läuft noch“, „ungeklärt“, „noch nicht ausgeführt“, „schon unterwegs“, „nicht gesendet“, „keinen Stop im Markt“, „Stop ließ sich nicht stornieren“): in der App nachsehen und dort zu Ende bringen. Nach dem Kill läuft kein Bot mehr, der später noch aufräumt. Der Fehler steht bis zum nächsten Start im Dashboard.
 - Verkauft wird nur, was sicher dem Bot gehört. Liegt weniger da, als er erwartet, sendet er nichts und sagt es: Es könnten deine Stücke sein.
