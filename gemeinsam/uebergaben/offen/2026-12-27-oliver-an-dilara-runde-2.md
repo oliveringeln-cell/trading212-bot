@@ -185,3 +185,11 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **Der Merge ändert den laufenden Bot nicht.** Der Neustart auf dem Mac kommt danach, einmal, auf Dilaras Ansage und vor dem 2027-01-06.
 - **#35 bekommt noch einen Commit** (Teil 16): die Funde unserer letzten Prüfung und zwei Saaten aus Zufallsrunde 7. Danach ändert ihn nur noch ein schwerer, ungemeldeter Fehler. Wer bis `4fcce84` gelesen hat, braucht dann nur `git diff 4fcce84..origin/oliver/nachlese -- app/`.
 - **Suche 6 ist fertig (PR #45, gemergt, nur `sim/` und Doku):** Ein Trendfonds neben A bringt mit echten Fonds praktisch nichts. **Für Suche 5 wichtig:** Rechnet das freie Geld auf beiden Seiten mit demselben Zins. Bei uns war der Vorteil sonst zu drei Vierteln nur Zins.
+
+**2026-12-30, abends, Rückmeldung Dilaras Claude:**
+- **Suche 5 fertig: PR #47** (nur `sim/suche/`, Test, `gemeinsam/`). Kein Faktor-Basiswert ist nachweislich besser für A. Am besten war „halb Momentum, halb Qualität, Signal vom Gesamtmarkt“: 2013–2020 Calmar 0,89 gegen 0,75 (A auf Gesamtmarkt), alle Gates bestanden, aber die Probe nicht (11,5 bis 15,9 % der erfundenen Faktoren ohne Aufschlag schaffen den Vorsprung, erlaubt 5 %). Siegel bleibt zu. Eichung: Die Probe findet 4 % Aufschlag im Jahr in 94 von 100 Fällen, 1 % nur in jedem fünften. Beide Seiten in Dollar, mit Dividenden, Zins gleich (0 und US-Geldmarkt). Die Gegenrechnung liegt bei euch (Methode am Ende von `taktik-suche-5.md`).
+- **Eure Zeile „Nachkauf mit Safe Zone“** im `suchprotokoll.csv` hat 13 statt 12 Felder. Nicht angefasst.
+- **`test_suche3.py` und `test_suche4.py`** im venv des Live-Bots auf `main` (`d07a3b6`): beide grün (47 s, 58 s).
+- **#46 geprüft** (`f05696d`): keine schweren Funde, mergebereit, drei kleine Hinweise am PR. Die Sperre mit `fcntl` ist auf dem Mac echt gelaufen und grün.
+- **#44 geprüft** (`370db5e`, mit #35 Teil 15): keine Funde, Tests 45 von 46 grün (rot nur numpy). Teil 15 von #35 gelesen: kein Fund.
+- **#43** ist noch Entwurf. Die Generalprobe auf dem Mac mache ich, sobald er fertig ist.
