@@ -74,8 +74,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Storno:** Erfolg = HTTP 200 mit leerer Antwort. Ein zweites Storno und das Lesen einer nicht mehr offenen Order geben beide 404 (`entity-not-found`). Ein 404 heißt also nur „nicht mehr offen“, nicht „storniert“: Die Order kann auch ausgeführt sein.
 - **Verlauf:** Jede Zeile steckt in `{"order": {...}}`. `createdAt` ist dort auf volle Sekunden gekürzt und in UTC, in der Order-Antwort stehen Millisekunden und eine Zeitzone. Stornierte Orders erscheinen sofort als `CANCELLED`.
 - **Grenzen für Aufrufe:** Limit- und Stop-Order 1 je 2 s, Liste offener Orders 1 je 5 s, Börsenzeiten 1 je 30 s, Verlauf 20 je Minute.
-- **Ausgeführte Markt-Order** (erste Order des Übungs-Bots, 2026-12-30, 12:58 Uhr, SXRV an Xetra): nach 1 Sekunde ausgeführt, zum Kaufkurs der Börse, keine Gebühr. Im Depot nach höchstens 3, in der Historie nach höchstens 4 Sekunden.
-- **Reihenfolge der Historie:** neueste Order zuerst (alle 11 Orders im Übungskonto, 2026-12-30).
+- Offen: Antwort einer ausgeführten Order (Kurs, Gebühr). Wird an einem Handelstag im Übungskonto gemessen.
 
 ## Trading-212-API: Order-Historie (gemessen 2026-12-28, Live-Konto, ein GET mit `sim/lab/historie_format.py` aus PR #29)
 `GET /equity/history/orders?limit=50`, die letzten 50 Orders, alle vom Bot (`initiatedFrom` API), Kauf und Verkauf, Limit und Markt:
@@ -88,6 +87,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 ## Trading-212-API: Erste ausgeführte Order im Übungskonto (gemessen 2026-12-30)
 Der Bot kaufte um 12:58 Uhr SXRVd_EQ zum Marktpreis:
 - **Tempo:** nach 1 Sekunde ausgeführt, nach höchstens 3 Sekunden im Depot, nach höchstens 4 in der Historie.
+- **Reihenfolge der Historie:** neueste Order zuerst (alle 11 Orders im Übungskonto).
 - **Kurs:** genau der Briefkurs von Xetra in dieser Minute (Spanne 2,6 Basispunkte). Also so, als hätte die Order wirklich an der Börse gelegen.
 - **Kosten:** `walletImpact.netValue` = Kurs × Menge, also keine Gebühr. `fxRate` = 1, `taxes` = leere Liste.
 - `fill.tradingMethod` = `OTC`. Ob das echte Konto genauso ausführt, ist offen.
