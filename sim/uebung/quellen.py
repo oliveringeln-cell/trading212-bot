@@ -1,7 +1,6 @@
 """Woher das Zeugnis seine Zahlen hat: Ordner des Bots, Übungskonto, Yahoo. Hier wird nur gelesen, nie geschrieben."""
 from __future__ import annotations
 
-import csv
 import json
 import re
 import sqlite3
@@ -48,8 +47,9 @@ def bot_ordner(ordner: Path) -> dict:
         titel = re.sub(r"\d[\d.,]*", "–", m["title"].removeprefix("Trading212-Bot: "))          # Überschriften werden veröffentlicht, also ohne Zahlen
         meldungen.append(dict(zeit=datetime.fromtimestamp(m["ts"], BERLIN), titel=titel, text=m["message"],
                               stoerung=not ALLTAG.fullmatch(titel) or bool(titel.startswith("Tages") and GRUND_IM_BERICHT.search(m["message"]))))
-    zettel = [(datetime.strptime(z[0].strip(), "%d.%m.%Y" if "." in z[0] else "%Y-%m-%d").date(), z[1].strip().lower(), z[2].strip().lower() == "ja")
-              for z in csv.reader(lies("stoerungen.csv").replace(";", ",").splitlines()) if len(z) > 2 and z[0][:1].isdigit()]
+    zettel = [(datetime.strptime(z[0], "%d.%m.%Y" if "." in z[0] else "%Y-%m-%d").date(), z[1].lower(), bool(re.match(r"ja\b", z[2], re.I)))
+              for z in ([t.strip() for t in zeile.split(";" if ";" in zeile else ",")] for zeile in lies("stoerungen.csv").splitlines())
+              if len(z) > 2 and z[0][:1].isdigit()]
     modus, guard, eigene = (json.loads(lies(name) or "{}") for name in ("etf_modus.json", "equity_guard.json", "eigene_bestaende.json"))
     # Die Kaufsperre gilt, solange die Datei da ist, egal was darin steht. Ausnahme: ein Mensch hat "gesperrt": false eingetragen
     sperre = (d / "order_unklar.json").exists() and not re.search(r'"gesperrt":\s*false', lies("order_unklar.json"))
@@ -91,7 +91,8 @@ def uebungskonto(datei: Path) -> dict:
         frage = weiter.partition("?")[2] or weiter
     for o, f in ((z["order"], z.get("fill") or {}) for z in zeilen):
         if f.get("quantity") and f.get("type", "TRADE") == "TRADE":    # nicht ausgeführte Orders haben kein „fill“
-            neu = dict(nr=str(o["id"]), bot=o.get("initiatedFrom") == "API", zeit=zeit(o["createdAt"]), fertig=zeit(f["filledAt"]), menge=0.0, wert=0.0)
+            neu = dict(nr=str(o["id"]), bot=o.get("initiatedFrom") == "API", zeit=zeit(o["createdAt"]), fertig=zeit(f["filledAt"]), menge=0.0, wert=0.0,
+                       ticker=o["ticker"], bestellt=abs(o.get("quantity") or 0.0))
             x = orders.setdefault(o["id"], neu)                        # in mehreren Teilen ausgeführt: je Teil eine Zeile
             x.update(menge=x["menge"] + f["quantity"], wert=x["wert"] + f["quantity"] * f["price"], fertig=max(x["fertig"], neu["fertig"]))
     for x in orders.values():                                          # Verkäufe stehen in der Historie mit Minus

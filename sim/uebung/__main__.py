@@ -1,6 +1,6 @@
 """Stellt dem Übungslauf ein Zeugnis aus. Liest nur, ändert am Bot und am Konto nichts.
 
-  python -m sim.uebung zeugnis --ordner ORDNER_DES_BOTS [--schluessel DATEI.env] [--ziel AUSGABEORDNER] [--ab JJJJ-MM-TT] [--einsatz 50,40]
+  python -m sim.uebung zeugnis --ordner ORDNER_DES_BOTS [--schluessel DATEI.env] [--ziel AUSGABEORDNER] [--ab JJJJ-MM-TT] [--einsatz 50,10]
 
 Mit --schluessel vergleicht es das Journal mit dem Übungskonto (nur lesend, nur demo.trading212.com, höchstens ein Abruf alle 6 Sekunden).
 Ohne geht es auch, dann bleibt der Punkt „Buchhaltung“ offen. Am besten nach 18 Uhr aufrufen, dann zählt der Tag schon mit.
@@ -27,13 +27,14 @@ from sim.uebung.pruefen import orders_pruefen, tage_pruefen
 # Die Messlatte. Ein Vorschlag vom 2026-12-30, entscheiden wird Dilara
 TAGE, TAGE_SERVER, ORDERS, JE_SEITE = 20, 10, 8, 3
 KOSTEN_BP = 10          # Basispunkte je Rundreise (Kauf und Verkauf zusammen), 10 = 0,1 %
+UNGEPLANT = 2           # an so vielen Tagen darf er ohne Absicht sein Ziel verfehlen oder stillstehen, auch wenn er es meldet
 STOERUNGEN = {"neustart": "Neustart", "netz": "Netz weg", "mensch": "Handel eines Menschen in der App", "kill": "Kill-Switch"}
 
 
 def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht: list[str], ab: date) -> list[tuple]:
     """Die Punkte des Zeugnisses: (Name, Ergebnis, Zahl, Verstöße)"""
     punkte, n, broker = [], len(tage), daten["broker"]
-    zettel = [z for z in daten["zettel"] if z[0] >= ab and not z[1].startswith("server")]
+    zettel = [z for z in daten["zettel"] if tage and ab <= z[0] <= tage[-1]["tag"] and not z[1].startswith(("server", "einsatz"))]
     umzug = min((d for d, was, _ in daten["zettel"] if was.startswith("server")), default=date.max)
 
     def punkt(name: str, zahl: str, verstoesse=(), offen=False):
@@ -60,10 +61,13 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
     punkt("Buchhaltung", f"{len(orders)} Orders und das Depot verglichen, {len(falsch_gebucht)} Ausnahmen" if broker else
           "nicht mit Trading 212 verglichen, --schluessel fehlte", falsch_gebucht, offen=not broker)
 
-    still, gemeldet, stumm = tage_mit("ergebnis", "still"), tage_mit("ergebnis", "gemeldet"), tage_mit("tagesmeldung", "fehlt")
-    ungeplant = {*gemeldet} - {str(d) for d, *_ in zettel}
-    punkt("Ziel erreicht oder gemeldet", f"an {n - len(still) - len(gemeldet)} von {n} Tagen erreicht, an {len(gemeldet)} verfehlt und gemeldet "
-          f"(davon {len(ungeplant)} ohne absichtliche Störung), {len(still)} stille Tage", still, offen=not n)
+    still = tage_mit("ergebnis", "still") + [f"{d} (Kill-Switch ließ etwas liegen)" for d in tage_mit("ergebnis", "Kill-Rest")]
+    gemeldet, stumm = tage_mit("ergebnis", "gemeldet"), tage_mit("tagesmeldung", "fehlt")
+    ohne_ziel = [str(t["tag"]) for t in tage if t["tagesmeldung"] == "ja" and not t["ziel_stimmt"]]
+    ungeplant = sorted({*gemeldet, *tage_mit("tagesmeldung", "Warnung"), *ohne_ziel} - {str(d) for d, *_ in zettel})
+    zu_oft = [f"{len(ungeplant)} Ausfälle ohne Absicht: {', '.join(ungeplant)}"] if len(ungeplant) > UNGEPLANT else []
+    punkt("Ziel erreicht oder gemeldet", f"an {n - len(still) - len(gemeldet)} von {n} Tagen erreicht, an {len(gemeldet)} verfehlt und gemeldet, "
+          f"{len(still)} stille Tage. Ausfälle ohne Absicht: {len(ungeplant)} (höchstens {UNGEPLANT})", still + zu_oft, offen=not n)
     punkt("Lebenszeichen", f"Tagesmeldung an {n - len(stumm)} von {n} Tagen, davon {len(tage_mit('tagesmeldung', 'Warnung'))} mit Warnung", stumm,
           offen=not n)
     geprueft = [t for t in tage if t["ziel_stimmt"]]
@@ -80,7 +84,8 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
                    + sekunden("sekunden_bis_gemeldet"), ()))
     fehlt = [name for wort, name in STOERUNGEN.items() if not any(was.startswith(wort) for _, was, _ in zettel)]
     punkt("Störungen mit Absicht", f"{len(STOERUNGEN) - len(fehlt)} von {len(STOERUNGEN)} geprobt" + (f", es fehlt: {', '.join(fehlt)}" if fehlt else ""),
-          [f"{d} {was} nicht richtig gemeldet" for d, was, ok in zettel if not ok], offen=bool(fehlt))
+          [f"{d} {next((name for wort, name in STOERUNGEN.items() if was.startswith(wort)), 'Störung')} nicht richtig gemeldet"
+           for d, was, ok in zettel if not ok], offen=bool(fehlt))       # nur der Name, nie der Text des Menschen: Darin kann ein Betrag stehen
 
     # Zwei Punkte sind ergänzt: Eine zweite Order am Tag kann sauber gebucht sein und ist trotzdem ein Fehler. Und am Ende darf nichts hängen
     oft = [str(t["tag"]) for t in tage if t["orders"] > 1]
@@ -104,7 +109,7 @@ def main(argv: list[str] | None = None, jetzt: datetime | None = None, kurse=que
     p.add_argument("--schluessel", type=Path)
     p.add_argument("--ziel", type=Path)
     p.add_argument("--ab", type=date.fromisoformat)
-    p.add_argument("--einsatz", default="50,40")
+    p.add_argument("--einsatz", default="50,10")
     a, jetzt = p.parse_args(argv), jetzt or datetime.now(quellen.BERLIN)
 
     try:

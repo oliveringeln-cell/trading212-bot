@@ -13,6 +13,8 @@ from sim.gegen.kandidat_a import signal, soll_fuer_handelstage
 from sim.uebung.quellen import zeit
 from sim.zielgewichte import NASDAQ_ETF
 
+TICKER = "SXRVd_EQ"     # so heißt der ETF bei Trading 212
+NACH_ORDER = 1.0        # Prozentpunkte. So nah muss er nach einer eigenen Order am Ziel sein. Ein Zehntel des Einsatzes gilt nur für Tage ohne Order
 GENAU = 2e-5            # Stück. Kleinere Unterschiede kommen vom Runden
 SPIEL = 0.3             # Prozentpunkte. Die Anteile in der Tagesmeldung sind gerundet, und Yahoo trifft den Kurs nicht ganz genau
 IM_BERICHT = re.compile(re.escape(NASDAQ_ETF) + r": Ziel (?:([\d.]+) %|\?), jetzt (?:([\d.]+) %|\?)")
@@ -58,6 +60,8 @@ def orders_pruefen(daten: dict, ab: date) -> tuple[list[dict], list[str]]:
     orders = sorted((o for o in orders if o["zeit"].date() >= ab), key=lambda o: o["zeit"])
     for o in orders:
         messen(o, next((b["grund"] for b in buch if b["nr"] == o["nr"]), ""), daten)
+        if o.get("ticker", TICKER) != TICKER or abs(o["kosten_bp"] or 0.0) > 100:
+            fehler.append(f"{o['zeit']:%Y-%m-%d} {o['seite']} in einem fremden Titel oder mehr als 1 % neben dem Kurs des ETF")
     return orders, fehler
 
 
@@ -88,6 +92,12 @@ def nach_kurs(anteil: float, faktor: float) -> float:
     return 100 * anteil * faktor / (100 - anteil + anteil * faktor)
 
 
+def erklaert(m: dict) -> bool:
+    """Kann diese Störmeldung erklären, warum er heute nicht gehandelt hat? Nicht, wenn sie nachts kam oder Trading 212 nur kurz weg war."""
+    ende = time(13) if (m["zeit"].month, m["zeit"].day) == (12, 30) else time(16)
+    return m["stoerung"] and m["zeit"].time() >= (ende if m["titel"] in ("API-Fehler", "Fehler") else time(9, 15))
+
+
 def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: list[float]) -> list[dict]:
     """Je Handelstag: Welches Ziel nannte der Bot, stimmt es, war er danach nah genug dran, und wenn nicht, hat er es gesagt?"""
     modus, minuten, aus = daten["modus"], daten["minuten"], []
@@ -95,7 +105,8 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
     schluss = {**daten["tage"]["close"].groupby(daten["tage"].index.date).last(), **minuten["close"].groupby(minuten.index.date).last()}
     lose = [(zeit(t["entry_time"]).date(), zeit(t["exit_time"]).date() if t["exit_time"] else date.max, t["quantity"])
             for t in daten["journal"] if t["yf_symbol"] == NASDAQ_ETF]
-    anteil, stueck, kurs, einsatz = 0.0, 0.0, 1.0, einsaetze[0]
+    notiert = sorted((ab, float(e[1])) for ab, was, _ in daten["zettel"] if (e := re.match(r"einsatz (\d+)", was)))      # ab diesem Morgen gilt er
+    anteil, stueck, kurs, einsatz, gestern = 0.0, 0.0, 1.0, einsaetze[0], None
     for d, voll in zip(alle, zweite_rechnung):
         heute, handel = [m for m in daten["meldungen"] if m["zeit"].date() == d], [o for o in orders if o["zeit"].date() == d]
         bericht = next((m for m in heute if m["titel"].startswith("Tagesmeldung")), None)
@@ -110,9 +121,14 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
             ziel = None                 # Er konnte heute nicht rechnen. Die Tagesmeldung zeigt dann noch das Ziel von gestern
         if geplant is not None:
             einsatz = modus["schwelle"] * 1000                       # die Schwelle ist ein Zehntel des Einsatzes
-        elif ziel and voll > 0:
+        elif laut_zettel := [e for ab, e in notiert if ab <= d]:
+            einsatz = laut_zettel[-1]
+        elif ziel and voll > 0:                                      # geraten: Ist der Bot nach einer Umstellung stehen geblieben, fällt es so nicht auf
             einsatz = min(einsaetze, key=lambda e: abs(ziel - e * voll / 100))
-        richtig = einsatz * voll / 100
+        richtig, gruende = einsatz * voll / 100, [m for m in heute if erklaert(m)]
+        if gruende and geplant is None and not handel and ziel is not None and ziel == gestern and abs(ziel - richtig) > genau:
+            ziel = None                 # Bot aus oder Trading 212 weg, und er hat es gemeldet: In der Tagesmeldung steht noch das Ziel von gestern
+        gestern = laut_bericht if laut_bericht is not None else gestern
 
         # 2) Anteil am Abend: aus der Tagesmeldung. Fehlt sie, aus dem Anteil von gestern, dem Kurs und den Stückzahlen im Journal
         neu, abend = sum(q for von, bis, q in lose if von <= d < bis), schluss.get(d, kurs)
@@ -124,9 +140,16 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
         damals = kurs_um(minuten, handel[-1]["zeit"] if handel else datetime.combine(d, time(9, 15), BERLIN))
         dabei, verlangt = nach_kurs(anteil, (damals or abend) / abend), richtig if ziel is None else ziel
         daneben, schwelle = abs(verlangt - dabei), einsatz / 10 if verlangt > 0 else 0.0
+        if verlangt > 0 and any(o["anlass"] == "Ziel" for o in handel):
+            schwelle = min(schwelle, NACH_ORDER)
+        kill = next((m["zeit"] for m in heute if m["titel"].startswith("KILL-SWITCH") and time(9) <= m["zeit"].time() < time(17)), None)
+        rest = kill and any(t["yf_symbol"] == NASDAQ_ETF and zeit(t["entry_time"]) < kill and (not t["exit_time"] or zeit(t["exit_time"]).date() > d)
+                            for t in daten["journal"])
         stoerungen = sorted({m["titel"] for m in heute if m["stoerung"]})
         aus.append(dict(tag=d, tagesmeldung="fehlt" if not bericht else "Warnung" if "WARNUNG" in bericht["titel"] else "ja", einsatz_pct=einsatz,
                         ziel_bot_pct=ziel, ziel_zweite_rechnung_pct=richtig, ziel_stimmt="" if ziel is None else "ja" if abs(ziel - richtig) <= genau else "nein",
-                        anteil_pct=dabei, daneben_punkte=daneben, schwelle_punkte=schwelle, orders=sum(o["anlass"] == "Ziel" for o in handel),
-                        ergebnis="erreicht" if daneben <= schwelle + SPIEL else "gemeldet" if stoerungen else "still", stoerungen=" / ".join(stoerungen)))
+                        anteil_pct=dabei, daneben_punkte=daneben, schwelle_punkte=schwelle,
+                        orders=sum(o["anlass"] == "Ziel" and not (o["seite"] == "Verkauf" and o["menge"] < o.get("bestellt", 0.0) - GENAU) for o in handel),
+                        ergebnis="Kill-Rest" if rest else "erreicht" if daneben <= schwelle + SPIEL else "gemeldet" if gruende else "still",
+                        stoerungen=" / ".join(stoerungen)))
     return aus

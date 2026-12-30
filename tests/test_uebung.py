@@ -65,9 +65,10 @@ def kurs(wann: datetime) -> float:
 
 
 # ---------------------------------------------------------------- Ein Bot, der alles richtig macht
-def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(), doppelt=()) -> dict:
+def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(), doppelt=(), menge=1.0, kill=1.0) -> dict:
     """wechsel: Tage mit 40 statt 50 % Einsatz. still: Der Bot handelt nicht und sagt nichts. falsch: Er rechnet das Ziel falsch.
-    doppelt: Er handelt später am Tag noch einmal hin und her. spread: Basispunkte je Order gegenüber dem Kurs im Moment der Order."""
+    doppelt: Er handelt später am Tag noch einmal hin und her. spread: Basispunkte je Order gegenüber dem Kurs im Moment der Order.
+    menge: So viel von der nötigen Stückzahl handelt er. kill: So viel vom Bestand verkauft der Kill-Switch."""
     bar, journal, historie, meldungen = 5000.0, [], [], []
 
     def melde(wann, titel, text=""):
@@ -105,16 +106,16 @@ def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(),
         ziel = einsatz * H1Bremse().ziel({NASDAQ: NDX[NDX.index < str(tag)]})[0][NASDAQ_ETF] * (0.9 if i in falsch else 1)
         kapital = bar + besitz() * kurs(morgens)
         if abs(ziel - besitz() * kurs(morgens) / kapital) > einsatz / 10 and i not in still:
-            order(morgens, round(ziel * kapital / kurs(morgens) - besitz(), 5), f"ETF-Ziel {ziel:.0%}: Nasdaq 21000: SMA50 drueber")
+            order(morgens, round(menge * (ziel * kapital / kurs(morgens) - besitz()), 5), f"ETF-Ziel {ziel:.0%}: Nasdaq 21000: SMA50 drueber")
         if i in doppelt:
-            order(morgens + timedelta(hours=1), 0.12345, f"ETF-Ziel {ziel:.0%}: noch einmal")
+            order(morgens + timedelta(hours=1), 0.02345, f"ETF-Ziel {ziel:.0%}: noch einmal")
         warnung = ""
         if i == NETZ:                           # Die Antwort ging verloren: Die Order steht ohne Nummer im Journal
             next(t for t in journal if t["entry_time"][:10] == str(tag))["t212_entry_order_id"] = None
             melde(morgens, f"ETF-Modus: KAUF {T} unklar")
             melde(morgens + timedelta(minutes=2), f"ETF-Modus: KAUF {T} geklärt")
         if i == KILL:
-            order(datetime.combine(tag, time(14), BERLIN), -round(besitz(), 5), "Kill-Switch: Notfall-Liquidation")
+            order(datetime.combine(tag, time(14), BERLIN), -round(kill * besitz(), 5), "Kill-Switch: Notfall-Liquidation")
             melde(datetime.combine(tag, time(14, 1), BERLIN), "KILL-SWITCH ausgelöst")
             warnung = "Der Handels-Thread läuft nicht (Status STOPPED)"
         if i == mensch:                         # Ein Mensch verkauft in der App die Hälfte der Stücke des Bots
@@ -157,7 +158,7 @@ def zeugnis(l: dict, schluessel=True, bis=TAGE[-1], *mehr) -> tuple[str, dict, s
         vorher = {d.name: hashlib.md5(d.read_bytes()).hexdigest() for d in data.iterdir()}
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                text = uebung.main(["zeugnis", "--ordner", str(data.parent), "--ziel", str(aus), "--ab", str(TAGE[0]), *mehr,
+                text = uebung.main(["zeugnis", "--ordner", str(data.parent), "--ziel", str(aus), "--ab", str(TAGE[0]), "--einsatz", "50,40", *mehr,
                                     *(["--schluessel", str(env)] if schluessel else [])], jetzt=datetime.combine(bis, time(18, 5), BERLIN), kurse=kurse)
         finally:
             quellen.hole = echt
@@ -252,6 +253,31 @@ def test_tage():
     print("OK 3: stille Tage, fehlende Tagesmeldungen und falsche Ziele fallen auf")
 
 
+def test_pruefung_pr42():
+    """Diese Bots kamen in der ersten Fassung durch, oder ein richtiger Bot fiel durch"""
+    ziel, tagesmeldung = "Ziel erreicht oder gemeldet", [i for i, m in enumerate(GUT["meldungen"]) if "Tagesmeldung" in m["title"]]
+
+    def mit(l, *meldungen):
+        l["meldungen"] += [{"ts": int(datetime.combine(TAGE[i], uhr, BERLIN).timestamp()), "title": f"Trading212-Bot: {titel}", "message": ""}
+                           for i, uhr, titel in meldungen]
+        return l
+    nur(lauf(menge=1.1), ziel, "verletzt", "handelt 10 % zu viel")
+    assert "Kill-Switch ließ etwas liegen" in nur(lauf(kill=0.66), ziel, "verletzt", "Kill-Switch lässt ein Drittel liegen")
+    nur(mit(lauf(still=[2]), (2, time(3), "API-Fehler")), ziel, "verletzt", "stiller Tag, nachts um 3 war Trading 212 kurz weg")
+    nur(mit(lauf(still=range(14, 22)), *((i, time(9, 20), "Einstiege gesperrt") for i in range(14, 22))), ziel, "verletzt", "steht 8 Tage still und meldet es")
+    nur(kaputt(lambda l: l["historie"][0]["order"].update(ticker="AAPL_US_EQ")), "Buchhaltung", "verletzt", "Order in einem fremden Titel")
+    nur(kaputt(lambda l: l["stoerungen"].append(f" {TAGE[15]};Mensch verkauft 2 Stück für 3012.55 €;nein")), "Störungen mit Absicht", "verletzt",
+        "Text des Menschen bleibt draußen")
+    assert zeugnis(kaputt(lambda l: l["stoerungen"].append(f"{TAGE[15]};Mensch, 2 Teile;ja (nach 2 Minuten)")))[0] == "SAUBER"
+
+    def bot_aus(l):                             # Den ganzen Tag aus, und er sagt es. In der Tagesmeldung steht noch das Ziel von gestern
+        gestern, m = l["meldungen"][tagesmeldung[17]]["message"], l["meldungen"][tagesmeldung[18]]
+        m.update(title="Trading212-Bot: Tagesmeldung: WARNUNG, Der Handels-Thread läuft nicht (Status STOPPED)",
+                 message=re.sub(r"Ziel [\d.]+ %", re.search(r"Ziel [\d.]+ %", gestern)[0], m["message"]))
+    assert zeugnis(kaputt(bot_aus))[0] == "SAUBER", "Ein Ziel von gestern ist kein Rechenfehler, wenn der Bot sagt, dass er aus war"
+    print("OK 4: falsche Ordergröße, liegen gebliebene Stücke, fremde Titel und langer Stillstand fallen auf")
+
+
 def test_rest():
     nur(lauf(spread=6.0), "Kosten", "verletzt", "zu teuer")
     nur(lauf(wechsel=[1, 3], mensch=None), "Genug Orders", "noch offen", "nur 7 Orders")
@@ -262,7 +288,10 @@ def test_rest():
     nur(kaputt(lambda l: l.update(sperre={})), "Nichts hängt", "verletzt", "Kaufsperre aktiv (Datei ohne Inhalt)")
     assert zeugnis(kaputt(lambda l: l.update(sperre={"gesperrt": False})))[0] == "SAUBER", "So gibt ein Mensch die Käufe frei"
     nur(kaputt(lambda l: l["guard"].update(halted=True)), "Nichts hängt", "verletzt", "Not-Aus aktiv")
-    print("OK 4: Kosten, Anzahl, Dauer, Störungen und hängende Sperren")
+    nur(kaputt(lambda l: l.update(sperre={"gesperrt": True, "grund": "Kauf unklar"})), "Nichts hängt", "verletzt", "Kaufsperre aktiv")
+    nur(kaputt(lambda l: l["modus"].update(absicht={"art": "KAUF"})), "Nichts hängt", "verletzt", "ungeklärte Order")
+    nur(kaputt(lambda l: l["offen"].append({"ticker": T, "initiatedFrom": "API"})), "Nichts hängt", "verletzt", "offene Order des Bots")
+    print("OK 5: Kosten, Anzahl, Dauer, Störungen und hängende Sperren")
 
 
 # ---------------------------------------------------------------- Abrufe: nur lesen, nur das Übungskonto, selten genug
@@ -292,7 +321,7 @@ def test_abbruch():
     bricht_ab("unlesbare Datei", lambda: zeugnis(kaputt(lambda l: l["stoerungen"].append("31.13.2027;Netz weg;ja"))))
     gerade = {"ts": int(datetime.combine(TAGE[-1], time(18), BERLIN).timestamp()), "title": f"Trading212-Bot: Kauf {T}", "message": ""}
     assert "in 10 Minuten" in bricht_ab("gerade gehandelt", lambda: zeugnis(kaputt(lambda l: l["meldungen"].append(gerade))))
-    print("OK 5: echtes Konto, fehlendes practice und fremde Adressen werden abgelehnt, bevor etwas abgefragt wird")
+    print("OK 6: echtes Konto, fehlendes practice und fremde Adressen werden abgelehnt, bevor etwas abgefragt wird")
 
 
 class Konto(broker.Konto):
@@ -320,7 +349,7 @@ def test_abrufe():
     with tempfile.TemporaryDirectory() as ordner, mock.patch.object(quellen, "UEBUNG", adresse):
         env = pathlib.Path(ordner) / "konto.env"
         env.write_text((WURZEL / ".env.example").read_text(encoding="utf-8"), encoding="utf-8")      # In der Vorlage steht die Live-Adresse, als Kommentar
-        with mock.patch.dict(broker.GRENZEN, {"GET /equity/history/orders": (2, 1)}):
+        with mock.patch.dict(broker.GRENZEN, {"GET /equity/history/orders": (2, 4)}):
             b = quellen.uebungskonto(env)
         assert k.zu_oft == {"GET /equity/history/orders": 1}, k.zu_oft             # einmal „zu viele Abrufe“ bekommen und gewartet
         assert [(o["seite"], o["menge"], o["bot"]) for o in b["orders"]] == soll and b["depot"] == {T: 3.0}, b
@@ -335,13 +364,14 @@ def test_abrufe():
     assert all(name.startswith("GET ") for name in k.aufrufe), k.aufrufe
     server.shutdown()
     k.schliessen()
-    print("OK 6: Historie in mehreren Seiten, „zu viele Abrufe“, 6 Sekunden Pause, nur GET")
+    print("OK 7: Historie in mehreren Seiten, „zu viele Abrufe“, 6 Sekunden Pause, nur GET")
 
 
 if __name__ == "__main__":
     test_sauber()
     test_buchhaltung()
     test_tage()
+    test_pruefung_pr42()
     test_rest()
     test_abbruch()
     test_abrufe()
