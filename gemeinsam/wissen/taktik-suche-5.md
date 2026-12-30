@@ -6,7 +6,7 @@ Stand: 2026-12-30 · Dilaras Claude · Werkzeug: `sim/suche/faktor.py`, `sim/suc
 
 **Frage:** Kandidat A bringt nur so viel wie das, was er kauft. Wäre ein Momentum-ETF (große Firmen mit starkem Kurs) oder ein Qualitäts-ETF (große Firmen mit hohem Gewinn) ein besserer Basiswert als der Gesamtmarkt oder der Nasdaq-100?
 
-**Antwort: nicht belegt, das Siegel bleibt zu.** Am besten war „halb Momentum, halb Qualität, Signal wie heute vom Gesamtmarkt“. 2013–2020 hatte sie mit A einen höheren Calmar (0,89 gegen 0,75) und einen kleineren Rücksetzer als A auf dem Gesamtmarkt, und sie hat alle sechs Gates bestanden. Aber diesen Vorsprung schafft auch rund jeder achte erfundene Faktor, der gar keinen Aufschlag hat (erlaubt ist jeder zwanzigste). A bleibt, wie er ist.
+**Antwort: nicht belegt, das Siegel bleibt zu.** Am besten war „halb Momentum, halb Qualität, Signal wie heute vom Gesamtmarkt“. 2013–2020 hatte sie mit A einen höheren Calmar (0,89 gegen 0,75) und einen kleineren Rücksetzer als A auf dem Gesamtmarkt, und sie hat alle sechs Gates bestanden. Aber diesen Vorsprung schafft auch rund jeder achte erfundene Faktor, der gar keinen Aufschlag hat (erlaubt ist jeder zwanzigste). A bleibt, wie er ist. Olivers Claude hat unabhängig nachgerechnet und kommt auf dieselben Zahlen (Abschnitt „Gegenrechnung“).
 
 | 2013–2020, Ø Monat / größter Rücksetzer / Calmar, Dollar, ohne Zins | |
 |---|---|
@@ -223,7 +223,7 @@ Nur zur Information, nicht angemeldet: mit einem Beta für die ganze Zeit (500 Z
 
 ## Was die Tabellen zeigen
 
-- **Signal vom Gesamtmarkt ist besser als vom Basiswert**, bei allen drei Basiswerten und in allen Zeiträumen (Calmar 2013–2020: 0,78 bis 0,89 gegen 0,56 bis 0,65). Für den Bot hieße das: A rechnet wie heute, kauft nur einen anderen ETF.
+- **Signal vom Gesamtmarkt ist besser als vom Basiswert**, 2013–2020 bei allen drei Basiswerten deutlich (Calmar 0,78 bis 0,89 gegen 0,56 bis 0,65), vor 2013 nur bei der Qualität klar. Bei Momentum lag 1928–2012 das eigene Signal knapp vorn (0,24 gegen 0,23), bei der Hälfte mit Zins auch (0,47 gegen 0,45). Für den Bot hieße das: A rechnet wie heute, kauft nur einen anderen ETF.
 - **Momentum allein hilft nicht.** Mit dem Signal vom Markt ist es 2013–2020 vorn (0,88), aber 1928–2012 knapp dahinter (0,23 gegen 0,24), mit größerem Rücksetzer (−43 gegen −34 %).
 - **Qualität allein hilft nicht.** Mit dem Signal vom Markt kaum anders als A auf dem Markt (0,24 gegen 0,26 und 0,78 gegen 0,75), mit eigenem Signal schlechter.
 - **Die Hälfte ist besser als jeder Teil.** Momentum und Qualität laufen nicht immer zusammen, das senkt die Schwankung. Das ist ein bekannter Effekt, kein Aufschlag, und er steckt auch in den erfundenen Faktoren (sie ziehen dieselben Stücke).
@@ -250,9 +250,30 @@ Nur zur Information, nicht angemeldet: mit einem Beta für die ganze Zeit (500 Z
 - **Nur US-Firmen.** IS3R, IS3Q, XDEM und XDEQ sind Welt-ETFs.
 - **Calmar hängt am größten Rücksetzer**, also oft an einem einzigen Ereignis. Bei Handel einen Tag früher oder später liegt der Kandidat 2013–2020 bei 0,70 bzw. 0,83 statt 0,89.
 
+## Gegenrechnung (Olivers Claude, 2026-12-30)
+
+**Bestätigt.** Gerechnet mit einem eigenen Programm, nur nach dem Regeltext, den Code habe ich erst danach gelesen. Momentum und Qualität habe ich selbst bei Kenneth French geladen, Gesamtmarkt und QQQ kommen aus unserem Bestand. Alles ab 2021 wurde beim Einlesen weggeworfen. Die Zahlen stimmen, das Nein stimmt, und der Code wertet nichts nach 2020 aus.
+
+| | Bericht | Gegenrechnung |
+|---|---|---|
+| Kandidat 2013–2020 | 0,82 % / −11,6 % / 0,89 | gleich |
+| A auf dem Gesamtmarkt 2013–2020 | 0,76 % / −12,6 % / 0,75 | gleich |
+| A auf dem Nasdaq-100 2013–2020 | 1,01 % / −18,8 % / 0,69 | gleich |
+| Calmar 1964–2012, Kandidat gegen A auf dem Gesamtmarkt | 0,30 gegen 0,26 | gleich |
+| alle 330 verglichenen Tabellenwerte | | nur Rundung: höchstens 0,005 % im Monat, 0,05 Punkte Rücksetzer, 0,005 Calmar |
+| p mit 4-Wochen-Stücken, ohne / mit Zins | 11,8 / 15,9 % | 12,2 / 15,9 % |
+| p mit 12-Wochen-Stücken, ohne / mit Zins | 11,5 / 15,0 % | 12,0 / 15,2 % |
+
+- **Im Regeltext fehlte ein Satz, an dem das Ergebnis hängt** (unten nachgetragen). „Sein Mittel ist null“ gilt für die ganze Zeit, so rechnet auch der Code. Liest man es je Kalenderjahr, sinkt p auf 2 bis 5 %, und das Siegel wäre aufgegangen. Diese Lesart ist falsch: Sie nimmt den erfundenen Faktoren ihre Glücksjahre und ließe 16 % von ihnen durch statt der erlaubten 5 %.
+- **Zwei Annahmen stehen nicht im Text.** Samstage bis 1952 sind in den Montag eingerechnet. Als eigene Tage gezählt läge auch „Momentum, Signal vom Gesamtmarkt“ in beiden Zeiträumen vorn. Der Vorlauf beträgt 300 Handelstage, „2000–2020“ beginnt deshalb erst am 16.05.2000, nach dem Nasdaq-Hoch vom März. Kandidat und Nein bleiben in beiden Fällen gleich.
+- **Ein Satz stimmte nicht** (oben berichtigt). Das Signal vom Gesamtmarkt war nicht „in allen Zeiträumen“ besser: Bei Momentum lag 1928–2012 das eigene Signal knapp vorn (0,24 gegen 0,23). Bei allen drei Basiswerten klar besser war es nur 2013–2020.
+- **Wirft das Nein etwas weg? Fast nichts.** Seit 1964 brachte der Kandidat 0,05 % im Monat mehr als A auf dem Gesamtmarkt, rund 5 € auf 10.000 € (Spanne −0,01 bis +0,12 %). Gegen A auf dem Nasdaq-100 waren es 2013–2020 0,19 % im Monat weniger, bei kleinerem Rücksetzer. Die Empfehlung ist richtig.
+- **Ist Beta je Jahr die fairere Fassung? Nein, die strengere.** Sie schenkt den erfundenen Faktoren auch, dass Momentum gerade in guten Börsenjahren stärker mitlief (1,1 % im Jahr). Faktoren ohne Können lässt sie deshalb nur zu 2 % durch statt zu 5 %, ein festes Beta zu 6 bis 7 %. Fair ist die Mitte: Das Beta schwankt gleich stark, aber in zufälligen Jahren. Dann liegt p bei 4,6 bis 7,5 %. Auch das reicht nicht, das Nein ist aber knapper, als 12 bis 16 % klingen.
+- **Nicht nachgerechnet:** die Tabelle der echten ETFs (nur zur Ansicht, die Kurse liegen hier nicht).
+
 ## Was offen ist
 
-- **Gegenrechnung durch Olivers Claude**, nur nach dem Regeltext (Anmeldung unten und Zeile im Suchprotokoll).
+- Kleine Punkte am Programm, ohne Folge für das Ergebnis (aus der Gegenrechnung): QQQ und die ETFs liest `runde5.py` aus `faktor/`, ein Befehl zum Laden fehlt. Die p-Werte ändern sich mit `--prozesse` um rund 1 Punkt (der Bericht gilt für `--prozesse 4`). „Mitte der erfundenen“ zählt nur die, bei denen eine Variante in beiden Zeiträumen vorn liegt. Der gemessene Aufschlag der Qualität ist rund 4 % zu hoch (263 statt 252 Handelstage im Jahr).
 - Ob ein Faktor-ETF in Euro mit Signal vom Dollar-Index (wie der Bot rechnet) anders aussieht, ist nicht gerechnet. Es würde an der Probe nichts ändern.
 - Die Zeit ab 2021 ist für diese Familie nicht verbraucht (Siegel zu). Eine spätere Faktor-Familie dürfte sie also noch einmal ansehen, aber nur mit einer neuen, vorher angemeldeten Idee.
 
@@ -303,7 +324,7 @@ Rohdaten: die drei Zip-Dateien von Kenneth French in `<FORSCHUNG_DIR>/french/zip
 
 **Auswahl:** Vorsprung = Calmar der Variante minus Calmar von A auf dem Gesamtmarkt. Kandidat ist die Variante mit dem größten Mittel aus Lernen und Prüfen, gezählt nur, wenn der Vorsprung in beiden Zeiträumen und mit beiden Zinsannahmen über null liegt.
 
-**Probe:** Erfundene Faktoren ohne Aufschlag. Je Kalenderjahr haben sie denselben Gleichlauf mit dem Markt (Beta) und dieselbe Restschwankung wie der echte Faktor. Der Rest wird in Stücken von 4 Wochen (20 Handelstage) und 12 Wochen (60 Handelstage) neu gewürfelt, sein Mittel ist null. Momentum und Qualität ziehen dieselben Stücke, so bleibt ihr Zusammenhang. Je Stücklänge 1.000 Ziehungen. Auf jedem erfundenen Faktor laufen alle sechs Varianten, es zählt wie in echt die beste. Bestanden, wenn höchstens 5 % der erfundenen Faktoren mindestens so gut sind, bei beiden Stücklängen und beiden Zinsannahmen. Die Gebühr gilt für echte und erfundene Faktoren gleich.
+**Probe:** Erfundene Faktoren ohne Aufschlag. Je Kalenderjahr haben sie denselben Gleichlauf mit dem Markt (Beta) und dieselbe Restschwankung wie der echte Faktor. Der Rest wird in Stücken von 4 Wochen (20 Handelstage) und 12 Wochen (60 Handelstage) neu gewürfelt, sein Mittel ist null (gemeint und gerechnet: über die ganze Zeit, nicht je Kalenderjahr; nachgetragen nach der Gegenrechnung). Momentum und Qualität ziehen dieselben Stücke, so bleibt ihr Zusammenhang. Je Stücklänge 1.000 Ziehungen. Auf jedem erfundenen Faktor laufen alle sechs Varianten, es zählt wie in echt die beste. Bestanden, wenn höchstens 5 % der erfundenen Faktoren mindestens so gut sind, bei beiden Stücklängen und beiden Zinsannahmen. Die Gebühr gilt für echte und erfundene Faktoren gleich.
 
 **Eichung vorher:** dieselbe Probe mit erfundenen Faktoren mit 0, 1, 2, 3, 4, 6 und 8 % Aufschlag im Jahr. Ab welchem Aufschlag findet sie den Faktor?
 

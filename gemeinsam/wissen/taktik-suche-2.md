@@ -1,6 +1,6 @@
 # Taktik-Suche 2: „Geteiltes Konto“ und „Trend je Anlage“
 
-Stand: 2026-12-28 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md`
+Stand: 2026-12-30 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md`
 
 ## Kurzfassung
 
@@ -39,7 +39,7 @@ Stand: 2026-12-28 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md`
 - **Unter 10 % Rücksetzer blieb D seit 2013 nur mit halbem Einsatz,** und dann bleiben rund 0,6 % pro Monat.
 - Keine der 42 Varianten schaffte 1 % pro Monat bei höchstens 15 % Rücksetzer, weder 2013–2020 noch 1972–2020. D verfehlt es 2013–2020 um 0,1 Punkte.
 
-**Empfehlung:** A bleibt erste Wahl. Er bringt seit 2013 dasselbe mit einem ETF statt sechs und mit 27 statt 39 Aufträgen im Jahr. D wäre vor allem eine Absicherung gegen einen langen Nasdaq-Absturz. Als drittes Papierkonto neben A und H1 lohnt er sich, sobald Dilaras Claude ihn nachgerechnet hat und alle sechs ETFs am Übungskonto bestätigt sind (US-Staatsanleihen in Euro haben wir dort nicht gefunden). Eilig ist das nicht. Kein echtes Geld, das entscheidet Dilara.
+**Empfehlung:** A bleibt erste Wahl. Er bringt seit 2013 dasselbe mit einem ETF statt sechs und mit 27 statt 39 Aufträgen im Jahr. D wäre vor allem eine Absicherung gegen einen langen Nasdaq-Absturz. Dilaras Claude hat ihn nachgerechnet und bestätigt (`gegenrechnung-d.md`), seit 2026-12-30 hat er ein eigenes Papierkonto (siehe „Papierhandel“). Kein echtes Geld, das entscheidet Dilara.
 
 Begriffe: *Rücksetzer* = Verlust vom letzten Hoch. *Calmar* = Jahresrendite geteilt durch größten Rücksetzer, höher ist besser. *Gates* = die sechs Mindestanforderungen aus `suchregeln.md`. *Zufallsmarkt* = echte Kursstücke, neu zusammengewürfelt, sodass es keine langen Trends mehr gibt. *p* = Anteil der Suchen auf Zufallsmärkten, die mindestens so gut abschneiden. *Siegel* = Kurse ab 2021, die je Familie nur einmal angesehen werden dürfen.
 
@@ -238,7 +238,9 @@ Keine der 20 geprüften Varianten besteht 2013–2020 die Gates. Alle scheitern 
 
 ## Sind alle nötigen ETFs bei Trading 212 in Euro handelbar?
 
-**Fünf von sechs ja, beim sechsten (US-Staatsanleihen) ist es offen.** Geprüft nur über die Websuche (Stand 2026-12-27): „ja“ heißt, dort steht eine eigene Seite für diesen ETF an Xetra. Öffnen konnten wir die Seiten nicht, Trading 212 sperrt automatische Abrufe. Am Konto ist nichts geprüft.
+**Ja, alle sechs** (am 2026-12-28 am Konto abgefragt, nur lesend: `gegenrechnung-d.md` und `etf-liste.csv`). IUSM gibt es dort in Euro nicht an Xetra, sondern an der Euronext Amsterdam.
+
+Der Rest dieses Abschnitts ist der ältere Stand vom 2026-12-27, geprüft nur über die Websuche: „ja“ heißt, dort steht eine eigene Seite für diesen ETF an Xetra. Öffnen konnten wir die Seiten nicht, Trading 212 sperrt automatische Abrufe. Am Konto ist nichts geprüft.
 
 | ETF | wofür | in `etf-liste.csv` (über die API bestätigt) | eigene Seite bei Trading 212, Xetra, Euro |
 |---|---|---|---|
@@ -252,7 +254,6 @@ Keine der 20 geprüften Varianten besteht 2013–2020 die Gates. Alle scheitern 
 - **Ersatz mit demselben Inhalt:** Denselben Fonds gibt es dort in London, in Pfund ([IBTM](https://www.trading212.com/trading-instruments/invest/IBTM.GB)). Dafür fallen [0,15 % Währungsgebühr](https://helpcentre.trading212.com/hc/en-us/articles/360018909758-What-is-the-FX-fee-Invest-Stocks-ISA) je Order an. Weil D die Anleihen selten handelt, wären das nur rund 0,04 % des Kontos im Jahr.
 - **Andere Anleihen in Euro sind nicht dasselbe:** Mit Euro-Staatsanleihen ([EUNH](https://www.trading212.com/trading-instruments/invest/EUNH.DE)) käme D 2013–2020 auf einen Calmar von 0,79, ganz ohne Anleihen auf 0,82. Beides liegt unter Halten (0,84), das Gate wäre verfehlt. Ab 2021 wären beide etwas besser gewesen (je 1,29 statt 1,21).
 - US-Staatsanleihen in Euro an Xetra gibt es dort als [VGTY](https://www.trading212.com/trading-instruments/invest/VGTY.DE) (alle Laufzeiten). Nicht gerechnet, den Fonds gibt es [erst seit Februar 2016](https://www.justetf.com/de-en/etf-profile.html?isin=IE00BZ163M45).
-- Vor einem Papierlauf also die vier fehlenden ETFs einmal über die API abfragen und in `etf-liste.csv` eintragen.
 
 ## Ehrliche Grenzen
 
@@ -273,11 +274,21 @@ Keine der 20 geprüften Varianten besteht 2013–2020 die Gates. Alle scheitern 
 9. **Gute Zeiten zählen hier viel.** Seit 2013 lief der Nasdaq außergewöhnlich gut. Von 2000 bis 2009 hätte D nur 0,13 % pro Monat gebracht.
 10. **Nicht enthalten:** Steuern, Zinsen auf Bargeld und der echte Abstand zwischen An- und Verkaufskurs der sechs ETFs. Gerechnet sind überall 0,1 % je Rundreise. Bei doppelten Kosten bleiben rund 0,03 % pro Monat weniger.
 
+## Papierhandel (Code seit 2026-12-30)
+
+D hat ein eigenes Papierkonto (`d_geteilt`) neben A, A mit halbem Einsatz, H1 und Halten. Nur virtuelles Geld. Die Regel steht in `sim/zielgewichte.py` (`GeteiltesKonto`), das Konto in `sim/etf_papier.py`. Dort im Kopf steht auch, was bei fehlenden Kursen passiert.
+
+- **Er rechnet wie der Regeltext.** Alle Prüfpunkte oben kommen genau heraus, mit den Forschungsdateien und mit frischen Kursen von Yahoo. Auch jede einzelne Order und jeder Kontostand stimmen mit der Gegenrechnung (`sim/gegen/kandidat_d.py`) überein.
+- **Regel 9 ist eingebaut** (kein frischer Eröffnungskurs: zum Schluss handeln). Die vier anderen Konten nehmen dann den Vortagesschluss, wie bisher. Bei D wären das 2013–2020 1,038 statt 1,036 % pro Monat.
+- **Ausschüttungen** (nur IUSM, im Mai und im November) werden am Ausschüttungstag zu zusätzlichen Stücken, als hätte man das Geld sofort wieder angelegt. Gehandelt und bewertet wird zum echten Kurs.
+- **Fehlende Tageskerzen:** Am Morgen des 2026-12-30 fehlten bei Yahoo der 18. und der 29.12., für alle sechs ETFs. Der Ersatz aus 5-Minuten-Kerzen klappt bei allen sechs. IUSM wird selten gehandelt, an 13 von 60 Tagen nach 17 Uhr gar nicht mehr. Dann gilt sein letzter Handel an diesem Tag. Kommt gar nichts, versucht der Abendlauf es eine Viertelstunde lang. Danach rechnet er ohne die Kerze und sagt es.
+- **Die Rotation entscheidet genau einmal im Monat,** am Abend des letzten Handelstags. Die Entscheidung steht im Konto. Sonst hätte eine spätere kleine Korrektur von Yahoo in rund 3 von 100 Monaten mitten im Monat einen Tausch ausgelöst.
+- **Einmal am Abend auf einem PC:** `python -m sim.etf_papier abend` rechnet alle fünf Konten ab. Dazu gibt es `bericht`, `abgleich` und `backtest`. Das läuft seit dem 2026-12-30 jeden Abend auf Olivers PC (`betrieb.md`).
+
 ## Was offen ist
 
-- **Gegenrechnung von D** durch Dilaras Claude, nur nach dem Regeltext oben, ohne den Code anzusehen (wie bei H1 und A).
-- **ETFs bestätigen:** EXS1, 4GLD, IUSM und XEON einmal über die API des Übungskontos abfragen und in `etf-liste.csv` eintragen. Fehlt IUSM wirklich, muss vor dem Papierlauf feststehen, womit es ersetzt wird.
-- **Papierhandel:** Für D gibt es in `sim/` noch keinen Code. Er braucht sechs ETFs und Bruchteile von Anteilen.
+- **Papierlauf ansehen:** Er zeigt, ob die Regel sauber läuft. Ob D besser ist als A, zeigt er in ein paar Monaten nicht.
+- **Im Bot selbst** gibt es D nicht, nur im Papierhandel.
 - Die Siegel von B, C und E sind noch zu. Wer dort weitersucht, meldet eine neue Familie an und legt den Maßstab vorher fest.
 - **Nicht empfohlen:** weiter an D drehen (anderer Anteil, anderer Tag). Die versiegelten Kurse sind für D verbraucht, jede weitere Anpassung wäre Schönrechnen.
 
