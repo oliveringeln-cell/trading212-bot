@@ -86,7 +86,7 @@ def _schwelle(S: dict) -> list[str]:
     return out
 
 
-def _welten(W: dict) -> list[str]:
+def _welten(W: dict, alle: bool = True) -> list[str]:
     out, gruppen = [], {}
     for k, x in W.items():
         rho, stueck, g = k.split("|")
@@ -97,8 +97,9 @@ def _welten(W: dict) -> list[str]:
         out += tabelle(["Kursanstieg im Jahr", "Vorsprung im Mittel", "in 90 % der Fälle", "vor A", "in der Größe aus dem Namen: Ø Monat gegen A", "in 90 % der Fälle", "größter Rücksetzer in der Mitte / in 1 von 20 Fällen", "über 10 %"],
                        [[prozent(g), z(x["mittel"][i], 3, True), f"{z(x['quantile'][0][i], 2, True)} bis {z(x['quantile'][4][i], 2, True)}", p(x["ueber_null"][i]), z(x["name_mittel"][i], 3, True),
                          f"{z(x['name_quantile'][0][i], 2, True)} bis {z(x['name_quantile'][2][i], 2, True)}", f"{z(x['dd'][1][i], 1)} / {z(x['dd'][0][i], 1)} %", p(x["not_aus"][i])] for g, x in zeilen])
-        out += ["Alle Varianten, Vorsprung im Mittel / Ø Monat gegen A in der Größe aus dem Namen", ""] + tabelle(
-            ["Kursanstieg im Jahr", *NAMEN], [[prozent(g), *(f"{z(a, 3, True)} / {z(b, 3, True)}" for a, b in zip(x["mittel"], x["name_mittel"]))] for g, x in zeilen])
+        if alle:
+            out += ["Alle Varianten, Vorsprung im Mittel / Ø Monat gegen A in der Größe aus dem Namen", ""] + tabelle(
+                ["Kursanstieg im Jahr", *NAMEN], [[prozent(g), *(f"{z(a, 3, True)} / {z(b, 3, True)}" for a, b in zip(x["mittel"], x["name_mittel"]))] for g, x in zeilen])
     return out
 
 
@@ -151,7 +152,7 @@ def _einzelheiten(E: dict) -> list[str]:
     return out
 
 
-def bloecke(H, B, S, E, P=None, W=None, C=None) -> str:
+def bloecke(H, B, S, E, P=None, W=None, C=None, W2=None) -> str:
     """Alle Tabellen aus den Ergebnissen, wie sie in den JSON-Dateien stehen."""
     out = [f"Kandidat, vorher festgelegt: {K}", ""]
     if P:
@@ -162,6 +163,8 @@ def bloecke(H, B, S, E, P=None, W=None, C=None) -> str:
     out += ["## Größe aus dem Namen: Ø Monat / größter Rücksetzer / Calmar", "", *_groesse(H), "## Wie viel hängt nur am Kursanstieg?", "", *_abschlag(B), *_schwelle(S)]
     if W:
         out += ["## Wenn Bitcoin nur noch wenig steigt oder nur schwankt", "", *_welten(W)]
+    if W2:
+        out += ["## Dasselbe, aber Bitcoin schwankt nur noch halb so stark (nachträglich gerechnet)", "", *_welten(W2, False)]
     if P:
         out += ["## Die zwei Proben", "", *_proben(P)]
     if C:
@@ -170,7 +173,7 @@ def bloecke(H, B, S, E, P=None, W=None, C=None) -> str:
 
 
 def text() -> str:
-    H, B, S, E, P, W, C = (protokoll.lade(FAMILIE, n) for n in ("haupt", "abschlag", "schwelle", "einzelheiten", "proben", "welten", "eichung"))
+    H, B, S, E, P, W, C, W2 = (protokoll.lade(FAMILIE, n) for n in ("haupt", "abschlag", "schwelle", "einzelheiten", "proben", "welten", "eichung", "welten_ruhig"))
     if not (H and B and S and E):
         raise SystemExit("Noch nichts gerechnet: python -m sim.suche.runde8 rechnen")
-    return bloecke(H, B, S, E, P, W, C)
+    return bloecke(H, B, S, E, P, W, C, W2)

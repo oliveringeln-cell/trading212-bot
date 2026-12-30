@@ -418,10 +418,12 @@ gesehen, alt = [], L.wege_erfunden
 L.wege_erfunden = lambda s, *a, **kw: (gesehen.append(s), alt(s, *a, **kw))[1]
 with contextlib.redirect_stdout(io.StringIO()):
     Z = ablage(r8.zufallswelten(L, 20, stufen=(0.0, 0.5)))
+    Z2 = ablage(r8.zufallswelten(L, 20, (0.0,), (0.0,), 0.5))
     L.wege_erfunden = alt
     C = ablage(r8.eichen(L, 60, 20, 4, (0, 150), {"nur Anstieg, 130 %": dict(mehr=1.3), "Regel weiß 20 Tage voraus": dict(voraus=20)}))
 j = bc._bereich(L.kalender, *r8.PRUEFEN)
-assert len(gesehen) == len(Z) == 8 and all(np.allclose(np.exp(s[j].sum((0, 1)) / (L.kalender.stunden[j].sum() / 8766)) - 1, g, atol=1e-9) for s, g in zip(gesehen, [0.0, 0.5] * 4))       # jeder Markt steigt genau so viel wie verlangt
+assert len(gesehen) == 10 and len(Z) == 8 and all(np.allclose(np.exp(s[j].sum((0, 1)) / (L.kalender.stunden[j].sum() / 8766)) - 1, g, atol=1e-9) for s, g in zip(gesehen, [0.0, 0.5] * 4 + [0.0] * 2))       # jeder Markt steigt genau so viel wie verlangt
+assert len(Z2) == 2 and np.allclose(gesehen[8][:, 1], 0.5 * gesehen[0][:, 1], atol=1e-9) and np.allclose(gesehen[9], 0.5 * gesehen[2], atol=1e-9)                                                      # halbe Schwankung: jeder Schritt halb so groß
 assert C["b"]["Regel weiß 20 Tage voraus"]["vorsprung"][GANZ] > C["null"]["4 Wochen"][GANZ]["mitte"][i] and C["marke"]["ganze Zeit"] == max(C["null"][x][GANZ]["q95"][i] for x in r8.STUECKE)
 
 
@@ -443,7 +445,7 @@ for nr, f in verdirb:
     u = r8.urteil(*x)
     assert [k for k, v in enumerate(u["bedingungen"].values()) if not v] == [nr] and not u["siegel_auf"], (nr, u)
 u = r8.urteil(H, B, P, X)
-T = rt.bloecke(H, B, S, X, P, Z, C)
+T = rt.bloecke(H, B, S, X, P, Z, C, Z2)
 assert len(u["bedingungen"]) == 8 and all(f"| {k} | " in T for k in u["bedingungen"]) and not re.search(r"\bnan\b|None|\binf\b", T) and all(q.name in T for q in V)
 spalten = None
 for zeile in T.split("\n"):                                                      # jede Tabelle hat überall gleich viele Spalten

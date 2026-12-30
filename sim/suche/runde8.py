@@ -407,15 +407,15 @@ def mit_gleichlauf(L: Lage, y: np.ndarray, rho: float) -> np.ndarray:
     return z
 
 
-def zufallswelten(L: Lage, n: int = 1000, gleichlauf=(0.0, 0.4), stufen=STUFEN) -> dict:
+def zufallswelten(L: Lage, n: int = 1000, gleichlauf=(0.0, 0.4), stufen=STUFEN, schwankung: float = 1.0) -> dict:
     """Dieselben Wochen neu gewürfelt, aber jeder Markt steigt im Jahr um genau so viel wie angegeben (0 = nach acht Jahren steht der Kurs, wo er angefangen hat).
-    gleichlauf: Korrelation der Tagesrenditen mit dem Nasdaq-ETF. Zurück kommen Vorsprung und Folgen fürs Konto, je Variante."""
+    gleichlauf: Korrelation der Tagesrenditen mit dem Nasdaq-ETF. schwankung: 0,5 = jeder Schritt halb so groß. Zurück kommen Vorsprung und Folgen fürs Konto, je Variante."""
     out, st, mass = {}, L.st[GANZ], L.mass[GANZ]
     z, h = bc._bereich(L.kalender, *PRUEFEN), np.divide(L.kalender.stunden, bc.JAHR_H)[:, :, None]
     for rho in gleichlauf:
         for stueck, wochen in STUECKE.items():
             y = L.erfunden(n, wochen, np.random.default_rng([SAAT, 5, wochen]))
-            y = mit_gleichlauf(L, y, rho) if rho else y
+            y = np.multiply(mit_gleichlauf(L, y, rho) if rho else y, schwankung)
             eigen = y[z].sum((0, 1)) / float(h[z].sum())
             for g in stufen:
                 w = L.wege_erfunden(np.subtract(y, np.multiply(h, eigen - np.log1p(g))))
@@ -589,6 +589,7 @@ def main(argv=None) -> int:
         sichern("proben", proben(L))
     if schritt in ("welten", "alles"):
         sichern("welten", zufallswelten(L))
+        sichern("welten_ruhig", zufallswelten(L, schwankung=0.5))                       # nachträglich ergänzt, nur Bericht
     if schritt in ("text", "alles"):
         from sim.suche.runde8_text import text
         print(text())
