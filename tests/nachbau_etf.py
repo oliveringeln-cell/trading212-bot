@@ -953,7 +953,7 @@ class Lauf:
         w = self.w
         if w.sperre.exists() and (sofort or self.z.random() < 0.3):
             if not self.unterwegs():
-                self.nachgekauft_umbuchen(self.abweichung())
+                self.nachgekauft_umbuchen(w.b.bot - w.journal)      # auch wenig: Er traegt die Zahl ein, die der Bot nennt
             unbekannt = w.b.bot - w.journal
             if (self.rest_eur > 1 or unbekannt * w.b.kurs > 1) and 1e-6 < unbekannt <= self.rest_erlaubt() and not self.unterwegs():
                 w.b.bot, w.b.mensch = round(w.b.bot - unbekannt, 9), round(w.b.mensch + unbekannt, 9)
@@ -1095,6 +1095,7 @@ class Lauf:
         b = self.w.b
         if 0 < diff <= b.aufgefuellt + 1e-6:
             b.bot, b.mensch = round(b.bot - diff, 9), round(b.mensch + diff, 9)
+            b.aufgefuellt = max(b.aufgefuellt - diff, 0.0)
             return True
         return False
 

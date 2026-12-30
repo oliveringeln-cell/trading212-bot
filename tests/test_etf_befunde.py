@@ -3100,6 +3100,105 @@ def kill_verkauft_nichts_und_sagt_es():
     return urteil(schlimm, f"{len(schlimm)} von 2: {schlimm}")
 
 
+# ------------------------------------------------------------------------------------------------ Zufallsrunde 6, 30.12.2026
+@fall
+def orders_rund_um_das_speichern():
+    """Zaehlt eine Order des Menschen schon zu der Zahl in data/eigene_bestaende.json, oder kam sie danach? Der Bot vergleicht die Zeiten. Die der Datei
+    kommt von diesem Rechner, die der Order von Trading 212. Ging die Uhr hier nach, zaehlte ein eben eingetragener Kauf noch einmal. Beim naechsten
+    Kauf trug der Bot dafuer eigene Stuecke aus, als haette der Mensch sie verkauft (Saat 613101). Ging sie vor, uebersah er einen Verkauf
+    gleich nach dem Speichern. Genauso falsch war es, wenn der Mensch die Zahl schon vor dem Kauf eintrug oder etwas verkaufte und gleich zurueckkaufte."""
+    erst = [2.0, "2", -2.0, "warten"]                       # Er hat zwei Stueck, traegt sie ein und verkauft sie eine halbe Stunde spaeter
+    ablaeufe = [
+        ("Uhr richtig", 0, 0.0, 4.0, [*erst, 1.5, "1.5", 2.5]),
+        ("Uhr richtig, 0,5 des Bots verkauft", 0, 0.5, 2.5, [*erst, 1.5, "1.5", -2.0, 2.5]),
+        ("Uhr geht nach", -660, 0.0, 4.0, [*erst, 1.5, "1.5", 2.5]),
+        ("Uhr geht nach, 0,5 des Bots verkauft", -660, 0.5, 2.5, [*erst, 1.5, "1.5", -2.0, 2.5]),
+        ("Uhr geht vor", 660, 0.0, 4.0, [*erst, 1.5, "1.5", 2.5]),
+        ("Uhr geht vor, 0,5 des Bots verkauft", 660, 0.5, 2.5, [*erst, 1.5, "1.5", -2.0, 2.5]),
+        ("Uhr ging nach und ist wieder gestellt", -660, 0.0, 4.0, [*erst, 1.5, "1.5", "stellen", 2.5]),
+        ("Uhr ging vor und ist wieder gestellt", 660, 0.0, 4.0, [*erst, 1.5, "1.5", "stellen", 2.5]),
+        ("Zahl vor dem Kauf eingetragen", 0, 0.0, 4.0, [*erst, "1.5", 1.5, 2.5]),
+        ("alle und 0,5 des Bots verkauft, gleich zurueckgekauft", 0, 0.0, 3.0, [2.0, "2", -2.5, 2.5, 1.0]),
+        ("alle und 0,5 des Bots verkauft, weniger zurueckgekauft", 0, 0.5, 3.2, [2.0, "2", -2.5, 2.2, 1.0]),
+    ]
+    schlimm, runden = [], 0
+    for name, versatz, weg, seine, schritte in ablaeufe:    # weg: so viele Stuecke des Bots fehlen am Ende, seine: so viele eigene hat der Mensch dann
+        for neustart in (False, True):
+            w, d = welt((3, 0)), folge(2)
+            tag(w, d[0])
+            hatte = w.b.bot
+            w.uhr(d[0], 600)
+            Rechner.verstellen(versatz)
+            for was in schritte:                            # eine Zahl = so viele handelt er, ein Text = diese Zahl traegt er ein
+                Uhr.vor(120)
+                if was == "warten":
+                    Uhr.vor(1800)
+                elif was == "stellen":
+                    Rechner.verstellen(-Rechner.versatz)
+                elif isinstance(was, str):
+                    eigene_eintragen(w, float(was))
+                else:
+                    w.b.mensch_handelt(was)
+            if neustart:
+                w.neustart()
+            w.tick(20)
+            name += ", Neustart" if neustart else ""
+            lage(w, f"[{name}]")
+            gemerkt = w.journal
+            Rechner.verstellen(-Rechner.versatz)
+            eigene_eintragen(w, seine)                      # die Uhr stimmt wieder, die Datei auch
+            tag(w, d[1], n=14)
+            lage(w, "naechster Tag"); ablauf(w)
+            gesagt = sum("außerhalb des Bots verkauft" in x for _, _, x in w.meldungen)
+            runden += 1
+            if abs(gemerkt - (hatte - weg)) > 1e-4 or abs(w.b.mensch - seine) > 1e-4 or abs(w.b.bot) > 1e-4 or w.lose or gesagt != (weg > 0):
+                schlimm.append(f"{name}: Bot hatte {hatte:g}, im Journal danach {gemerkt:g} (soll {hatte - weg:g}), am naechsten Tag Bot {w.b.bot:g}, "
+                               f"Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll {seine:g}), {gesagt} Mal gemeldet")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
+@fall
+def kill_gleich_nach_teilverkauf_neben_uneingetragenen():
+    """Kill-Switch in der Sekunde, in der der Bot einen Teil verkauft hat. Das Depot zeigt diesen Verkauf noch nicht, und die Order des Kill-Switch kommt nie
+    an. Am naechsten Tag entscheidet der Bestand. Haelt ein Mensch eigene Stuecke, die er nicht eingetragen hat, hielt der Bot den ersten Verkauf
+    fuer einen Teil des zweiten und trug dieselben Stuecke noch einmal aus. Sie blieben fuer immer liegen (Saat 610354)."""
+    schlimm, runden = [], 0
+    for mensch in (0.0, 0.7):
+        for spaet in (0, 20, 60):                           # so viele Sekunden hinkt das Depot nach
+            for neustart in (False, True):
+                w, d = welt((3, 2, 2)), folge(3)
+                tag(w, d[0])
+                hatte = w.b.bot
+                w.uhr(d[0], 700)
+                if mensch:
+                    w.b.mensch_handelt(mensch)
+                w.tick(6)
+                w.b.verzug.update(pos=spaet)
+                w.b.antwort = ["normal", "post_timeout_weg"]
+                w.uhr(d[1], 560)
+                gleich_nach_der_order(w)
+                rest = w.b.bot
+                r = w.e.kill()
+                name = f"Mensch {mensch:g}, Depot {spaet} s spaeter{', Neustart' if neustart else ''}"
+                sag(f"   [{name}] {r}")
+                w.b.verzug.update(pos=0)
+                if neustart:
+                    w.neustart()
+                else:
+                    w.e._stop_event.clear()
+                w.e._pause_event.set()                      # nur klaeren, nichts Neues kaufen
+                w.tick(20)
+                tag(w, d[2], n=14)
+                lage(w, "naechster Tag"); ablauf(w)
+                runden += 1
+                orders = [round(q, 5) for _, q, _ in w.b.posts]
+                if not 0 < rest < hatte or w.b.bot > rest or abs(w.journal - w.b.bot) > 1e-4 or w.zustand["notverkauf"] or w.b.mensch != mensch:
+                    schlimm.append(f"{name}: Bot {hatte:g} -> {rest:g} -> {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g}, Orders {orders}, {r}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
 # ------------------------------------------------------------------------------------------------ kleine Konten
 @fall
 def kleine_konten():
