@@ -266,37 +266,46 @@ entfernen() {
   sag "Verschoben nach $weg (samt Journal und Zugangsdaten)"
 }
 
-# authorized_keys entscheidet, wer auf den Server kommt. Deshalb: neue Fassung daneben schreiben, nachzählen, dass keine andere Zeile
-# fehlt, die alte als authorized_keys.vorher aufheben, erst dann tauschen.
+# authorized_keys entscheidet, wer auf den Server kommt. Deshalb: neue Fassung daneben schreiben, mit einem zweiten Werkzeug nachzählen,
+# dass kein anderer Schlüssel fehlt, die alte mit Datum aufheben, erst dann tauschen.
+# LC_ALL=C und -a: Steht irgendwo in der Datei ein Zeichen, das kein Text ist, gibt grep sonst keine einzige Zeile aus.
+nur_lesen()  { LC_ALL=C grep -aF "$LESEN" "$1" || true; }               # die Zeile des Lesezugangs
+ohne_lesen() { LC_ALL=C grep -avF "$LESEN" "$1" || true; }              # alle anderen Zeilen
+gueltige()   { { ssh-keygen -lf "$1" 2>/dev/null || true; } | awk '{print $2}' | sort; }     # Fingerabdrücke der Schlüssel, die SSH darin erkennt
+
 schluessel_tauschen() {                 # $1 = neue Zeile für den Lesezugang oder nichts
-  local datei=$HOME/.ssh/authorized_keys neu
+  local datei=$HOME/.ssh/authorized_keys neu bleibt lesend
   neu=$(mktemp "$datei.XXXXXX")
-  { grep -vF "$LESEN" "$datei" || true; if [ -n "$1" ]; then echo "$1"; fi; } > "$neu"
-  if [ ! -s "$neu" ] || ! diff <(grep -vF "$LESEN" "$datei") <(grep -vF "$LESEN" "$neu") >/dev/null; then
+  ohne_lesen "$datei" > "$neu"
+  bleibt=$(gueltige "$neu")
+  if [ -z "$bleibt" ]; then rm -f "$neu"; stop "In authorized_keys bliebe kein Schlüssel für die normale Anmeldung. Nichts geändert."; fi
+  lesend=$(nur_lesen "$datei" | gueltige /dev/stdin)
+  if [ "$(gueltige "$datei" | { grep -vxF -- "$lesend" || true; })" != "$bleibt" ]; then
     rm -f "$neu"; stop "authorized_keys ließ sich nicht sauber ändern. Nichts geändert."
   fi
-  cp -p "$datei" "$datei.vorher"
+  if [ -n "$1" ]; then echo "$1" >> "$neu"; fi
+  cp -p "$datei" "$datei.vorher-$(date +%Y%m%d-%H%M%S)"
   mv "$neu" "$datei"
 }
 
 lesezugang() {
   [ ! -t 0 ] || stop "Der öffentliche Schlüssel kommt aus der Eingabe: lesezugang < DATEI.pub"
-  local zeile quelle sonst
+  local zeile quelle datei=$HOME/.ssh/authorized_keys
   quelle=$(dirname "$SKRIPT")/nur_lesen.sh
   [ -f "$quelle" ] || stop "nur_lesen.sh fehlt neben diesem Skript. Nichts geändert."
   zeile=$(tr -d '\r')
   [[ $zeile =~ ^ssh-ed25519\ [A-Za-z0-9+/=]{60,100}(\ [A-Za-z0-9@._-]+)?$ ]] ||
     stop "Das ist kein öffentlicher ed25519-Schlüssel (eine Zeile, beginnt mit ssh-ed25519). Nichts geändert."
-  [ -s "$HOME/.ssh/authorized_keys" ] || stop "authorized_keys fehlt. Nichts geändert."
+  [ -s "$datei" ] || stop "authorized_keys fehlt. Nichts geändert."
   # Steht derselbe Schlüssel schon ohne Einschränkung da, gilt die erste Zeile, und er dürfte weiter alles.
-  sonst=$(grep -vF "$LESEN" "$HOME/.ssh/authorized_keys" || true)
-  if grep -qF "$(cut -d' ' -f2 <<<"$zeile")" <<<"$sonst"; then
+  if [ "$(ohne_lesen "$datei" | { LC_ALL=C grep -acF -- "$(cut -d' ' -f2 <<<"$zeile")" || true; })" != 0 ]; then
     stop "Dieser Schlüssel darf auf dem Server schon mehr. Für den Lesezugang einen eigenen erzeugen. Nichts geändert."
   fi
   sudo install -m 755 -o root -g root "$quelle" "$LESEN"
   # restrict: kein Tunnel, kein Terminal, keine Weitergabe des Schlüssels. command: Egal, was der Aufrufer schickt, es läuft nur das.
   schluessel_tauschen "restrict,command=\"$LESEN\" $zeile"
   sag "Lesezugang eingetragen. Er kann nur: status, daten"
+  sag "Diese Verbindung bitte offen lassen und in einem zweiten Fenster prüfen, dass die normale Anmeldung noch geht. Falls nicht: Die vorige Fassung liegt daneben, authorized_keys.vorher-DATUM."
 }
 
 lesezugang_weg() {

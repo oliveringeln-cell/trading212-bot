@@ -133,6 +133,7 @@ schritt "lesezugang: ein eigener Schlüssel, der nur nachsehen darf"
 sudo systemctl start ssh
 mkdir -p ~/.ssh; chmod 700 ~/.ssh
 for s in haupt lesen lesen2; do ssh-keygen -q -t ed25519 -N '' -C "$s" -f "$W/$s"; done
+printf '# Rest aus PowerShell: \0s\0s\0h\0\n# falscher Umlaut: \374\n' >> ~/.ssh/authorized_keys      # Zeichen, die kein Text sind: Daran darf kein Schlüssel verloren gehen
 printf '%s' "$(cat "$W/haupt.pub")" >> ~/.ssh/authorized_keys      # absichtlich ohne Zeilenumbruch am Ende: Der nächste Schlüssel darf nicht daran kleben
 chmod 600 ~/.ssh/authorized_keys
 SSH_WIE=(-o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new)
@@ -140,30 +141,41 @@ fern() { ssh -n -i "$W/$1" "${SSH_WIE[@]}" "$USER@127.0.0.1" "${@:2}"; }
 muss test "$(fern haupt 'echo da')" = da
 darf_nicht "kein öffentlicher" bot lesezugang < "$W/lesen"         # der private Schlüssel
 darf_nicht "darf auf dem Server schon mehr" bot lesezugang < "$W/haupt.pub"
+cp ~/.ssh/authorized_keys "$W/vorher.keys"
 bot lesezugang < "$W/lesen.pub"
 muss test "$(fern haupt 'echo da')" = da                           # der eigentliche Zugang geht noch
+muss cmp <(head -c "$(stat -c %s "$W/vorher.keys")" ~/.ssh/authorized_keys) "$W/vorher.keys"       # alles andere steht Byte für Byte noch da
+echo '{"ts": '"$(date +%s)"', "title": "Probe", "message": "Eigenkapital 4321.00 (Hoch 4800.00)"}' | als tee -a "$ZIEL/data/notifications.jsonl" >/dev/null
 muss test "$(stat -c '%a %U %G' /usr/local/sbin/uebungsbot-lesen)" = "755 root root"
 fern lesen | tee "$W/lesen.txt"
 muss grep -q "Umgebung: PRACTICE" "$W/lesen.txt"
 muss grep -q "Warnungen und Fehler im Log" "$W/lesen.txt"
 muss grep -q "Dienst tradebot-uebung: active" "$W/lesen.txt"
-if grep -qiE "probe-geheim|bargeld" "$W/lesen.txt"; then echo "SCHLÜSSEL ODER KONTOSTAND IM STATUS"; false; fi
+muss grep -q "Eigenkapital –" "$W/lesen.txt"
+if grep -qiE "probe-geheim|bargeld|4321|4800" "$W/lesen.txt"; then echo "SCHLÜSSEL ODER KONTOSTAND IM STATUS"; false; fi
 fern lesen daten > "$W/lesen.tar"
 tar -tf "$W/lesen.tar" | tee "$W/inhalt.txt"
 muss grep -qx "journal.db" "$W/inhalt.txt"
 if grep -qE "env|[.]log" "$W/inhalt.txt"; then echo "ZU VIEL IM PAKET"; false; fi
 mkdir "$W/gelesen"; tar -xf "$W/lesen.tar" -C "$W/gelesen"
+if grep -raq "probe-geheim" "$W/gelesen"; then echo "SCHLÜSSEL IM PAKET"; false; fi
 muss test "$(python3 -c "import sqlite3; print(sqlite3.connect('$W/gelesen/journal.db').execute('pragma integrity_check').fetchone()[0])")" = ok
 ALT=$(prozess)
 darf_nicht "darf nur nachsehen" fern lesen "sudo systemctl stop tradebot-uebung"
 darf_nicht "darf nur nachsehen" fern lesen "status; id"
 darf_nicht "darf nur nachsehen" fern lesen "cat $ZIEL/.env"
-darf_nicht "darf nur nachsehen" fern lesen "/usr/lib/openssh/sftp-server"
+muss scp -q -i "$W/haupt" "${SSH_WIE[@]}" "$USER@127.0.0.1:/etc/hostname" "$W/kopie"          # mit dem normalen Schlüssel geht Kopieren
+darf_nicht "darf nur nachsehen" scp -i "$W/lesen" "${SSH_WIE[@]}" "$USER@127.0.0.1:/etc/hostname" "$W/kopie2"
+darf_nicht "darf nur nachsehen" scp -i "$W/lesen" "${SSH_WIE[@]}" "$W/kopie" "$USER@127.0.0.1:/tmp/untergeschoben"
+muss test ! -e /tmp/untergeschoben
 muss test "$(prozess)" = "$ALT"
-ssh -n -N -i "$W/lesen" "${SSH_WIE[@]}" -L 9999:127.0.0.1:8010 "$USER@127.0.0.1" >/dev/null 2>&1 & TUNNEL=$!
-sleep 3
-if curl -s -o /dev/null --max-time 5 http://127.0.0.1:9999/api/status; then echo "DER TUNNEL GEHT"; false; fi
-kill $TUNNEL 2>/dev/null || true
+# Erst zeigen, dass derselbe Tunnel mit dem normalen Schlüssel geht. Sonst wäre der nächste Schritt auch bei einem Tippfehler grün
+tunnel() { ssh -n -N -i "$W/$1" "${SSH_WIE[@]}" -L 9999:127.0.0.1:8010 "$USER@127.0.0.1" >/dev/null 2>&1 & TUNNEL=$!; sleep 3; }
+durch_den_tunnel() { curl -s -o /dev/null --max-time 5 http://127.0.0.1:9999/api/status; }
+tunnel haupt; muss durch_den_tunnel
+kill $TUNNEL; wait $TUNNEL 2>/dev/null || true
+tunnel lesen; if durch_den_tunnel; then echo "DER TUNNEL GEHT"; false; fi
+kill $TUNNEL 2>/dev/null || true; wait $TUNNEL 2>/dev/null || true
 bot lesezugang < "$W/lesen2.pub"                                   # ein neuer Schlüssel ersetzt den alten
 muss test "$(grep -c uebungsbot-lesen ~/.ssh/authorized_keys)" = 1
 darf_nicht "Permission denied" fern lesen status
@@ -172,6 +184,11 @@ bot lesezugang_weg
 darf_nicht "Permission denied" fern lesen2 status
 muss test "$(fern haupt 'echo da')" = da
 muss test ! -e /usr/local/sbin/uebungsbot-lesen
+muss cmp ~/.ssh/authorized_keys <(cat "$W/vorher.keys"; echo)      # wieder genau wie vorher, nur mit Zeilenumbruch am Ende
+cp ~/.ssh/authorized_keys "$W/sichern.keys"
+echo "restrict,command=\"/usr/local/sbin/uebungsbot-lesen\" $(cat "$W/lesen.pub")" > ~/.ssh/authorized_keys   # nur noch der Lesezugang steht darin
+darf_nicht "kein Schlüssel für die normale Anmeldung" bot lesezugang_weg
+cp "$W/sichern.keys" ~/.ssh/authorized_keys
 
 export PROBE_TESTS="test_engine_paths test_swing"   # ab hier reichen die kurzen Tests
 schritt "aktualisieren: gute Fassung"

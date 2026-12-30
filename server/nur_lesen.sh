@@ -2,8 +2,10 @@
 # Nachsehen, sonst nichts. Auf dem Server hängt dieses Skript fest an einem eigenen SSH-Schlüssel („Lesezugang“,
 # angelegt mit uebungsbot.sh lesezugang). Wer den Schlüssel hat, kann genau zwei Dinge:
 #
-#   status   Server, Dienste, Stand des Übungs-Bots, letzte Warnungen. Kein Kontostand, kein Schlüssel.
-#   daten    data/ des Übungs-Bots als tar, für das Zeugnis (python -m sim.uebung). Die .env liegt nicht darin.
+#   status   Server, Dienste, Stand des Übungs-Bots, letzte Warnungen. Kein Schlüssel, und kein Kontostand. (Aus Stückzahl, Kurs und Ziel
+#            ließe er sich ausrechnen. Es ist Spielgeld.)
+#   daten    data/ des Übungs-Bots als tar, für das Zeugnis (python -m sim.uebung). Die .env liegt nicht darin, Kontostände schon.
+#            Das Paket gehört also nie ins Repo. Bricht der Befehl ab, ist es unvollständig: Rückgabewert prüfen.
 #
 # Starten, stoppen oder ändern geht damit nicht, auch kein Tunnel zum Dashboard. Deshalb braucht der Schlüssel keine
 # Passphrase, und ein Programm darf damit alle paar Stunden nachsehen.
@@ -73,6 +75,7 @@ with tempfile.TemporaryDirectory() as ordner, tarfile.open(fileobj=sys.stdout.bu
 EOF
 }
 
+sudo -n true 2>/dev/null || { echo "sudo verlangt hier ein Passwort, damit geht der Lesezugang nicht" >&2; exit 3; }
 # SSH_ORIGINAL_COMMAND ist, was am anderen Ende hinter der Adresse steht. Es wird nur verglichen, nie ausgeführt.
 case "${SSH_ORIGINAL_COMMAND:-status}" in
   status) status ;;
