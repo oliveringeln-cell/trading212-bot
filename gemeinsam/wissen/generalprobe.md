@@ -63,6 +63,7 @@ Nach jedem Baustein wird verglichen:
 | 2026-12-30 | `abc847a` (wie oben, #35 jetzt mit `4fcce84`), Windows. Gleicher Bot-Code wie `39d020c`, der Stand für den Übungslauf (PR #43) | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 55 Minuten |
 | 2026-12-30 | `1cadc76`, `bdaa004` und `d5d6ed8` (wie oben, #35 mit Teil 15, 17 und 18), Windows | kurz, drei Handelstage | dreimal **alles in Ordnung**: je 72 Prüfungen, 8 Programmstarts, 56 Minuten |
 | 2026-12-30 | `f5f655a` (wie oben, #35 mit Teil 19), Windows. Gleicher Bot-Code wie `61d7541`, **der fertige Stand von PR #43** | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 56 Minuten |
+| 2026-12-30 | `39d020c` (PR #43, Stand vom Morgen), Windows | **ein Handelstag in echter Zeit**, 8:50 bis 14:12 Uhr | **alles in Ordnung**: 54 Prüfungen, 5 Programmstarts. Vor 9:15 kein Handel, Kauf um 9:20 Uhr, danach in fünf Stunden keine einzige unerwünschte Order |
 
 Gemessen in diesen Läufen: Verkauf eines Menschen nach 2 bis 3 Minuten ausgetragen, unbekannte Stücke nach 1 bis 2 Minuten gemeldet, Rückfrage nach 11 Minuten, Kill-Switch fertig nach 10 bis 47 Sekunden. Eine Order ohne Antwort fand der Bot nach einer Minute wieder. Anfragen an Trading 212: rund 4 in der Minute.
 

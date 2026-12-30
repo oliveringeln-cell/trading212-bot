@@ -47,7 +47,6 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 ## Betrieb
 - [ ] **Sauberer Bot auf dem Server bis 2027-01-03**, der mit der bis dahin besten Taktik handelt (Ziel Oliver 2026-12-27). Der Reihe nach: Härtung und ETF-Modus geprüft, Replay und Mutationstests grün, Start mit dem Übungskonto (erledigt 2026-12-30), Umzug auf den Server (erledigt 2026-12-30, 14:00), jetzt: sauberer Übungslauf ab 2027-01-04 (was „sauber“ heißt und das Zeugnis dazu: `wissen/uebungslauf.md`, Vorschlag, **Dilara entscheidet**). Echtes Geld erst auf Dilaras Ansage im Chat, erst Mac aus, dann Server an. (in Arbeit: Oliver, COS-Thread)
 - [ ] **Übungsbot auf dem Server, Skripte (PR #27):** Einrichten, Umschalten, Zurücknehmen, Status. Ändert am Server nichts, solange niemand sie dort startet. Fertig, alle zehn Punkte aus dem Review von Dilaras Claude sind drin, Generalprobe auf einem Ubuntu-Rechner von GitHub bestanden. Seit 2026-12-30 auf dem Server im Einsatz, kommen mit PR #43 nach `main`. Offen: PR #49 (ein zweiter Schlüssel, der nur nachsehen darf, dann muss Oliver nicht jedes Mal die Passphrase eingeben). (in Arbeit: Oliver, COS-Thread)
-- [ ] Spread von SXRV am Übungskonto oder in der App messen (gerechnet wird mit 0,1 % je Rundreise). Handelbar in EUR, Bruchteile bis 5 Nachkommastellen, ab 1 €: geprüft 2026-12-27.
 - [ ] Oliver: Dashboard auf dem Server einmal per SSH-Tunnel ansehen (Dienst läuft seit 2026-12-14 ohne Handel).
 - [ ] Dilaras Zugang zum Server: Sie erzeugt einen eigenen SSH-Schlüssel und schickt nur den öffentlichen Teil.
 - [ ] Dilara: prüfen, ob das alte GitHub-Token, das in einem Screenshot zu sehen war, gelöscht ist.
@@ -57,6 +56,7 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf in `wissen/betrieb.md`).
 
 ## Erledigt
+- 2026-12-30 **Spread von SXRV gemessen** (Xetra, 9:00 bis 14:00 Uhr, 116 Abrufe bei Yahoo): im Mittel 0,026 % für Kauf und Verkauf zusammen, um 9:15 Uhr genauso viel wie mittags. Gerechnet wird mit 0,1 %, das ist also vorsichtig. Andere: XNAS und EQQQ 0,03 bis 0,05 %, SXR8 0,02 %, EXS1 0,03 bis 0,05 %, 4GLD 0,04 %. Der erste Kauf im Übungskonto kam genau zum Kaufkurs der Börse. Grenze: ein einziger, ruhiger Tag. Ob Trading 212 später etwas aufschlägt, zeigt der Punkt „Kosten“ im Zeugnis.
 - 2026-12-30 **Übungsbot auf den Server umgezogen** (14:00, nur Spielgeld, auf Olivers Ansage). Eingerichtet mit `server/uebungsbot.sh`, alle sieben Tests dort grün. Der Server bekommt von Yahoo dieselben Kurse wie der PC und rechnet dasselbe Ziel aus.
 - 2026-12-30 PR #46 gemergt: Kandidat D hat ein eigenes Papierkonto, und ein Befehl rechnet alle fünf ETF-Papierkonten am Abend ab. Läuft auf Olivers PC (`wissen/betrieb.md`).
 - 2026-12-30 Dilara: Practice-API-Schlüssel (Übungskonto) für den Server erzeugt und direkt an Oliver übergeben (Bestätigung im Chat). Seit 2026-12-30, 14:00, auf dem Server eingetragen.
