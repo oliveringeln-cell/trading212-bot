@@ -230,7 +230,7 @@ python -m sim.suche pruefen marktbreite        Gates, Kandidat wählen
 python -m sim.suche zufall marktbreite --n 1000 [--zusatzprobe | --verschiebung | --vertauschung]
 python -m sim.suche bericht marktbreite        alle Tabellen zu einer Familie, auch alle Varianten einzeln
 python -m sim.suche.eichung                    erfundene Warner durch den ganzen Ablauf (nur Information)
-python tests/test_suche3.py
+python tests/test_suche3.py [--gruendlich]     Prüfungen: schnell gut eine Minute, gründlich 13 Minuten
 ```
 
 Neu in `sim/suche/`: `breite.py` (Marktbreite aus Einzelaktien), `warner.py` (Kennzahlen, wann ist was bekannt, Zufallsproben), `runde3.py` (Vergleich mit A), `eichung.py` und die drei Familien. An den Familien A bis E hat sich nichts geändert: Ihre Zufallsmärkte sind bitgenau dieselben (`tests/test_suche3.py`), und die Suchen zu A und D haben vor und nach dem Umbau dieselben Zahlen ergeben.
