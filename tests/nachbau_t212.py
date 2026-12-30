@@ -342,8 +342,10 @@ class T212:
         ganz = o["filledQuantity"] * (1 if o["quantity"] > 0 else -1)            # Verkaeufe mit Minuszeichen (gemessen 2026-12-28)
         return {"order": {**order, "filledQuantity": ganz}, "fill": {"id": o["id"] * 100, "type": "TRADE", "price": o["_kurs"], "quantity": ganz}}
 
+    schluessel = "test"                               # ein anderer heisst: anderes Konto, oder ein neuer Schluessel fuer dasselbe
+
     def client(self):
-        c = Trading212Client("test", "test", "https://demo.invalid/api/v0")
+        c = Trading212Client(self.schluessel, "test", "https://demo.invalid/api/v0")
         c._client = httpx.Client(base_url="https://demo.invalid/api/v0", transport=httpx.MockTransport(self.handler))
         return c
 

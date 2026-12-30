@@ -73,9 +73,8 @@ _DEFAULT_MARKET = "US"
 ANDERES_KONTO = ("Der Ordner data/ gehört zu einem anderen Konto bei Trading 212 als die Schlüssel in der .env. Der Bot handelt hier nicht, und "
                  "der Kill-Switch verkauft nichts nach diesem Journal. Neues Konto: Bot beenden, den Ordner data/ umbenennen (nicht löschen) "
                  "und neu starten. Ist es doch dasselbe Konto: data/konto.json löschen.")
-KEINE_KONTONUMMER = ("Trading 212 nennt seit dem Programmstart keine Kontonummer. Der Bot weiß deshalb nicht, ob der Ordner data/ zu diesem "
-                     "Konto gehört. So lange kauft und verkauft er nichts, offene Trades schützt nur der Stop im Markt. Er fragt in jedem "
-                     "Durchlauf wieder.")
+KEINE_KONTONUMMER = ("Der Bot weiß nicht, ob der Ordner data/ zu diesem Konto gehört: Den Schlüssel in der .env kennt er noch nicht, und Trading 212 "
+                     "nennt gerade keine Kontonummer dazu. ")
 KILL_LAEUFT = ("Kill-Switch läuft. Das dauert meist unter einer Minute, manchmal ein paar Minuten. Bitte das Programm so lange nicht beenden, "
                "das Ergebnis steht dann hier.")
 UHR_FALSCH_AB_S = 100     # so viele Sekunden darf die Uhr dieses Rechners von der bei Trading 212 abweichen (siehe _uhr_falsch). Unter 120 bleiben
@@ -147,6 +146,9 @@ class BotEngine:
         self._ohne_fremd = 0                              # Durchlaeufe in Folge ganz ohne unbekannte Stuecke
         self._teil_fehlt: dict[str, int] = {}             # Ticker -> Durchlaeufe in Folge, in denen dem Bot ein Teil seiner Stuecke fehlt
         self._beleg_unsicher: dict[str, int] = {}         # Ticker -> so oft war ein Verkauf von Hand nur halb belegt (siehe _handverkauf_buchen)
+        # Ticker -> ((Stueck im Depot, eigene laut Datei, Stueck des Bots), seit wann es so ist, so oft hat die Order-Historie das nicht erklaert).
+        # Nur Titel, bei denen die drei Zahlen nicht zusammenpassen (siehe _verkauf_offen)
+        self._stand: dict[str, tuple[tuple[float, float, float], float, int]] = {}
         self.ruhe_grund = ""                              # warum gerade nichts gekauft wird (fuer die Anzeige). Leer = nichts spricht dagegen
         self._sperr_text: Optional[str] = None            # der Teil davon, um den sich ein Mensch kuemmern muss
         self._kill_fehler: Optional[str] = None           # was beim letzten Kill-Switch schiefging, steht bis zum Start im Dashboard
@@ -158,6 +160,7 @@ class BotEngine:
         self._equity_guard_ram: Optional[dict] = None     # Stand des Not-Aus, falls equity_guard.json nicht schreibbar ist
         self._equity_vorher: Optional[float] = None       # Kontowert im Durchlauf davor (siehe _equity_kill_halt)
         self._konto: Optional[str] = None                 # Fingerabdruck des Kontos, zu dem die Schluessel gehoeren (siehe _konto_passt)
+        self._konto_zuletzt: dict = {}                    # was zuletzt in data/konto.json stand (siehe _konto_lesen)
         self._ohne_kontonummer = 0                        # so viele Durchlaeufe in Folge war er nicht zu bekommen
         self._selten_gemeldet: dict[str, float] = {}      # Meldungen, die sonst jede Minute kaemen (siehe _notify_selten)
         self._settings_gut: Optional[dict] = None         # letzter gueltiger Stand der Einstellungen (siehe _einstellungen)
@@ -180,6 +183,7 @@ class BotEngine:
         self._swing_last_summary = 0.0
         self._fx_cache: dict[str, tuple[str, float]] = {}              # Waehrungspaar -> (Datum, Instrument->Konto-Faktor)
         self._etf = None                                               # ETF-Modus (app/etf_modus.py), erst bei Bedarf angelegt
+        self._etf_sperre = threading.RLock()                           # und nur einmal (siehe _etf_modus)
         self._etf_warnung = ""                                         # Tag der letzten Warnung "ETF-Bestand ohne Verwaltung"
 
     # ------------------------------------------------------------------
@@ -214,16 +218,7 @@ class BotEngine:
             return
         knopf, zeit = self._letzter_schalter() if auto else ("start", "")
         if knopf == "kill":
-            offen = sorted({t["ticker"] for t in self.journal.get_all_open_trades()})
-            text = f"Zuletzt wurde der Kill-Switch gedrückt ({zeit}). Der Bot bleibt aus, bis jemand im Dashboard auf Start drückt."
-            if offen:
-                text += f" Im Journal ist noch offen: {', '.join(offen)}. Bitte in der App nachsehen."
-            unterwegs = self._noch_unterwegs()
-            if unterwegs:
-                text += f" Als das Programm endete, war noch unterwegs: {'; '.join(unterwegs)}."
-            logger.warning("Kein Auto-Start: %s", text)
-            self.state.set_error(text)
-            notify("Trading212-Bot: bleibt nach dem Neustart aus", text)
+            self._bleibt_aus(f"Zuletzt wurde der Kill-Switch gedrückt ({zeit}).", immer=True)
             return
         # Nach dem Kill-Switch erst den alten Durchlauf und den Notverkauf zu Ende kommen lassen. Nie zwei Bot-Threads zugleich.
         alt, kills = self._thread, self._kills
@@ -256,6 +251,34 @@ class BotEngine:
         if knopf == "pause":
             notify("Trading212-Bot: Pause gilt weiter", f"Der Bot läuft nach dem Neustart wieder. Er war pausiert ({zeit}) und kauft deshalb "
                    "nichts, bis jemand im Dashboard auf Fortsetzen drückt. Offene Trades verwaltet er.")
+
+    def ohne_auto_start(self) -> None:
+        """Programmstart mit auto_start=false: Der Bot bleibt aus, das ist so gewollt. Gemeldet wird es nur, wenn noch etwas offen ist, um das
+        sich jetzt niemand kuemmert."""
+        knopf, zeit = self._letzter_schalter()
+        self._bleibt_aus(f"Zuletzt wurde der Kill-Switch gedrückt ({zeit})." if knopf == "kill" else "auto_start steht auf false.", immer=False)
+
+    def _bleibt_aus(self, grund: str, immer: bool) -> None:
+        """Das Programm laeuft wieder, der Bot nicht: sagen, was dabei liegen bleibt."""
+        offen, unterwegs = self._offene_titel(), self._noch_unterwegs()
+        if not (immer or offen or unterwegs):
+            return
+        text = f"{grund} Der Bot bleibt aus, bis jemand im Dashboard auf Start drückt."
+        if offen:
+            text += f" Im Journal ist noch offen: {offen}. Bitte in der App nachsehen."
+        if unterwegs:
+            text += f" Als das Programm endete, war noch unterwegs: {'; '.join(unterwegs)}."
+        logger.warning("Kein Auto-Start: %s", text)
+        self.state.set_error(text)
+        notify("Trading212-Bot: bleibt nach dem Neustart aus", text)
+
+    def _offene_titel(self) -> str:
+        """Was laut Journal noch offen ist, fuer Meldungen."""
+        try:
+            return ", ".join(sorted({t["ticker"] for t in self.journal.get_all_open_trades()}))
+        except Exception:      # dann soll nicht auch noch die Meldung ausfallen
+            logger.exception("Journal nicht lesbar.")
+            return "unbekannt, data/journal.db ist nicht lesbar"
 
     def _noch_unterwegs(self) -> list[str]:
         """Orders, deren Ausgang beim Ende des Programms noch offen war, in Worten fuer den Menschen. Endet es mitten im Kill-Switch, steht
@@ -310,12 +333,17 @@ class BotEngine:
             frei = self._order_lock.acquire(timeout=self._KILL_WARTEZEIT_S)
             self._kill_nachholen = not frei
             try:
-                passt = self._konto_passt() is not False      # nicht pruefbar: Der Notverkauf geht vor
+                passt = self._konto_passt(not_aus=True)
                 etf = self._kill_etf(settings, frei) if passt else ([], [])
-                offen = ([ANDERES_KONTO] if not passt else self._kill_kauf_klaeren(settings, bool(etf and etf[1])) if frei else
+                offen = ([ANDERES_KONTO] if passt is False else
+                         [KEINE_KONTONUMMER + ("Weil es ausdrücklich verlangt war, hat er trotzdem alles verkauft, was im Depot liegt. Sein Journal "
+                                               "bleibt, wie es war." if liquidate_all else
+                                               f"Er hat deshalb nichts verkauft. Laut Journal ist noch offen: {self._offene_titel() or 'nichts'}. "
+                                               "Bitte gleich noch einmal drücken oder in der App verkaufen.")]
+                         if passt is None else self._kill_kauf_klaeren(settings, bool(etf and etf[1])) if frei else
                          ["Ein Kauf oder Verkauf des Bots läuft noch (Verbindung?). Was dabei noch gekauft wird, verkauft der "
                           "Bot danach selbst. Bitte in der App prüfen."])
-                closed, errors = self._liquidate_positions(liquidate_all, settings, etf)
+                closed, errors = self._liquidate_positions(liquidate_all, settings, etf, bool(passt))
                 errors = offen + errors + (self._kill_stops_pruefen() if passt else [])
             except Exception as exc:      # sollte nie vorkommen. Aber dann muss es jemand erfahren, statt dass hier fuer immer „läuft“ steht
                 logger.exception("Kill-Switch abgebrochen.")
@@ -523,8 +551,12 @@ class BotEngine:
             if passt is None:
                 self.ruhe_grund = "Trading 212 nennt die Kontonummer nicht"
                 if self._ohne_kontonummer >= 5:      # ein, zwei Mal ist ein Aussetzer
-                    self._sperr_text = KEINE_KONTONUMMER
-                    self._notify_selten("kontonummer", "Trading212-Bot: Kontonummer fehlt, der Bot ruht", KEINE_KONTONUMMER, settings, 6 * 3600)
+                    ohne = sorted({t["ticker"] for t in self.journal.get_all_open_trades()
+                                   if not ist_etf_trade(t) and self.broker_stops.record(t["ticker"]) is None})
+                    self._sperr_text = (KEINE_KONTONUMMER + "So lange kauft und verkauft er nichts, auch nicht mit dem Kill-Switch. Offene Trades "
+                                        "schützt nur der Stop im Markt. Er fragt in jedem Durchlauf wieder."
+                                        + (f" Keinen Stop im Markt hat {', '.join(ohne)}. Bitte in der App nachsehen." if ohne else ""))
+                    self._notify_selten("kontonummer", "Trading212-Bot: Kontonummer fehlt, der Bot ruht", self._sperr_text, settings, 6 * 3600)
             else:
                 self.ruhe_grund, self._sperr_text = "anderes Konto als bisher", ANDERES_KONTO
                 self._notify_selten("konto", "Trading212-Bot: anderes Konto als bisher", ANDERES_KONTO, settings, 24 * 3600)
@@ -681,42 +713,78 @@ class BotEngine:
         except Exception:
             logger.warning("Ohne Kontostand liessen sich auch die Stops nicht pruefen, es schuetzt der Stop im Markt.", exc_info=True)
 
-    def _konto_passt(self) -> Optional[bool]:
+    def _konto_lesen(self, datei) -> tuple[str, dict]:
+        """Inhalt von data/konto.json. Virenscanner, Backup oder ein voller Datentraeger koennen sie unlesbar machen, oft nur fuer einen Moment. Dann
+        gilt, was dieser Prozess zuletzt darin gelesen hat, sonst die Kopie daneben (konto.json.bak). Zaehlte sie sofort als kaputt, entschiede
+        das Depot (siehe _konto_passt), und haelt ein Mensch im anderen Konto denselben Titel, passte es scheinbar.
+        Fehlt sie, hat ein Mensch sie geloescht: Dann gilt beides nicht mehr."""
+        zustand, inhalt = state_file.lesen(datei)
+        if zustand != state_file.FEHLT and not inhalt.get("konto"):
+            zustand, inhalt = state_file.KAPUTT, self._konto_zuletzt or state_file.lesen(state_file.sicherung(datei))[1]
+        self._konto_zuletzt = inhalt if inhalt.get("konto") else {}
+        return zustand, self._konto_zuletzt
+
+    def _konto_schreiben(self, datei, inhalt: dict) -> None:
+        try:
+            for ziel in (datei, state_file.sicherung(datei)):
+                state_file.schreiben(ziel, inhalt, mit_sicherung=False)
+            self._konto_zuletzt = inhalt
+        except Exception:
+            logger.warning("data/konto.json nicht schreibbar, naechster Versuch im naechsten Durchlauf.", exc_info=True)
+
+    def _konto_passt(self, not_aus: bool = False) -> Optional[bool]:
         """Gehoeren Journal, Stops und Zustand in data/ zu dem Konto, dessen Schluessel in der .env stehen? Nach einem Wechsel im selben
         Ordner (erst Uebungskonto, dann echtes Geld) hielte der Bot Stuecke eines Menschen fuer seine und wuerde sie verkaufen. In
-        data/konto.json steht nur ein Fingerabdruck, nie die Kontonummer.
-        None = gerade nicht pruefbar, meist weil Trading 212 die Nummer seit dem Programmstart noch nicht genannt hat. Dann laesst der Bot
-        den Durchlauf aus und fragt im naechsten wieder. Eine einzige Stoerung reichte sonst, um im falschen Konto zu handeln. So lange
-        schuetzt der Stop im Markt. Nur der Kill-Switch verkauft auch dann. Einmal bekannt, gilt die Nummer bis zum Programmende.
-        Ist die Datei unlesbar, entscheidet das Depot: Liegt dort nichts von dem, was im Journal offen ist, gilt es als anderes Konto, bis
-        ein Mensch nachgesehen und die Datei geloescht hat."""
+        data/konto.json stehen nur Fingerabdruecke, nie die Kontonummer oder der Schluessel.
+        Ein Schluessel gehoert immer zu genau einem Konto: Ist es noch derselbe, passt es, ohne nachzufragen. Bei einem neuen entscheidet
+        die Kontonummer.
+        None = nicht pruefbar, weil Trading 212 zu einem neuen Schluessel die Nummer nicht nennt. Dann laesst der Bot den Durchlauf aus und
+        fragt im naechsten wieder, und auch der Kill-Switch verkauft nichts: Eine einzige Stoerung reichte sonst, um im falschen Konto zu
+        handeln. Einmal bekannt, gilt die Nummer bis zum Programmende.
+        Ohne die Datei (erster Start, oder ein Mensch hat sie geloescht) gehoert data/ zu dem Konto, dessen Schluessel gerade gelten.
+        Sind sie und ihre Kopie unlesbar, entscheidet das Depot: Liegt dort nichts von dem, was im Journal offen ist, gilt es als anderes Konto,
+        bis ein Mensch nachgesehen und die Datei geloescht hat. Wirft, wenn dann auch das Depot nicht abrufbar ist.
+        not_aus: Der Kill-Switch verkauft nur dann nicht, wenn etwas gegen dieses Konto spricht: ein anderes Konto oder ein anderer Schluessel in der
+        Datei, oder ein Depot ohne alles, was im Journal steht. Eine Stoerung allein haelt ihn nicht auf. Er schreibt die Datei auch nicht."""
         if self.dry_run:
+            return True
+        datei = JOURNAL_DB_FILE.parent / "konto.json"
+        zustand, inhalt = self._konto_lesen(datei)
+        bekannt, schluessel = inhalt.get("konto"), inhalt.get("schluessel")
+        if bekannt and schluessel == self.client.schluessel:
+            if zustand == state_file.KAPUTT and not not_aus:
+                self._konto_schreiben(datei, inhalt)
             return True
         try:
             if self._konto is None:
                 nummer = self.client.get_account_info().get("id")
-                if not nummer:
-                    logger.warning("Trading 212 nennt keine Kontonummer: Nicht pruefbar, ob data/ zu diesem Konto gehoert.")
-                    return None
-                self._konto = hashlib.sha256(f"{self.client.server}|{nummer}".encode()).hexdigest()[:16]
-            datei = JOURNAL_DB_FILE.parent / "konto.json"
-            zustand, inhalt = state_file.lesen(datei)
-            bekannt = inhalt.get("konto")
-            if zustand != state_file.FEHLT and not bekannt:
-                offen = {t["ticker"] for t in self.journal.get_all_open_trades()}
-                if offen and not offen & {p.ticker for p in self.client.get_portfolio()}:
-                    logger.error("data/konto.json ist unlesbar, und vom Journal liegt nichts im Depot: Es gilt als anderes Konto.")
-                    return False
-                logger.warning("data/konto.json war unlesbar und wird neu angelegt. Das Depot passt zum Journal.")
+                if nummer:
+                    self._konto = hashlib.sha256(f"{self.client.server}|{nummer}".encode()).hexdigest()[:16]
         except Exception:
-            logger.warning("Nicht pruefbar, ob data/ zu diesem Konto gehoert.", exc_info=True)
-            return None
-        if not bekannt:                  # erster Start mit dieser Datei, oder ein Mensch hat sie geloescht
+            logger.warning("Trading 212 nennt keine Kontonummer.", exc_info=True)
+        if bekannt and self._konto is not None:
+            if bekannt != self._konto:
+                return False
+        elif zustand != state_file.FEHLT:
+            if not_aus and bekannt and not schluessel:      # von vor PR #35: Dass jemand den Schluessel gewechselt hat, steht nirgends
+                return True
+            if self._konto is None and (bekannt or not not_aus):
+                logger.warning("Schluessel unbekannt und keine Kontonummer: Nicht pruefbar, ob data/ zu diesem Konto gehoert.")
+                return None
             try:
-                state_file.schreiben(datei, {"konto": self._konto}, mit_sicherung=False)
+                offen, depot = {t["ticker"] for t in self.journal.get_all_open_trades()}, {p.ticker for p in self.client.get_portfolio()}
             except Exception:
-                logger.warning("data/konto.json nicht schreibbar, naechster Versuch im naechsten Durchlauf.", exc_info=True)
-        return not bekannt or bekannt == self._konto
+                if not not_aus:
+                    raise
+                logger.warning("Kill-Switch: data/konto.json ist unlesbar, und Journal oder Depot antworten nicht. Er verkauft trotzdem.", exc_info=True)
+                return True
+            if offen and not offen & depot and (depot or not not_aus):      # ganz leer: vielleicht nur ein Aussetzer, und zu verlieren gibt es dort nichts
+                logger.error("data/konto.json ist unlesbar, und vom Journal liegt nichts im Depot: Es gilt als anderes Konto.")
+                return False
+            logger.warning("data/konto.json war unlesbar und wird neu angelegt. Das Depot passt zum Journal.")
+        if self._konto and not not_aus:
+            self._konto_schreiben(datei, {"konto": self._konto, "schluessel": self.client.schluessel})
+        return True
 
     @staticmethod
     def _equity_guard_lesen(path) -> Optional[dict]:
@@ -732,11 +800,13 @@ class BotEngine:
             return None
 
     def _etf_modus(self):
-        """Verwalter des ETF-Modus. Der Import steht hier, weil app/etf_modus.py selbst dieses Modul benutzt."""
-        if self._etf is None:
-            from app.etf_modus import EtfModus
-            self._etf = EtfModus(self)
-        return self._etf
+        """Verwalter des ETF-Modus. Der Import steht hier, weil app/etf_modus.py selbst dieses Modul benutzt.
+        Mit eigener Sperre: Fragen zwei Threads zugleich zum ersten Mal, gaebe es sonst zwei, und einer kennt die Order des anderen nicht."""
+        with self._etf_sperre:
+            if self._etf is None:
+                from app.etf_modus import EtfModus
+                self._etf = EtfModus(self)
+            return self._etf
 
     def _etf_bestand_warnung(self, settings: dict, positions: list) -> None:
         """Der Bot laeuft in einem anderen Modus, haelt aber noch ETF-Anteile (oder eine ETF-Order ist noch ungeklaert):
@@ -1403,9 +1473,14 @@ class BotEngine:
         sperre = self._order_unklar_lesen()
         if sperre is not None:
             tk = sperre.get("ticker")
-            if sperre.get("art") == "bestand" and tk not in fremd and (tk in eigene or self._ohne_fremd >= 5):
-                # Bestaetigt, oder die Stuecke sind wieder weg: in der App verkauft, oder das Depot hinkte nur nach. Fuenf Durchlaeufe
-                # lang, damit ein Aussetzer beim Abruf keine Sperre loest.
+            try:
+                seit = datetime.fromisoformat(sperre["zeit"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                seit = float("inf")
+            bestaetigt = tk in eigene and self._eigene_gespeichert() >= seit and any(p.ticker == tk for p in positions)
+            if sperre.get("art") == "bestand" and tk not in fremd and (bestaetigt or self._ohne_fremd >= 5):
+                # Seit der Sperre bestaetigt, oder die Stuecke sind wieder weg: in der App verkauft, oder das Depot hinkte nur nach. Fuenf
+                # Durchlaeufe lang, damit ein Aussetzer beim Abruf keine Sperre loest. Auch nicht, wenn schon frueher welche eingetragen waren.
                 logger.info("%s: Journal und eigene Bestaende erklaeren das Depot wieder - Sperre geloest.", tk)
                 self._kaufsperre_loesen()
             elif sperre.get("art") == "bestand" and self._fremd_zaehler.get(tk, 0) >= 2 and sperre.get("grund") != text(tk)[:500]:
@@ -1694,17 +1769,20 @@ class BotEngine:
         """Stop im Markt setzen/nachziehen (Fehler werden abgefangen, Software-Stop bleibt).
         depot: so viele Stueck liegen im Depot. Haelt ein Mensch denselben Titel, wird ein vorhandener Stop nicht nachgezogen, solange dort
         Stuecke fehlen, und auch nicht, wenn data/eigene_bestaende.json juenger als 10 Minuten ist. Er hat dann gerade gehandelt. Waren
-        Stuecke des Bots dabei, und die Historie zeigt es noch nicht, traefe ein hoeherer Stop seine eigenen."""
+        Stuecke des Bots dabei, und die Historie zeigt es noch nicht, traefe ein hoeherer Stop seine eigenen.
+        Liegt gar keiner mehr (er musste ihn loeschen, um zu verkaufen), kommt erst ein neuer, wenn feststeht, was er verkauft hat (siehe
+        _verkauf_offen)."""
         if not self._broker_stop_on(settings) or not stop or self._stop_event.is_set():      # der Kill-Switch verkauft gleich
             return
         if ticker in self._nicht_gebucht:      # die Stuecke sind verkauft, nur das Journal weiss es noch nicht. Ein Stop traefe die eines Menschen
             return
         menge, eigene = float(trade["quantity"]), self._eigene_bestaende(settings).get(ticker, 0.0)
-        unruhig = eigene > 0 and ((depot is not None and depot - eigene < menge * 0.999)
-                                  or time.time() - self._eigene_gespeichert() < self.broker_stops.UNGEKLAERT_S)
+        unsicher = self._verkauf_offen(ticker)
+        unruhig = unsicher or eigene > 0 and ((depot is not None and depot - eigene < menge * 0.999)
+                                              or time.time() - self._eigene_gespeichert() < self.broker_stops.UNGEKLAERT_S)
         had = self.broker_stops.record(ticker) is not None
         res = self.broker_stops.sync(ticker, menge, float(stop), float(live), nachziehen=not unruhig,
-                                     mensch=self._mensch_dabei(ticker, settings),
+                                     setzen=not unsicher, mensch=self._mensch_dabei(ticker, settings) or (depot or 0.0) > menge * 1.001,
                                      offset_pct=float(settings.get("swing_broker_stop_offset_pct", 0.3)))
         if res == "error":
             now = time.time()
@@ -1797,6 +1875,7 @@ class BotEngine:
                 self.broker_stops.unklar_merken(t212_ticker, stop["id"])
                 self.broker_stops.forget(t212_ticker)
             return
+        self._stand.pop(t212_ticker, None)      # bis eben waren die Stuecke des Bots fuer seinen Stop reserviert, verkauft hat sie also niemand
         if not self._mensch_dabei(t212_ticker, settings):
             return
         try:
@@ -1815,12 +1894,27 @@ class BotEngine:
         return (t212_ticker in self._eigene_bestaende(settings) or t212_ticker in self._fremd_zaehler
                 or t212_ticker in self._beleg_unsicher)
 
+    def _stand_merken(self, tk: str, da: float, eigene: float, vom_bot: float, erklaert: Optional[bool]) -> None:
+        """Im Depot liegt nicht, was Journal und eigene_bestaende.json erwarten lassen. erklaert: Zeigt die Order-Historie, warum? None = sie
+        antwortet nicht. Dann gilt, was sie zu genau diesen Zahlen zuletzt gesagt hat."""
+        alt, seit, oft = self._stand.get(tk, (None, 0.0, 0))
+        if alt != (da, eigene, vom_bot):
+            seit, oft = time.monotonic(), 0
+        self._stand[tk] = (da, eigene, vom_bot), seit, self._FEHLT_DURCHLAEUFE if erklaert else oft + (erklaert is False)
+
+    def _verkauf_offen(self, t212_ticker: str) -> bool:
+        """Hat ein Mensch vielleicht gerade Stuecke des Bots verkauft? Der Beleg dafuer ist erst halb da, oder das Depot passt nicht zum Journal,
+        und die Historie erklaert (noch) nicht, warum. Hat sie _FEHLT_DURCHLAEUFE Mal geantwortet und nichts dazu gezeigt, kommt auch nichts
+        mehr. Dann hat er wohl eigene verkauft, und die Stuecke des Bots sind alle noch da."""
+        return t212_ticker in self._beleg_unsicher or self._stand.get(t212_ticker, (None, 0.0, self._FEHLT_DURCHLAEUFE))[2] < self._FEHLT_DURCHLAEUFE
+
     def _ausgang_unklar(self, t212_ticker: str, eigene: float) -> bool:
-        """Ist noch offen, was aus dem Stop oder dem letzten Verkauf des Bots wurde? Dann koennte der naechste Verkauf der zweite sein.
+        """Ist noch offen, was aus dem Stop oder dem letzten Verkauf des Bots wurde? Dann koennte der naechste Verkauf der zweite sein. Oder hat ein
+        Mensch gerade Stuecke des Bots verkauft (siehe _verkauf_offen)?
         Haelt ein Mensch eigene Stuecke im selben Titel, gilt das auch 10 Minuten lang, wenn
         - der Bot eben erst gestartet ist: Der vorige Prozess kann kurz davor verkauft haben, und die Historie zeigt es evtl. noch nicht.
         - eigene_bestaende.json eben erst gespeichert wurde: Dann hat er gerade gehandelt, und seine Zahl ist frisch."""
-        if t212_ticker in self.broker_stops.verschwunden or t212_ticker in self._verkauf_unklar:
+        if t212_ticker in self.broker_stops.verschwunden or t212_ticker in self._verkauf_unklar or self._verkauf_offen(t212_ticker):
             return True
         return eigene > 0 and time.time() - max(self._gestartet, self._eigene_gespeichert()) < self.broker_stops.UNGEKLAERT_S
 
@@ -1834,6 +1928,12 @@ class BotEngine:
         except Exception:
             logger.warning("Verkauf %s: Order-Historie nicht abrufbar.", t212_ticker, exc_info=True)
             return True
+
+    def _gerade_gehandelt(self, t212_ticker: str) -> bool:
+        """Hat ein Mensch in den letzten drei Minuten in diesem Titel gehandelt, und noch ist offen, was? Traegt er nichts als eigene ein, weiss der
+        Bot auch nicht, welche Stuecke seine sind. Nur der Kill-Switch wartet nicht, er soll ja verkaufen."""
+        return (self._verkauf_offen(t212_ticker) and not self._stop_event.is_set()
+                and time.monotonic() - self._stand.get(t212_ticker, (None, float("-inf"), 0))[1] < 180.0)
 
     def _verkauf_lage(self, trade, t212_ticker: str, settings: dict, notfall: bool = False) -> tuple[str, Optional[OrderAusgang]]:
         """Ging fuer diesen Trade schon ein Verkauf raus? Ein zweiter waere gefaehrlich: Haelt ein Mensch Stuecke desselben
@@ -1897,7 +1997,8 @@ class BotEngine:
 
     def _stop_hat_verkauft(self, t212_ticker: str, da: Optional[float], eigene: float, menge: float, settings: dict) -> bool:
         """Kill-Switch: Der Stop im Markt ist verschwunden. Hat er die `menge` Stueck des Bots schon verkauft? Ja, wenn von ihnen nichts mehr im
-        Depot liegt, oder wenn die Historie antwortet und ihn nicht kennt: Ein Storno stuende dort sofort. Zeigt das Depot genau die Stuecke
+        Depot liegt, oder wenn die Historie antwortet und ihn nicht kennt: Ein Storno stuende dort sofort. Ja auch, wenn sie ihn erst jetzt als
+        ausgefuehrt zeigt, beim Warten eben tat sie das noch nicht. Zeigt das Depot genau die Stuecke
         des Bots und keine eines Menschen, wird nicht gefragt, sondern verkauft: Sind sie doch schon weg, lehnt der Broker ab.
         da: Stueck im Depot, None = nicht abrufbar. eigene: So viele davon gehoeren einem Menschen."""
         if t212_ticker not in self.broker_stops.verschwunden:
@@ -1905,8 +2006,11 @@ class BotEngine:
         uebrig = menge if da is None else da - eigene
         if uebrig > menge * 0.999 and (da or 0.0) <= menge * 1.001 and not self._mensch_dabei(t212_ticker, settings):
             return False
+        if uebrig <= 1e-4:
+            return True
         try:
-            return uebrig <= 1e-4 or order_ausgang(self.client, order_id=self.broker_stops.verschwunden[t212_ticker][0]) is None
+            ausgang = order_ausgang(self.client, order_id=self.broker_stops.verschwunden[t212_ticker][0])
+            return ausgang is None or bool(ausgang.menge)
         except Exception:
             logger.warning("Kill-Switch: Order-Historie zu %s nicht abrufbar.", t212_ticker, exc_info=True)
             return False
@@ -2007,7 +2111,7 @@ class BotEngine:
                 logger.warning("Verkauf %s: Depot nicht abrufbar, der Broker entscheidet.", t212_ticker, exc_info=True)
             else:
                 da = pos.quantity if pos is not None else 0.0
-                if abs(da - eigene - ganz) > ganz * 0.001 and self._abwarten(t212_ticker):
+                if abs(da - eigene - ganz) > ganz * 0.001 and (self._abwarten(t212_ticker) or not eigene and self._gerade_gehandelt(t212_ticker)):
                     raise nicht_senden(da)
                 if eigene:
                     menge = min(menge, round(da - eigene, 6))
@@ -2170,7 +2274,7 @@ class BotEngine:
         for tk in list(self._missing_counts):
             if tk not in open_tickers or tk in depot:
                 self._missing_counts.pop(tk, None)
-        for zaehler in (self._teil_fehlt, self._beleg_unsicher):
+        for zaehler in (self._teil_fehlt, self._beleg_unsicher, self._stand):
             for tk in set(zaehler) - open_tickers:
                 zaehler.pop(tk)
         self._nicht_gebucht &= open_tickers
@@ -2195,10 +2299,13 @@ class BotEngine:
                 self._teil_fehlt.pop(tk, None)
                 if fehlt >= -1e-4:
                     self._beleg_unsicher.pop(tk, None)
+                    self._stand.pop(tk, None)
                 elif not verkauf_laeuft:      # mehr da als bekannt: Hat er welche vom Bot verkauft und danach eigene gekauft?
                     self._handverkauf_buchen(trade, tk, da, vom_bot, settings)
                 continue
             gebucht = self._abgleich_mit_historie(trade, tk, settings)
+            if gebucht is None:
+                self._stand_merken(tk, da, eigene.get(tk, 0.0), vom_bot, None)
             # Antwortet die Historie nicht (None), ist auch nicht ausgeschlossen, dass der Bot selbst verkauft hat: keinen Handverkauf vermuten.
             if gebucht or (gebucht is not None and not verkauf_laeuft and self._handverkauf_buchen(trade, tk, da, vom_bot, settings)):
                 continue
@@ -2267,10 +2374,12 @@ class BotEngine:
 
     def _handverkauf(self, tk: str, vom_bot: float, depot: Optional[float], seit: float, bekannt: Collection[str], ersatzkurs: float,
                      settings: dict, schon: float = 0.0, ausgetragen: Collection[str] = (),
-                     hatte: Callable[[float], float] = lambda wann: 0.0, vorher_eigene: bool = False) -> Optional[tuple[float, str, float, bool]]:
-        """Hat ein Mensch in der App oder auf der Webseite Stuecke des Bots verkauft? Dann (Kurs, Order-IDs, Stueck, sicher), sonst None.
+                     hatte: Callable[[float], float] = lambda wann: 0.0, vorher_eigene: bool = False,
+                     geloescht: float = 0.0) -> tuple[float, str, float, bool, bool]:
+        """Hat ein Mensch in der App oder auf der Webseite Stuecke des Bots verkauft? (Kurs, Order-IDs, Stueck, sicher, erklaert), 0 Stueck = nein.
         sicher = False: Die Historie erklaert nur einen Teil von dem, was im Depot fehlt, oder er hat die Datei erst in der letzten Minute
         gespeichert. Dann steht wohl noch nicht alles in der Historie, was er getan hat.
+        erklaert: Zusammen mit seinen eigenen Orders passt jetzt genau, was im Depot liegt.
         Er kann im selben Titel eigene halten und dazwischen gekauft haben. Deshalb werden seine Orders seit dem Kauf des Bots
         nachgespielt: Bis zum letzten Speichern von data/eigene_bestaende.json gilt, was dort steht. So viele hatte er da selbst, was er
         darueber hinaus verkauft hat, waren Stuecke des Bots. Nach dem Speichern verkauft er zuerst eigene, dann die des Bots. Nur wenn
@@ -2280,10 +2389,10 @@ class BotEngine:
         Dann, oder wenn die Historie nicht so weit zurueckreicht, zaehlt hoechstens, was im Depot fehlt: Was dort ueber seine eigenen
         hinausgeht, gehoert dem Bot. Sonst gelten die Orders, das Depot kann ein paar Sekunden nachhinken. depot = None: nicht abgefragt.
         bekannt: Orders des Bots. schon, ausgetragen: Stueck und Order-IDs von Hand-Verkaeufen, die nicht mehr im Journal offen sind.
-        hatte(Zeit): so viele Stueck hielt der Bot da.
+        hatte(Zeit): so viele Stueck hielt der Bot da. geloescht: Seit dann fehlt die Datei, vorher standen eigene darin. Zaehlt wie {} gespeichert.
         Im ETF-Modus zaehlt keine Order, die ueber die API kam: Die ist vom Bot, auch wenn er ihre Nummer nie erfahren hat.
         ersatzkurs: falls die Historie keinen Kurs nennt. Wirft, wenn sie nicht abrufbar ist."""
-        seine, gespeichert = self._eigene_bestaende(settings).get(tk, 0.0), self._eigene_gespeichert()
+        seine, gespeichert = self._eigene_bestaende(settings).get(tk, 0.0), self._eigene_gespeichert() or geloescht
         # Seine Orders zaehlen schon kurz vor dem Eintrag im Journal: Er kann gekauft haben, waehrend die Order des Bots lief.
         gefunden, vollstaendig = orders_laut_historie(self.client, tk, seit - 300.0, bekannt)
         alle = [(ausgang, bestellt > 0, wann) for ausgang, bestellt, wann in reversed(gefunden)      # aelteste zuerst
@@ -2296,40 +2405,46 @@ class BotEngine:
         orders = [o for o in alle if o[2] >= seit]
         if gespeichert < seit:
             seine = anfangs
-        verkauft: list[tuple[OrderAusgang, float]] = []               # (Order, davon Stuecke des Bots)
-        vorher = [(ausgang, kauf) for ausgang, kauf, wann in orders if wann <= gespeichert]
-        offen = seine - anfangs + sum(-ausgang.menge if kauf else ausgang.menge for ausgang, kauf in vorher)
-        for ausgang, kauf in reversed(vorher):
+        verkauft: list[tuple[float, OrderAusgang, float]] = []        # (wann, Order, davon Stuecke des Bots)
+        vorher = [o for o in orders if o[2] <= gespeichert]
+        offen = seine - anfangs + sum(-ausgang.menge if kauf else ausgang.menge for ausgang, kauf, _ in vorher)
+        for ausgang, kauf, wann in reversed(vorher):
             if not kauf and offen > 1e-6:
-                verkauft.append((ausgang, min(offen, ausgang.menge)))
+                verkauft.append((wann, ausgang, min(offen, ausgang.menge)))
                 offen -= ausgang.menge
         frisch = bool(verkauft) and abs(time.time() - gespeichert) < 60.0      # abs: Ein Zeitstempel in der Zukunft gilt nicht als frisch
         for ausgang, kauf, wann in orders:
             if wann <= gespeichert:
                 continue
             if not kauf and abs(ausgang.menge - hatte(wann)) <= 1e-4:
-                verkauft.append((ausgang, ausgang.menge))
+                verkauft.append((wann, ausgang, ausgang.menge))
                 continue
             seine += ausgang.menge if kauf else -ausgang.menge
             if seine < -1e-6:
-                verkauft.append((ausgang, -seine))
+                verkauft.append((wann, ausgang, -seine))
             seine = max(seine, 0.0)
-        belegt = sum(stueck for _, stueck in verkauft) - schon
+        belegt = sum(stueck for _, _, stueck in verkauft) - schon
         fehlt = vom_bot - max(depot - seine, 0.0) if depot is not None else belegt if vollstaendig else 0.0
         gerundet = abs(belegt - fehlt) <= abs(fehlt) * 0.002 + 1e-6
         orders_gelten = vollstaendig and not (vorher_eigene and gespeichert >= seit)
         menge = round(fehlt if gerundet else min(belegt, vom_bot if orders_gelten else fehlt), 6)
-        if menge <= 1e-4:
-            return None
-        neu = [(ausgang, stueck) for ausgang, stueck in verkauft if ausgang.order_id not in ausgetragen] or verkauft
-        erloes = sum(stueck * (self._extract_fill_price(ausgang.eintrag) or ersatzkurs) for ausgang, stueck in neu)
-        return (erloes / sum(stueck for _, stueck in neu), ",".join(ausgang.order_id for ausgang, _ in neu), menge,
-                fehlt - menge <= 1e-4 and not frisch)
+        menge = menge if menge > 1e-4 else 0.0
+        erklaert = depot is not None and abs(depot - seine - (vom_bot - menge)) <= vom_bot * 0.002 + 1e-4
+        if not menge:
+            return ersatzkurs, "", 0.0, False, erklaert
+        # Kurs und Nummern: die letzten Verkaeufe, bis die Menge voll ist. Davor kann er im selben Titel laengst eigene verkauft haben.
+        neu, erloes, ids, rest = [v for v in verkauft if v[1].order_id not in ausgetragen] or verkauft, 0.0, [], menge
+        for _, ausgang, stueck in sorted(neu, key=lambda v: v[0], reverse=True):
+            if rest > 1e-6:
+                erloes += min(stueck, rest) * (self._extract_fill_price(ausgang.eintrag) or ersatzkurs)
+                ids.insert(0, ausgang.order_id)
+                rest -= min(stueck, rest)
+        return erloes / (menge - rest), ",".join(ids), menge, fehlt - menge <= 1e-4 and not frisch, erklaert
 
     def _beleg_handverkauf(self, trade: dict, tk: str, da: Optional[float], vom_bot: float, settings: dict,
-                           vom_bot_verkauft: str = "") -> Optional[tuple[float, str, float, bool]]:
+                           vom_bot_verkauft: str = "") -> Optional[tuple[float, str, float, bool, bool]]:
         """_handverkauf fuer einen Trade aus dem Journal. da: Stueck im Depot (None = nicht abgefragt), vom_bot: so viele davon gehoeren
-        laut Journal dem Bot. None = kein Beleg, oder die Historie ist nicht abrufbar. vom_bot_verkauft: Nummer einer Order des Bots, die
+        laut Journal dem Bot. None = die Historie ist nicht abrufbar. vom_bot_verkauft: Nummer einer Order des Bots, die
         gerade erst gefunden wurde und noch nicht im Journal steht."""
         def nummern(t: dict, feld: str) -> set[str]:
             return set(str(t[feld] or "").split(",")) - {""}
@@ -2357,7 +2472,9 @@ class BotEngine:
         Ist der Beleg unsicher (siehe _handverkauf), wartet er bis zu vier Durchlaeufe auf die Historie. Mit einer zu kleinen Zahl laege der
         neue Stop zum Teil auf Stuecken des Menschen. Bis dahin bleibt der alte Stop, wie er ist."""
         beleg = self._beleg_handverkauf(trade, tk, da, vom_bot, settings)
-        if not beleg:
+        if da is not None:
+            self._stand_merken(tk, da, self._eigene_bestaende(settings).get(tk, 0.0), vom_bot, beleg[4] if beleg else None)
+        if not beleg or not beleg[2]:
             return False
         if not beleg[3]:
             self._beleg_unsicher[tk] = self._beleg_unsicher.get(tk, 0) + 1
@@ -2430,12 +2547,13 @@ class BotEngine:
                enabled=settings.get("desktop_notifications_enabled", True))
         return True
 
-    def _liquidate_positions(self, liquidate_all: bool, settings: dict,
-                             etf: Optional[tuple[list[str], list[str]]] = None) -> tuple[list[str], list[str]]:
+    def _liquidate_positions(self, liquidate_all: bool, settings: dict, etf: Optional[tuple[list[str], list[str]]] = None,
+                             passt: bool = True) -> tuple[list[str], list[str]]:
         """Notverkauf (Kill-Switch). Erst alle Verkaeufe senden, dann erst buchen: Kein Problem mit Kurs, Wechselkurs
         oder Journal darf einen Verkauf verzoegern oder verhindern.
         etf: Ergebnis von _kill_etf, dessen Anteile sind schon erledigt. Bei None verkauft diese Funktion auch sie: je Titel EINE
-        Order, auch wenn das Journal mehrere Eintraege dafuer hat (einer je Kauf)."""
+        Order, auch wenn das Journal mehrere Eintraege dafuer hat (einer je Kauf).
+        passt = False: Das Journal ist vielleicht von einem anderen Konto (siehe _konto_passt). Dann gehoert dem Bot hier nichts."""
         closed, errors = (list(etf[0]), list(etf[1])) if etf is not None else ([], [])
         # (Journal, Kurs vorher, [(Order-ID, Stueck, Kurs)]). Der Kurs steht nur bei Verkaeufen, die ein Mensch vorher in der App gemacht hat.
         verkauft: list[tuple[list[dict], float, list[tuple[Optional[str], float, Optional[float]]]]] = []
@@ -2448,7 +2566,6 @@ class BotEngine:
             if liquidate_all:
                 errors.append(f"Portfolio-Abruf fehlgeschlagen, andere Positionen nicht verkauft: {exc}")
 
-        passt = self._konto_passt() is not False      # sonst ist das Journal von einem anderen Konto: Dem Bot gehoert hier nichts
         try:
             offen = [dict(t) for t in self.journal.get_all_open_trades()] if passt else []
         except Exception as exc:      # journal.db beschaedigt oder von einem anderen Programm gesperrt
@@ -2492,14 +2609,15 @@ class BotEngine:
                     da = (bestand[ticker].quantity if ticker in bestand else 0.0) if abgerufen else None
                     if self._stop_hat_verkauft(ticker, da, eigene, menge - schon_weg, settings):
                         # Der Trade bleibt offen, nach dem naechsten Start bucht ihn der Abgleich mit dem echten Kurs.
-                        errors.append(f"{ticker}: Der Stop im Markt hat wohl gerade verkauft, die Order-Historie zeigt es noch nicht. Der "
-                                      f"Kill-Switch hat hier nichts mehr gesendet. Bitte in der App prüfen.")
+                        warum = ("hat wohl gerade verkauft, gebucht wird es nach dem nächsten Start" if abgerufen else
+                                 "ist weg, und das Depot ist nicht abrufbar. Ob er verkauft hat, ist offen")
+                        errors.append(f"{ticker}: Der Stop im Markt {warum}. Der Kill-Switch hat hier nichts mehr gesendet. Bitte in der App prüfen.")
                         continue
                     if eigene or (da is not None and abs(menge - schon_weg - da) > 1e-4):
                         # Hat ein Mensch eben noch Stuecke des Bots in der App verkauft? Haelt er selbst welche, ginge die volle Menge jetzt
                         # auf seine Kosten.
                         beleg = self._beleg_handverkauf(letzter, ticker, da, menge - schon_weg, settings, ausgang.order_id if schon_weg else "")
-                        if beleg:
+                        if beleg and beleg[2]:
                             orders.append((beleg[1], min(beleg[2], menge - schon_weg), beleg[0]))
                             schon_weg += orders[-1][1]
                     bot_menge[ticker] -= schon_weg          # liegt nicht mehr im Depot, zaehlt unten bei liquidate_all also nicht mit

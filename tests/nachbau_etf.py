@@ -423,8 +423,10 @@ class T212:
                 "nie": []}[art]
 
     # ---- HTTP
+    schluessel = "pruefung"                                 # ein anderer heisst: anderes Konto, oder ein neuer Schluessel fuer dasselbe
+
     def client(self):
-        c = tc.Trading212Client("pruefung", "pruefung", "https://nachbau.invalid/api/v0")
+        c = tc.Trading212Client(self.schluessel, "pruefung", "https://nachbau.invalid/api/v0")
         c._client = httpx.Client(base_url="https://nachbau.invalid/api/v0", transport=httpx.MockTransport(self.handler))
         return c
 
@@ -714,8 +716,10 @@ class Lauf:
         self.saat, self.profil, self.pr = saat, profil, PROFILE[profil]
         self.klein, self.hoechst = bool(self.pr.get("klein")), 0.0   # hoechst: groesster Bestand laut Journal
         self.rest_eur = 3.0 if self.klein else 1.0          # so viel darf ohne Meldung liegen bleiben, siehe abweichung
+        self.liegt = 0.0                                    # so viele Stueck blieben beim letzten Verkauf liegen
         self.z = random.Random(f"{profil}-{saat}")
         self.z2 = random.Random(f"spaeter dazu-{profil}-{saat}")      # fuer neue Lagen, damit die alten Saaten ihren Ablauf behalten
+        self.z3 = random.Random(f"Datei loeschen-{profil}-{saat}")    # ebenso
         z = self.z
         self.start = naechster_handelstag(date(2026, 12, 1) + timedelta(days=z.randrange(0, 600)))
         self.w = Welt(saat=saat * 1000 + NUMMER[profil], start=self.start, tage=tage, bar=z.choice([500.0, 1000.0, 5000.0, 50000.0]), pendel=saat % 4 != 0,
@@ -866,7 +870,8 @@ class Lauf:
             self.bruch("R6", "Kill-Switch haengt")
         self.kill_thread = None
         w, b = self.w, self.w.b
-        self.nachgekauft_umbuchen(b.bot - w.journal)        # vor dem Kill galten sie als Stuecke des Menschen, der Kill laesst sie liegen
+        if not any(a["art"] == "KAUF" for a in w.e._etf_modus()._offene()):      # sonst fehlt im Journal auch noch der eigene Kauf
+            self.nachgekauft_umbuchen(b.bot - w.journal)    # vor dem Kill galten sie als Stuecke des Menschen, der Kill laesst sie liegen
         if w.e._kill_nachholen:                             # wie am Ende von _run_loop
             try:
                 w.kills.append((Rechner.wahr(), w.e.kill(nachgeholt=True)))
@@ -884,9 +889,9 @@ class Lauf:
         rest = b.bot * b.kurs
         if any("abbruch" in r for r in res) or "Notverkauf ist abgebrochen" in str(gemeldet):
             self.bruch("R6", f"Kill-Switch abgebrochen: {gemeldet}")
-        if rest > self.rest_eur and not gemeldet:
+        if b.bot > self.rest_erlaubt() and not gemeldet:
             self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, gemeldet wurde nichts: {res}")
-        elif rest > self.rest_eur:
+        elif b.bot > self.rest_erlaubt():
             self.statistik["kill: Rest gemeldet"] += 1
             unterwegs = sum(abs(o["quantity"]) - o["filled"] for o in b.offen() if o["quantity"] < 0)
             if b.bot - unterwegs > 0.01 * max(b.bot, 1e-9) and (b.bot - unterwegs) * b.kurs > 5:
@@ -901,13 +906,13 @@ class Lauf:
         if self.pr.get("klein") and self.z2.random() < 0.7:         # fuer 1,20 Euro bis 0,5 % vom Bestand des Bots
             menge = round(self.z2.uniform(1.2, max(2.5, 0.005 * b.bot * b.kurs)) / b.kurs, 5)
             if self.z2.random() < 0.65 and b.bar > 300:
-                b.mensch_handelt(menge)
+                self.mensch_kauft(menge)
             elif b.menge > menge and not b.offen():
                 b.mensch_handelt(-menge)
             return
         was = z.choice(["kauft", "kauft", "verkauft eigene", "verkauft vom Bot", "verkauft vom Bot", "zahlt ein", "hebt ab", "bestaetigt"])
         if was == "kauft" and b.bar > 200:
-            b.mensch_handelt(round(z.uniform(0.05, 0.4) * b.bar / b.kurs, 5))
+            self.mensch_kauft(round(z.uniform(0.05, 0.4) * b.bar / b.kurs, 5))
         elif was == "verkauft eigene" and b.mensch > 0:
             b.mensch_handelt(-round(b.mensch * z.choice([1.0, 1.0, 0.5]), 5) if b.mensch > 1e-4 else -b.mensch)
         elif was == "verkauft vom Bot" and b.bot * b.kurs > 20 and not b.offen():
@@ -919,8 +924,21 @@ class Lauf:
         elif was == "bestaetigt" and b.mensch > 0:
             self.eigene_speichern({TK: round(b.mensch, 6)})
 
+    def mensch_kauft(self, menge):
+        self.w.b.mensch_handelt(menge)
+        if self.w.zustand.get("frage"):
+            # Der Bot vermisst Stuecke und hat danach gefragt. Kauft der Mensch jetzt welche, ohne sie einzutragen, haelt der Bot sie fuer
+            # die vermissten (bekannt, siehe gemeinsam/wissen/fallen.md). Hier traegt er sie ein, wie es in der Meldung steht.
+            self.eigene_speichern({TK: round(self.w.b.mensch, 6)})
+
     def eigene_speichern(self, zahl):
+        """Hat er keine eigenen Stuecke mehr, loescht er die Datei oft, statt {} zu speichern. Beides muss dasselbe bedeuten."""
         datei = self.w.ordner / "eigene_bestaende.json"
+        if not zahl and self.z3.random() < 0.5:
+            datei.unlink(missing_ok=True)
+            self.w.b.notiz("MENSCH loescht eigene_bestaende.json")
+            self.statistik["eigene_bestaende.json geloescht"] += 1
+            return
         datei.write_text(json.dumps(zahl), encoding="utf-8")
         os.utime(datei, (time.time(), time.time()))             # gespeichert nach der virtuellen Uhr, der Bot fragt danach
 
@@ -933,7 +951,7 @@ class Lauf:
             if not self.unterwegs():
                 self.nachgekauft_umbuchen(self.abweichung())
             unbekannt = w.b.bot - w.journal
-            if self.rest_eur > 1 and 1e-6 < unbekannt <= self.rest_eur / w.b.kurs and not self.unterwegs():
+            if (self.rest_eur > 1 or unbekannt * w.b.kurs > 1) and 1e-6 < unbekannt <= self.rest_erlaubt() and not self.unterwegs():
                 w.b.bot, w.b.mensch = round(w.b.bot - unbekannt, 9), round(w.b.mensch + unbekannt, 9)
             eigene, zahl = w.ordner / "eigene_bestaende.json", {TK: round(w.b.mensch, 6)} if w.b.mensch > 1e-6 else {}
             if state_file.lesen(eigene)[1] != zahl:
@@ -941,6 +959,8 @@ class Lauf:
                 w.b.notiz(f"MENSCH berichtigt eigene_bestaende.json: {zahl}")
                 if not sofort and self.z2.random() < 0.3:
                     return                                  # und vergisst, die Sperrdatei zu loeschen
+            if w.zustand.get("frage"):
+                w.b.genommen = 0.0                          # „die des Bots sind verkauft“: Was er ab jetzt kauft, gehoert ihm
             w.sperre.unlink(missing_ok=True); w.b.notiz("MENSCH loescht order_unklar.json")
         wache = w.ordner / "equity_guard.json"
         if state_file.lesen(wache)[1].get("halted") and (sofort or self.z.random() < 0.15):
@@ -1043,14 +1063,24 @@ class Lauf:
         z = self.w.zustand
         return bool(z.get("absicht") or z.get("notverkauf") or self.w.b.offen())
 
+    def rest_erlaubt(self):
+        """So viele Stueck duerfen ohne Meldung liegen bleiben: unter 1 Euro, oder weniger, als sich mit den erlaubten Nachkommastellen verkaufen laesst"""
+        return max(self.rest_eur / self.w.b.kurs, 10.0 ** -self.w.b.stellen)
+
     def abweichung(self):
         """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Weniger als 0,00001 Stueck laesst
-        sich nicht handeln, so ein Rest bleibt liegen. Hat der Bot alles verkauft, auch einer unter 1 Euro: Den nimmt der Broker nicht an.
-        Fehlt weniger als 1 Euro, traegt der Bot es ohne Rueckfrage aus. Handelt ein Mensch oft winzige Mengen, summiert sich das auf ein
-        paar Euro."""
+        sich nicht handeln, so ein Rest bleibt liegen. Hat der Bot alles verkauft, auch einer unter 1 Euro oder hinter der letzten erlaubten
+        Nachkommastelle: Den nimmt der Broker nicht an. Er liegt dann auch nach dem naechsten Kauf noch da.
+        Fehlt weniger als 1 Euro, traegt der Bot es ohne Rueckfrage aus. War es ein Stueck des Menschen, besitzt der Bot danach so viel mehr,
+        als im Journal steht. Handelt ein Mensch oft winzige Mengen, summiert sich das auf ein paar Euro."""
         diff = self.w.b.bot - self.w.journal
-        spielraum = max(1e-5, 0.002 * max(self.w.journal, 0), self.rest_eur / self.w.b.kurs if self.rest_eur > 1 or not self.w.journal else 0.0)
-        return diff if abs(diff) > spielraum else 0.0
+        rest = self.rest_erlaubt()
+        if not self.w.journal:
+            self.liegt = diff if 0 < diff <= rest else 0.0
+        spielraum = max(1e-5, 0.002 * max(self.w.journal, 0), rest if self.rest_eur > 1 or not self.w.journal else 0.0)
+        # der Kurs beim Austragen war evtl. etwas anders. Nicht self.pr fragen: Das ist im Ausklang leer, der Rest von vorher liegt dann noch da
+        ohne_frage = 1.05 / self.w.b.kurs if PROFILE[self.profil].get("mensch") else 0.0
+        return diff if not -spielraum <= diff <= max(spielraum, self.liegt + 1e-5, ohne_frage) else 0.0
 
     def nachgekauft_umbuchen(self, diff):
         """Ein Mensch hat Stuecke des Bots verkauft und danach gekauft. Der Bot traegt den Verkauf aus und haelt die neuen fuer die des
@@ -1161,6 +1191,10 @@ class Lauf:
                 self.mensch_gibt_frei(sofort=True)
             self.tick(20)
             letzter, tag = tag, naechster_handelstag(tag)
+        # erst am letzten Tag gefragt, oder der Not-Aus kam erst da: Auch darauf antwortet er noch
+        if w.sperre.exists() or state_file.lesen(w.ordner / "equity_guard.json")[1].get("halted"):
+            self.mensch_gibt_frei(sofort=True)
+            self.tick(20)
         self.pruefe_bestand()
         if self.verstoesse:
             return

@@ -17,6 +17,7 @@ Alle Methoden werfen bei HTTP-Fehlern eine Trading212ApiError mit Klartext-Meldu
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
 import math
 import re
@@ -116,6 +117,7 @@ class Trading212Client:
         }
         self._base_url = base_url.rstrip("/")
         self.server = httpx.URL(self._base_url).host      # demo.trading212.com oder live.trading212.com
+        self.schluessel = hashlib.sha256(f"{self.server}|{api_key}".encode()).hexdigest()[:16]      # nur ein Fingerabdruck (siehe BotEngine._konto_passt)
         self._client = httpx.Client(base_url=self._base_url, headers=self._headers, timeout=timeout)
         # Cache fuer Instrumenten-Metadaten (u.a. minTradeQuantity) - aendert sich praktisch
         # nie waehrend eines Bot-Laufs, daher nicht bei jeder Order neu abfragen.
@@ -273,8 +275,11 @@ class Trading212Client:
         return AccountCash(raw=data, **{feld: zahl(werte.get(feld)) or 0.0 for feld in ("free", "total", "invested", "ppl", "result")})
 
     def get_account_info(self) -> dict:
+        """Kontonummer und Waehrung. Die Waehrung merkt er sich fuer get_account_currency: Diese Abfrage ist nur alle 30 Sekunden erlaubt."""
         data = self._abfrage("/equity/account/info") or {}
-        return data if "currencyCode" in data else {**data, "currencyCode": data.get("currency")}      # neue Fassung: "currency"
+        info = data if "currencyCode" in data else {**data, "currencyCode": data.get("currency")}      # neue Fassung: "currency"
+        self._account_currency = str(info["currencyCode"] or "").upper() or self._account_currency
+        return info
 
     # ------------------------------------------------------------------
     # Portfolio / Positionen

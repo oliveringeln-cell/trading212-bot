@@ -47,6 +47,7 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
   replay/               Replay: der echte, unveränderte Bot auf alten Kursen, mit nachgebautem Trading 212, Prüfer und Störungen:
                         python -m sim.replay lauf | stoerung | vergleich | zukunft | eichung (Anleitung, Ergebnis, Fehlerliste: replay.md)
   mutation/             Mutationstests: baut kleine Fehler in Kopien ein und prüft, ob die Tests sie merken. python -m sim.mutation, siehe mutationstests.md
+  generalprobe/         Generalprobe: das echte Programm in echter Zeit gegen ein nachgebautes Trading 212, mit Störungen (generalprobe.md)
 server/         Übungs-Bot auf dem Server: uebungsbot.sh (Bedienung), tradebot-uebung.service, pruefe_uebung.py (Kontrolle vor jedem
                 Start), uebung_status.py, probe.sh (Generalprobe auf einem GitHub-Rechner). Anleitung: `betrieb.md`
 run.py          Start, Dashboard auf http://127.0.0.1:8000
