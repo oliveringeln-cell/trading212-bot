@@ -3430,6 +3430,20 @@ def test_220_veraltete_zahl_neben_einem_grossen_bestand():
     print("OK 220: eine veraltete Zahl kostet kein Stueck des Bots")
 
 
+def test_221_in_einem_etf_zu_viel_im_anderen_zu_wenig():
+    """Zwei ETFs, von jedem haelt der Bot 4 Stueck. Von einem hat ein Mensch 4 eigene und verkauft 2, vom anderen kauft er eines dazu und traegt es nicht
+    ein. In derselben Minute soll der Bot beide ganz verkaufen. Er sieht erst in beiden nach: Vom zweiten gehen seine 4 raus, vom ersten nur
+    die 2, die sicher ihm gehoeren."""
+    with zwei_etfs() as w:
+        Zwei.soll = {ETF: 0.4, ETF2: 0.4}; w.tick(4)
+        w.b.pos[TK] = (8.0, 100.0); w.eigene(4.0); Zwei.soll = {ETF: 0.0, ETF2: 0.0}; Uhr.stelle("2027-01-13 10:00")
+        mensch(w, -2.0); w.b.mensch(TK2, 1.0); w.tick(16)
+        je = {tk: [round(o["stueck"], 6) for o in w.b.orders if o["ticker"] == tk and not o["id"].startswith("hand")] for tk in (TK, TK2)}
+        assert je == {TK: [4.0, -2.0], TK2: [4.0, -4.0]}, (je, MELDUNGEN)
+        assert w.zustand["frage"] == TK and w.broker == 4.0 and round(w.b.pos[TK2][0], 6) == 1.0, (w.zustand, w.b.pos)
+    print("OK 221: in einem ETF zu viel, im anderen zu wenig -> der Bot handelt erst, wenn er beide geprueft hat")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()
