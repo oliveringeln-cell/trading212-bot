@@ -1,11 +1,16 @@
 # ETF-Modus
 
-Stand: 2026-12-30 · Oliver · Code: `app/etf_modus.py`, `app/strategy/etf_ziel.py`, `app/kalender.py` · Tests: `tests/test_etf_modus.py`, `tests/test_etf_befunde.py`, `tests/test_zufall.py` · Regel und Zahlen der Taktik: `taktik-suche-1.md`
+Stand: 2026-12-30 · Oliver · Code: `app/etf_modus.py`, `app/strategy/etf_ziel.py`, `app/kalender.py` · Tests: `tests/test_etf_modus.py`, `tests/test_etf_befunde.py`, `tests/test_zweite_quelle.py`, `tests/test_zufall.py` · Regel und Zahlen der Taktik: `taktik-suche-1.md`
 
 **Kurz:** Mit `strategy_mode = "etf"` handelt der Bot keine Aktien mehr, sondern stellt einmal am Tag den Anteil eines Nasdaq-100-ETF auf das Ziel der Taktik. Ohne diese Einstellung ändert sich am Bot nichts. Erlaubt ist der Modus bisher nur im Übungskonto (Dilara, 2026-12-27). Mit echtem Geld handelt er nur, wenn zusätzlich `etf_echtgeld` auf `true` steht. Das entscheidet nur Dilara.
 
 ## Ablauf an einem Handelstag
-1. Ab 09:15 holt der Bot die Schlusskurse des Nasdaq-100 bis zum letzten US-Handelstag und rechnet das Ziel aus. Fehlen sie oder sind sie unglaubwürdig, versucht er es alle 10 Minuten neu, bis das Handelsfenster zu ist. Fehlt nur ein Tag mitten in den letzten vier Wochen, wartet er bis 12 Uhr darauf und rechnet dann ohne ihn.
+1. Ab 09:15 holt der Bot die Schlusskurse des Nasdaq-100 bis zum letzten US-Handelstag und rechnet das Ziel aus. Er fragt zwei Quellen: Yahoo und die US-Notenbank, die ihre Zahlen direkt von der Nasdaq bekommt.
+   - Sagen beide dasselbe, gilt Yahoo. Das ist der Normalfall.
+   - Fehlen die Kurse bei Yahoo oder sind sie dort unglaubwürdig, gelten die der Notenbank.
+   - Liegen die beiden bei einem der letzten 21 Schlusskurse mehr als 0,2 % auseinander, gelten ebenfalls die der Notenbank, und es kommt eine Meldung, je falschem Schluss eine.
+   - Ist die Notenbank nicht zu erreichen oder hat sie den letzten Tag noch nicht, gilt Yahoo allein. Passiert das an fünf Handelstagen in Folge, kommt eine Meldung.
+   - Taugen beide nicht, versucht er es alle 10 Minuten neu, bis das Handelsfenster zu ist. Fehlt nur ein Tag mitten in den letzten vier Wochen, wartet er bis 12 Uhr darauf und rechnet dann ohne ihn.
 2. Liegt der Anteil im Konto mehr als die Schwelle neben dem Ziel, kauft oder verkauft er die Differenz per Marktorder an Xetra. Die Schwelle ist 10 Punkte, bei halbem Einsatz 5. Ist das Ziel 0, verkauft er alles.
 3. Höchstens ein Kauf je ETF und Tag. Geht ein Verkauf nur zum Teil durch, folgt der Rest am selben Tag. Nach drei Fehlversuchen ist Schluss bis morgen.
 4. Letzte Order vor 17:00, am letzten Handelstag des Jahres vor 13:30. Ist der Plan dann nicht erledigt, kommt eine Meldung mit dem Grund.
@@ -34,6 +39,9 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 | „… wartet noch“ | Die Order liegt beim Broker und ist nicht ausgeführt | Nichts, der Bot sendet keine zweite |
 | „… noch ungeklärt“ | Trading 212 zeigt die Order oder die Historie gerade nicht. Oder das Programm endete genau beim Senden, und der Bot weiß nicht, ob die Order ankam | Nichts, er handelt so lange nicht. Kommt es am nächsten Handelstag wieder: in der App nachsehen |
 | „… zu anderem Kurs gekauft“ | Der Kauf lief mehr als 2 % neben dem Kurs, mit dem der Bot gerechnet hat. Entweder war der von Yahoo falsch, oder die Order hat gewartet. Die Stückzahl passt nicht ganz zum Ziel | Nichts, die nächste Umschichtung gleicht es aus |
+| „zwei Kursquellen widersprechen sich“ | Yahoo und die US-Notenbank nennen für einen der letzten 21 Handelstage verschiedene Schlusskurse. Der Text nennt den Tag und beide Zahlen. Gerechnet wird mit der Notenbank | Nichts. Wer sichergehen will, sieht den Schluss dieses Tages bei nasdaq.com nach. Je falschem Schluss kommt nur eine Meldung |
+| „zweite Kursquelle fehlt“ | Die US-Notenbank war an fünf Handelstagen in Folge nicht zu erreichen oder nicht zu gebrauchen. Der Text sagt, woran es zuletzt lag. Gehandelt wird mit Yahoo allein, ohne Gegenprobe | Handeln geht weiter. Nachsehen, ob https://fred.stlouisfed.org/series/NASDAQ100 geht. Die Meldung kommt alle fünf Handelstage wieder |
+| „zweite Kursquelle unbrauchbar“ | Die Zahlen der Notenbank passen an mehr als jedem zehnten Tag nicht zu Yahoo, vermutlich steht dort inzwischen etwas anderes. Gerechnet wird mit Yahoo | Handeln geht weiter. `ZWEITE_QUELLE` in `app/etf_modus.py` prüfen |
 | „heute nicht gehandelt“ | Das Handelsfenster ist zu, der Plan nicht erledigt. Der Grund steht dabei | Nichts. Kommt es mehrere Tage hintereinander: nachsehen |
 | „… von Hand verkauft“ | Jemand hat in der App Stücke des Bots verkauft. Sie sind ausgetragen, Käufe ruhen | War das gewollt? Zum Weiterhandeln `data/order_unklar.json` löschen |
 | „Käufe bleiben gesperrt“ | Vorher wurden Stücke von Hand verkauft, in `data/order_unklar.json` stand aber gerade eine andere Sperre. Die ist erledigt, die Freigabe für den Verkauf fehlt noch | Die Datei noch einmal löschen |
@@ -67,7 +75,8 @@ Der Kill-Switch-Knopf verkauft auch die ETF-Stücke. Eine Kauf-Order, die gerade
 ## Grenzen
 - Fehlen Stücke im Wert von weniger als 1 Euro, trägt der Bot sie ohne Rückfrage aus. So kleine Reste entstehen beim Runden.
 - Fehlt mehr, aber höchstens 0,2 % der Position, und findet der Bot keinen Verkauf dazu, handelt er nach zehn Durchläufen ohne Rückfrage weiter. Beim Aussteigen verkauft er nur, was da ist.
-- Kurse kommen von Yahoo (rund 15 Minuten alt), nach dem ersten Kauf vom Broker. Weicht der Kurs mehr als 15 % vom letzten Schluss ab, handelt der Bot nicht. Für den ersten Kauf gilt es strenger, weil seine Stückzahl aus dem Kurs von Yahoo folgt: Der Schluss muss vom letzten Handelstag sein, der Kurs höchstens 7 % davon weg und höchstens 2 % neben der Mitte der letzten fünf 5-Minuten-Kerzen. Sonst versucht er es jede Minute neu. Fehlt bei Yahoo die Tageskerze von gestern (so am 18., 21. und 28.12.2026), gilt der letzte 5-Minuten-Kurs von gestern.
+- Zwei Quellen gibt es nur für die Schlusskurse des Nasdaq-100, aus denen das Ziel folgt. Dass das Ziel aus denen der Notenbank kommt, steht dabei: „, Kurse von der US-Notenbank“ im Grund der Order und in der Tagesmeldung.
+- Der Kurs des ETF kommt von Yahoo (rund 15 Minuten alt), nach dem ersten Kauf vom Broker. Weicht der Kurs mehr als 15 % vom letzten Schluss ab, handelt der Bot nicht. Für den ersten Kauf gilt es strenger, weil seine Stückzahl aus dem Kurs von Yahoo folgt: Der Schluss muss vom letzten Handelstag sein, der Kurs höchstens 7 % davon weg und höchstens 2 % neben der Mitte der letzten fünf 5-Minuten-Kerzen. Sonst versucht er es jede Minute neu. Fehlt bei Yahoo die Tageskerze von gestern (so am 18., 21. und 28.12.2026), gilt der letzte 5-Minuten-Kurs von gestern.
 - Außerordentliche US-Feiertage kennt der Kalender nicht. Dann wartet der Bot vergeblich auf Kurse und handelt an dem Tag nicht.
 - Gerechnet ist die Taktik mit dem Eröffnungskurs. Der Bot handelt gegen 09:15. Hält er noch keinen ETF, fehlt ihm um diese Zeit der Kurs: Yahoo zeigt den ersten von heute erst gegen 09:20 (gemessen am 2026-12-30: erster Handel an Xetra 09:04:52, zu sehen ab 09:20). Bis dahin steht im Dashboard „Keine Kursdaten“, das ist normal. Der Unterschied zur Eröffnung wird im Übungskonto gemessen.
 - So steht eine ausgeführte Order in der Historie (gemessen am 2026-12-28 an 50 Orders des echten Kontos): eine Zeile je Order, Verkäufe mit Minuszeichen. Eine in mehreren Teilen ausgeführte war nicht dabei. Der Bot kommt mit allen acht Formen zurecht, die wir uns denken konnten (`formen_der_historie`). Offen für den Übungslauf: Nach wie vielen Sekunden zeigen Depot und Historie eine Ausführung?
