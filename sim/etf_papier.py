@@ -584,6 +584,10 @@ class EtfPapier:
             meldungen = [f"gestartet mit {k.depot.wert():.0f} EUR, Ziel ab naechstem Handelstag: {_ziel_text(ziel)} ({grund})"]
         else:
             gebucht = len(k.ausschuettungen)
+            for d in pd.date_range(k.letzter_tag, fd)[1:-1]:  # die Tage dazwischen: Kam ein Kurs auch spaeter nicht, soll man es lesen koennen
+                ohne = [s for s in k.pflicht if d not in kz[s].index]
+                if ohne and xetra_offen(d.date()):
+                    meldungen.append(f"{', '.join(ohne)}: auch spaeter keine Xetra-Kerze fuer {d.date()}, an diesem Tag wurde nicht gehandelt")
             for d in tage(kz, k.letzter_tag, fd):
                 meldungen += [f"{o['seite']} {o['stueck']:.4f} {o['etf']} zu {o['kurs']:.2f} am {o['datum']}"
                               f"{' (nachgeholt)' if o['nachgeholt'] else ''}, Anteil {o['anteil_vorher']:.0%} -> "
@@ -820,7 +824,7 @@ def _stand_text(p: EtfPapier, now_utc: datetime) -> str:
     if neu:
         text.append(f"Noch nicht gestartet: {', '.join(neu)}. Sie starten erst am Abend, denn der Kaufkurs von heute frueh ist schon bekannt.")
     heute = md.now_et(now_utc).date()
-    if md.is_trading_day(heute):
+    if md.is_trading_day(heute) or xetra_offen(heute):
         fertig = md.session_times(heute)[1] + timedelta(minutes=NACH_US_SCHLUSS_MIN)
         if now_utc < fertig:
             text.append(f"Der heutige Tag laesst sich ab {fertig.astimezone(BERLIN):%H:%M} Uhr abrechnen.")

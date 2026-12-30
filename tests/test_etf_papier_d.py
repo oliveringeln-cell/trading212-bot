@@ -472,6 +472,8 @@ fremd.communicate()                                              # wartet, bis e
 ok("abend: die Sperre gilt auch zwischen zwei Programmen und verschwindet mit einem Absturz von selbst", gesperrt == (0, 0)
    and w.abend(o, "2027-01-15") == 0 and alle_bis(o, "2027-01-15"), gesperrt)
 
+hinweis = [w.abend(o, tag, stunde=14, minute=0) == 0 and w.abrufe == 0 and protokoll(o).splitlines()[-1].partition("abgerechnet.")[2] for tag in ("2027-01-16", "2027-01-18")]
+ok("abend, zu frueh gestartet: am US-Feiertag 18.1. steht da, ab wann es geht, am Samstag nichts", hinweis == ["", " Der heutige Tag laesst sich ab 23:30 Uhr abrechnen."], hinweis)
 ok("abend am US-Feiertag 18.1.: nur das Geteilte Konto hat einen Xetra-Tag abzurechnen", w.abend(o, "2027-01-18") == 0
    and staende(o) == {**dict.fromkeys(staende(o), "2027-01-15"), "d_geteilt": "2027-01-18"}, staende(o))
 
@@ -724,6 +726,11 @@ p, meld = abende(w, o, "2027-01-21", "2027-03-05", [H1Bremse(), GeteiltesKonto()
 ok("Ein ETF von D fehlt: Kandidat A ist sofort fertig, D wartet bis zum Morgen", wartet == [True, True] and sum("noch nicht bei Yahoo" in m for m in meld) == 2, (wartet, meld[-1]))
 ok("Kommt der Kurs nie, ist der Tag fuer D kein Handelstag, auch der letzte im Monat: wie in der Gegenrechnung ohne diese Kurse",
    wie_gegenrechnung(p.konten[1], ohne(KP, *w.fehlt), "2027-01-22", "2027-03-05") and not any(o_["nachgeholt"] for o_ in p.konten[1].orders))
+w, o = Welt(KP, EXP), ordner()                                   # Rechner ueber Neujahr aus. Vom 4.1. kommt auch spaeter kein Kurs von IUSM
+w.mit_5m, w.fehlt = False, {(IUSM, "2027-01-04"): None, (XEON, "2027-01-04"): None}
+meld = [m for tag in ("2026-12-30", "2027-01-05") for m in abende(w, o, tag, tag, [H1Bremse(), GeteiltesKonto()])[1]]
+ok("Ein Tag faellt fuer D ganz aus: Das steht genau einmal im Protokoll, Feiertage und Wochenenden dagegen nicht", [x[0] for x in konto(o)["verlauf"]] == ["2027-01-05"]
+   and [m for m in meld if "nicht gehandelt" in m] == ["d_geteilt: IUSM.DE: auch spaeter keine Xetra-Kerze fuer 2027-01-04, an diesem Tag wurde nicht gehandelt"], meld)
 ganz_weg = Welt({s: x for s, x in KP.items() if s != IUSM}, EXP)
 ganz_weg.holen = lambda syms, start=None, echt=ganz_weg.holen: echt([s for s in syms if s in ganz_weg.k])
 p, meld = abende(ganz_weg, ordner(), "2027-01-11", "2027-01-12", TAKTIKEN())
