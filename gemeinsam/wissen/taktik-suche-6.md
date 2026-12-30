@@ -14,16 +14,19 @@ Stand: 2026-12-30 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md`
 | **2013–2020, Rücksetzer höchstens 8,1 %, echte Fonds** | **0,56 %** | **0,57 %** | **0,55 %** |
 | 2013–2020 bei doppelten Kosten | 0,54 % | 0,53 % | 0,54 % |
 
+Begriffe: *Rücksetzer* = Verlust vom letzten Hoch. *Bei gleichem größten Rücksetzer* = jedes Depot ist so groß gestellt, dass es im schlimmsten Fall so viel verliert wie A mit halbem Einsatz, nie mit mehr als 100 % des Geldes. *Punkte* = Prozentpunkte pro Monat. *Mehrertrag* = was ein Fonds über den Geldmarkt hinaus bringt. *Calmar* = Jahresrendite geteilt durch größten Rücksetzer, höher ist besser. *Gates* = die sechs Mindestanforderungen aus `suchregeln.md`. *Siegel* = Kurse ab 2021, die je Familie nur einmal angesehen werden dürfen. *Nachbau* = Trendfonds aus Forschungsdaten, für die Zeit vor den echten Fonds.
+
 Auf 10.000 € gerechnet brachte der Trendfonds vor 2013 rund 32 € im Monat mehr, danach gut 1 €.
 
 **Warum nicht?**
 1. **Mit echten Fonds ist der Vorteil fast null:** 2013–2020 0,01 Punkte im Monat. Das schafft auch jeder vierte erfundene Fonds, der gar nichts kann.
-2. **Der Vorteil vor 2013 ist gut zur Hälfte nur Zins.** Liegt das Geld einfach am Geldmarkt, sind es schon 0,18 von 0,32 Punkten. Der Rest hängt an einem Nachbau der Fonds aus Forschungsdaten.
+2. **Der Vorteil vor 2013 ist zu rund drei Vierteln nur Zins.** Im Fonds steckt der Geldmarktzins, das freie Geld von A liegt in unserer Rechnung bei 0 %. Bekommt alles freie Geld auf beiden Seiten diesen Zins, bleiben von 0,32 Punkten noch 0,08. A allein käme dann bei gleichem Rücksetzer auf 0,70 % im Monat, die beste Variante mit Fonds steht hier bei 0,68 %. (Vom Prüfer mit eigenem Code gerechnet, nach dem Ergebnis.) Der Rest hängt an einem Nachbau der Fonds aus Forschungsdaten.
 3. **Mit einem Fonds in Dollar war A allein 2013–2020 bei jeder Aufteilung besser.** So ist `DBMFE` gebaut, der größte der drei ETFs. Auf Euro-Basis und ohne Aktien darin gibt es bei Trading 212 nur `EEAU`, und den erst seit Mai 2026.
 
-**Es war knapp.** Vier von fünf Bedingungen sind erfüllt, auch die Zufallsprobe (2,6 und 2,0 %, erlaubt 5 %). Verfehlt ist ein einziges Gate: Bei doppelten Kosten kommt die Variante auf Calmar 0,82, Nasdaq halten auf 0,84. Mit 0,5 % weniger Fondsgebühren im Jahr hätte sie alles bestanden, und die neuen ETFs sind rund 1 % billiger als die Fonds in unserer Rechnung. Das Siegel bleibt trotzdem zu:
+**Knapp war es nur auf den ersten Blick.** Vier von fünf Bedingungen sind erfüllt, auch die Zufallsprobe (2,6 und 2,0 %, erlaubt 5 %). Verfehlt ist ein einziges Gate: Bei doppelten Kosten kommt die Variante auf Calmar 0,82, Nasdaq halten auf 0,84. Mit 0,5 % weniger Fondsgebühren im Jahr hätte sie alles bestanden, und die neuen ETFs sind rund 1 % billiger als die Fonds in unserer Rechnung. Das Siegel bleibt trotzdem zu:
 - **Die Regeln standen vorher fest.** Wer sie ändert, nachdem er das Ergebnis kennt, besteht am Ende jede Probe.
-- **Klar besser als A war die Variante mit echten Fonds nicht, und das verlangte der Auftrag.** 2013–2020 sind es 0,01 Punkte im Monat. Mit 1 % weniger Gebühren wären es 0,04, auf 10.000 € rund 4 €. Erst ab 0,08 wäre es dort mehr als Zufall.
+- **Mit Zins auf beiden Seiten wäre auch die Zufallsprobe verfehlt** (6,6 und 6,9 %), und bei doppelten Kosten hält das Gate nur in 2 von 85 Startmonaten.
+- **Klar besser als A war die Variante mit echten Fonds nicht.** 2013–2020 sind es 0,01 Punkte im Monat. Das erfüllt die angemeldete Bedingung „besser“, aber mehr nicht. Mit 1 % weniger Gebühren wären es 0,04, auf 10.000 € rund 4 €. Erst ab 0,08 wäre es dort mehr als Zufall.
 - **Der Blick würde wenig beweisen.** Dass 2022 für Trendfonds ein sehr gutes Jahr war, wissen wir schon.
 
 **Empfehlung**
@@ -31,9 +34,7 @@ Auf 10.000 € gerechnet brachte der Trendfonds vor 2013 rund 32 € im Monat me
 2. **Zuerst Zinsen auf das freie Geld einschalten.** Das ist der einfache Teil des Vorteils, ohne neuen Fonds und ohne Handel. Der Vorschlag liegt seit dem 28.12. bei Dilara (`../vorschlaege.md`).
 3. Frühestens im Frühjahr 2028 neu ansehen. Dann hat `DBMFE` drei Jahre echte Kurse, und man sieht, ob die ETFs halten, was unsere Rechnung annimmt. Ein Papierdepot braucht es dafür nicht, die Kurse gibt es dann ohnehin.
 
-**Wie sicher ist das Nein?** Einen Fonds mit 5 % Mehrertrag im Jahr hätten wir in 8 von 10 Fällen gefunden, einen mit 3 % nur in jedem zweiten. Der echte Fondskorb brachte 2013–2020 2,5 %, zusammen mit dem Nachbau seit 1985 3,4 %. Das Nein heißt also „nicht belegt“, nicht „nutzlos“. Am meisten spricht für ihn die lange Krise von März 2000 bis März 2003: In der Nachrechnung verlor das Konto 8 statt 17 %, mit Geldmarkt 14 %.
-
-Begriffe: *Rücksetzer* = Verlust vom letzten Hoch. *Bei gleichem größten Rücksetzer* = jedes Depot ist so groß gestellt, dass es im schlimmsten Fall so viel verliert wie A mit halbem Einsatz, nie mit mehr als 100 % des Geldes. *Punkte* = Prozentpunkte pro Monat. *Mehrertrag* = was ein Fonds über den Geldmarkt hinaus bringt. *Calmar* = Jahresrendite geteilt durch größten Rücksetzer, höher ist besser. *Gates* = die sechs Mindestanforderungen aus `suchregeln.md`. *Siegel* = Kurse ab 2021, die je Familie nur einmal angesehen werden dürfen. *Nachbau* = Trendfonds aus Forschungsdaten, für die Zeit vor den echten Fonds.
+**Wie sicher ist das Nein?** Einen Fonds mit 5 % Mehrertrag im Jahr hätten wir in 8 von 10 Fällen gefunden, einen mit 3 % nur in jedem zweiten. Der echte Fondskorb brachte 2013–2020 2,5 %, zusammen mit dem Nachbau seit 1985 3,4 %. Das Nein heißt also „nicht belegt“, nicht „nutzlos“. Am meisten spricht für ihn die lange Krise von März 2000 bis März 2003: In der Nachrechnung verlor das Konto je nach Nachbau 8 bis 11 statt 17 %. Aber auch das ist vor allem Zins: Mit Zinsen auf alles freie Geld hätte A allein nur 7,5 % verloren.
 
 ## Die fünf Bedingungen für das Siegel
 
@@ -83,7 +84,7 @@ In Prozent, in Klammern der Abstand zu A in Punkten. Fett: Varianten mit Trendfo
 
 - **Nur eine von zehn Varianten liegt in beiden Zeiträumen vor A.**
 - **Dollar schadet.** Umgerechnet in Euro schwankt der Dollar-Fonds 12 bis 13 % im Jahr, auf Euro-Basis nur 7 bis 8 %. Und der Dollarkurs bewegt unseren Nasdaq-ETF gleich mit.
-- **Der Fonds lief nach 2013 nicht mehr so unabhängig von A wie davor.** Gleichlauf der Monate auf Euro-Basis 0,28 statt 0,16, in Dollar 0,33 und 0,46 (1 = immer gemeinsam, 0 = unabhängig).
+- **Die echten Fonds liefen etwas mehr mit A als der Nachbau.** Gleichlauf der Monate auf Euro-Basis 0,28 nach 2013 statt 0,16 davor, in Dollar 0,33 und 0,46 (1 = immer gemeinsam, 0 = unabhängig). An der Zeit liegt es nicht: Der Nachbau läge nach 2013 bei 0,05.
 - **Das freie Geld mit dem Fonds aufzufüllen brachte immer weniger als der beste feste Anteil.** Der Fonds muss dann bei jeder Bewegung von A mitgehandelt werden. Das kostet 0,7 bis 1,5 % im Jahr.
 - **US-Anleihen waren die einzige Beimischung, die in beiden Zeiträumen bei jeder Aufteilung half.** Eine Empfehlung ist das nicht: Bis 2020 fielen die Zinsen fast 40 Jahre lang, und dass 2022 Aktien und Anleihen zusammen fielen, ist bekannt.
 
@@ -130,7 +131,7 @@ Klein ist gut, erlaubt sind 5 %. Der Probenwert ist das Mittel der beiden Vorspr
 - **Bestanden, aber nur dank der Zeit vor 2013.** Nur 1985–2012 gerechnet ist die gewählte Variante besser als 99,8 % der Fonds ohne Können, nur 2013–2020 besser als 74 %.
 - **Und nur, wenn der Nachbau stimmt.** Brachten die Fonds 1985–2009 im Jahr 2 % weniger als angenommen, wäre die Probe verfehlt (0,146). Eine Studie, die auch die gescheiterten Fonds mitzählt, kommt für 1994–2007 sogar auf rund 3,5 % weniger (NBER 14424).
 - **Spanne:** Würfelt man den echten Fonds mit seinem echten Mehrertrag neu, liegt der Vorsprung 2013–2020 in 90 % der Fälle zwischen −0,10 und +0,14 Punkten, 1985–2012 zwischen +0,14 und +0,37.
-- **Eine strengere Grenze hätte er verfehlt.** Für einen Zusatz zu A erlauben die Suchregeln 5 %. Für Suchen auf Zufallsmärkten ist es bei 4-Wochen-Stücken nur 1 %. Daran wäre auch dieser Fonds mit 2,6 % gescheitert.
+- **Eine strengere Grenze hätte er verfehlt.** Für einen Zusatz zu A erlauben die Suchregeln 5 %. Für Suchen auf Zufallsmärkten ist es bei 4-Wochen-Stücken nur 1 %. Daran wäre auch dieser Fonds mit 2,6 % gescheitert. Und zählt nicht das Mittel, sondern der schlechtere der beiden Zeiträume, wie es die Suchregeln für einen Zusatz zu A nahelegen, sind es 26 und 27 %: klar verfehlt.
 - **Der Zeitpunkt ist nicht das Geheimnis.** Derselbe Fonds, um mindestens ein Jahr verschoben, half in der Mitte fast genauso viel: 1985–2012 +0,28 statt +0,32, 2013–2020 +0,02 statt +0,01. Er hilft also, weil er etwas verdient und meist etwas anderes tut als A, nicht weil er gerade in den schlechten Zeiten von A verdient.
 
 **Hätten wir einen guten Fonds gefunden?** So viele erfundene Fonds erfüllen alle fünf Bedingungen (je 500, die Eichung steht unten in der Methode):
@@ -165,7 +166,7 @@ Ergebnis / größter Rücksetzer in den großen Krisen, durchlaufendes Konto, Gr
 | mit US-Anleihen | −11,0 / −14,2 % | +2,5 / −11,9 % | −0,8 / −10,4 % |
 | der Fonds allein, Euro / Dollar | +37,5 / +20,2 % | +17,5 / +19,8 % | +2,3 / +4,2 % |
 
-2000 bis 2009 sind Nachbau, 2020 echte Fonds und tägliche Kurse. Im schnellen Corona-Absturz half der Fonds kaum.
+2000 bis 2009 sind Nachbau, 2020 echte Fonds und tägliche Kurse. Mit dem anderen Nachbau („index“) verlor das Konto 2000 bis 2003 rund 11 statt 8 %. Im schnellen Corona-Absturz half der Fonds kaum.
 
 ## Woran hängt das Ergebnis?
 
@@ -184,7 +185,7 @@ Gewählte Variante, Vorsprung vor A in Punkten pro Monat
 | A handelt erst zum Schluss des Tages / einen Tag später | | −0,003 / +0,006 |
 
 - **Einzelne Fonds:** Von den sieben, die es schon vor 2013 gab, liegt nur einer vor A (`LCSIX`, +0,19). Die anderen sechs liegen zwischen −0,01 und −0,16.
-- **Startmonate:** Bei Start in jedem Monat von Januar 2011 bis Januar 2018, Ende immer Dezember 2020, liegt die Variante in 38 von 85 Fällen vor A, in der Mitte bei −0,005 Punkten. Das Calmar-Gate gegen Halten hält sie in 22 von 85 Fällen, A mit halbem Einsatz in 15.
+- **Startmonate:** Bei Start in jedem Monat von Januar 2011 bis Januar 2018, Ende immer Dezember 2020, liegt die Variante in 38 von 85 Fällen vor A, in der Mitte bei −0,005 Punkten. Das Calmar-Gate gegen Halten hält sie in 22 von 85 Fällen, A mit halbem Einsatz in 15. Bei doppelten Kosten hält sie es nur in 2 von 85.
 - **Nachbarn:** Drei von vier haben auch einen Calmar über Halten (0,88 bis 0,90), nur 60 % + 40 % nicht (0,82).
 - **Jahre 2013–2020:** alle im Plus, von +2,2 % (2016) bis +23,5 % (2014).
 - **Handel im Fonds:** nur neun Aufträge in acht Jahren. Ein weiter Spread kostet beim festen Anteil deshalb wenig.
@@ -192,9 +193,9 @@ Gewählte Variante, Vorsprung vor A in Punkten pro Monat
 ## Was für und was gegen einen Trendfonds spricht
 
 **Dafür, also gegen unser Nein**
-1. **Es fehlte wenig.** Jede von zwei vertretbaren anderen Festlegungen hätte zum Bestehen gereicht: die Kosten der neuen ETFs oder das Gate bei gleichem Rücksetzer.
+1. **Beim Gate fehlte wenig.** Mehrere vertretbare andere Festlegungen hätten gereicht: die Kosten der neuen ETFs, das Gate bei gleichem Rücksetzer oder der Korb mit vier weiteren Fonds (0,8353 gegen 0,8351).
 2. **2013–2020 war für ihn eine schlechte Prüfzeit:** magere Jahre für Trendfolge und kein langer Absturz. Genau dafür ist er gedacht.
-3. **Trendfolge über viele Märkte ist gut belegt,** seit über 100 Jahren und nicht erst durch unsere Rechnung.
+3. **Trendfolge über viele Märkte ist in Rückrechnungen gut belegt,** seit über 100 Jahren und nicht erst durch unsere Rechnung. Die Studien stammen aber vor allem von AQR, und AQR verkauft solche Fonds.
 
 **Dagegen, auch wenn er bestanden hätte**
 1. **Kurze Geschichte.** Der älteste der drei ETFs hat Kurse seit April 2025. Unsere Zahlen stammen von amerikanischen Fonds, nicht von diesen ETFs.
@@ -244,8 +245,9 @@ A kommt genau heraus: 2013–2020 1,081 % / −15,60 % voll und 0,561 % / −8,0
 ## Was offen ist
 
 - **Siegel zu.** Wer weitersucht, meldet eine neue Familie an und nennt vorher die Kosten des ETFs, um den es geht.
-- **Vorschlag für `suchregeln.md`, entscheidet Oliver:** Das Gate „Calmar besser als Halten“ künftig bei gleichem größten Rücksetzer rechnen. Sonst fallen Taktiken schon wegen eines kleinen Einsatzes durch, auch A selbst. Bei dieser Suche hätte das Gate dann gehalten. Deshalb gilt der Vorschlag nur für neue Familien.
-- **Gegenrechnung:** nicht nötig, es gibt keinen Kandidaten.
+- **Vorschlag für `suchregeln.md`, entscheidet Oliver:** Das Gate „Calmar besser als Halten“ künftig bei gleichem größten Rücksetzer rechnen. Sonst fallen Taktiken schon wegen eines kleinen Einsatzes durch, auch A selbst. Bei dieser Suche hätte das Gate dann gehalten. Deshalb gilt der Vorschlag nur für neue Familien, nicht für Ideen, deren Ergebnis bis 2020 schon bekannt ist, also auch nicht für Trendfonds. Freies Geld wird auf beiden Seiten gleich verzinst. Der Preis: Die Latte sinkt von 0,835 auf 0,77 bis 0,79 (bei 8 bis 12 % Rücksetzer).
+- **Gegenrechnung:** nicht nötig, es gibt keinen Kandidaten. Ein zweiter Agent hat den Bericht am 2026-12-30 geprüft und alle zehn Varianten mit eigenem Code aus den Rohdaten getroffen (PR #45). Von ihm stammen die Zahlen mit Zins auf beiden Seiten.
+- **Nächste Suche:** Freies Geld von Anfang an auf beiden Seiten verzinsen. Sonst sieht jede Beimischung gut aus, in der Zins steckt.
 
 ## Befehle
 
