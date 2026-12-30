@@ -454,6 +454,8 @@ for zeile in T.split("\n"):                                                     
         assert zeile.count("|") == spalten, zeile
     else:
         spalten = None
+assert [rt.ab_stufe(x) for x in ({0.0: -0.5, -0.3: -1.0, 0.1: 0.5}, {0.0: 0.1, 0.5: 0.2}, {0.0: -0.2, 0.5: -0.1}, {0.0: 0.1, 0.2: -0.1, 0.4: 0.1})] == ["+5 %", "unter 0 %", "über +50 %", "+30 %"]      # Schwelle von Hand
+assert f"| +50 % | {' / '.join(rt.z(Z[f'0.0|{s}|0.5']['mittel'][i], 3, True) for s in r8.STUECKE)} | " in T and "| im Mittel über null ab |" in T
 for name, x in (("haupt", H), ("abschlag", B), ("schwelle", S), ("einzelheiten", X)):
     protokoll.speichere(r8.FAMILIE, name, x)
 assert rt.text() == rt.bloecke(H, B, S, X)
@@ -535,5 +537,18 @@ konto, _, _ = einfach(s13, V[i], w13.on[:, 0], w13.idt[:, 0], w13.soll[:, 0, 0])
 assert abs(e["seit_2013"]["bitcoin"]["monat"][0] - 100 * (konto[-1] ** (1 / 12 / s13.jahre) - 1)) < 1e-9 and abs(pd.read_csv(bc.ordner() / "versiegelt" / "verlauf.csv.gz")["mit_bitcoin"].iloc[-1] - (1 + q["bitcoin"]["monat"][0] / 100) ** (12 * st3.jahre)) < 1e-9
 assert e["falsche_zeit"]["zahl"] == st3.T - 125 and list(e["je_jahr"]) == ["2021", "2022", "2023"] and abs(np.prod([1 + x["mit_bitcoin"] / 100 for x in e["je_jahr"].values()]) - (1 + q["bitcoin"]["monat"][0] / 100) ** (12 * st3.jahre)) < 1e-9
 assert "schon geöffnet" in scheitert(siegel.oeffnen, r8.FAMILIE, lauf, git_pruefen=False) and not re.search(r"\bnan\b|None", r8s.text())
-print("OK 15: Kurse ab 2021 gibt es nur mit Schlüssel und nur einmal, das Ergebnis gleicht der langsamen Schleife, ein fehlendes ETP stört den Lauf nicht")
+y = q["A mit mehr Einsatz"]
+assert abs(zp.rechne(st3, [zp.NUR_A], lam=2 * y["einsatz"][0])["monat"][0, 0] - y["monat"][0]) < 1e-9 and f"A allein mit {rt.z(100 * y['einsatz'][0], 1)} % Einsatz" in r8s.text()
+v = r8s.rueckblick(pd.read_csv(bc.ordner() / "versiegelt" / "verlauf.csv.gz", index_col="datum", parse_dates=True))       # die Erklärung danach liest nur den fertigen Verlauf
+assert abs(v["mit_bitcoin"][0]["tiefe"] - q["bitcoin"]["dd"][0]) < 1e-9 and abs(v["a_halb"][0]["tiefe"] - q["mass"]["dd"]) < 1e-9 and list(v["jahre"].index) == [2021, 2022, 2023] and all(abs(v["jahre"].loc[int(j), n] - y[m]) < 1e-9 for j, y in e["je_jahr"].items() for n, m in (("bitcoin", "bitcoin_in_euro"), ("a_halb", "a_halb"), ("mit_bitcoin", "mit_bitcoin")))
+x = r8s.spaeterer_handel(E)                                                     # späterer Handel: Zeile „9 Uhr“ ist der bekannte Vorsprung, die anderen messen am selben Rücksetzer
+s, w = zp.spaeter(*E[GANZ])
+assert len(x) == 9 and [y[5] for y in x[::3]] == [rt.z(E.vorsprung(n)[0, i], 3, True) for n in r8.ZEITEN] and x[2][5] == rt.z(zp.gleicher_ruecksetzer(s, [V[i]], w, L.mass[GANZ]["dd"])["monat"][0, 0] - L.mass[GANZ]["monat"], 3, True)
+T = r8s.rueckblick_text()
+assert "**2013–2020:**" in T and "**ab 2021:**" in T and not re.search(r"\bnan\b|None|\binf\b", T)
+v = r8s.rueckblick(pd.DataFrame(dict(a_halb=[1.0, 1.1, 1.045, 1.1, 1.21], mit_bitcoin=[1.1, 1.21, 1.089, 1.331, 1.1979], bitcoin_anteil=[0.0, 0.1, 0.2, 0.3, 0.1], nacht=[2.0, 1.0, 0.5, 1.0, 3.0], tag=[1.0, 1.0, 1.0, 1.5, 1.0]), index=pd.to_datetime(["2021-12-29", "2021-12-30", "2021-12-31", "2022-01-03", "2022-01-04"])))
+assert v["a_halb"] == [dict(hoch="2021-12-30", tief="2021-12-31", tiefe=v["a_halb"][0]["tiefe"], wieder_oben="2022-01-03")] and abs(v["a_halb"][0]["tiefe"] + 5) < 1e-9 and np.allclose(v["jahre"].loc[[2021, 2022], ["bitcoin", "a_halb", "anteil"]], [[0, 4.5, 10], [350, 100 * (1.21 / 1.045 - 1), 20]])
+assert [(x["hoch"], x["tief"], round(x["tiefe"], 9), x["wieder_oben"]) for x in v["mit_bitcoin"]] == [("2021-12-30", "2021-12-31", -10.0, "2022-01-03"), ("2022-01-03", "2022-01-04", -10.0, "noch nicht")]
+assert abs(v["beitrag"] - 100 * (0.1 + 0.0 - 0.05 + (1.331 / 1.089 - 1.1 / 1.045) - 0.2) / (7 / 365.25)) < 1e-9
+print("OK 15: Kurse ab 2021 gibt es nur mit Schlüssel und nur einmal, das Ergebnis gleicht der langsamen Schleife, ein fehlendes ETP stört den Lauf nicht, der Rückblick stimmt von Hand")
 print(f"\nALLE 15 TESTS ZU SUCHE 8 BESTANDEN ({time.time() - T0:.0f} s)")

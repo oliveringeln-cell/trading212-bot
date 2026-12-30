@@ -3,6 +3,7 @@
   python -m sim.suche.runde8_siegel festschreiben   schreibt sim/suche/siegel/bitcoin_neben_a.json, nur wenn alle acht Bedingungen erfüllt sind. Danach committen
   python -m sim.suche.runde8_siegel oeffnen         prüft beide Quellen mit Kursen von Dezember 2020, holt dann die Bitcoin-Kurse ab 2021 und rechnet genau einmal
   python -m sim.suche.runde8_siegel text            Tabellen aus dem gespeicherten Ergebnis
+  python -m sim.suche.runde8_siegel rueckblick      Warum? Was Bitcoin dem Konto im Jahr brachte und wann die tiefsten Rücksetzer waren. Liest nur gespeicherte Tagesverläufe
 
 Der Rechenweg ist derselbe wie bis 2020: dieselben Funktionen aus bitcoin.py, zweiter_platz.py und runde8.py, nur mit späteren Kursen.
 Bestanden ist der Kandidat mit Vorsprung über null, allen sechs Gates und höherem Calmar als A (voll und halb). Alles andere ist nur Bericht. Es steckt im selben
@@ -21,7 +22,7 @@ from sim.suche import daten, protokoll, rechner, siegel
 from sim.suche import zweiter_platz as zp
 from sim.suche.runde6 import anteil, calmar, halten, schlicht
 from sim.suche.runde6_text import GATES, mdc, p, tabelle, z
-from sim.suche.runde8 import (A_VOLL, ABSTAND, ANDERE, FAMILIE, GANZ, GRENZE, KANDIDAT, PRUEFEN, REGELN, SAAT, STAPEL, STUECKE, VARIANTEN, ZUEGE, Lage, a_calmar, andere_wege, einbrueche,
+from sim.suche.runde8 import (A_VOLL, ABSTAND, ANDERE, FAMILIE, GANZ, GRENZE, KANDIDAT, PRUEFEN, REGELN, SAAT, STAPEL, STUECKE, VARIANTEN, ZEITEN, ZUEGE, Echt, Lage, a_calmar, andere_wege, einbrueche,
                               gates, startmonate, urteil, verluste, zeilen, zur_falschen_zeit)
 from sim.suche.standbein import KOSTEN_A, KOSTEN_ETF, strecke
 from sim.suche.welten import Korb, handelswelt
@@ -259,6 +260,8 @@ def text(d: dict | None = None) -> str:
                      mdc(**x["A voll"]), z(x["bitcoin"]["lam"][0])] for k, t in fall.items() for x in [e["haupt"][k]]])
     namen = [a for n in ANDERE for a in (n, n + ", nach der Regel")] + ["Bitcoin halten"]
     out += tabelle(["Etwas anderes im selben Platz", "Ø Monat bei gleichem Rücksetzer", "Vorsprung", "mit Zins"], [[n, z(h[n]["gleich"][0], 3), z(h[n]["vorsprung"][0], 3, True), z(e["haupt"]["1|zins"][n]["vorsprung"][0], 3, True)] for n in namen])
+    mehr = h["A mit mehr Einsatz"]
+    out += [f"A allein mit {z(100 * mehr['einsatz'][0], 1)} % Einsatz fällt so tief wie A halb mit Bitcoin (Größe aus dem Namen) und bringt {z(mehr['monat'][0], 3)} statt {z(h['bitcoin']['monat'][0], 3)} % im Monat.", ""]
     g = e["gates"]
     out += [f"Nasdaq halten: {mdc(**e['halten'])}. Höherer Calmar von A: {z(e['a_calmar'], 3)}.", ""] + tabelle(["Gate", "erfüllt"], [[t, ja[g[k]]] for k, t in GATES])
     out += [f"Calmar {z(g['werte']['calmar'], 3)}, bei doppelten Kosten {z(g['werte']['calmar2'], 3)}, schlechtester Nachbar {z(g['werte']['nachbar_min'], 3)}, Jahre im Plus {p(g['werte']['jahre_plus'])}, Verkäufe {int(g['werte']['verkaeufe'])}. Nachbarn: "
@@ -276,6 +279,57 @@ def _kurz(x) -> str:
     return z(x, 3) if isinstance(x, float) else str(x)
 
 
+# ---------------------------------------------------------------------------
+def rueckblick(t: pd.DataFrame, zahl: int = 4) -> dict:
+    """Erklärt ein fertiges Ergebnis, rechnet keine Taktik. t: ein Handelstag je Zeile, Spalten a_halb, mit_bitcoin (Konten, Start bei 1), bitcoin_anteil, nacht und tag (Bitcoin in Euro)."""
+    konten = ["a_halb", "mit_bitcoin"]
+    ende = t[konten].assign(bitcoin=(t["nacht"] * t["tag"]).cumprod()).groupby(t.index.year).last()
+    r = t[konten] / t[konten].shift(1, fill_value=1.0) - 1
+    out = dict(beitrag=100 * float((r["mit_bitcoin"] - r["a_halb"]).sum()) / (((t.index[-1] - t.index[0]).days + 1) / 365.25), jahre=(100 * (ende / ende.shift(1, fill_value=1.0) - 1)).assign(anteil=100 * t["bitcoin_anteil"].groupby(t.index.year).mean()))
+    for n in konten:
+        k = pd.concat([pd.Series([1.0], index=[t.index[0] - pd.Timedelta(days=1)]), t[n]])
+        dd, out[n] = k / k.cummax() - 1, []
+        rest = dd.copy()
+        while len(out[n]) < zahl and rest.min() < 0:                              # der tiefste, dann der tiefste außerhalb davon und so weiter
+            tief = rest.idxmin()
+            hoch, danach = k[:tief].idxmax(), dd.index[(dd.index > tief) & (dd >= 0)]
+            out[n].append(dict(hoch=str(hoch.date()), tief=str(tief.date()), tiefe=100 * float(dd[tief]), wieder_oben=str(danach[0].date()) if len(danach) else "noch nicht"))
+            rest[hoch:danach[0] if len(danach) else None] = 0.0
+    return out
+
+
+def spaeterer_handel(e: Echt) -> list[list[str]]:
+    """Nur bis 2020. Wer später handelt, fällt auch mit A allein tiefer, und damit wächst der Vorsprung von selbst. Hier zählt deshalb überall der Rücksetzer von A um 9 Uhr."""
+    out = []
+    for n in ZEITEN:
+        m9 = zp.massstab(e[n][0])
+        for name, art in (("9 Uhr (Regel)", None), ("17:30 desselben Tages", zp.zum_schluss), ("einen Handelstag später", zp.spaeter)):
+            s, q = e[n] if art is None else art(*e[n])
+            a, b = zp.massstab(s), {k: float(v[0, 0]) for k, v in zp.rechne(s, [K], q).items() if k in ("monat", "dd")}
+            gleich = float(zp.gleicher_ruecksetzer(s, [K], q, m9["dd"])["monat"][0, 0])
+            out.append([n, name, *(mdc(x["monat"], x["dd"], float(calmar(x["monat"], x["dd"]))) for x in (a, b)), z(gleich, 3), z(gleich - m9["monat"], 3, True)])
+    return out
+
+
+def rueckblick_text() -> str:
+    L = Lage(daten.reihen())
+    e = Echt(L)
+    st, w = e[GANZ]
+    b = zp.rechne(st, [NUR_A, K], w, buch=True)
+    t = {GANZ: pd.DataFrame(dict(a_halb=b["konto"][:, 0, 0], mit_bitcoin=b["konto"][:, 0, 1], bitcoin_anteil=np.divide(b["zwei_nach"], b["konto9"])[:, 0, 1], nacht=w.on[:, 0], tag=w.idt[:, 0]), index=daten.kalender(st.tage))}
+    datei = bc.ordner() / "versiegelt" / "verlauf.csv.gz"
+    out = ["**Späterer Handel bis 2020**, gemessen am Rücksetzer von A um 9 Uhr", ""] + tabelle(["Zeitraum", "Handel", "A halb", "A halb und Bitcoin", "Ø Monat bei diesem Rücksetzer", "Vorsprung"], spaeterer_handel(e))
+    if datei.exists():                                                          # liegt nur dort, wo das Siegel geöffnet wurde
+        t[NAME] = pd.read_csv(datei, index_col="datum", parse_dates=True)
+    for n, x in t.items():
+        r = rueckblick(x)
+        out += [f"**{n}:** Bitcoin brachte dem Konto {z(r['beitrag'], 1, True)} % im Jahr (Summe der täglichen Unterschiede zu A halb).", ""]
+        out += tabelle(["Jahr", "Bitcoin in Euro, nach Gebühr", "A halb und Bitcoin", "A halb", "Unterschied in Punkten", "Bitcoin im Konto, im Schnitt"],
+                       [[j, f"{z(y['bitcoin'], 0, True)} %", f"{z(y['mit_bitcoin'], 1, True)} %", f"{z(y['a_halb'], 1, True)} %", z(y["mit_bitcoin"] - y["a_halb"], 1, True), f"{z(y['anteil'], 1)} %"] for j, y in r["jahre"].iterrows()])
+        out += tabelle(["Konto", "Hoch", "Tief", "Rücksetzer", "wieder oben"], [[{"a_halb": "A halb", "mit_bitcoin": "A halb und Bitcoin"}[k], v["hoch"], v["tief"], z(v["tiefe"], 1) + " %", v["wieder_oben"]] for k in ("a_halb", "mit_bitcoin") for v in r[k]])
+    return "\n".join(out)
+
+
 def main(argv=None) -> int:
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
@@ -288,6 +342,8 @@ def main(argv=None) -> int:
         print(text())
     elif schritt == "text":
         print(text())
+    elif schritt in ("rueckblick", "rückblick"):
+        print(rueckblick_text())
     else:
         raise SystemExit(__doc__)
     return 0

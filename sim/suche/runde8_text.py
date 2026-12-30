@@ -86,6 +86,37 @@ def _schwelle(S: dict) -> list[str]:
     return out
 
 
+def ab_stufe(werte: dict) -> str:
+    """Ab welchem Kursanstieg liegt der Wert über null? Zwischen zwei gerechneten Stufen geradeaus verbunden. werte: Anstieg -> Vorsprung."""
+    g, y = zip(*sorted(werte.items()))
+    unten = [i for i, v in enumerate(y) if v <= 0]
+    if not unten:
+        return f"unter {prozent(g[0])}"
+    i = unten[-1]
+    return f"über {prozent(g[i])}" if i == len(g) - 1 else prozent(g[i] - y[i] * (g[i + 1] - g[i]) / (y[i + 1] - y[i]))
+
+
+def _ueberblick(W: dict, W2: dict | None) -> list[str]:
+    """Frage 2 auf einen Blick: der Kandidat je Kursanstieg und Annahme, in jeder Zelle 4-Wochen- / 12-Wochen-Stücke."""
+    i, spalten = KANDIDAT, {}
+    for name, w in (("so wild wie 2013–2020", W), ("halb so wild", W2 or {})):
+        for k, x in w.items():
+            rho, stueck, g = k.split("|")
+            spalten.setdefault(f"{name}, Gleichlauf {z(float(rho), 1)}", {}).setdefault(stueck, {})[float(g)] = x
+    stufen = sorted({g for s in spalten.values() for y in s.values() for g in y})
+
+    def zeile(titel, f):
+        return [titel, *(" / ".join(f(y) for y in s.values()) for s in spalten.values())]
+
+    def bei(g, f):
+        return lambda y: f(y[g]) if g in y else "–"
+    return [f"**Auf einen Blick**, „{K}“, Vorsprung im Mittel, {' / '.join(STUECKE)}", ""] + tabelle(
+        ["Kursanstieg im Jahr", *spalten], [zeile(prozent(g), bei(g, lambda x: z(x["mittel"][i], 3, True))) for g in stufen]
+        + [zeile("im Mittel über null ab", lambda y: ab_stufe({g: x["mittel"][i] for g, x in y.items()})), zeile("in 95 von 100 Fällen über null ab", lambda y: ab_stufe({g: x["quantile"][0][i] for g, x in y.items()})),
+           zeile("bei 0 %: in 1 von 20 Fällen schlechter als", bei(0.0, lambda x: z(x["quantile"][0][i], 3, True))), zeile("bei 0 %: hinter A", bei(0.0, lambda x: p(1 - x["ueber_null"][i]))),
+           zeile("bei 0 %: Konto irgendwann 10 % unter dem Hoch", bei(0.0, lambda x: p(x["not_aus"][i])))])
+
+
 def _welten(W: dict, alle: bool = True) -> list[str]:
     out, gruppen = [], {}
     for k, x in W.items():
@@ -162,7 +193,7 @@ def bloecke(H, B, S, E, P=None, W=None, C=None, W2=None) -> str:
             out += [f"## Ø Monat in % bei gleichem größten Rücksetzer{titel}", "", *_haupt(H, f)]
     out += ["## Größe aus dem Namen: Ø Monat / größter Rücksetzer / Calmar", "", *_groesse(H), "## Wie viel hängt nur am Kursanstieg?", "", *_abschlag(B), *_schwelle(S)]
     if W:
-        out += ["## Wenn Bitcoin nur noch wenig steigt oder nur schwankt", "", *_welten(W)]
+        out += ["## Wenn Bitcoin nur noch wenig steigt oder nur schwankt", "", *_ueberblick(W, W2), *_welten(W)]
     if W2:
         out += ["## Dasselbe, aber Bitcoin schwankt nur noch halb so stark (nachträglich gerechnet)", "", *_welten(W2, False)]
     if P:
