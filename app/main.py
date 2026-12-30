@@ -181,7 +181,25 @@ def api_status():
     snap = state.snapshot()
     snap["environment"] = "LIVE (echtes Geld!)" if env_settings.is_live else "PRACTICE (Demo)"
     snap["engine_thread_alive"] = bool(_engine and _engine.is_running())
+    etf = etf_stand(load_settings(), _engine)
+    if etf is not None:
+        snap["etf"] = etf
     return snap
+
+
+def etf_stand(settings: dict, engine: BotEngine | None) -> dict | None:
+    """Feld "etf" in /api/status, nur bei strategy_mode = "etf". Legt nichts an: Ohne Engine (noch nie gestartet) steht nur die
+    Taktik da. Ein Fehler beim Lesen darf das Dashboard nicht lahmlegen, dann steht er im Feld."""
+    if str(settings.get("strategy_mode", "")) != "etf":
+        return None
+    taktik = str(settings.get("etf_taktik", "h1_bremse"))
+    if engine is None:
+        return {"taktik": taktik, "etfs": [], "unterwegs": [], "hindernis": "Die Bot-Engine läuft noch nicht"}
+    try:
+        return engine._etf_modus().stand(settings)
+    except Exception as exc:
+        logger.warning("ETF-Stand fürs Dashboard nicht lesbar", exc_info=True)
+        return {"taktik": taktik, "etfs": [], "unterwegs": [], "hindernis": f"Stand nicht lesbar: {type(exc).__name__}"}
 
 
 @app.post("/api/start", dependencies=[Depends(require_auth)])
