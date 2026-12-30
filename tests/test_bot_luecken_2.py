@@ -8,6 +8,8 @@ import json
 import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
+from email.utils import format_datetime
 from types import SimpleNamespace
 
 import httpx
@@ -16,7 +18,7 @@ from test_bot_luecken import AAA, DEPOT, beide, depot_hinkt, eintragen, mensch, 
 from test_bot_stop import BRUCH, trend_position
 
 from app import state_file
-from app.trading212_client import Trading212ApiError
+from app.trading212_client import Trading212ApiError, Trading212Client, order_ausgang
 
 HISTORIE, OFFENE = "/history/orders", "/equity/orders"
 BBB, CCC = "BBB_US_EQ", "CCC_US_EQ"
@@ -1278,6 +1280,134 @@ def test_67_tagesstart_von_heute_ist_kaputt():
         UHR.vor(days=1)
         minuten(e, 1)
         assert not e.risk_manager.daily_limit_hit and "Tagesverlust" not in e.ruhe_grund, (kaputt, e.ruhe_grund)
+
+
+def test_68_kill_switch_verkauft_genau_was_dem_bot_gehoert():
+    """Kill-Switch, waehrend die Zahlen nicht zusammenpassen: Die Datei des Menschen nennt zu viele Aktien, der Stop im Markt hat eben schon einen Teil verkauft,
+    im Depot fehlt eine halbe, oder Journal und Historie sind beide nicht lesbar. Verkauft wird immer nur, was dem Bot gehoert, und zwar alles davon. Was
+    uebrig bleibt, steht weiter im Journal und in der Antwort. Nach dem Kill-Switch laeuft kein Durchlauf mehr, der es nachholt"""
+    b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    b.depot[AAA][0] = 3.0                         # der Mensch hat nur eine, nicht drei
+    r = e.kill()
+    assert verkauft(b) == [2.0] and b.menge(AAA) == 1.0 and trade(e, AAA) is None and r["closed_positions"] == [AAA], (verkauft(b), b.depot, r)
+    b, e = position(2.0)
+    minuten(e, 1)
+    b._fuehre_aus(b.stops(AAA)[0], 94.72, 0.25)
+    r = e.kill()
+    teile = sorted((t["quantity"], t["exit_price"]) for t in geschlossen(e))
+    assert verkauft(b) == [1.5] and not b.depot and trade(e, AAA) is None and [t[0] for t in teile] == [0.5, 1.5] and teile[0][1] == 94.72, (teile, r)
+    b, e = position(2.0, 3.0)
+    b.depot[AAA][0] = 4.5
+    r = e.kill()
+    assert verkauft(b) == [1.5] and b.menge(AAA) == 3.0 and trade(e, AAA)["quantity"] == 0.5, (verkauft(b), b.depot, r)
+    assert not r["closed_positions"] and "nur 1.5 von 2 Stück verkauft" in r["errors"][0], r
+    b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    e.journal.get_all_open_trades = journal_kaputt
+    b.stoere("GET", HISTORIE, 500, mal=99)
+    r = e.kill()
+    assert verkauft(b) == [2.0] and b.menge(AAA) == 3.0 and AAA in r["closed_positions"], (verkauft(b), b.depot, r)
+
+
+# ================================================================ Antworten von Trading 212
+def test_69_uhrzeit_in_den_antworten():
+    """In jeder Antwort von Trading 212 steht dessen Uhrzeit. Geht der Rechner zehn Minuten nach, merkt der Bot es daran und kauft nichts. Steht dort einmal
+    Unsinn oder nichts, gilt der letzte Vergleich, und der Durchlauf geht weiter"""
+    x = kaufsignal()
+    echt, stand = x.b._bearbeite, {"abstand": 600.0}
+
+    def mit_uhrzeit(*a):
+        antwort = echt(*a)
+        if "text" in stand:
+            antwort.headers.update(stand["text"])
+        else:
+            antwort.headers["date"] = format_datetime(datetime.fromtimestamp(UHR.jetzt + stand["abstand"], timezone.utc), usegmt=True)
+        return antwort
+    x.b._bearbeite = mit_uhrzeit
+    minuten(x.e, 2, x.st)
+    assert 595 < x.e.client.uhr_abstand < 605 and not x.b.gesendet and gemeldet("Uhr des Rechners geht falsch"), (x.e.client.uhr_abstand, x.b.gesendet)
+    for text in ({"date": "gestern"}, {}):
+        stand["text"] = text
+        minuten(x.e, 1, x.st)
+        assert 595 < x.e.client.uhr_abstand < 605 and not x.b.gesendet, (text, x.e.client.uhr_abstand)
+    del stand["text"]
+    stand["abstand"] = 0.0
+    minuten(x.e, 1, x.st)
+    assert abs(x.e.client.uhr_abstand) < 2 and len(x.b.kaeufe()) == 1, (x.e.client.uhr_abstand, x.b.gesendet)
+
+
+def test_70_halbe_antworten():
+    """Trading 212 schickt ein Depot, in dem ein Titel oder eine Stueckzahl fehlt, oder etwas ganz anderes als eine Liste. Das ist ein Fehler, kein leeres
+    Depot. Sonst hielte der Bot seine Aktie fuer verkauft, naehme den Stop weg und kaufte die naechste"""
+    b, e = position(2.0)
+    for depot in ([{"quantity": 2.0}], [{"ticker": AAA}], [{"instrument": {}, "quantity": 2.0}], [{"ticker": AAA, "quantity": "viel"}], {"ticker": AAA}, "weg"):
+        b.stoere("GET", DEPOT, lambda: httpx.Response(200, json=depot), mal=1)
+        assert "unbekanntem Format" in (text := str(fehler(Trading212ApiError, e.client.get_portfolio))) or "ohne Titel" in text, (depot, text)
+    for konto in ("weg", ["weg"], {"free": 5.0}, {"cash": {"availableToTrade": 5.0}}):
+        b.stoere("GET", "/equity/account/cash", lambda: httpx.Response(200, json=konto), mal=1)
+        fehler(Trading212ApiError, e.client.get_account_cash)
+
+
+def test_71_die_richtige_order_in_der_historie():
+    """Der Bot sucht in der Historie eine Order, deren Nummer er nicht kennt. Zu spaete, stornierte und schon gebuchte ueberspringt er. Laeuft die neueste passende
+    noch, wartet er, statt eine aeltere dafuer zu halten. Der Preis darf gerundet sein, mehr nicht. Schickt Trading 212 eine Zeile je Teilausfuehrung, zaehlen
+    alle zusammen. Sonst buchte er einen Trade mit einer fremden Order aus oder verkaufte noch einmal"""
+    def um(minute: int) -> float:
+        return datetime(2026, 12, 28, 10, minute, tzinfo=timezone.utc).timestamp()
+
+    def order(nr: int, minute: int, status: str = "FILLED", stueck=-2.0, kurs=100.0, **felder) -> dict:
+        voll = status == "FILLED"
+        return {"order": {"id": nr, "ticker": AAA, "type": "MARKET", "quantity": -2.0, "side": "SELL", "status": status, "filledQuantity": stueck if voll else 0.0,
+                          "createdAt": f"2026-12-28T10:{minute:02d}:00Z", **felder}, **({"fill": {"quantity": stueck, "price": kurs}} if voll else {})}
+
+    def suche(*zeilen, **k):
+        c = SimpleNamespace(get_order_history=lambda limit: {"items": list(zeilen)})
+        return order_ausgang(c, **({"ticker": AAA, "menge": -2.0, "seit": um(1), "bis": um(10), "nur_ausgefuehrt": True} | k))
+    alle_orders = [order(5, 20), order(4, 8, "CANCELLED"), order(3, 6), order(2, 5), order(1, 0)]
+    assert suche(*alle_orders, ohne={"3"}).order_id == "2" and suche(*alle_orders, ohne={"3", "2"}) is None
+    assert suche(*alle_orders, nur_ausgefuehrt=False).order_id == "4" and suche(*alle_orders, nur_ausgefuehrt=False).menge == 0
+    assert suche(order(7, 9, "CONFIRMED"), order(3, 6), nur_ausgefuehrt=False) is None
+    teile = suche(order(8, 5, stueck=-0.5, kurs=10.0), order(8, 5, stueck=-1.5, kurs=20.0))
+    assert teile.menge == 2.0 and nah(teile.eintrag["fill"]["price"], 17.5), teile
+    ohne_kurs = suche(order(8, 5, stueck=-0.5, kurs=10.0), order(8, 5, stueck=-1.5, kurs=None))
+    assert ohne_kurs.menge == 2.0 and nah(ohne_kurs.eintrag["fill"]["price"], 10.0), ohne_kurs
+    assert suche(order(8, 5, stueck=-0.5, kurs=None), order(8, 5, stueck=-1.5, kurs=None)).menge == 2.0
+    for gesendet, dort, passt in ((5.004, 5.0, "yes"), (1500.3, 1500.0, "yes"), (1500.0, 1501.0, "no"), (5.0, 5.01, "no")):
+        o = {"ticker": AAA, "type": "LIMIT", "side": "BUY", "quantity": 1.0, "limitPrice": dort, "createdAt": "2026-12-28T10:05:00Z"}
+        assert Trading212Client._order_matches(o, "LIMIT", {"ticker": AAA, "quantity": 1.0, "limitPrice": gesendet}, um(1)) == passt, (gesendet, dort)
+
+
+def test_72_stueckelung_laesst_sich_nicht_speichern():
+    """Der Bot will 1,55 Aktien verkaufen, Trading 212 erlaubt nur noch eine Nachkommastelle und lehnt ab. Der Bot sendet 1,5. Das klappt auch, wenn er sich die
+    Stellen nicht merken kann, weil die Datei woanders offen ist. Sonst scheiterte jeder Verkauf und die Aktien laegen ohne Stop da"""
+    b, e = position(1.55)
+    b.titel[AAA].update(schritt=0.1, kurs=94.9)
+    datei = e.client.stueckelung_datei
+    datei.unlink(missing_ok=True)
+    datei.mkdir()
+    minuten(e, 1)
+    assert verkauft(b) == [1.55, 1.5] and b.menge(AAA) == 0.05, (verkauft(b), b.depot)
+
+
+def test_73_waehrung_unbekannt():
+    """Kennt der Bot die Waehrung einer Aktie nicht, rechnet er mit der Umtauschgebuehr, lieber zu teuer als zu billig. Die Waehrung des Kontos fragt er einmal,
+    ohne Antwort gilt Euro"""
+    b, e = position()
+    c = e.client
+    assert c.is_fx_trade(AAA) and c.get_account_currency() == "EUR"
+    for angaben, gebuehr in (({"currencyCode": "eur"}, False), ({"currencyCode": "USD"}, True), ({}, True), (None, True), (kaputt, True)):
+        c.get_instrument_metadata = angaben if callable(angaben) else lambda ticker: angaben
+        assert c.is_fx_trade(AAA) is gebuehr, angaben
+    for konto, waehrung in ({"currencyCode": "gbp"}, "GBP"), ({}, "EUR"), (None, "EUR"):
+        c._account_currency = None
+        c.get_account_info = (lambda: konto) if konto is not None else keine_antwort
+        assert c.get_account_currency() == waehrung and c.get_account_currency() == waehrung, konto
+
+
+def keine_antwort():
+    raise Trading212ApiError("Trading 212 antwortet nicht")
 
 
 # ================================================================ Absturz
