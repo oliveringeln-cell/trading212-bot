@@ -158,11 +158,11 @@ muss grep -q "Fahrplan: 1 von 2 Punkten vorbei" "$W/status.txt"
 schritt "plan: der Einsatz"
 einsatz() { als env -C "$ZIEL" "$PAKETE/aktuell/bin/python" -c "from app.config import load_settings; print(load_settings()['etf_einsatz_pct'])"; }
 muss test "$(einsatz)" = 50.0
-als python3 -I -X utf8 /usr/local/sbin/uebungsbot-plan einsatz 10 2027-01-08T18:10      # die echte Uhr zeigt vielleicht gerade Handelszeit
+als python3 -I -X utf8 /usr/local/sbin/uebungsbot-plan umstellen Einsatz 10 2027-01-08T18:10      # die echte Uhr zeigt vielleicht gerade Handelszeit
 muss test "$(einsatz)" = 10.0
 muss sudo grep -qx "2027-01-11;Einsatz 10;ja" "$ZIEL/data/stoerungen.csv"
 muss test "$(sudo stat -c %U "$ZIEL/settings.local.json" "$ZIEL/data/stoerungen.csv" | sort -u)" = tradebot
-darf_nicht "nicht als root" sudo python3 -I -X utf8 /usr/local/sbin/uebungsbot-plan einsatz 50 2027-01-08T18:10
+darf_nicht "nicht als root" sudo python3 -I -X utf8 /usr/local/sbin/uebungsbot-plan umstellen Einsatz 50 2027-01-08T18:10
 
 schritt "plan: die Störungen"
 # Der Plan kommt hier von Hand an seinen Platz: Am Wochenende lehnt „plan“ Störungen ab. Und statt auf eine Order, die es nur zur
@@ -170,7 +170,13 @@ schritt "plan: die Störungen"
 sudo mkdir -p /etc/systemd/system/tradebot-uebung-plan.service.d
 printf '[Service]\nEnvironment=GITHUB_ACTIONS=true PROBE_ORDER=equity/portfolio\n' | sudo tee /etc/systemd/system/tradebot-uebung-plan.service.d/probe.conf >/dev/null
 sudo systemctl daemon-reload
-jetzt_dran() { echo "$(in_minuten 0);$1" | sudo tee $FAHRPLAN; sudo systemctl start tradebot-uebung-plan.service; tail -1 $NOTIZEN; }
+jetzt_dran() {
+  while grep -qF "$(in_minuten 0);$1" $NOTIZEN; do sleep 5; done                # derselbe Punkt zweimal in einer Minute wäre schon erledigt
+  echo "$(in_minuten 0);$1" | sudo tee $FAHRPLAN; sudo systemctl start tradebot-uebung-plan.service || true; tail -1 $NOTIZEN
+}
+mensch_drueckt() { curl -fsS -X POST http://127.0.0.1:8010/api/$1; echo; }      # start, pause oder resume im Dashboard
+jetzt_dran "Einsatz 50"                                                        # mitten im Handel lehnt er ab, sonst stellt er um. Beides zeigt: Der Wert kommt an
+muss grep -Eq "Einsatz 50;.*(Einsatz neu: 50, gilt ab|Der Bot handelt gerade)" $NOTIZEN
 ALT=$(prozess)
 jetzt_dran Neustart
 muss grep -q "Neustart;.*mitten in einer Order abgewürgt" $NOTIZEN
@@ -190,7 +196,19 @@ jetzt_dran Kill-Switch
 muss grep -q "Kill-Switch;.*Notverkauf" $NOTIZEN
 bot status 0 | tee "$W/status.txt"
 muss grep -q "Bot: STOPPED" "$W/status.txt"
+darf_nicht "in diesem fehlt der Start" bot plan <<<"2028-01-05 18:10;Einsatz 10"       # sonst bliebe der Bot aus, und niemand merkte es
+muss test ! -e /usr/local/sbin/uebungsbot-plan.neu
+mensch_drueckt start; sleep 5; mensch_drueckt pause                            # ein Mensch greift ein: Dann drückt der Plan keinen Start mehr
 jetzt_dran Start
+muss grep -q "Start;.*GESCHEITERT: nicht gemacht" $NOTIZEN
+bot status 0 | tee "$W/status.txt"
+muss grep -q "Bot: PAUSED" "$W/status.txt"
+mensch_drueckt resume
+jetzt_dran Kill-Switch
+sudo systemctl stop tradebot-uebung                                            # wie nach einem Stromausfall: Der Plan ist schneller da als der Bot
+(sleep 20; sudo systemctl start tradebot-uebung) & SPAETER=$!
+jetzt_dran Start
+wait $SPAETER
 muss grep -q "Start;.*Der Bot läuft wieder" $NOTIZEN
 bot status 0 | tee "$W/status.txt"
 muss grep -q "Bot: RUNNING" "$W/status.txt"

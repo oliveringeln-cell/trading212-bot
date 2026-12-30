@@ -281,8 +281,10 @@ plan() {
   neben=$(dirname "$SKRIPT")
   [ -f "$neben/uebung_plan.py" ] && [ -f "$neben/$PLAN.service" ] || stop "uebung_plan.py oder $PLAN.service fehlt neben diesem Skript. Nichts geändert."
   inhalt=$(tr -d '\r')
-  sudo install -m 755 -o root -g root "$neben/uebung_plan.py" "$PLANSKRIPT"      # zuerst, denn der Benutzer des Bots darf vielleicht nicht in den Ordner daneben sehen
-  als python3 -I -X utf8 "$PLANSKRIPT" pruefen <<<"$inhalt" || stop "Der Plan passt nicht (Grund darüber). Es bleibt, wie es war."
+  # Geprüft wird mit der neuen Fassung, bevor sie gilt. Und nicht im Ordner daneben, denn da darf der Benutzer des Bots vielleicht nicht hineinsehen
+  sudo install -m 755 -o root -g root "$neben/uebung_plan.py" "$PLANSKRIPT.neu"
+  als python3 -I -X utf8 "$PLANSKRIPT.neu" pruefen <<<"$inhalt" || { sudo rm -f "$PLANSKRIPT.neu"; stop "Der Plan passt nicht (Grund darüber). Es bleibt, wie es war."; }
+  sudo mv "$PLANSKRIPT.neu" "$PLANSKRIPT"
   zeiten=$(plan_python zeitgeber <<<"$inhalt")
   sudo install -m 644 "$neben/$PLAN.service" "/etc/systemd/system/$PLAN.service"
   sudo install -m 644 /dev/stdin "/etc/$PLAN.csv" <<<"$inhalt"
@@ -297,6 +299,7 @@ plan() {
 plan_weg() {
   sudo systemctl disable --quiet --now "$PLAN.timer" 2>/dev/null || true
   sudo systemctl stop "$PLAN.service" 2>/dev/null || true      # läuft gerade „Netz weg“, darf der Bot damit wieder ins Internet
+  als python3 -I -X utf8 "$PLANSKRIPT" abschied || true
   sudo rm -f "/etc/systemd/system/$PLAN.timer" "/etc/systemd/system/$PLAN.service" "/etc/$PLAN.csv" "$PLANSKRIPT"      # nur Kopien, die Originale liegen im Repo
   sudo systemctl daemon-reload
   sag "Der Fahrplan ist aus. Was er schon gemacht hat, steht noch in /var/lib/$PLAN/erledigt.csv"

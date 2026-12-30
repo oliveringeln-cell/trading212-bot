@@ -176,7 +176,9 @@ Handelt die beste bisher bekannte Taktik (`strategy_mode: etf`, `h1_bremse`, hal
 **Fahrplan:** Für das Zeugnis wechselt der Einsatz an sieben Abenden, und dreimal wird der Bot mit Absicht gestört (`uebungslauf.md`). Ohne Fahrplan müsste Oliver dafür jedes Mal den Server freigeben. In `server/uebung_plan.csv` stehen die Zeiten, `server/uebung_plan.py` macht zu jeder Zeit genau diesen einen Punkt: den Einsatz umstellen (nie über 50 %, nie während des Handels), den Bot mitten in einer Order abwürgen, ihm das Internet nehmen, den Kill-Switch drücken und am nächsten Tag Start.
 - Kein Punkt läuft zweimal. War der Server gerade aus, fällt eine Störung aus.
 - Eine Kaufsperre löst er nur, wenn ein Mensch die Stücke des Bots in der App verkauft hat. Jede andere bleibt, da muss jemand nachsehen.
-- Hat ein Mensch den Bot ausgeschaltet, schaltet der Fahrplan ihn nicht wieder ein.
+- **Ein Mensch geht vor.** Drückt nach dem Kill-Switch des Plans jemand im Dashboard irgendeinen Knopf, lässt der Plan seinen „Start“ aus. Hat jemand den Einsatz von Hand geändert, rührt der Plan ihn nicht mehr an, bis die Zeile dazu in `data/stoerungen.csv` steht.
+- Der Plan löst ab dem 15. Januar jeden Morgen die Sperre nach dem Verkauf eines Menschen. Es ist also egal, an welchem Tag der Mensch verkauft.
+- Will die Taktik wochenlang 0 %, gibt es keine Orders. Dafür kennt der Plan den Punkt `Taktik halten_nasdaq` und zurück `Taktik h1_bremse`. Er geht erst, wenn der Bot diese Übungstaktik kennt (PR #54).
 - Was er gemacht hat, zeigt `status`. Ganz steht es auf dem Server in `/var/lib/tradebot-uebung-plan/erledigt.csv`. Ob der Bot richtig reagiert hat, beurteilt er nicht: Das trägt danach jemand in `data/stoerungen.csv` ein.
 - Eingerichtet und geändert wird er nur auf Olivers Ansage. Neuer Plan: Datei ändern, `plan` noch einmal aufrufen. Nach `aktualisieren` läuft weiter die alte Fassung des Skripts, bis `plan` noch einmal aufgerufen wird.
 

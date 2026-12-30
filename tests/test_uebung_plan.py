@@ -10,17 +10,19 @@ import pathlib
 import re
 import sys
 import tempfile
+import types
 from datetime import datetime, timedelta
 
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WURZEL))
 import httpx
+import app.bot_engine as be
 from app.kalender import xetra_offen
 
 spec = importlib.util.spec_from_file_location("uebung_plan", WURZEL / "server" / "uebung_plan.py")
 plan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plan)
-ECHT = {name: getattr(plan, name) for name in ("jetzt", "machen", "als_bot", "bot", "systemctl", "handel_laeuft", "ORDER")}
+ECHT, ECHTE_UHR = dict(vars(plan)), be.datetime
 
 
 def um(text: str) -> datetime:
@@ -33,14 +35,21 @@ def server(uhr: str = "2027-01-04 08:00"):
     ordner = pathlib.Path(tempfile.mkdtemp())
     plan.BASIS, plan.BOT, plan.ERLEDIGT, plan.PLAN = ordner, ordner / "uebungsbot", ordner / "erledigt.csv", ordner / "plan.csv"
     (plan.BOT / "data").mkdir(parents=True)
+    (plan.BOT / "app" / "strategy").mkdir(parents=True)
+    (plan.BOT / "app" / "strategy" / "etf_ziel.py").write_text('    key = "h1_bremse"\n', encoding="utf-8")
     stand = {"jetzt": um(uhr)}
     plan.jetzt = lambda: stand["jetzt"]
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             yield stand
     finally:
-        for name, wert in ECHT.items():
-            setattr(plan, name, wert)
+        alles_wie_vorher()
+
+
+def alles_wie_vorher():
+    for name, wert in ECHT.items():
+        setattr(plan, name, wert)
+    be.datetime = ECHTE_UHR
 
 
 def gescheitert(was, *args) -> str:
@@ -56,19 +65,26 @@ def test_1_der_plan_im_repo():
     assert plan.maengel(punkte, um("2026-12-30 18:00"), xetra_offen) == []
     assert {p.art for p in punkte} >= {"Einsatz", *plan.STOERUNGEN}
     # Zu jedem Morgen bis zum 13. Januar gehört ein anderer Einsatz als am Tag davor, sonst handelt der Bot nicht
-    werte = [10] + [p.zahl for p in punkte if p.art == "Einsatz"]
+    werte = [10] + [int(p.wert) for p in punkte if p.art == "Einsatz"]
     assert len(werte) == 8 and all(a != b for a, b in zip(werte, werte[1:])), werte
+    # Egal an welchem Tag nach dem 14. Januar der Mensch verkauft: Am nächsten Handelsmorgen ist die Sperre weg, vor 9:15 Uhr
+    frei = {p.zeit.date() for p in punkte if p.art == "Freigeben" and p.zeit.hour == 8}
+    morgen = [um("2027-01-15 08:25") + timedelta(days=i) for i in range(15)]
+    assert frei == {m.date() for m in morgen if xetra_offen(m.date())} and len(frei) == 11, frei
     print("OK 1: Der Plan im Repo ist in Ordnung")
 
 
 def test_2_was_ein_plan_nicht_darf():
     for zeilen, grund in (("morgen;Einsatz 10", "nicht lesbar"), ("2027-01-04 25:00;Start", "nicht lesbar"), ("2027-01-04 18:10;Einsatz", "nicht lesbar"),
-                          ("2027-01-04 18:10;Verkaufen", "nicht lesbar"), ("2027-01-04 18:10;Einsatz 10;x", "nicht lesbar")):
+                          ("2027-01-04 18:10;Verkaufen", "nicht lesbar"), ("2027-01-04 18:10;Einsatz 10;x", "nicht lesbar"),
+                          ("2027-01-04 18:10;Taktik swing", "nicht lesbar"), ("2027-01-04 18:10;Freigeben 3", "nicht lesbar")):
         assert grund in gescheitert(plan.lesen, zeilen), zeilen
     for zeilen, grund in (("", "Zukunft"), ("2027-01-03 18:10;Einsatz 10", "Zukunft"), ("2027-01-05 18:10;Einsatz 60", "10 bis 50"),
                           ("2027-01-05 18:10;Einsatz 9", "10 bis 50"), ("2027-01-05 09:00;Einsatz 10", "Da handelt der Bot"),
                           ("2027-01-05 17:04;Einsatz 10", "Da handelt der Bot"), ("2027-01-05 09:05;Netz weg 0", "1 bis 60"),
                           ("2027-01-05 09:05;Netz weg 61", "1 bis 60"), ("2027-01-09 09:05;Neustart", "kein Handel"),
+                          ("2027-01-05 08:59;Neustart", "kein Handel"), ("2027-01-05 20:00;Netz weg 5", "kein Handel"),
+                          ("2027-01-05 18:10;Taktik h1_bremse", "kennt die Taktik nicht"),
                           ("2027-01-05 09:05;Neustart\n2027-01-05 11:00;Netz weg 5", "eine Störung am Tag"),
                           ("2027-01-05 11:00;Kill-Switch", "fehlt ein Start"), ("2027-01-05 08:00;Start\n2027-01-05 11:00;Kill-Switch", "fehlt ein Start"),
                           ("2027-01-05 08:30;Start\n2027-01-05 08:30;Freigeben", "zur selben Zeit")):
@@ -78,12 +94,21 @@ def test_2_was_ein_plan_nicht_darf():
     assert plan.maengel(plan.lesen(gut), um("2027-01-04 08:00"), xetra_offen) == []
     alt = "2026-01-05 11:00;Einsatz 99\n2027-01-05 18:10;Einsatz 10"           # was vorbei ist, stört nicht mehr
     assert plan.maengel(plan.lesen(alt), um("2027-01-04 08:00"), xetra_offen) == []
+    with server():
+        assert plan.maengel(plan.lesen("2027-01-05 18:10;Taktik h1_bremse"), um("2027-01-04 08:00"), xetra_offen) == []
+        assert "Da handelt der Bot" in plan.maengel(plan.lesen("2027-01-05 10:00;Taktik h1_bremse"), um("2027-01-04 08:00"), xetra_offen)[0]
+        assert "kennt" in plan.maengel(plan.lesen("2027-01-05 18:10;Taktik halten_nasdaq"), um("2027-01-04 08:00"), xetra_offen)[0]
+    # Der alte Plan hat den Bot ausgeschaltet: Ein neuer ohne Start ließe ihn aus, und niemand merkte es
+    assert "fehlt der Start" in plan.maengel(plan.lesen(alt), um("2027-01-04 08:00"), xetra_offen, True)[0]
+    assert plan.maengel(plan.lesen("2027-01-05 08:30;Start"), um("2027-01-04 08:00"), xetra_offen, True) == []
     print("OK 2: Ein falscher Plan wird abgelehnt, mit dem richtigen Grund")
 
 
 def test_3_zeitgeber():
     punkte = plan.lesen("2027-01-04 07:59;Freigeben\n2027-01-04 18:10;Einsatz 50\n2027-07-05 09:05;Neustart")
-    zeiten = [z for z in plan.zeitgeber(punkte, um("2027-01-04 08:00")).splitlines() if z.startswith("OnCalendar")]
+    datei = plan.zeitgeber(punkte, um("2027-01-04 08:00")).splitlines()
+    assert {"Persistent=true", "AccuracySec=1s", "WantedBy=timers.target"} <= set(datei), datei      # „Persistent“: Er holt nach, was er verschlafen hat
+    zeiten = [z for z in datei if z.startswith("OnCalendar")]
     assert zeiten == ["OnCalendar=2027-01-04 18:10:00 Europe/Berlin", "OnCalendar=2027-07-05 09:05:00 Europe/Berlin"], zeiten
     print("OK 3: Der Server weckt den Plan zu den richtigen Zeiten, in deutscher Zeit")
 
@@ -147,33 +172,61 @@ def test_5_absturz_und_fehler():
     print("OK 5: Nach einem Absturz oder Fehler wiederholt sich nichts, und die nächsten Punkte kommen trotzdem dran")
 
 
-def test_6_einsatz():
+def test_6_umstellen():
     with server():
         datei, zettel = plan.BOT / "settings.local.json", plan.BOT / "data" / "stoerungen.csv"
-        datei.write_text(json.dumps({"strategy_mode": "etf", "etf_einsatz_pct": 50.0, "auto_start": True}), encoding="utf-8")
 
-        def stelle(wert, uhr):
-            return plan.einsatz(wert, um(uhr), xetra_offen)
+        def bot_hat(**werte):
+            datei.write_text(json.dumps({"strategy_mode": "etf", "auto_start": True, **werte}), encoding="utf-8")
 
-        assert "gilt ab 05.01.2027" in stelle(10.0, "2027-01-04 18:10")
+        def stelle(neu, uhr, art="Einsatz"):
+            return plan.umstellen(art, str(neu), um(uhr), xetra_offen)
+
+        bot_hat(etf_einsatz_pct=50.0)
+        assert "gilt ab 05.01.2027" in stelle(10, "2027-01-04 18:10")
         assert json.loads(datei.read_text(encoding="utf-8")) == {"strategy_mode": "etf", "etf_einsatz_pct": 10.0, "auto_start": True}
-        assert "galt schon" in stelle(10.0, "2027-01-04 18:11")
-        stelle(20.0, "2027-01-04 18:12")                      # am selben Abend noch einmal: Nur der letzte Wert steht da
+        assert "galt schon" in stelle(10, "2027-01-04 18:11")
+        stelle(20, "2027-01-04 18:12")                        # am selben Abend noch einmal: Nur der letzte Wert steht da
         with open(zettel, "a", encoding="utf-8") as f:
             f.write("2027-01-06;Neustart;ja\n")
-        stelle(50.0, "2027-01-08 18:10")                      # Freitag: gilt ab Montag
-        stelle(10.0, "2027-01-12 08:59")                      # morgens vor dem Handel: gilt noch heute
-        stelle(50.0, "2027-03-25 18:10")                      # Gründonnerstag: gilt ab Dienstag nach Ostern
-        assert zettel.read_text(encoding="utf-8").splitlines() == ["Datum;was;richtig gemeldet", "2027-01-05;Einsatz 20;ja", "2027-01-06;Neustart;ja",
-                                                                   "2027-01-11;Einsatz 50;ja", "2027-01-12;Einsatz 10;ja", "2027-03-30;Einsatz 50;ja"]
+        stelle(50, "2027-01-08 18:10")                        # Freitag: gilt ab Montag
+        stelle(10, "2027-01-12 08:59")                        # morgens vor dem Handel: gilt noch heute
+        stelle(50, "2027-03-25 18:10")                        # Gründonnerstag: gilt ab Dienstag nach Ostern
+        zeilen = ["Datum;was;richtig gemeldet", "2027-01-05;Einsatz 20;ja", "2027-01-06;Neustart;ja", "2027-01-11;Einsatz 50;ja",
+                  "2027-01-12;Einsatz 10;ja", "2027-03-30;Einsatz 50;ja"]
+        assert zettel.read_text(encoding="utf-8").splitlines() == zeilen
         vorher = datei.read_bytes(), zettel.read_bytes()
-        for wert, uhr, grund in ((10.0, "2027-01-12 09:00", "handelt gerade"), (10.0, "2027-01-12 17:04", "handelt gerade"),
-                                 (51.0, "2027-01-12 18:10", "10 bis 50"), (0.0, "2027-01-12 18:10", "10 bis 50")):
+        for wert, uhr, grund in ((10, "2027-01-12 09:00", "handelt gerade"), (10, "2027-01-12 17:04", "handelt gerade"),
+                                 (51, "2027-01-12 18:10", "10 bis 50"), (0, "2027-01-12 18:10", "10 bis 50")):
             assert grund in gescheitert(stelle, wert, uhr)
+        assert "kennt die Taktik halten_nasdaq nicht" in gescheitert(stelle, "halten_nasdaq", "2027-03-30 18:10", "Taktik")
         assert (datei.read_bytes(), zettel.read_bytes()) == vorher
-        datei.write_text('{"strategy_mode": "swing"}', encoding="utf-8")
-        assert "ETF-Modus" in gescheitert(stelle, 10.0, "2027-01-12 18:10")
-    print("OK 6: Der Einsatz wechselt nur außerhalb des Handels, höchstens auf 50 %, und steht für das Zeugnis auf dem Zettel")
+
+        (plan.BOT / "app" / "strategy" / "etf_ziel.py").write_text('key = "h1_bremse"\nkey = "halten_nasdaq"\n', encoding="utf-8")
+        assert "gilt ab 31.03.2027" in stelle("halten_nasdaq", "2027-03-30 18:10", "Taktik")
+        assert "gilt ab 31.03.2027" in stelle(10, "2027-03-30 18:11")                  # für denselben Morgen: beide Zeilen bleiben stehen
+        stelle(50, "2027-03-31 18:10")
+        assert "gilt ab 05.04.2027" in stelle("h1_bremse", "2027-04-02 18:10", "Taktik")
+        assert json.loads(datei.read_text(encoding="utf-8")) == {"strategy_mode": "etf", "etf_einsatz_pct": 50.0, "auto_start": True, "etf_taktik": "h1_bremse"}
+        assert zettel.read_text(encoding="utf-8").splitlines() == zeilen + ["2027-03-31;Taktik halten_nasdaq;ja", "2027-03-31;Einsatz 10;ja",
+                                                                            "2027-04-01;Einsatz 50;ja", "2027-04-05;Taktik h1_bremse;ja"]
+
+        # Ein Mensch stellt um und schreibt es nicht auf: Dann ändert der Plan nichts mehr, bis er die Zeile nachträgt
+        vorher = zettel.read_bytes()
+        for von_hand in (0, 0.0, 30.0, 50.5):
+            bot_hat(etf_einsatz_pct=von_hand)
+            assert "von Hand" in gescheitert(stelle, 10, "2027-04-06 18:10") and json.loads(datei.read_text(encoding="utf-8"))["etf_einsatz_pct"] == von_hand
+        bot_hat(etf_einsatz_pct=50, etf_taktik="h1_nasdaq")
+        assert "von Hand" in gescheitert(stelle, "halten_nasdaq", "2027-04-06 18:10", "Taktik") and zettel.read_bytes() == vorher
+        zettel.write_text("2027-04-07;Einsatz 30;ja\n", encoding="utf-8")
+        bot_hat(etf_einsatz_pct=30.0)
+        assert "Einsatz neu: 10" in stelle(10, "2027-04-07 18:10")
+        zettel.unlink()                                       # noch nie umgestellt: Es gelten die Standardwerte des Bots
+        bot_hat()
+        assert "Einsatz neu: 10" in stelle(10, "2027-04-07 18:10")
+        bot_hat(strategy_mode="swing")
+        assert "ETF-Modus" in gescheitert(stelle, 10, "2027-04-07 18:10")
+    print("OK 6: Umgestellt wird nur außerhalb des Handels, höchstens auf 50 %, nie gegen einen Menschen, und es steht auf dem Zettel")
 
 
 def test_7_freigeben():
@@ -193,33 +246,112 @@ def test_7_freigeben():
     print("OK 7: Der Plan löst nur die Sperre nach dem Verkauf eines Menschen, jede andere bleibt")
 
 
+class Bot:
+    """Der Bot, soweit der Plan ihn sieht. Welcher Knopf zuletzt gedrückt wurde, schreibt der echte Code des Bots auf."""
+    def __init__(self, stand):
+        self.stand, self.lage, self.knoepfe, self.stumm, self.stirbt = stand, "RUNNING", [], 0, False
+        be.JOURNAL_DB_FILE = plan.BOT / "data" / "journal.db"
+        be.datetime = type("Uhr", (datetime,), {"now": classmethod(lambda cls, tz=None: stand["jetzt"])})
+        plan.bot, plan.prozess, plan.als_bot = self.frage, lambda: "4711", lambda *befehl: {"knopf": plan.knopf}[befehl[0]]()
+        plan.time = types.SimpleNamespace(monotonic=lambda: stand["jetzt"].timestamp(), sleep=self.schlafen)
+
+    def schlafen(self, sekunden):
+        self.stand["jetzt"] += timedelta(seconds=sekunden)
+
+    def druecke(self, knopf, lage):                           # von wem auch immer
+        be.BotEngine._schalter_merken(types.SimpleNamespace(_schalter_datei=be.BotEngine._schalter_datei), knopf)
+        self.lage = lage
+
+    def frage(self, weg, inhalt=None, hoechstens_s=15):
+        if self.stumm > 0:                                    # der Server ging eben erst an
+            self.stumm -= 1
+            raise ConnectionRefusedError
+        if inhalt is not None:
+            self.knoepfe.append((weg, inhalt))
+            self.druecke(*{"/api/kill": ("kill", "STOPPED"), "/api/start": ("start", "RUNNING")}[weg])
+            if self.stirbt:
+                raise KeyboardInterrupt                       # Stromausfall, bevor der Plan das Ergebnis notieren kann
+            self.schlafen(180)                                # so lange kann ein Notverkauf dauern
+        return {"status": self.lage, "engine_thread_alive": self.lage != "STOPPED", "closed_positions": ["SXRVd_EQ"], "errors": []}
+
+
 def test_8_kill_switch_und_start():
-    gedrueckt = []
+    punkte = plan.lesen("2027-01-20 11:00;Kill-Switch\n2027-01-21 08:30;Start\n2027-01-22 08:30;Start")
+    kill, start = ("/api/kill", {"liquidate_all": False}), ("/api/start", {})        # verkauft nur, was dem Bot gehört
+
     with server("2027-01-20 11:00") as stand:
-        punkte = plan.lesen("2027-01-20 11:00;Kill-Switch\n2027-01-21 08:30;Start\n2027-01-22 08:30;Start")
-        lage = {"status": "RUNNING"}
-
-        def bot(weg, inhalt=None, hoechstens_s=0):
-            if inhalt is not None:
-                gedrueckt.append((weg, inhalt))
-            return {**lage, "closed_positions": ["SXRVd_EQ"], "errors": []}
-
-        plan.bot, plan.handel_laeuft = bot, lambda *a: True
-        assert plan.faellig(punkte) == 0 and gedrueckt == [("/api/kill", {"liquidate_all": False})], gedrueckt      # nur, was dem Bot gehört
-        assert "Notverkauf: SXRVd_EQ. Fehler: 0" in plan.erledigt()[punkte[0].name]
+        b = Bot(stand)
+        assert plan.faellig(punkte) == 0 and b.knoepfe == [kill], b.knoepfe
+        assert "Notverkauf: SXRVd_EQ. Fehler: 0" in plan.erledigt()[punkte[0].name] and plan.plan_hat_ausgeschaltet(plan.knopf())
         stand["jetzt"] = um("2027-01-21 08:30")
-        assert plan.faellig(punkte) == 0 and gedrueckt[1:] == [("/api/start", {})]
-        stand["jetzt"] = um("2027-01-22 08:30")               # inzwischen kann ihn nur ein Mensch ausgeschaltet haben
-        assert plan.faellig(punkte) == 1 and len(gedrueckt) == 2 and "nicht gemacht" in plan.erledigt()[punkte[2].name]
+        assert plan.faellig(punkte) == 0 and b.knoepfe == [kill, start] and not plan.plan_hat_ausgeschaltet(plan.knopf())
+        b.druecke("kill", "STOPPED")                          # das war ein Mensch
+        stand["jetzt"] = um("2027-01-22 08:30")
+        assert plan.faellig(punkte) == 1 and len(b.knoepfe) == 2 and "nicht gemacht" in plan.erledigt()[punkte[2].name]
 
-    for vorher in ("STOPPED", "PAUSED"):                      # Da hat schon ein Mensch eingegriffen: kein Kill, und am nächsten Tag kein Start
+    # Nach dem Kill-Switch des Plans drückt ein Mensch: Dann bleibt es so, wie der Mensch es wollte
+    for eingriff in ([("kill", "STOPPED")], [("start", "RUNNING"), ("kill", "STOPPED")], [("start", "RUNNING"), ("pause", "PAUSED")], [("start", "RUNNING")]):
         with server("2027-01-20 11:00") as stand:
-            plan.bot, plan.handel_laeuft, lage["status"] = bot, lambda *a: True, vorher
-            gedrueckt.clear()
-            assert plan.faellig(punkte) == 1
+            b = Bot(stand)
+            assert plan.faellig(punkte) == 0
+            for i, (knopf, lage) in enumerate(eingriff):
+                stand["jetzt"] = um("2027-01-20 15:00") + timedelta(minutes=i)
+                b.druecke(knopf, lage)
             stand["jetzt"] = um("2027-01-21 08:30")
-            assert plan.faellig(punkte) == 1 and not gedrueckt, gedrueckt
-    print("OK 8: Der Plan schaltet den Bot nur ein, wenn er ihn selbst ausgeschaltet hat")
+            assert plan.faellig(punkte) == 1 and b.knoepfe == [kill] and b.lage == eingriff[-1][1], (eingriff, b.knoepfe)
+
+    for knopf, vorher in (("kill", "STOPPED"), ("pause", "PAUSED")):         # Da hatte schon ein Mensch eingegriffen: kein Kill, und kein Start
+        with server("2027-01-20 09:30") as stand:
+            b = Bot(stand)
+            b.druecke(knopf, vorher)
+            stand["jetzt"] = um("2027-01-20 11:00")
+            assert plan.faellig(punkte) == 1 and f"({vorher})" in plan.erledigt()[punkte[0].name]
+            stand["jetzt"] = um("2027-01-21 08:30")
+            assert plan.faellig(punkte) == 1 and not b.knoepfe, b.knoepfe
+
+    with server("2027-01-20 11:00") as stand:                 # Stromausfall gleich nach dem Kill-Switch: Es war trotzdem der Plan
+        b = Bot(stand)
+        b.stirbt = True
+        stand["jetzt"] += timedelta(seconds=59)               # und der Bot notiert schon die nächste Minute
+        frage = b.frage
+        plan.bot = lambda weg, *rest: (b.schlafen(1) if rest else None, frage(weg, *rest))[1]
+        with contextlib.suppress(KeyboardInterrupt):
+            plan.faellig(punkte)
+        assert plan.erledigt()[punkte[0].name].endswith("begonnen") and "11:01" in plan.knopf()
+        b.stirbt, stand["jetzt"] = False, um("2027-01-21 08:30")
+        assert plan.faellig(punkte) == 0 and b.knoepfe == [kill, start]
+    print("OK 8: Der Plan schaltet den Bot nur ein, wenn er ihn selbst ausgeschaltet hat und seitdem niemand einen Knopf gedrückt hat")
+
+
+def test_8b_der_bot_antwortet_noch_nicht():
+    punkte = plan.lesen("2027-01-20 11:00;Kill-Switch\n2027-01-21 08:30;Start")
+    for stumm, klappt in ((30, True), (10_000, False)):       # 30 Fragen ohne Antwort sind eine Minute
+        with server("2027-01-20 11:00") as stand:
+            b = Bot(stand)
+            b.stumm = stumm
+            assert plan.faellig(punkte) == (not klappt) and bool(b.knoepfe) == klappt, (stumm, b.knoepfe)
+            assert klappt or "keine Antwort" in plan.erledigt()[punkte[0].name]
+        with server("2027-01-20 11:00") as stand:
+            b = Bot(stand)
+            plan.faellig(punkte)
+            b.stumm, stand["jetzt"] = stumm, um("2027-01-21 08:41")
+            assert plan.faellig(punkte) == (not klappt) and (b.lage == "RUNNING") == klappt, (stumm, b.knoepfe)
+            assert klappt or "antwortet nicht" in plan.erledigt()[punkte[1].name]
+        assert stand["jetzt"] < um("2027-01-21 08:50"), "irgendwann gibt er auf"
+
+    with server("2027-01-20 11:00") as stand:                 # Er nimmt den Start an, aber der Handel läuft nicht
+        b = Bot(stand)
+        plan.faellig(punkte)
+        b.druecke_echt = b.druecke
+        b.druecke = lambda knopf, lage: b.druecke_echt(knopf, "STOPPED")
+        stand["jetzt"] = um("2027-01-21 08:30")
+        assert plan.faellig(punkte) == 1 and "läuft der Handel nicht" in plan.erledigt()[punkte[1].name]
+        # „Läuft wieder“ heißt nach einem Neustart: ein neues Programm, und sein Handel läuft
+        b.lage = "RUNNING"
+        assert plan.handel_laeuft(10) and plan.handel_laeuft(10, "99") and not plan.handel_laeuft(10, "4711")
+        b.lage = "STOPPED"
+        assert not plan.handel_laeuft(10)
+    print("OK 8b: Kommt der Server gerade erst hoch, wartet der Plan auf den Bot")
 
 
 def test_9_neustart_und_netz():
@@ -267,7 +399,9 @@ def test_9_neustart_und_netz():
         protokoll = zeilen[:3]
         assert "nichts getan" in plan.neustart() and not [b for b in befehle if b.startswith("kill")], befehle
         plan.handel_laeuft, protokoll = lambda *a: False, zeilen
-        assert "kam in 5 Minuten nicht wieder" in gescheitert(plan.neustart)
+        assert "nicht wieder" in gescheitert(plan.neustart)
+        dienst = (WURZEL / "server" / "tradebot-uebung.service").read_text(encoding="utf-8")
+        assert plan.WIEDER_DA_S > int(re.search(r"^RestartMaxDelaySec=(\d+)", dienst, re.M)[1]) + 60, "So lange kann systemd mit dem Start warten"
 
         befehle.clear()
         dauer = []
@@ -288,9 +422,87 @@ def test_9_neustart_und_netz():
         assert befehle[-1] == auf, befehle                    # das Netz kommt auch dann wieder
     finally:
         plan.subprocess.Popen, plan.time.sleep = popen, schlaf
-        for name, wert in ECHT.items():
-            setattr(plan, name, wert)
+        alles_wie_vorher()
     print("OK 9: Abgewürgt wird nur mitten in einer Order, und das Netz kommt immer wieder")
+
+
+def test_10_wer_was_macht():
+    """Alles im Ordner des Bots läuft als sein Benutzer, nie als root. Und jeder Punkt ruft genau das auf, was er soll."""
+    aufrufe, antwort, run = [], {"code": 0}, plan.subprocess.run
+
+    def nachgebaut(befehl, **wie):
+        aufrufe.append((befehl, wie))
+        return types.SimpleNamespace(returncode=antwort["code"], stdout="erst dies\n", stderr="dann das Ergebnis\n")
+
+    def punkt(was):
+        return plan.lesen(f"2027-01-05 18:10;{was}")[0]
+
+    try:
+        plan.subprocess.run = nachgebaut
+        for was, erwartet in (("Einsatz 10", ["umstellen", "Einsatz", "10"]), ("Einsatz 50", ["umstellen", "Einsatz", "50"]), ("Freigeben", ["freigeben"]),
+                              ("Taktik halten_nasdaq", ["umstellen", "Taktik", "halten_nasdaq"])):
+            assert plan.machen(punkt(was)) == "dann das Ergebnis"
+            (befehl, wie), = aufrufe
+            aufrufe.clear()
+            assert befehl == [sys.executable, "-I", "-X", "utf8", plan.__file__, *erwartet], befehl
+            assert (wie["user"], wie["group"], wie["extra_groups"]) == ("tradebot", "tradebot", []), wie
+            antwort["code"] = 1
+            assert gescheitert(plan.machen, punkt(was)) == "dann das Ergebnis"
+            antwort["code"] = 0
+            aufrufe.clear()
+        for name in ("netz_weg", "kill_switch", "start", "neustart"):
+            setattr(plan, name, lambda *mit, name=name: (name, *mit))
+        assert [plan.machen(punkt(was)) for was in ("Netz weg 30", "Kill-Switch", "Start", "Neustart")] == [
+            ("netz_weg", 30), ("kill_switch",), ("start",), ("neustart",)] and not aufrufe
+    finally:
+        plan.subprocess.run = run
+        alles_wie_vorher()
+    print("OK 10: Jeder Punkt ruft das Richtige auf, im Ordner des Bots nie als root")
+
+
+def test_11_aufruf_und_anzeige():
+    def ruf(*befehl, eingabe=""):
+        aus, echte_eingabe, sys.stdin = io.StringIO(), sys.stdin, io.StringIO(eingabe)
+        try:
+            with contextlib.redirect_stdout(aus), contextlib.redirect_stderr(aus):
+                code = plan.main(list(befehl))
+        finally:
+            sys.stdin = echte_eingabe
+        return code, aus.getvalue()
+
+    with server("2027-01-05 07:00") as stand:
+        plan.PLAN.write_text("\n".join(f"2027-01-{tag:02} 08:25;Freigeben" for tag in range(5, 13)) + "\n2027-01-05 07:00;Netz weg 5\n", encoding="utf-8")
+
+        def schief(p):
+            raise RuntimeError("ging schief")
+
+        plan.machen = schief
+        assert ruf("faellig")[0] == 1, "systemd muss den Fehler sehen"
+        plan.machen = lambda p: f"keine Kaufsperre da, {plan.UNNOETIG}" if p.zeit.day in (6, 9) else "Kaufsperre gelöst"
+        for tag in range(5, 11):
+            stand["jetzt"] = um(f"2027-01-{tag:02} 08:25")
+            assert ruf("faellig")[0] == 0
+        code, text = ruf("zeigen")
+        assert code == 0 and text.splitlines() == [
+            "Fahrplan: 7 von 9 Punkten vorbei", "   05.01. 07:00 Netz weg 5 | 07:00 Uhr: GESCHEITERT: ging schief",       # lange her, bleibt aber stehen
+            *(f"   {tag}.01. 08:25 Freigeben | 08:25 Uhr: Kaufsperre gelöst" for tag in ("05", "07", "08", "10")),
+            "   11.01. 08:25 Freigeben | geplant", "   12.01. 08:25 Freigeben | geplant"], text
+
+        (plan.BOT / "settings.local.json").write_text('{"strategy_mode": "etf"}', encoding="utf-8")
+        assert "gilt ab 11.01.2027" in ruf("umstellen", "Einsatz", "10", "2027-01-08T18:10")[1]
+        assert "keine Kaufsperre" in ruf("freigeben")[1] and ruf("knopf")[1].strip() == "unbekannt"
+        assert ruf("pruefen", eingabe="2027-01-11 18:10;Einsatz 50") == (0, "") and ruf("pruefen", eingabe="2027-01-11 18:10;Einsatz 60")[0] == 1
+        assert "OnCalendar=2027-01-11 18:10:00" in ruf("zeitgeber", eingabe="2027-01-11 18:10;Einsatz 50")[1]
+
+    with server("2027-01-20 11:00") as stand:                 # Der Plan verschwindet, solange der Bot seinetwegen aus ist
+        b = Bot(stand)
+        assert ruf("abschied") == (0, "")
+        plan.faellig(plan.lesen("2027-01-20 11:00;Kill-Switch"))
+        assert "ACHTUNG" in ruf("abschied")[1]
+        assert "fehlt der Start" in ruf("pruefen", eingabe="2027-01-21 18:10;Einsatz 10")[1] and ruf("pruefen", eingabe="2027-01-21 08:30;Start")[0] == 0
+        b.druecke("start", "RUNNING")
+        assert ruf("abschied") == (0, "")
+    print("OK 11: Fehler kommen bis zu systemd durch, und die Anzeige verschweigt keinen")
 
 
 if __name__ == "__main__":
