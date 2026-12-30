@@ -2889,13 +2889,16 @@ def test_185_in_zwei_etfs_fehlt_etwas():
 def test_186_nachkauf_zu_anderem_kurs():
     """Der Bot kauft 3,34 Stueck nach und bezahlt 101 statt 100 Euro. Die Order-Historie zeigt es noch nicht. Aus den Durchschnittskursen vorher
     und nachher ergibt sich, was er bezahlt hat, und so steht es im Journal. Nennt das Depot einen Durchschnitt, der nicht sein kann, gilt der
-    Kurs, mit dem der Bot gerechnet hat."""
+    Kurs, mit dem der Bot gerechnet hat. Kostet es 3 Euro mehr als gerechnet, erfaehrt es der Mensch, bei einem Euro nicht."""
     for genannt, bezahlt in ((None, 101.0), (106.0, 100.0), (170.0, 100.0)):
         w = aufstocken(); w.b.historie_nach, w.b.aufschlag = 1e12, 1.01
         if genannt:
             nach_der_naechsten_order(w, lambda: depot_nennt(w, average_price=genannt))
         w.tick(2)
         assert [round(t["entry_price"], 4) for t in w.lose] == [100.0, bezahlt], (genannt, w.lose)
+    for teurer, gemeldet in ((1.01, False), (1.03, True)):
+        w = aufstocken(); w.b.aufschlag = teurer; w.tick(2)
+        assert w.orders == [1.66, 3.34] and meldung("zu anderem Kurs gekauft") == gemeldet, (teurer, MELDUNGEN)
     print("OK 186: ein Nachkauf steht mit dem bezahlten Kurs im Journal")
 
 
