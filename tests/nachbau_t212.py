@@ -52,6 +52,7 @@ time.sleep = lambda s=0: Uhr.vor(s)
 time.monotonic = lambda: Uhr.mono
 time.time = lambda: Uhr.basis + Uhr.mono
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 import app.journal
 from app.config import DEFAULT_SETTINGS
