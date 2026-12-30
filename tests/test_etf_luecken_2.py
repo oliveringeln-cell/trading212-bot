@@ -269,6 +269,32 @@ def test_16_aktiensplit_drei_zu_zwei_und_kleiner_kauf():
     assert w.journal == 5.0 and not meldung("Aktiensplit"), (w.journal, MELDUNGEN)
     print("OK 16: Split 3 zu 2 mit krummer Stueckzahl erkannt, ein kleiner Kauf von Hand ist keiner")
 
+
+def test_17_alles_von_hand_verkauft_und_fuer_denselben_betrag_gekauft():
+    """Der Kurs ist auf 160 gestiegen. Ein Mensch verkauft die 5 Stueck des Bots und kauft fuer 500 Euro, so viel wie der Bot damals, 3,125 eigene. Im Depot sieht das
+    aus wie ein Split 5 zu 8. In der Order-Historie stehen aber ein Verkauf und ein Kauf: Der Bot traegt seine 5 aus und fragt, wem die 3,125 gehoeren. Sonst
+    hielte er sie fuer seine und verkaufte sie beim naechsten Signal"""
+    w = halten(); Boerse.kurs = 160.0; mensch(w, -5.0); mensch(w, 3.125)
+    assert w.b.pos[TK] == (3.125, 160.0), w.b.pos
+    w.tick(6)
+    assert not meldung("Aktiensplit") and w.verkauft() == [(5.0, 160.0)] and w.journal == 0 and w.sperre.exists(), (w.journal, w.verkauft(), MELDUNGEN)
+    w.sperre.unlink(); w.tick(12)
+    assert meldung("Bei Trading 212 liegen 3.125 Stück") and w.orders == [5.0, -5.0, 3.125] and w.broker == 3.125, (w.orders, w.broker, MELDUNGEN)
+    # Echte Splits, und in der Order-Historie steht noch etwas anderes: Der Mensch hat vor dem Kauf des Bots sein eigenes Stueck verkauft, seinen Kauf zeigt sie nicht
+    # mehr. Oder der Bot hat nach dem Kauf schon einen Teil verkauft
+    w = Welt(); mensch(w, 1.0); mensch(w, -1.0); w.b.historie = [z for z in w.b.historie if z["order"]["quantity"] < 0]
+    assert len(w.b.historie) == 1 and not w.b.pos.get(TK), (w.b.historie, w.b.pos)
+    Uhr.stelle("2027-01-12 11:00"); Boerse.lage = "hoch"; w.tick(); Uhr.stelle("2027-01-13 10:00")
+    assert w.journal == 5.0, w.orders
+    w.b.pos[TK] = (10.0, 50.0); Boerse.kurs = 50.0; w.tick(2)
+    assert w.journal == 10.0 and meldung("Aus 5 wurden 10 Stück"), (w.journal, MELDUNGEN)
+    w = halten("mitte"); w.tick()
+    assert w.orders == [5.0, -3.33] and w.journal == 1.67, (w.orders, w.journal)
+    w.b.pos[TK] = (3.34, 50.0); Boerse.kurs = 50.0; w.tick(2)
+    assert w.journal == 3.34 and meldung("Aus 1.67 wurden 3.34 Stück"), (w.journal, MELDUNGEN)
+    print("OK 17: alles von Hand verkauft und fuer denselben Betrag gekauft -> kein Split")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()

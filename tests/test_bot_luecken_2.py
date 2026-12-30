@@ -2150,5 +2150,68 @@ def test_114_kleiner_aktiensplit_und_danach_fehlt_ein_stueck():
         minuten(e, 12)
         assert nah(trade(e, AAA)["quantity"], danach) and not gemeldet("berichtigt") and gemeldet("davon fehlen im Depot 0.3") == 1, (neu, alt, dict(trade(e, AAA)), MELDUNGEN)
 
+
+def test_115_kauf_von_hand_gleich_nach_dem_stop_ist_kein_aktiensplit():
+    """Der Stop verkauft die 2 Aktien des Bots, oder ein Mensch verkauft sie in der App. Bevor der Bot es merkt, kauft der Mensch 2,2 oder 1,8 davon fuer fast
+    denselben Betrag, den der Bot eingesetzt hatte. Im Depot sieht das aus wie ein kleiner Split. In der Order-Historie stehen aber ein Verkauf und ein Kauf,
+    also war es keiner: Der Trade ist zu, und was im Depot liegt, gehoert dem Menschen. Sonst hielte der Bot einen Teil davon fuer seinen und setzte einen Stop
+    darauf (Zufallsrunde 11, Saat 23000275)"""
+    for stop, menge, zu in ((True, 2.2, 90.0), (True, 1.8, 111.0), (False, 2.2, 91.0), (False, 1.8, 110.5)):
+        frisch()
+        b, e = position(2.0)
+        b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": "API" if o["type"] == "STOP" else "IOS"}
+        minuten(e, 1)
+        if stop:
+            b.kurs(AAA, 94.5)
+        else:
+            for o in b.stops(AAA):
+                o.update(status="CANCELLED", um=UHR.jetzt)
+            assert b._neue_order("MARKET", {"ticker": AAA, "quantity": -2.0}).status_code == 200
+        b.titel[AAA]["kurs"] = zu
+        UHR.vor(seconds=5)
+        assert b._neue_order("MARKET", {"ticker": AAA, "quantity": menge}).status_code == 200 and b.menge(AAA) == menge
+        minuten(e, 30)
+        assert not gemeldet("Aktiensplit") and trade(e, AAA) is None, (stop, menge, MELDUNGEN)
+        assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 94.5 if stop else 100.0)], (stop, menge, geschlossen(e))
+        assert b.menge(AAA) == menge and not b.stops(AAA) and not verkauft(b), (stop, menge, b.depot, b.stops(AAA))
+
+
+def test_116_aktiensplit_waehrend_die_historie_schweigt():
+    """Aus 2 Aktien zu 100 werden 2,2 zu 90,91. Der Bot fragt in der Order-Historie nach, ob nur gehandelt wurde, und die antwortet nicht. Dann gilt es trotzdem als
+    Split: Bliebe es beim alten Stop von 95, verkaufte er sofort"""
+    b, e = position(2.0)
+    for o in b.stops(AAA):
+        o.update(status="CANCELLED", um=UHR.jetzt)
+    b.depot[AAA], b.titel[AAA]["kurs"] = [2.2, 90.91], 90.91
+    b.stoere("GET", HISTORIE, 500, mal=999)
+    minuten(e, 3)
+    assert nah(trade(e, AAA)["quantity"], 2.2) and gemeldet("Aktiensplit") == 1 and not b.verkaeufe(), (dict(trade(e, AAA)), MELDUNGEN)
+
+
+def test_117_aktiensplit_und_andere_orders_in_der_historie():
+    """Aus 2 Aktien zu 100 werden 2,2 zu 90,91. In der Order-Historie steht noch etwas, das mit der neuen Stueckzahl nichts zu tun hat: der Kauf des Bots, dessen Nummer
+    er nie erfahren hat. Ein Verkauf eines Menschen von vor dem Kauf des Bots. Eine Aktie, die er danach gekauft und wieder verkauft hat. Oder ein Verkauf, der
+    schon im Journal steht, denn der Bot hatte 2,5, und 0,5 davon hat der Mensch in der App verkauft. Jedes Mal ist es ein Split"""
+    for was, orders in (("Kauf ohne Nummer", [(0, 2.0, "API")]), ("alter Verkauf", [(-86400, -1.0, "IOS")]),
+                        ("hin und her", [(3600, 1.0, "IOS"), (7200, -1.0, "IOS")]), ("gebuchter Verkauf", [(3600, -0.5, "IOS")])):
+        frisch()
+        b, e = position(2.5 if was == "gebuchter Verkauf" else 2.0)
+        gekauft = datetime.fromisoformat(trade(e, AAA)["entry_time"]).timestamp()
+        for nr, (danach, menge, von) in enumerate(orders):
+            wann = datetime.fromtimestamp(gekauft + danach, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
+            b.orders.insert(nr, {"id": 4000 + nr, "ticker": AAA, "type": "MARKET", "side": "BUY" if menge > 0 else "SELL", "status": "FILLED", "quantity": menge,
+                                 "filledQuantity": menge, "fillPrice": 100.0, "um": gekauft + danach, "createdAt": wann, "von": von})
+        b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+        if was == "gebuchter Verkauf":
+            b.depot[AAA][0] = 2.0
+            minuten(e, 3)
+            assert trade(e, AAA)["quantity"] == 2.0 and geschlossen(e)[0]["t212_exit_order_id"] == "4000", (dict(trade(e, AAA)), geschlossen(e))
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        b.depot[AAA], b.titel[AAA]["kurs"] = [2.2, 90.91], 90.91
+        minuten(e, 3)
+        assert nah(trade(e, AAA)["quantity"], 2.2) and gemeldet("Aktiensplit") == 1 and not verkauft(b), (was, dict(trade(e, AAA)), MELDUNGEN)
+
+
 if __name__ == "__main__":
     alle(globals(), "noch mehr Ablaeufe im Swing-Teil")

@@ -2439,11 +2439,15 @@ class BotEngine:
         """Aktiensplit: andere Stueckzahl, aber derselbe eingesetzte Betrag. Bei Kauf oder Verkauf von Hand aendert er sich. Das Journal
         wird angepasst, samt Stop. Sonst laege der Kurs unter dem alten Stop, und der Bot verkaufte einen Teil davon.
         Es zaehlt jeder Split ab 9 %, also auch 3 zu 2, 5 zu 4 und 11 zu 10. Je kleiner er ist, desto genauer muss der Betrag passen: Sonst ginge
-        auch ein kleiner Kauf von Hand als Split durch, und der Bot hielte die Stuecke des Menschen fuer seine."""
+        auch ein kleiner Kauf von Hand als Split durch, und der Bot hielte die Stuecke des Menschen fuer seine. Aus demselben Grund darf seit
+        dem Kauf nichts gehandelt worden sein, was nicht im Journal steht (siehe _gehandelt)."""
         menge = abs(trade["quantity"])
         faktor, einsatz = pos.quantity / menge, menge * float(trade["entry_price"])
         spielraum = min(0.05, abs(faktor - 1) / 4)
         if abs(faktor - 1) < 0.09 or einsatz <= 0 or abs(pos.quantity * float(pos.average_price or 0.0) / einsatz - 1) > spielraum:
+            return False
+        if self._gehandelt(trade["ticker"], datetime.fromisoformat(trade["entry_time"]).timestamp() - 2.0, lambda: {
+                nr for t in self.journal.get_trades(limit=50) for feld in ("t212_entry_order_id", "t212_exit_order_id") for nr in str(t[feld] or "").split(",")}):
             return False
         self.journal.scale_trade(trade["id"], faktor)
         logger.warning("Aktiensplit %s: aus %g werden %g Stueck.", trade["ticker"], menge, pos.quantity)
@@ -2451,6 +2455,19 @@ class BotEngine:
                f"Aus {menge:g} wurden {pos.quantity:g} Stück bei gleichem Einsatz. Journal und Stop sind angepasst.",
                enabled=settings.get("desktop_notifications_enabled", True))
         return True
+
+    def _gehandelt(self, tk: str, seit: float, bekannt: Callable[[], Collection[str]]) -> bool:
+        """Wurde in diesem Titel seit `seit` gekauft oder verkauft, ohne dass es im Journal steht? Dann ist eine andere Stueckzahl beim selben
+        Betrag kein Aktiensplit: Eben hat der Stop verkauft, oder ein Mensch in der App, und gleich danach hat ein Mensch fuer fast denselben
+        Betrag gekauft. Was sich aufhebt, zaehlt nicht, und Kaeufe ueber die API auch nicht, die sind vom Bot. Antwortet die Historie nicht,
+        gilt es als Split: Bliebe das Journal beim alten Stop, verkaufte der Bot nach einem echten sofort."""
+        try:
+            orders, schon = orders_laut_historie(self.client, tk, seit)[0], bekannt()
+        except Exception:
+            logger.warning("%s: sieht nach einem Aktiensplit aus. Ob gehandelt wurde, ist offen, die Order-Historie ist nicht abrufbar.", tk, exc_info=True)
+            return False
+        return abs(sum(v.menge if bestellt > 0 else -v.menge for v, bestellt, _ in orders
+                       if v.order_id not in schon and (bestellt < 0 or von_mensch(v.eintrag) is not False))) > 1e-4
 
     _VON_HAND = "Abgleich: von Hand verkauft"      # so heisst der Grund im Journal
 

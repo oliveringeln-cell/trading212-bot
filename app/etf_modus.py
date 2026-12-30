@@ -719,7 +719,7 @@ class EtfModus:
             betrag_broker = broker * float(pos[tk].average_price or 0.0) if tk in pos else 0.0
             betrag_journal = sum(float(t["quantity"]) * float(t["entry_price"]) for t in lose)
             if (tk not in eigene and not 0.67 < faktor < 1.49 and betrag_journal > 0
-                    and abs(betrag_broker / betrag_journal - 1) < 0.05):
+                    and abs(betrag_broker / betrag_journal - 1) < 0.05 and not self.e._gehandelt(tk, self._letzter_stand(tk), self._bekannte_ids)):
                 for t in lose:
                     self.e.journal.scale_trade(t["id"], faktor)
                 self._fehlt_seit.pop(tk, None)
