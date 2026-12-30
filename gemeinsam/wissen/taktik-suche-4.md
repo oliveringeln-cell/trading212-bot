@@ -4,9 +4,9 @@ Stand: 2026-12-30 · Oliver · Werkzeug: `sim/suche/` · Regeln: `suchregeln.md`
 
 ## Kurzfassung
 
-**Frage 1: Bringt es mehr je Risiko als Kandidat A („H1 mit Schwankungs-Bremse“) und als einfaches Halten, wenn man nur die stärksten US-Branchen hält, solange sie steigen?** Nein. Bis 2020 war diese Rotation besser, als den US-Gesamtmarkt zu halten, aber in keinem Vergleichszeitraum besser als A. Ab 2021 war sie auch nicht mehr besser als Halten.
+**Frage 1: Bringt es mehr je Risiko als Kandidat A („H1 mit Schwankungs-Bremse“) und als einfaches Halten, wenn man nur die stärksten US-Branchen hält, solange sie steigen?** Nein. Je Risiko (Calmar) war diese Rotation bis 2020 besser, als den US-Gesamtmarkt zu halten, aber in keinem Zeitraum besser als A. Ab 2021 war sie auch nicht mehr besser als Halten. Nur bei der reinen Rendite lag sie zweimal vor A: ab 2021 mit 1,28 gegen 1,18 % im Monat und 1972–2020 mit 0,92 gegen 0,83 %. Dafür fiel sie tiefer (25 gegen 12 % und 37 gegen 31 %).
 
-**Frage 2: Fällt das Konto in langen Abstürzen weniger, wenn ein Teil nach A läuft und ein Teil nach dieser Rotation?** Nein. Etwas geholfen hätte das nur 2000 bis 2003. In den vier anderen großen Abstürzen seit 1973 fiel die Mischung tiefer als A allein.
+**Frage 2: Fällt das Konto in langen Abstürzen weniger, wenn ein Teil nach A läuft und ein Teil nach dieser Rotation?** Nein. Etwas geholfen hätte das nur 2000 bis 2003. In den vier anderen großen Abstürzen seit 1973 fiel die Mischung tiefer als A allein. Über die ganze Zeit 1972–2020 hat sie zwar den höheren Calmar (0,37 gegen 0,34). Das Nein bleibt trotzdem: Gefragt war nach den Abstürzen, und sie besteht weder die Gates (0 von 3) noch zwei der drei Zufallsproben.
 
 | Familie | Varianten | Zufall, 4-Wochen-Stücke (erlaubt 1 %) | Zufall, 12-Wochen-Stücke (erlaubt 5 %) | zufällig gewählte Branchen (erlaubt 5 %) | Gates 2013–2020 | Siegel (ab 2021) | Urteil |
 |---|---|---|---|---|---|---|---|
@@ -34,7 +34,7 @@ Die Prozente zeigen, wie oft der Zufall mindestens so gut abschnitt. Klein ist g
 3. **US-Branchen fallen im Absturz alle zusammen.** Deshalb hilft auch das Mischen mit A kaum. Kandidat D kann in Gold und Anleihen ausweichen und schützt besser.
 
 **Wie sicher ist dieses Ergebnis?**
-- **J ist nicht besser als A: gut belegt.** Keine der 90 Varianten schlägt A 2013–2020 oder 1972–2020. Zur Gegenprobe haben wir Rotationen erfunden, die mit Absicht etwas über den nächsten Monat wissen. Wissen sie etwa so viel wie die echte, bestehen sie Gates und Proben bis 2020 in 17 von 20 Fällen, schlagen A aber nie. Dafür bräuchten sie rund drei- bis fünfmal so viel.
+- **J ist je Risiko nicht besser als A: gut belegt.** Keine der 90 Varianten schlägt den Calmar von A 2013–2020 oder 1972–2020. Zur Gegenprobe haben wir Rotationen erfunden, die mit Absicht etwas über den nächsten Monat wissen. Wissen sie etwa so viel wie die echte, bestehen sie Gates und Proben bis 2020 in 17 von 20 Fällen, schlagen A aber nie. Dafür bräuchten sie rund drei- bis fünfmal so viel.
 - **J scheitert ab 2021: beim Calmar knapp (0,66 gegen 0,67), beim Rücksetzer klar (25 statt höchstens 20 %).** Sechs Jahre sind allerdings kurz.
 - **K hilft nicht: schwächer belegt.** Eine Mischung mit so viel Wissen wie die echte wäre fast immer durchgefallen. Wir haben also keinen Hinweis, dass sie hilft. Ausgeschlossen ist es nicht.
 
@@ -57,7 +57,7 @@ Begriffe: *Rücksetzer* = Verlust vom letzten Hoch. *Calmar* = Jahresrendite get
 | auch bei doppelten Kosten besser als Halten | ja, 0,59 | **nein**, 0,64 |
 | mindestens 30 Verkäufe | ja, 64 | ja, 54 |
 
-Das Siegel ging nach der angemeldeten Regel auf, weil alle Gates und Proben bestanden waren. Dass J bis 2020 hinter A lag, war dafür kein Hindernis. Seit es die Suchregeln gibt, ist J die erste Familie, die erst am Siegel scheitert.
+Das Siegel ging nach der angemeldeten Regel auf, weil alle Gates und Proben bestanden waren. Dass J bis 2020 je Risiko hinter A lag, war dafür kein Hindernis. Für neue Familien ist es jetzt eines (`suchregeln.md`, Schritt 5). Seit es die Suchregeln gibt, ist J die erste Familie, die erst am Siegel scheitert.
 
 **Ab 2021, Ergebnis je Jahr in %** (2026 bis 23.12.)
 
@@ -167,7 +167,7 @@ Je Stärke zehn erfundene Rotationen liefen durch denselben Ablauf (J mit 1.000,
 
 - **Das Siegel von K bleibt zu,** ist aber kaum noch etwas wert: Beide Teile kennen wir ab 2021 jetzt.
 - **Nur eine Idee, nicht gerechnet:** monatlich auswählen, aber täglich aussteigen. Das wäre eine neue Familie. Weil wir die Branchen ab 2021 nun kennen, zählte als Beleg fast nur noch ein Papierkonto.
-- **Vorschlag für `suchregeln.md`, nicht entschieden:** Das Siegel nur öffnen, wenn der Kandidat bis 2020 auch besser als A war, so wie in Suche 3. Bei J hätte selbst ein bestandenes Siegel nichts an der Empfehlung geändert, denn „besser als A“ war schon verfehlt.
+- **Neue Regel in `suchregeln.md`:** Das Siegel geht nur noch auf, wenn der Kandidat bis 2020 auch besser als A war, so wie in Suche 3. Bei J hätte selbst ein bestandenes Siegel nichts an der Empfehlung geändert, denn „besser als A“ war schon verfehlt.
 - **Kein Regeltext,** weil kein Kandidat bestanden hat.
 
 ## Befehle
@@ -177,7 +177,7 @@ python -m sim.suche.branchen                                   Branchen-ETFs hol
 python -m sim.suche bericht branchen_rotation                  alle Tabellen zu J samt Siegel und allen 90 Varianten (K: branchen_geteilt)
 python -m sim.suche zufall branchen_rotation --n 5000 [--zusatzprobe | --zufallswahl | --lossuche]
 python -m sim.suche.eichung4 [--familie branchen_geteilt]      erfundene Rotationen
-python tests/test_suche4.py
+python tests/test_suche4.py [--gruendlich]                     Prüfungen: schnell rund anderthalb Minuten, gründlich 11 Minuten
 ```
 
 Die French-Daten liegen als Zip auf Olivers PC (`trading212-daten/forschung/french/zip/`). J und K haben wir zusätzlich von Hand aus den Rohkursen nachgerechnet, auch das Siegel-Ergebnis von J: gleiche Zahlen. Die Handrechnung steht in `tests/test_suche4.py`.
@@ -196,7 +196,7 @@ Stand vor der ersten Rechnung im Repo (Commit `7ad1584`, 2026-12-30), hier gekü
 | Zeitraum | J Juli 1927 bis 2012, K 1973 bis 2012 | 2013 bis 2020, versiegelt ab 2021 |
 | Handel | zum Schluss des nächsten Tages | zur nächsten Eröffnung |
 
-**Zuordnung.** Jeder ETF bekommt die French-Branche, in der die meisten seiner Firmen stehen, der zyklische Konsum zwei zu gleichen Teilen. „Other“ (Bau, Verkehr, Hotels, Dienste) ist ein Sammeltopf ohne passenden ETF und bleibt draußen. Echte Xetra-Kurse zählen ab dem Quartal, ab dem der ETF bis Ende 2020 an mindestens 90 % der Tage Umsatz hatte. Davor steht bei Yahoo oft nur der alte Kurs.
+**Zuordnung.** Jeder ETF bekommt die French-Branche, in der die meisten seiner Firmen stehen, der zyklische Konsum zwei zu gleichen Teilen. „Other“ (Bau, Verkehr, Hotels, Dienste) ist ein Sammeltopf ohne passenden ETF und bleibt draußen. Echte Xetra-Kurse zählen ab dem Quartal, ab dem der ETF bis Ende 2020 an mindestens 90 % der Tage Umsatz hatte. Davor steht bei Yahoo oft nur der alte Kurs. Diese Umschalttage sind im Rückblick festgelegt, sie betreffen aber nur die Kursquelle, nicht die Signale.
 
 | Branche | French | US-ETF | Xetra-ETF | Xetra ab | Gleichlauf French/ETF |
 |---|---|---|---|---|---|

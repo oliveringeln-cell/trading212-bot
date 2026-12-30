@@ -12,6 +12,7 @@ Stand: 2026-12-30 · Auftrag Oliver · Gilt für beide Claudes. Aufteilung der A
 | ab 2021-01-01 | Versiegelt | **ein** Blick je Familie, mit **einem** vorher aufgeschriebenen Kandidaten |
 
 Schon verbraucht ist „Versiegelt“ für Index-Trend (H1, H1b), Dip-Kauf (H2), Turn-of-the-Month (H3), Swing, Donchian, IBS, Gap-Drift. Dort zählt als neuer Beleg nur noch der Papierhandel ab 2026-12-28.
+Seit 2026-12-30 gilt das auch für die **US-Branchen**: Familie J hat ihr Siegel geöffnet (`taktik-suche-4.md`). Eine spätere Branchen-Familie hat ab 2021 keinen unberührten Zeitraum mehr, dort zählt nur noch der Papierhandel ab ihrer Anmeldung.
 
 ## Ablauf je Familie
 1. **Anmelden:** Zeile in `suchprotokoll.csv`, bevor gerechnet wird: Idee, warum sie funktionieren sollte, Kosten.
@@ -20,6 +21,7 @@ Schon verbraucht ist „Versiegelt“ für Index-Trend (H1, H1b), Dip-Kauf (H2),
 4. **Zufallsvergleich:** dieselbe Suche mit gleich vielen Varianten auf Zufallsdaten. Weiter nur, wenn das echte Ergebnis besser ist als 95 % der Zufalls-Suchen.
    **Strenger für jede Familie, die nach dem 2026-12-27, 22:00 Uhr angemeldet wird:** besser als 99 % bei 4-Wochen-Stücken **und** besser als 95 % bei 12-Wochen-Stücken, je mindestens 1.000 Zufalls-Suchen. Gemeint sind die zwei Fassungen in `sim/suche/zufall.py`: 4 Wochen „mit Streckung“ (`zufall`), 12 Wochen „ohne Streckung“ (`zusatzprobe`, die strengere: Kandidat A kommt dort auf 20 statt 7 %). Grund: Mit jeder weiteren Familie steigt die Chance auf einen Zufallstreffer. Nach den ersten drei lag sie schon bei rund 14 %.
 5. **Siegel öffnen:** ein Lauf. Ergebnis ins Protokoll, auch wenn es schlecht ist. Danach wird an dieser Familie nichts mehr gedreht.
+   **Strenger für jede Familie, die nach dem 2026-12-30 angemeldet wird:** Das Siegel geht nur auf, wenn der Kandidat bis 2020 auch **besser als Kandidat A** war. Das heißt: höherer Calmar als A 2013–2020 **und** in der langen Zeit bis 2020 (so weit die Daten reichen, A über dieselben Tage). Grund: Bei Familie J ging es auf, obwohl sie schon hinter A lag. Der Blick konnte an der Empfehlung nichts mehr ändern und hat die US-Branchen ab 2021 verbraucht. Das Programm prüft diese Bedingung noch nicht selbst, also vor dem Festschreiben im Bericht nachsehen („Vorab-Regel“).
 6. **Gegenrechnung** durch den anderen Claude, nur nach dem Regeltext, ohne den Code anzusehen.
 7. **Papierhandel.** Echtes Geld entscheidet Dilara.
 
@@ -57,3 +59,7 @@ Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil s
 - **Heutige Aktienlisten** enthalten nur Überlebende. Ergebnisse mit Einzelaktien sind zu gut. Deshalb nur gegen dieselbe Titelliste vergleichen und, wo möglich, die S&P-500-Mitglieder zum damaligen Tag nehmen (Änderungsliste im Kerzen-Archiv, Tabelle `mitglieder`).
 - Indizes `^GSPC` und `^NDX` enthalten keine Dividenden, thesaurierende ETFs schon.
 - Zinsen auf nicht investiertes Geld werden nicht gerechnet (vorsichtig).
+
+## Tests
+- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich` und `test_suche4.py --gruendlich`. Die letzten beiden brauchen auf Olivers PC 11 bis 13 Minuten.
+- **Ohne `--gruendlich`** läuft die schnelle Fassung, ein bis zwei Minuten. Sie hat jede Art von Prüfung, aber weniger Varianten. Neue Suchen bitte genauso: ohne Angabe höchstens zwei Minuten.
