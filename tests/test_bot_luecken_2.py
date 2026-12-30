@@ -4,6 +4,7 @@ Fortsetzung von test_bot_luecken.py. Hier stehen die Ablaeufe, in denen sich ein
 und die Stellen rund um Orders, Stops, Groesse und Sperren, die noch niemand gemessen hatte (gemeinsam/wissen/mutationstests.md).
 Echte Engine und echter Client vor einem nachgebauten Broker (tests/bot_hilfen.py). Kein Netz, kein Konto.
 Start:  python tests/test_bot_luecken_2.py   (aus dem Projektordner, venv aktiv)"""
+import json
 import sqlite3
 import threading
 import time
@@ -587,6 +588,7 @@ def test_35_kaputter_kaufvermerk_haelt_den_stop_nicht_auf():
     seine offene Aktie aber weiter: Faellt der Kurs unter den Stop, verkauft er. Sonst braeche jeder Durchlauf an dieser Stelle ab"""
     for sperre in ({"kauf": {"order_id": "1"}}, {"art": "bestand"}, {"art": "bestand", "zeit": 5}, {"art": "bestand", "zeit": "gestern"}):
         b, e = position()
+        eintragen(e, {BBB: 1.0})
         e._order_unklar_schreiben({"gesperrt": True, "ticker": BBB, "grund": "Test", **sperre})
         b.titel[AAA]["kurs"] = 94.9
         minuten(e, 1)
@@ -647,7 +649,7 @@ def test_38_programm_wird_beendet():
     assert e.herunterfahren(0.0) is True
     b, e = position()
     e.kill()                                      # der Bot-Thread haengt laenger, als gewartet werden darf: Danach ist die Zeit schon um
-    e._thread = SimpleNamespace(join=lambda timeout: UHR.vor(seconds=timeout + 1.0), is_alive=lambda: False)
+    e._thread = SimpleNamespace(join=lambda timeout: UHR.vor(seconds=timeout + 1.5), is_alive=lambda: False)
     assert e.herunterfahren(5.0) is True
 
 
@@ -730,8 +732,8 @@ def test_42_absturz_nach_dem_kauf():
         for dazu in (0.0, 5.0):
             MELDUNGEN.clear()
             x = kaufsignal()
-            x.b.neu("CCC_US_EQ", 50.0)
-            x.b.depot["CCC_US_EQ"] = [7.0, 50.0]
+            x.b.neu(CCC, 50.0)
+            x.b.depot[CCC] = [0.5, 50.0]
             for nr in ("77", None):
                 x.e.journal.log_entry(ticker="BBB_US_EQ", yf_symbol="BBB", quantity=3.0, entry_price=100.0, entry_reason="frueher", stop_loss=95.0,
                                       take_profit=110.0, t212_entry_order_id=nr, entry_time="2026-01-05T15:00:00+00:00")
@@ -845,7 +847,7 @@ def test_46_titel_fehlt_im_depot_und_daneben_liegen_andere():
         del b.depot[AAA]
         if fall != "Stop liegt noch":
             b.stops(AAA)[0].update(status="CANCELLED", um=UHR.jetzt)
-            b.stoere("GET", OFFENE, lambda: httpx.Response(200, json=[]), mal=999)
+            b.stoere("GET", OFFENE, lambda: httpx.Response(200, json=[{"id": 9, "ticker": CCC, "type": "LIMIT", "quantity": 1.0}]), mal=999)
         if fall == "Kill-Switch":
             minuten(e, 9)
             e._stop_event.set()
@@ -967,7 +969,8 @@ def test_51_trend_ausstieg_waehrend_der_mensch_verkauft():
 
 def test_52_start_nach_dem_kill_switch():
     """Nach dem Kill-Switch haengt der alte Durchlauf noch in einer Abfrage. Wer jetzt auf Start drueckt, bekommt eine Meldung, und es startet nichts: Zwei
-    Durchlaeufe zugleich kauften und verkauften alles doppelt. Kommt waehrend des Wartens noch ein Kill, bleibt der Bot aus"""
+    Durchlaeufe zugleich kauften und verkauften alles doppelt. Kommt waehrend des Wartens noch ein Kill, bleibt der Bot aus. Sonst laeuft er wieder, auch
+    eine Pause von vorher gilt nicht mehr, und nach einem Neustart des Programms bleibt es dabei"""
     b, e = position()
     e.kill()
     alt = e._thread = SimpleNamespace(join=lambda timeout: None, is_alive=lambda: True)
@@ -978,6 +981,18 @@ def test_52_start_nach_dem_kill_switch():
     alt = e._thread = SimpleNamespace(join=lambda timeout: e.kill(), is_alive=lambda: False)
     e.start()
     assert e._thread is alt and e._stop_event.is_set() and e._letzter_schalter()[0] == "kill"
+    b, e = position()
+    e._thread = SimpleNamespace(is_alive=lambda: True, join=lambda timeout: UHR.vor(seconds=timeout))
+    e.pause()
+    ab = UHR.jetzt
+    e.start()                                     # laeuft schon, Start heisst dann nur: Pause vorbei
+    assert not e._pause_event.is_set() and UHR.jetzt == ab and e.state.last_error is None, e.state.last_error
+    b, e = position()
+    e.pause()
+    e.kill()
+    e._run_loop = lambda: None
+    e.start()
+    assert not e._pause_event.is_set() and not e._stop_event.is_set() and e._letzter_schalter()[0] == "start" and not gemeldet("Pause gilt weiter")
 
 
 def test_53_schleife_meldet_fehler_und_nimmt_neue_einstellungen():
@@ -1034,6 +1049,102 @@ def test_55_historie_schweigt_laenger_als_zehn_minuten():
             minuten(x.e, 10, x.st)
             assert trade(x.e, AAA)["quantity"] == 0.5
         assert x.e._order_unklar_lesen() is None, (verkaufen, x.e._order_unklar_lesen())
+
+
+def test_56_neustart_gleich_nachdem_der_stop_verschwunden_ist():
+    """Der Stop im Markt hat die 2 Aktien des Bots verkauft, die Historie zeigt es erst nach fuenf Minuten. Daneben liegen 3, die niemand eingetragen hat. Der
+    Bot wollte selbst verkaufen, fand seinen Stop nicht mehr und wird jetzt neu gestartet. Er weiss trotzdem noch, dass offen ist, was aus dem Stop wurde, und
+    wartet auf die Historie. Sonst verkaufte er Aktien des Menschen. Steht in der Datei Unsinn, startet er trotzdem"""
+    b, e = position(2.0)
+    b.depot[AAA][0] += 3.0
+    minuten(e, 2)
+    b.historie_nach_s = 300.0
+    b.kurs(AAA, 94.5)
+    e._tick(S)
+    e = bot(b, ordner=e.ordner)
+    minuten(e, 7)
+    assert not verkauft(b) and [t["exit_price"] for t in geschlossen(e)] == [94.5] and b.menge(AAA) == 3.0, (verkauft(b), geschlossen(e), b.depot)
+    e.broker_stops.unklar_merken(BBB, "77")
+    assert bot(b, ordner=e.ordner).broker_stops.verschwunden[BBB][0] == "77"
+    for unsinn in (7, [1, 2, 3], "x", None, {}):
+        (e.ordner / "broker_stops.json").write_text(json.dumps({"_verschwunden": {AAA: unsinn}, BBB: unsinn}), encoding="utf-8")
+        assert bot(b, ordner=e.ordner).broker_stops.verschwunden == {}, unsinn
+
+
+def test_57_etf_modus_und_eine_alte_swing_position():
+    """Umgestellt auf den ETF-Modus, eine Aktie aus dem Swing-Modus ist noch offen. Der Bot passt weiter auf ihren Stop auf, kauft aber keine neuen Aktien, auch
+    wenn ein Kaufsignal da ist. Im Swing-Modus haette er gekauft"""
+    for modus in ("swing", "etf"):
+        x = kaufsignal({"strategy_mode": modus, "swing_max_open_positions": 3})
+        x.e._etf_modus = lambda: SimpleNamespace(tick=lambda *a: None, unterwegs=lambda: [], gemerkter_bestand=dict, offene_order_text=list)
+        kaufe(x.e, x.b, CCC, 1.0, 100.0, 95.0)
+        minuten(x.e, 1, x.st)
+        assert len(x.b.kaeufe()) == (1 if modus == "swing" else 0) and trade(x.e, CCC), (modus, x.b.kaeufe())
+        x.b.titel[CCC]["kurs"] = 94.9
+        x.b.stops(CCC)[0].update(status="CANCELLED", um=UHR.jetzt)
+        minuten(x.e, 2, x.st)
+        assert trade(x.e, CCC) is None and verkauft(x.b) == [1.0], (modus, verkauft(x.b))
+
+
+def test_58_unklarer_kauf_wird_nach_fuenf_minuten_gemeldet():
+    """Der Bot hat seine Kauforder storniert, die Historie antwortet nicht, und im Depot liegen auf einmal 5 Aktien. Fuenf Minuten lang versucht er es selbst,
+    dann sagt er Bescheid. Sonst erfuehre erst nach sechs Stunden jemand, dass der Bot nichts mehr kauft und die Aktien keinen Stop haben"""
+    x = kaufsignal()
+    x.b.limit_nach_s = 9999.0
+    x.b.stoere("GET", HISTORIE, 500, mal=9999)
+    x.e._tick(x.st)
+    mensch(x.b, 5.0)
+    UHR.vor(minutes=1)
+    minuten(x.e, 3, x.st)
+    assert x.e._order_unklar_lesen() and not gemeldet("Einstiege gesperrt"), MELDUNGEN
+    minuten(x.e, 4, x.st)
+    assert gemeldet("Einstiege gesperrt") == 1 and gemeldet("liegen 5 Stück OHNE Eintrag") == 1, MELDUNGEN
+
+
+def test_59_verkauf_abgelehnt_und_die_datei_stimmt_nicht():
+    """Der Bot haelt 2. In data/eigene_bestaende.json stehen 3 Aktien des Menschen, er hat aber nur eine oder gar keine. Der Kurs faellt unter den Stop, und
+    Trading 212 lehnt den Verkauf erst einmal ab, weil die Aktien noch fuer den Stop reserviert sind. Die 2 sind noch da, also versucht der Bot es weiter. Hielte
+    er sie fuer verkauft, laegen sie ohne Stop und ohne Eintrag im Depot. Fehlen wirklich welche, und niemand weiss warum, verkauft er nach zehn Minuten, was dann
+    noch ihm gehoert"""
+    for seine in (1.0, 0.0):
+        b, e = position(2.0, 3.0)
+        b.depot[AAA][0] = 2.0 + seine
+        UHR.vor(minutes=15)
+        minuten(e, 12)
+        b.titel[AAA]["kurs"], b.freigabe_s = 94.9, 12.0
+        minuten(e, 3)
+        assert verkauft(b)[-1:] == [2.0] and b.menge(AAA) == seine and trade(e, AAA) is None, (seine, verkauft(b), b.depot, trade(e, AAA))
+    b, e = position(2.0, 1.0)
+    b.depot[AAA][0] = 1.5
+    for o in b.stops(AAA):
+        o.update(status="CANCELLED", um=UHR.jetzt)
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(e, 14)
+    assert b.menge(AAA) == 1.0 and trade(e, AAA) is None, (verkauft(b), b.depot, trade(e, AAA))
+
+
+def test_60_verkauf_in_der_app_storniert():
+    """Der Bot will am Stop verkaufen, und die Order wird storniert, bevor sie ausgefuehrt ist. Sobald die Historie das zeigt, verkauft er neu, spaetestens nach
+    zwei Minuten, statt zehn Minuten zu warten. So lange laege die Aktie ohne Stop da"""
+    b, e = position(2.0)
+    b.titel[AAA]["kurs"], echt = 94.9, b._fuehre_aus
+    b._fuehre_aus = lambda o, *a: o.update(status="CANCELLED", um=UHR.jetzt)
+    minuten(e, 1)
+    assert trade(e, AAA) and b.menge(AAA) == 2.0
+    b._fuehre_aus = echt
+    minuten(e, 2)
+    assert verkauft(b) == [2.0, 2.0] and trade(e, AAA) is None and "waren da" not in geschlossen(e)[0]["exit_reason"], (verkauft(b), geschlossen(e))
+
+
+def test_61_keine_alten_fassungen():
+    """Kaufsperre, gemerkte Stops und der zuletzt gedrueckte Knopf haben keine Sicherungskopie. Der Bot naehme sie, sobald die Datei kaputt ist, und hielte sich
+    an einen Stand von frueher: „Start“ statt „Kill-Switch“ oder einen Stop, den es nicht mehr gibt"""
+    x = kaufsignal()
+    minuten(x.e, 2, x.st)
+    x.e.pause()
+    x.e.kill()
+    kopien = {p.name for p in x.e.ordner.glob("*.bak*")} - {"konto.json.bak"}
+    assert trade(x.e, AAA) is None and len(x.b.kaeufe()) == 1 and not kopien, [p.name for p in x.e.ordner.iterdir()]
 
 
 # ================================================================ Absturz
