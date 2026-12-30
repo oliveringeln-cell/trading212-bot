@@ -3497,6 +3497,20 @@ def test_225_datei_geloescht_statt_geleert():
     print("OK 225: Datei geloescht statt geleert -> ausgetragen wird nur, was dem Bot gehoerte")
 
 
+def test_226_zwei_gleich_grosse_verkaeufe_kurz_nacheinander():
+    """Der Bot verkauft 2,5 seiner 5 Stueck, und kurz darauf drueckt jemand den Kill-Switch. Das Depot zeigt den ersten Verkauf da noch nicht. Die Order
+    ueber die anderen 2,5 kommt nie an, und die Antwort darauf geht verloren. Am naechsten Handelstag entscheidet das Depot: Verkauft ist nur
+    die eine Haelfte. Die andere bleibt im Journal, und der Bot haelt sie nicht fuer Stuecke eines Menschen."""
+    with zwei_etfs() as w:
+        Zwei.soll = {ETF: 0.5, ETF2: 0.0}; w.tick(3)
+        Zwei.soll = {ETF: 0.25, ETF2: 0.0}; w.b.plan, w.b.depot_nach = ["ok", "unklar_weg"], 300.0; w.am("2027-01-13 10:00"); druecken(w)
+        assert w.orders == [5.0, -2.5] and w.b.nr == 3, w.orders
+        w.neustart(); w.tick(16); morgen(w)
+        assert w.journal == w.broker == 2.5 and w.verkauft() == [(2.5, 100.0)], (w.journal, w.broker, w.verkauft())
+        assert not w.sperre.exists() and not meldung("unbekannte Stücke"), MELDUNGEN
+    print("OK 226: zwei gleich grosse Verkaeufe kurz nacheinander -> gebucht wird nur der, den es gab")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()
