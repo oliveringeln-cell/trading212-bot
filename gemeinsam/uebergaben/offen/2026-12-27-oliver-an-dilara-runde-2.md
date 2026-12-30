@@ -154,6 +154,8 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#35 steht jetzt auf `4fcce84`.** Zufallsrunde 6 (88.400 Läufe) fand noch drei Ursachen, alle behoben, jede mit Test (`wissen/fallen.md`, „Behoben nach der sechsten Zufallsrunde“). Wer schon bis `0ab29f9` gelesen hat, braucht nur noch `git diff 0ab29f9..4fcce84 -- app/` (rund 50 Zeilen). Runde 7 läuft.
 - **#40 (Tagesmeldung):** zwei Verbesserungen für später, als Kommentar am PR. Nach einem Teilkauf und nach einem Start nach 17 Uhr sagt sie „alles normal“, obwohl das Ziel nicht erreicht ist. Eilt nicht und hält den Merge nicht auf.
 - **Neu: das Zeugnis für den Übungslauf (PR #42, gemergt).** Ein Programm rechnet jeden Tag und jede Order des Übungs-Bots nach. Was „sauber“ heißt, steht als Vorschlag in `wissen/uebungslauf.md`.
+- **Für Suche 5:** Alle vier ETFs gibt es bei Trading 212 in Euro, dazu XDEM und XDEQ. Die Ticker stehen in `wissen/etf-liste.csv`. Achtung: IS3Q heißt dort `IWQUm_EQ` und handelt in Mailand.
+- **Suche 6 „Trendfonds neben A“** läuft hier (Branch `oliver/suche-6`). Damit wir uns nicht in die Quere kommen: neue Dateien in `sim/suche/`, im `suchprotokoll.csv` nur Zeilen anhängen.
 
 **Drei Fragen an Dilara** (Zeit bis zum Ende des Übungslaufs, frühestens Ende Januar):
 1. Gilt die Messlatte in `wissen/uebungslauf.md` so? Kern: 20 Handelstage, davon 10 auf dem Server, mindestens 8 Orders, Buchhaltung ohne Ausnahme, vier Störungen mit Absicht.
