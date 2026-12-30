@@ -21,7 +21,7 @@ Begriffe: *Rücksetzer* = Verlust vom letzten Hoch. *Bei gleichem größten Rüc
 **Die zwei Fragen aus dem Auftrag**
 1. **Wie viel bringt der Platz, und ist das mehr als Zufall?** Bis 2020 1,16 statt 0,56 % im Monat, und das war mehr als Zufall: In den zwei Proben waren nur 0,1 bis 1,6 % der Zufallsergebnisse genauso gut, erlaubt sind 5 %. Seit 2021 0,59 statt 0,62 %, also nichts.
 2. **Wie viel davon hängt nur am Anstieg von Bitcoin?** Fast alles. Ohne Anstieg bleibt so, wie Bitcoin heute schwankt, nichts übrig.
-   - **Ab wann lohnt sich der Platz?** Im Mittel erst ab rund 10 bis 15 % Kursanstieg im Jahr (die 8 % seit 2021 reichten nicht), verlässlich erst ab rund 40 %.
+   - **Ab wann lohnt sich der Platz?** Im Mittel erst irgendwo zwischen 0 und 15 % Kursanstieg im Jahr, genauer geht es nicht (die 8 % seit 2021 reichten nicht). Verlässlich erst ab rund 40 %.
    - **Was kostet er, wenn Bitcoin nur noch schwankt?** Im Mittel fast nichts, auf 10.000 € höchstens 5 € im Monat. In einem von 20 Fällen sind es mindestens 12 bis 18 €. Dazu kommt der Kill-Switch: Wer Bitcoin neben A legt, ohne beides zu verkleinern, fällt in gut der Hälfte der Fälle in acht Jahren mindestens einmal 10 % unter sein Hoch. Dann ist alles angehalten, auch A.
 
 **Warum hilft es nicht mehr?**
@@ -127,7 +127,7 @@ A voll kam ab 2021 auf 1,18 % / −12,4 % / 1,22, Nasdaq halten auf 1,29 % / −
 - **Jede Variante lag in jedem Zeitraum vor A, und meist galt: je mehr Bitcoin, desto besser.** So sieht ein Markt aus, der einfach stark steigt.
 - **Für denselben Rücksetzer wie A muss das Depot kleiner werden.** Beim Kandidaten auf 81 %, also A mit 40 % Einsatz und Bitcoin mit 16 % Platz.
 - **Drei der anderen fünf hätten eine Probe verfehlt:** Platz 10 % mit Bremse (b: 7,2 %), 3 % ohne Bremse (a: 5,4 %, b: 9,2 %) und 6 % ohne Bremse (b: 7,2 %).
-- **Ab 2021 haben wir nur den Kandidaten gerechnet,** so wie es die Regeln verlangen.
+- **Von den sechs Varianten haben wir ab 2021 nur den Kandidaten gerechnet,** so wie es die Regeln verlangen. Im selben Lauf standen seine zehn Nachbarn, Gold, S&P 500 und Geldmarkt daneben, nur für den Bericht.
 
 ## Wie viel hängt nur am Anstieg?
 
@@ -166,7 +166,7 @@ Die Wochen von 2013 bis 2020 werden neu gemischt, in Stücken von 4 oder 12 Woch
 
 - **Dem heutigen Bitcoin am nächsten ist die letzte Spalte.** Seit 2021 schwankt es 56 % im Jahr, davor waren es 85 %. Der Gleichlauf mit dem Nasdaq stieg von 0,16 auf 0,32 (1 = immer gemeinsam, 0 = unabhängig).
 - **Das passt zum Siegel.** Bei +10 % im Jahr sagt die letzte Spalte −0,01 bis +0,05 voraus. Gekommen sind bei +8 % −0,03. Die Tabelle war vor dem Öffnen fertig.
-- **Die Schwelle liegt eher bei 12 % als bei −7 %.** Mit den echten Kursen ab 2021 sind es −0,031 Punkte bei +8 % im Jahr und nach Abschlag −0,090 bei −2 %. Geradeaus verlängert wäre der Vorsprung bei rund +14 % null. Das ist grob, daher „rund 10 bis 15 %“ in der Kurzfassung.
+- **Wo die Schwelle genau liegt, lässt sich nicht sagen.** Die letzte Spalte nennt +12 oder −7 %. Mit den echten Kursen ab 2021 (−0,031 Punkte bei +8 % im Jahr, nach Abschlag −0,090 bei −2 %) wären es geradeaus verlängert rund +14 %. Mit genau der Schwankung und dem Gleichlauf seit 2021 kommt die Prüfung auf +2 % bei 4-Wochen-Stücken und unter −30 % bei 12-Wochen-Stücken. Der eine echte Verlauf klärt das nicht: Allein der Zufall verschiebt die Schwelle um rund 17 Punkte. Daher „irgendwo zwischen 0 und 15 %“ in der Kurzfassung.
 - **Warum kostet Stillstand so wenig?** Wer einen kleinen Anteil hält und ihn immer wieder angleicht, verkauft nach Anstiegen und kauft nach Rückgängen. Fällt ein Kurs um 50 % und verdoppelt sich dann, steht er wieder am Anfang. Im Durchschnitt der beiden Schritte sind das trotzdem +25 %. Dieser Bonus wächst mit der Schwankung: Bei 85 % im Jahr sind es rund 36 % auf das Geld im Platz, bei halb so viel nur 9 %. Weil Bitcoin ruhiger geworden ist, schrumpft auch er.
 
 ## Die zwei Proben
@@ -276,7 +276,9 @@ Ein zweites Programm, nur nach dem Regeltext unten geschrieben, mit Stückzahlen
 - **Bis 2020:** alle sechs Varianten in drei Zeiträumen, mit einfachen und doppelten Kosten, dazu der Abschlag. Größte Abweichung 0,003 Punkte.
 - **Ab 2021:** der Kandidat in fünf Rechnungen (wie gerechnet, doppelte Kosten, beide Hälften, seit 2013). Größte Abweichung 0,0007 Punkte.
 
-Die Rücksetzer sind überall gleich. Das Programm liegt nicht im Repo, sondern auf Olivers PC (`trading212-daten/forschung/suche-8/`). Geschrieben hat es derselbe Claude, eine fremde Gegenrechnung ist es also nicht.
+Die Rücksetzer sind überall gleich. Das Programm liegt nicht im Repo, sondern auf Olivers PC (`trading212-daten/forschung/suche-8/`). Geschrieben hat es derselbe Claude.
+
+**Fremde Gegenrechnung (2026-12-30):** Ein zweiter Claude hat A und den Kandidaten nur nach dem Regeltext nachgebaut, bevor er das Programm gelesen hat. Der Vorsprung ist derselbe: +1,025, +0,397 und ab 2021 −0,031 Punkte. Auch die Proben kommen heraus: (a) 0,1 und 0,95 %, (b) 1,6 %.
 
 A kommt genau heraus: 2013–2020 1,081 % / −15,60 % voll und 0,561 % / −8,09 % halb, ab 2021 1,179 % / −12,40 % und 0,624 % / −6,40 %.
 
@@ -303,10 +305,8 @@ Prüfpunkte aus dem zweiten Programm, falls jemand nachrechnen will (Kurs um 22 
 ## Was offen ist
 
 - **Das Siegel ist verbraucht,** für Bitcoin neben A und für Gold, S&P 500 und Geldmarkt in diesem Platz, denn die standen im selben Lauf daneben. Steht jetzt auch in `suchregeln.md`.
-- **Zwei Vorschläge für `suchregeln.md`, entscheidet Oliver:**
-  1. Bei Märkten, die wir wegen ihres bekannten Anstiegs ansehen, zusätzlich verlangen: Auch in neu gewürfelten Wochen mit nur 10 % Anstieg im Jahr und Gleichlauf 0,4 bleibt im Mittel ein nennenswerter Vorsprung, zum Beispiel 0,1 Punkte. Der Kandidat hatte dort nur −0,01 bis +0,10. Das Siegel wäre also zu geblieben. Die Höhe der Hürde ist im Nachhinein gewählt.
-  2. Das Programm öffnet ein Siegel erst, wenn der Commit auch auf GitHub liegt.
-- **Gegenrechnung:** nicht nötig, es gibt keinen Kandidaten mehr.
+- **Zwei neue Regeln stehen in `suchregeln.md`** (Ablauf, Schritt 5): eine Hürde mehr für Märkte, die wir wegen ihres bekannten Anstiegs ansehen, und „erst GitHub, dann öffnen“. Mit der ersten wäre dieses Siegel zu geblieben: Der Kandidat hatte dort nur −0,01 bis +0,10 Punkte, verlangt sind 0,1 in allen vier Rechnungen. Die Höhe der Hürde ist im Nachhinein gewählt.
+- **Der Test prüft den Lauf ab 2021 nicht vollständig.** Zwei von acht absichtlich eingebauten Fehlern bemerkt er nicht: Zins nur beim Depot mit Bitcoin, und „bestanden“ schon ab −0,05 Punkten. Das Programm selbst ist an beiden Stellen richtig.
 
 ## Befehle
 
