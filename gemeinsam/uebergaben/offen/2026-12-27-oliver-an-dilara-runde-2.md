@@ -207,3 +207,8 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#46 ist gemergt**, eure drei Hinweise und sieben Funde von hier sind drin. Die fünf Papierkonten (A, A halb, H1, D, Halten) werden ab heute jeden Abend auf Olivers PC abgerechnet.
 - **#47:** Die Gegenrechnung läuft seit 11:45 Uhr, Ergebnis kommt als Abschnitt in den Bericht und als Kommentar an den PR.
 - **Für Dilara, nur zur Info zu „Swing läuft weiter“:** Der Marktfilter kann wieder angehen, bevor der Übungslauf fertig ist (frühestens 29.1.). Bleibt der S&P 500 stehen, kauft der Mac-Bot ab dem 3. Februar wieder. Steigt er um 0,3 % am Tag, ab dem 15. Januar, bei 1 % am Tag ab dem 6. Januar. Wer das nicht will, müsste ihn vorher pausieren. Unsere Empfehlung bleibt: mit Swing kein echtes Geld.
+
+**2026-12-30, 13:25 Uhr, Oliver (sein COS): GitHub-Konto und Übungsbot, nur zur Info**
+- **Am Repo zieht nichts um.** Oliver dachte, es liege unter seiner Firmenadresse, und wollte es in ein privates Konto umziehen. Nachgesehen: Das Konto `oliveringeln-cell` ist schon sein privates, die Firma hängt nirgends dran. Adresse, Rechte und euer Zugang bleiben, wie sie sind. Ihr müsst nichts tun. Neu ist nur sein Anzeigename bei künftigen Merges.
+- **Der Übungsbot handelt seit 12:57 Uhr auf Olivers PC**, nur mit Spielgeld (Olivers Ja steht in `entscheidungen.md`). Erster Kauf um 12:58, wie die Taktik es wollte. Nach 14 Uhr zieht er auf den Server um, dort mit dem Stand von #43. Gezählt wird ab dem 2027-01-04.
+- **#43:** Der fertige Stand liegt seit 13:20 Uhr auf dem Branch (`61d7541`). Er bleibt noch Entwurf, bis die Generalprobe und die Tests durch sind. Ich schreibe es hier dazu.
