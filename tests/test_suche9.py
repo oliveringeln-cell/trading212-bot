@@ -385,6 +385,8 @@ for was in ("calmar", "calmar_doppelt"):
     x = n["alle"]["zeiten"]["etf"][was]
     assert abs(x[i] - e["zeiten"]["etf"]["neu"][was]) < 1e-9 and abs(x[0] - e["zeiten"]["etf"]["a"][was]) < 1e-9
     assert all(z["besser" + was[6:]] == (z["neu"][was] > z["a"][was]) for z in e["zeiten"].values()) and all(z["a"]["calmar_doppelt"] < z["a"]["calmar"] for z in e["zeiten"].values())
+k, frisch_ = {x: protokoll.lade(r9.FAMILIE, "maerkte_" + w["sieger"])[x]["k"] for x in ("sp500", "dax")}, ms.Messer(daten.reihen())
+assert k == {x: r9.faktor(frisch_, w["sieger"], x) for x in k} and r9.faktor(frisch_, w["sieger"]) not in k.values(), k      # jeder Markt hat sein eigenes k, nicht das vom Nasdaq
 assert abs(n["geschenkt"]["A"]["orte"]["etf"][0] - e["zeiten"]["etf"]["a"]["calmar"]) < 1e-9 and set(n["geschenkt"]["A"]["orte"]) == {"etf", *ms.NAMEN}
 assert n["alle"]["ohne_2020"][0] == n["alle"]["gegen_a"][0] == [1, 1] and len(n["alle"]["ohne_2020"]) == 22
 g = n["warum"][w["wahl"]]["gruppen"]
