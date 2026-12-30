@@ -13,7 +13,7 @@ from email.utils import format_datetime
 from types import SimpleNamespace
 
 import httpx
-from bot_hilfen import MELDUNGEN, S, UHR, Broker, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufe, kaufsignal, nah, trade
+from bot_hilfen import MELDUNGEN, S, UHR, Broker, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufe, kaufsignal, kerzen, nah, trade
 from test_bot_luecken import AAA, DEPOT, beide, depot_hinkt, eintragen, mensch, minuten, position, verkauft, verschwindet
 from test_bot_stop import BRUCH, trend_position
 
@@ -1098,9 +1098,10 @@ def test_58_unklarer_kauf_wird_nach_fuenf_minuten_gemeldet():
     mensch(x.b, 5.0)
     UHR.vor(minutes=1)
     minuten(x.e, 3, x.st)
-    assert x.e._order_unklar_lesen() and not gemeldet("Einstiege gesperrt"), MELDUNGEN
+    assert x.e._order_unklar_lesen() and not gemeldet("Einstiege gesperrt") and x.e._sperr_text is None, (x.e._sperr_text, MELDUNGEN)
     minuten(x.e, 4, x.st)
     assert gemeldet("Einstiege gesperrt") == 1 and gemeldet("liegen 5 Stück OHNE Eintrag") == 1, MELDUNGEN
+    assert x.e._sperr_text.startswith("Keine neuen Käufe. Kaufsperre: "), "das steht dann auch im Dashboard"
 
 
 def test_59_verkauf_abgelehnt_und_die_datei_stimmt_nicht():
@@ -1514,6 +1515,58 @@ def test_77_aktiensplit_und_danach_fehlt_eine():
     b.depot[AAA][0] = 3.0
     minuten(e, 12)
     assert trade(e, AAA)["quantity"] == 4.0 and not verkauft(b) and gemeldet("davon fehlen im Depot 1.") == 1, (dict(trade(e, AAA)), MELDUNGEN)
+
+
+def test_78_alte_tageskerzen():
+    """Yahoo schickt fuer AAA nur Kerzen bis zur Vorwoche. Darauf kauft der Bot nichts, und er verkauft auch nichts, obwohl die letzte Kerze einen Trendbruch
+    zeigt: Vielleicht ist die Aktie laengst wieder gestiegen. Die anderen Aktien der Watchlist prueft er trotzdem und kauft BBB"""
+    x = kaufsignal({"swing_rs_top_pct": 100.0}, namen=("AAA", "BBB"))
+    x.k.tage["AAA"] = kerzen(list(x.k.tage["AAA"]["close"]), bis="2026-03-02")
+    minuten(x.e, 3, x.st)
+    assert [o["ticker"] for o in x.b.kaeufe()] == [BBB] and "SKIP" in str(x.e.state.last_signals[AAA]), (x.b.gesendet, x.e.state.last_signals)
+    b, e, k = trend_position(kerzen(BRUCH, bis="2026-03-02"), "14:55")
+    minuten(e, 10)
+    assert trade(e, AAA) and not verkauft(b) and gemeldet(f"Trend-Ausstieg {AAA} heute nicht geprüft") == 1, (verkauft(b), MELDUNGEN)
+
+
+def test_79_mensch_verkauft_und_kauft_gleich_zurueck():
+    """Der Mensch loescht den Stop des Bots, verkauft dessen 2 Aktien zum Teil in zwei Schritten und kauft sie gleich zurueck. Die Historie zeigte erst einen
+    Schritt, also hat der Bot noch nichts ausgetragen. Jetzt passt wieder alles: Der Trade laeuft weiter, ein neuer Stop liegt nach spaetestens zehn Minuten im
+    Markt und steigt mit dem Kurs. Sonst bliebe die Position bis zum naechsten Neustart ohne Stop im Markt"""
+    b, e = position(2.0)
+    minuten(e, 2)
+    b.historie_nach_s = 60.0
+    mensch(b, -1.0)
+    UHR.vor(seconds=40)
+    mensch(b, -0.5)
+    UHR.vor(seconds=25)
+    e._tick(S)
+    assert trade(e, AAA)["quantity"] == 2.0 and not b.stops(AAA), (dict(trade(e, AAA)), b.stops(AAA))
+    mensch(b, 1.5)
+    b.titel[AAA]["kurs"] = 101.0
+    minuten(e, 10)
+    assert trade(e, AAA)["quantity"] == 2.0 and [o["quantity"] for o in b.stops(AAA)] == [-2.0], (dict(trade(e, AAA)), b.stops(AAA))
+    b.titel[AAA]["kurs"] = 106.0
+    minuten(e, 3)
+    assert b.stops(AAA)[0]["stopPrice"] > 95.0 and not verkauft(b), b.stops(AAA)
+
+
+def test_80_zweimal_von_hand_verkauft():
+    """Der Mensch verkauft die Aktien des Bots von Hand, und einen Tag spaeter kauft der Bot dieselbe Aktie wieder. Auch die verkauft der Mensch. Beide Verkaeufe
+    stehen mit ihrem echten Kurs im Journal. Zaehlte der erste beim zweiten Mal noch mit, haette der Bot fuer den zweiten keinen Beleg"""
+    b, e = position(2.0)
+    minuten(e, 1)
+    mensch(b, -2.0)
+    minuten(e, 7)
+    assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 100.0)], geschlossen(e)
+    UHR.vor(days=2)
+    kaufe(e, b, AAA, 2.0, 100.0, 95.0)
+    minuten(e, 2)
+    b.titel[AAA]["kurs"] = 103.0
+    mensch(b, -2.0)
+    minuten(e, 7)
+    zeilen = [(t["quantity"], t["exit_price"], t["exit_price_source"]) for t in geschlossen(e)]
+    assert zeilen == [(2.0, 103.0, "broker"), (2.0, 100.0, "broker")] and not b.stops(AAA), zeilen
 
 
 # ================================================================ Absturz
