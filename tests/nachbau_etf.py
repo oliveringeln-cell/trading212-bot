@@ -1019,6 +1019,8 @@ class Lauf:
         """Um 8 Uhr, vor der Eroeffnung. Er faellt aus, wenn ein Mensch eigene Stuecke haelt, eben welche des Bots verkauft hat oder noch eine Frage offen ist:
         Welche Stuecke danach wem gehoeren, kann der Bot dann aus einer Zahl nicht ablesen (bekannte Grenze, steht in fallen.md)."""
         w, b = self.w, self.w.b
+        w.uhr(tag, 477)
+        self.tick(1)                                        # der echte Bot laeuft auch nachts: Er weiss, ob bis eben alles gestimmt hat
         w.uhr(tag, 480)
         if (b.mensch > 1e-9 or b.genommen > 1e-9 or w.sperre.exists() or state_file.lesen(w.ordner / "eigene_bestaende.json")[1]
                 or not 5 < b.kurs / faktor < 5000):         # ueber 5.000 Euro waere der kleinste Schritt auf einem kleinen Konto zu grob

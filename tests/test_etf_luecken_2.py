@@ -314,6 +314,28 @@ def test_18_der_aktiensplit_steht_selbst_in_der_historie():
     print("OK 18: ein Aktiensplit in der Order-Historie ist kein Handel")
 
 
+def test_19_split_nachdem_der_mensch_seine_eigenen_verkauft_hat():
+    """Ein Mensch hielt 4 eigene Stueck und hat sie nach dem Kauf des Bots verkauft und ausgetragen. Danach passten Journal und Depot wieder zusammen. Am naechsten
+    Tag werden aus den 5 Stueck des Bots 10: Der Verkauf von gestern spricht nicht gegen einen Split. Nach einem Neustart weiss der Bot nicht mehr, dass gestern
+    alles gestimmt hat. Dann fragt er lieber und kauft so lange nichts"""
+    for neustart in (False, True):
+        w = mit_eigenen(halten()); w.tick(2)
+        mensch(w, -4.0); w.eigene(0.0); w.tick(3)
+        w.am("2027-01-13 12:00", 2)
+        assert w.journal == w.broker == 5.0 and not w.sperre.exists() and w.orders == [5.0, -4.0], (w.journal, w.broker, w.orders, MELDUNGEN)
+        Uhr.stelle("2027-01-14 08:00"); MELDUNGEN.clear()
+        w.b.pos[TK] = (10.0, 50.0); Boerse.kurs = 50.0
+        if neustart:
+            w.neustart()
+        w.tick(5)
+        if neustart:
+            assert w.journal == 5.0 and meldung("Bei Trading 212 liegen 10 Stück") and w.sperre.exists(), (w.journal, w.sperre.exists(), MELDUNGEN)
+        else:
+            assert w.journal == 10.0 and meldung("Aus 5 wurden 10 Stück") and not w.sperre.exists(), (w.journal, w.sperre.exists(), MELDUNGEN)
+        assert w.orders == [5.0, -4.0], w.orders
+    print("OK 19: ein alter Verkauf eines Menschen verdeckt keinen Aktiensplit")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()
