@@ -1008,5 +1008,41 @@ def test_56_in_der_ablehnung_steht_dass_nur_noch_die_des_menschen_da_ist():
     assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, seiner["fillPrice"])], geschlossen(e)
 
 
+def test_57_kill_zweimal_erst_ein_teil_und_die_zahl_ist_zu_hoch():
+    """Der Bot haelt 2 Aktien, der Mensch hat noch eine eigene, in seiner Datei stehen aber 3. Beim Kill-Switch verkauft Trading 212 nur eine halbe und
+    verwirft den Rest, die Historie zeigt es eine Minute spaeter. Beim zweiten Druck weiss der Bot von der halben. Zu den uebrigen 1,5 passt die Zahl
+    in der Datei nicht: Er verkauft nichts und nennt in der Antwort den Grund. Ist sie berichtigt, gehen beim dritten Druck genau diese 1,5
+    raus, und beide Verkaeufe stehen im Journal"""
+    b, e, _ = beide([], [3.0, {AAA: 3.0}, ..., -1.0, -1.0, ..., ..., ...])
+    assert b.menge(AAA) == 3.0 and trade(e, AAA)["quantity"] == 2.0
+    b.historie_nach_s, echt = 60.0, b._fuehre_aus
+    b._fuehre_aus = lambda o, kurs: echt(o, kurs, 0.25)
+    b.gesendet.clear()
+    r = e.kill()
+    assert verkauft(b) == [2.0] and b.menge(AAA) == 2.5 and not r["closed_positions"] and "noch nicht ausgeführt" in str(r["errors"]), r
+    b._fuehre_aus = echt
+    UHR.vor(minutes=2)
+    r = e.kill()
+    assert verkauft(b) == [2.0] and trade(e, AAA) and not r["closed_positions"] and "Im Depot liegen 2.5 Stück" in str(r["errors"]), (r, verkauft(b))
+    eintragen(e, {AAA: 1.0})
+    UHR.vor(minutes=1)
+    r = e.kill()
+    assert verkauft(b) == [2.0, 1.5] and b.menge(AAA) == 1.0 and r == {"closed_positions": [AAA], "errors": []}, (r, verkauft(b))
+    assert sorted(t["quantity"] for t in geschlossen(e)) == [0.5, 1.5] and trade(e, AAA) is None, geschlossen(e)
+
+
+def test_58_verkauft_neben_aktien_die_niemand_eingetragen_hat():
+    """Der Bot haelt 2 Aktien, ein Mensch hat 3 im selben Titel gekauft und nicht eingetragen. Der Stop-Loss geht einen halben Dollar unter dem Kurs
+    durch, die Historie zeigt es eine Minute spaeter. Danach liegen noch 3 Aktien da, die laut Datei niemandem gehoeren. Der Bot haelt den
+    Verkauf deshalb nicht gleich fuer erledigt: Er sieht in der Historie nach, und im Journal steht der echte Kurs, kein geschaetzter"""
+    ohne = {**S, "swing_broker_stop_enabled": False}
+    b, e, _ = beide([], [3.0, ..., ...], st=ohne)
+    b.historie_nach_s, b.rutsch = 60.0, 0.5
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(e, 4, ohne)
+    ist = [(t["quantity"], t["exit_price"], t["exit_price_source"]) for t in geschlossen(e)]
+    assert ist == [(2.0, 94.4, "broker")] and verkauft(b) == [2.0] and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (ist, b.gesendet)
+
+
 if __name__ == "__main__":
     alle(globals(), "weitere Ablaeufe im Swing-Teil")
