@@ -81,7 +81,7 @@ python -m sim.uebung zeugnis --ordner ORDNER_DES_BOTS --schluessel SCHLUESSELDAT
 
 Es entstehen drei Dateien in `data/uebungszeugnis/<Datum>/` (anders mit `--ziel`): `zeugnis.md` mit dem Urteil, `tage.csv` mit einer Zeile je Tag und `orders.csv` mit einer Zeile je Order. Darin stehen keine Geldbeträge, Kurse, Stückzahlen und Order-Nummern. Sie dürfen ins Repo.
 
-Auf dem Server (noch nicht ausprobiert, geht erst mit einer Fassung, die `sim/uebung/` enthält):
+Auf dem Server (ausprobiert am 2026-12-30, dauert 20 Sekunden, der Bot lief dabei weiter):
 ```
 sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/tradebot/uebungsbot-pakete/aktuell/bin/python \
   -m sim.uebung zeugnis --ordner . --schluessel .env --ziel /tmp/zeugnis --ab 2027-01-04 --einsatz 50,10
@@ -90,7 +90,7 @@ sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/
 ## Noch nie am echten Trading 212 gemessen
 | Frage | Warum wichtig | So messen wir es | Ergebnis |
 |---|---|---|---|
-| Steht in der Order-Historie die neueste Order zuerst? | Geht eine Antwort verloren, sucht der Bot seine Order dort | Zeugnis mit Schlüssel, Zeile „Trading 212“, sobald es zwei Orders gibt | offen |
+| Steht in der Order-Historie die neueste Order zuerst? | Geht eine Antwort verloren, sucht der Bot seine Order dort | Zeugnis mit Schlüssel, Zeile „Trading 212“, sobald es zwei Orders gibt | **ja**, bei allen 11 Orders im Übungskonto (2026-12-30) |
 | Steht bei offenen Orders, wer sie aufgegeben hat (`initiatedFrom`)? | Nur so kann der Bot eigene und fremde Orders unterscheiden | In der App (Übungskonto) für eine beliebige andere Aktie eine Kauf-Limit-Order 30 % unter dem Kurs anlegen, Zeugnis ausstellen, Order löschen. Zeile „Trading 212“ | offen |
 | Wie viele Sekunden, bis Depot und Historie eine Ausführung zeigen? | So lange darf der Bot nicht glauben, die Order sei verloren | `orders.csv`, Spalte `sekunden_bis_gemeldet`. Der Bot meldet eine Order, sobald er sie dort sieht. Die Zahl ist also eine Obergrenze | Depot höchstens 3, Historie höchstens 4 Sekunden (erste Order, 2026-12-30) |
 | Wie viele Sekunden von der Order bis zur Ausführung? | Zeigt, ob die Order wirklich sofort läuft | `orders.csv`, Spalte `sekunden_bis_ausgefuehrt` (auf eine Sekunde genau) | 1 Sekunde (erste Order, 2026-12-30, 12:58 Uhr) |
