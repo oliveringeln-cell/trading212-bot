@@ -1,0 +1,64 @@
+{
+ "familie": "branchen_rotation",
+ "taktik": {
+  "branchen": {
+   "monate": [
+    3,
+    6,
+    12
+   ],
+   "anzahl": 3,
+   "filter": "branche",
+   "gewichtung": "gleich",
+   "bremse": "aus"
+  },
+  "takt": {
+   "takt": "monat"
+  },
+  "schwelle": {
+   "punkte": 5
+  }
+ },
+ "kurz": "branchen(monate 3/6/12, anzahl 3, filter branche, gewichtung gleich, bremse aus) + takt(takt monat) + schwelle(punkte 5)",
+ "schluessel": "{\"branchen\": {\"anzahl\": 3, \"bremse\": \"aus\", \"filter\": \"branche\", \"gewichtung\": \"gleich\", \"monate\": [3, 6, 12]}, \"schwelle\": {\"punkte\": 5}, \"takt\": {\"takt\": \"monat\"}}",
+ "festgeschrieben": "2026-12-30T03:15:41",
+ "beleg": {
+  "varianten": 90,
+  "gates_bestanden": true,
+  "p": 0.00599880023995201,
+  "p_grenze": 0.01,
+  "zufalls_suchen": 5000,
+  "p_zusatzprobe": 0.002999400119976005,
+  "zusatzprobe_suchen": 5000,
+  "p_zufallswahl": 0.0009998000399920016,
+  "zufallswahl_suchen": 5000,
+  "zufall_bestanden": true,
+  "zufall_regel": {
+   "zufall": {
+    "p": 0.01,
+    "suchen": 1000
+   },
+   "zusatzprobe": {
+    "p": 0.05,
+    "suchen": 1000
+   },
+   "zufallswahl": {
+    "p": 0.05,
+    "suchen": 1000
+   }
+  },
+  "glatt_lernen": 1.1927840676509671,
+  "glatt_gesamt": 0.8623051553275898,
+  "pruefen": {
+   "monat": 0.9363100488011478,
+   "dd": -19.465884827007763,
+   "calmar": 0.6078722795473757,
+   "massstab": {
+    "halten": 0.4608522302393329,
+    "mischung": 0.39167082052744745
+   }
+  }
+ },
+ "geoeffnet": null,
+ "ergebnis": null
+}

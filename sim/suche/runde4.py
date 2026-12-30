@@ -92,13 +92,16 @@ def versiegelt(f, taktik: dict, R: dict) -> dict:
     """Alles, was der Bericht über die Zeit ab 2021 braucht, in der einen erlaubten Rechnung beim Öffnen des Siegels: Ein zweites Mal gibt es nicht."""
     t = _echt(f, R, *pruefung.VERSIEGELT)
     v = vergleichszeilen(taktik, t)
+    if geteilt.NAME not in taktik:                             # D steht nur bei K in jeder Tabelle. Sein Siegel ist seit Suche 2 offen
+        v["Kandidat D"] = konto(D, t.d, t.von, t.bis)
     W, h = gewichte(taktik, t.regel), schwelle(taktik)
     return dict(vergleich={n: pruefung.ohne_verlauf(k) for n, k in v.items()}, verlaeufe={n: pruefung.monatsstaende(k) for n, k in v.items()},
                 startmonate={n: vergleich.startmonate(k, x, "2021-01", "2024-01", t.bis) for n, k, x in ((regelname(taktik), t.regel, taktik), ("A auf dem Nasdaq", t.nasdaq, A))},
                 handelszeit={n: pruefung.ohne_verlauf(k) for n, k in vergleich.handelszeit(W, t.regel, t.von, t.bis, h).items()},
                 anderer_tag={str(n + 1): pruefung.ohne_verlauf(k) for n, k in anderer_tag(taktik, t).items()},
                 auswahl=auswahl_allein(taktik, t.regel, [("ab 2021", *pruefung.VERSIEGELT)])[0],
-                auftraege={a: b for a, b in vergleich.auftraege(W, t.regel, t.von, t.bis, h).items() if a != "konto"})
+                auftraege={a: b for a, b in vergleich.auftraege(W, t.regel, t.von, t.bis, h).items() if a != "konto"},
+                tiefste={n: tiefste(k) for n, k in v.items()}, depot=depot(taktik, t.regel, t.von, t.bis), ohne_eine={n: pruefung.ohne_verlauf(k) for n, k in ohne_eine(taktik, t).items()})
 
 
 def besser_als_a(taktik: dict, zz: dict[str, Zeit]) -> dict:
@@ -203,6 +206,25 @@ def bestand(taktik: dict, korb: Korb, von, bis) -> dict:
     neu = (da[1:] & ~da[:-1]).sum() / (len(i) / 12)
     return dict(monate=len(i), anteil={w.rollen[k]: 100 * float(da[:, k].mean()) for k in np.argsort(-da.mean(0), kind="stable") if w.klassen[k] == "branche"},
                 investiert=100 * float(W.sum(1).mean()), leer=100 * float((W.sum(1) == 0).mean()), wechsel=float(neu))
+
+
+def depot(taktik: dict, korb: Korb, von, bis) -> dict[str, dict]:
+    """Entscheidungstag -> {Branche: Anteil am Branchen-Teil in %}. Leer = alles bar."""
+    w, i = korb.welt, branchen.monatstage(korb.welt)
+    s = rechner.zeitraum(w.tage, von, bis)
+    i = i[(i >= s.start) & (i < s.stop)]
+    W = branchen.auswahl(branchen_knoepfe(taktik), korb, i)[1]
+    return {str(datum(w.tage[j]).date()): {w.rollen[k]: round(100 * float(x[k]), 1) for k in np.argsort(-x, kind="stable") if x[k] > 0} for j, x in zip(i, W)}
+
+
+def tiefste(k: dict, n: int = 3) -> list[dict]:
+    """Die n tiefsten Rücksetzer: letzter Tag am alten Hoch, Tag am Tief, erster Tag wieder oben (None = bis zum Ende nicht)."""
+    e, t = np.concatenate([[1.0], k["_konto"]]), np.concatenate([[k["_tage"][0] - 1], k["_tage"]])
+    dd = e / np.maximum.accumulate(e) - 1
+    kanten = np.flatnonzero(np.diff(np.concatenate([[False], dd < 0, [False]]).astype(int))).reshape(-1, 2)          # Abschnitte unter dem alten Hoch
+    name = lambda j: str(datum(t[j]).date())
+    out = [dict(dd=100 * float(dd[a:b].min()), hoch=name(a - 1), tief=name(a + int(dd[a:b].argmin())), wieder=name(b) if b < len(e) else None) for a, b in kanten]
+    return sorted(out, key=lambda x: x["dd"])[:n]
 
 
 def anderer_tag(taktik: dict, t: Zeit, verschoben=(0, 5, 10, 15)) -> dict[int, dict]:
@@ -422,4 +444,9 @@ def _nach_dem_siegel(d: dict, ich: str) -> list[str]:
             f"Handelszeit: Eröffnung {_k(h['eroeffnung'])}, Schluss desselben Tages {_k(h['schluss'])}, einen Tag später {_k(h['tag_spaeter'])}. Aufträge pro Jahr: {z(o['je_jahr'], 0)} an {z(o['tage_je_jahr'], 0)} Tagen.",
             "Entscheidung am 1., 6., 11., 16. Handelstag des Monats: " + ", ".join(_k(k) for k in d["anderer_tag"].values()) + ".",
             f"Auswahl allein, ohne Kosten: stärkste Branchen {z(a['regel'], 1)} % pro Jahr, zufällig gewählte {z(a['los'], 1)} % (Mitte), besser als {z(a['besser_als'], 0)} % der Ziehungen.",
+            "Ohne eine Branche: " + ", ".join(f"{b} {_k(k)}" for b, k in d["ohne_eine"].items()) + ".",
+            f"Im Depot in % der {len(d['depot'])} Monate: " + ", ".join(f"{b} {z(100 * sum(b in x for x in d['depot'].values()) / len(d['depot']), 0)}" for b in BRANCHEN)
+            + f", alles bar {z(100 * sum(not x for x in d['depot'].values()) / len(d['depot']), 0)}.",
+            *(f"Tiefste Rücksetzer, {n}: " + ", ".join(f"{z(x['dd'], 1)} % ({x['hoch']} bis {x['tief']}, {'wieder oben ' + x['wieder'] if x['wieder'] else 'noch nicht wieder oben'})" for x in d["tiefste"][n]) + "."
+              for n in (ich, "A auf dem Nasdaq")),
             f"Abstand zu A (Monate neu gewürfelt): mehr Rendite in {z(100 * y['rendite'], 0)} %, kleinerer Rücksetzer in {z(100 * y['dd'], 0)} %, besserer Calmar in {z(100 * y['calmar'], 0)} % der Fälle."]

@@ -19,6 +19,7 @@ from sim.suche.daten import Reihe, datum, kalender, tag
 from sim.suche.welten import Korb
 
 assert "app.trading212_client" not in sys.modules
+siegel.ORDNER, siegel._committet = TMP / "siegel", lambda p: True            # eigener Ordner: Das echte Siegel im Repo geht die Tests nichts an
 J = suche.lade_familie("branchen_rotation")
 ALLE = [t for r in J.raeume for t in mu.raster(r)]
 A = {**bs.KANDIDAT_A, "schwelle": {"punkte": 10}}
@@ -545,6 +546,9 @@ tage = [d for d in erste["ETF"] if d >= pd.Timestamp("2013-01-01")]
 ziele = [ziel_von_hand(t["branchen"], d, HAND["ETF"][2]) for d in tage]
 assert y["monate"] == len(tage) == 96 and all(abs(y["anteil"][n] - 100 * np.mean([z_.get(n, 0) > 0 for z_ in ziele])) < 1e-9 for n in NAMEN) and abs(y["investiert"] - 100 * np.mean([sum(z_.values()) for z_ in ziele])) < 1e-9
 assert abs(y["wechsel"] - sum(len({n for n, x in b.items() if x > 0} - {n for n, x in a_.items() if x > 0}) for a_, b in zip(ziele, ziele[1:])) / 8) < 1e-9
+assert runde4.depot(t, zz[runde4.ECHT].regel, *pruefung.PRUEFEN) == {str(d.date()): {n: round(100 * x, 1) for n, x in z_.items() if x > 0} for d, z_ in zip(tage, ziele)}
+y = runde4.tiefste(dict(_konto=np.array([1.1, 0.99, 1.0, 1.1, 1.2, 0.6, 0.9, 1.3, 1.17, 1.3, 1.0]), _tage=tag("2019-03-01") + np.arange(11)), n=2)
+assert [(round(x["dd"], 6), x["hoch"], x["tief"], x["wieder"]) for x in y] == [(-50.0, "2019-03-05", "2019-03-06", "2019-03-08"), (round(-300 / 13, 6), "2019-03-10", "2019-03-11", None)]
 y = runde4.auswahl_allein(t, zz[runde4.GANZ].regel, [*runde4.JAHRZEHNTE, ("ganze Zeit", "1927-07-01", "2020-12-31")], n=30)
 ohne = depot_von_hand(t["branchen"], *HAND["French"], "1927-07-01", "2020-12-31", 0.0)
 assert abs(y[-1]["regel"] - 100 * (ohne[-1] ** (365.25 / (tag("2020-12-31") - tag("1927-06-30"))) - 1)) < 0.01 and [q_["name"] for q_ in y][:2] == ["1927–1939", "1940–1949"] and y[-1]["besser_als"] > 95
@@ -571,7 +575,6 @@ assert set(zufall.regel("marktbreite")) == {"zufall", "zusatzprobe", "verschiebu
 assert all(x.tage[-1] <= tag("2020-12-31") for x in branchen.dazu(R).values())
 bis_heute = daten._baue(roh, tag("2023-12-29"))
 assert geht_nicht(siegel.SiegelFehler, branchen.dazu, bis_heute) and geht_nicht(siegel.SiegelFehler, J.handel, bis_heute) and geht_nicht(siegel.SiegelFehler, J.welten, bis_heute)
-siegel.ORDNER, siegel._committet = TMP / "siegel", lambda p: True
 protokoll.speichere(J.name, "pruefen", {**pr, "bestanden": True})
 with contextlib.redirect_stdout(io.StringIO()):
     assert befehle.main(["siegel", "festschreiben", J.name]) == 2           # 3 Suchen reichen nie, auch wenn die Gates bestanden sind
@@ -585,10 +588,12 @@ d = siegel.lies(J.name)["ergebnis"]
 assert d["bis"] == "2023-12-29" and d["zukunftsblick"] == "bestanden" and d["gates"]["von"] >= "2021" and geht_nicht(siegel.SiegelFehler, branchen.dazu, bis_heute)      # danach ist wieder zu
 text = runde4.text(J, R)
 k = welten.handel_einzeln(bis_heute, "nasdaq")
-assert "Ab 2021 (bis 2023-12-29), einmal geöffnet" in text and list(d["vergleich"]) == list(v) and d["vergleich"]["Branchen-Rotation"] == d["gates"]["ergebnis"]
+assert "Ab 2021 (bis 2023-12-29), einmal geöffnet" in text and list(d["vergleich"]) == [*v, "Kandidat D"] and d["vergleich"]["Branchen-Rotation"] == d["gates"]["ergebnis"]
 assert abs(d["vergleich"]["A auf dem Nasdaq"]["calmar"] - pruefung.konto(bs.gewichte(A, k), k, *pruefung.VERSIEGELT, 0.10)["calmar"]) < 1e-12
 assert d["anderer_tag"]["1"] == d["handelszeit"]["eroeffnung"] == {n: x for n, x in d["gates"]["ergebnis"].items()} or np.isclose(d["anderer_tag"]["1"]["calmar"], d["gates"]["ergebnis"]["calmar"], rtol=1e-9)
-assert d["startmonate"]["Branchen-Rotation"]["zahl"] == 25 and d["auswahl"]["name"] == "ab 2021" and set(d["verlaeufe"]) == set(v) and d["auftraege"]["verkaeufe"] == d["gates"]["ergebnis"]["verkaeufe"]
+assert d["startmonate"]["Branchen-Rotation"]["zahl"] == 25 and d["auswahl"]["name"] == "ab 2021" and set(d["verlaeufe"]) == {*v, "Kandidat D"} and d["auftraege"]["verkaeufe"] == d["gates"]["ergebnis"]["verkaeufe"]
+assert len(d["depot"]) == 36 and min(d["depot"]) >= "2021" and any(d["depot"].values()) and set(d["ohne_eine"]) == set(NAMEN) and np.isclose(d["tiefste"]["Branchen-Rotation"][0]["dd"], d["gates"]["ergebnis"]["dd"], rtol=1e-9)
+assert d["depot"][max(d["depot"])] == {n: round(100 * x, 1) for n, x in d["zusatz"]["heute"].items() if x > 0} and text.count("Tiefste Rücksetzer, ") == 2
 print(f"OK 10: Ohne alle drei Proben kein Siegel. Branchen-Zahlen ab 2021 gibt es nur in der einen erlaubten Rechnung ({time.time() - T0:.0f} s)")
 
 # ------------------------------------------------------------------ 11 Branchen-ETFs holen: nur bis Ende 2020, nichts zweimal, Umschalttage nach Regel
@@ -875,7 +880,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     assert befehle.main(["siegel", "festschreiben", K.name]) == 0 and befehle.main(["siegel", "öffnen", K.name]) == 0 and befehle.main(["siegel", "öffnen", K.name]) == 2
 d = siegel.lies(K.name)["ergebnis"]
 assert d["zukunftsblick"] == "bestanden" and d["vergleich"]["A und Branchen"] == d["gates"]["ergebnis"] and np.isclose(d["anderer_tag"]["1"]["calmar"], d["gates"]["ergebnis"]["calmar"], rtol=1e-9)
-assert list(d["vergleich"]) == list(v) and "Ab 2021 (bis 2023-12-29), einmal geöffnet" in runde4.text(K, R) and 0.3 < d["zusatz"]["investiert"] <= 1 and geht_nicht(siegel.SiegelFehler, K.handel, bis_heute)
+assert list(d["vergleich"]) == list(v) and len(d["depot"]) == 36 and "Ab 2021 (bis 2023-12-29), einmal geöffnet" in runde4.text(K, R) and 0.3 < d["zusatz"]["investiert"] <= 1 and geht_nicht(siegel.SiegelFehler, K.handel, bis_heute)
 print(f"OK 14: Auch K läuft über die Befehle, die Zahlen im Bericht stimmen mit der Handrechnung überein, das Siegel öffnet einmal ({time.time() - T0:.0f} s)")
 
 assert "app.trading212_client" not in sys.modules
