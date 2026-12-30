@@ -36,6 +36,8 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
                         python -m sim.replay lauf | stoerung | vergleich | zukunft | eichung (Anleitung, Ergebnis, Fehlerliste: replay.md)
   mutation/             Mutationstests: baut kleine Fehler in Kopien ein und prüft, ob die Tests sie merken. python -m sim.mutation, siehe mutationstests.md
   generalprobe/         Generalprobe: das echte Programm in echter Zeit gegen ein nachgebautes Trading 212, mit Störungen (generalprobe.md)
+  suche/                Taktik-Suche: python -m sim.suche daten | suche | pruefen | zufall | siegel | bericht. Regeln in suchregeln.md, Familien in familien/, Berichte taktik-suche-1.md bis -4.md
+                        Seit Suche 4 auch US-Branchen ab 1926: branchen.py (Daten, Regel, dritte Probe), geteilt.py (A und Branchen in einem Konto), runde4.py (Bericht), eichung4.py (erfundene Rotationen)
 run.py          Start, Dashboard auf http://127.0.0.1:8000
 settings.json (gemeinsam), settings.local.json (je Rechner, nicht im Repo), watchlist.json ("market": "EU"/"US"), datahub.json
 settings_trennen.py  einmaliger Umstieg auf settings.local.json, zeigt sonst die wirksamen Werte
