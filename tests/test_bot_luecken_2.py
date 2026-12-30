@@ -7,8 +7,8 @@ Start:  python tests/test_bot_luecken_2.py   (aus dem Projektordner, venv aktiv)
 import sqlite3
 
 import httpx
-from bot_hilfen import MELDUNGEN, S, UHR, Kurse, alle, be, bot, gemeldet, geschlossen, kaufsignal, nah, trade
-from test_bot_luecken import AAA, DEPOT, beide, mensch, minuten, position, verkauft, verschwindet
+from bot_hilfen import MELDUNGEN, S, UHR, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufsignal, nah, trade
+from test_bot_luecken import AAA, DEPOT, beide, depot_hinkt, eintragen, mensch, minuten, position, verkauft, verschwindet
 
 from app import state_file
 
@@ -291,6 +291,106 @@ def test_18_trend_ausstieg_nicht_geprueft():
     UHR.stelle("2026-03-10 15:00:00")
     minuten(e, 30)
     assert gemeldet(f"Trend-Ausstieg {AAA} heute nicht geprüft") == 1 and trade(e, AAA), MELDUNGEN
+
+
+def test_20_teilverkauf_neben_eigenen_kommt_verspaetet_an():
+    """Der Bot haelt 2, der Mensch 3. Der loescht in der App den Stop des Bots und verkauft eine eigene, in seiner Datei steht noch 3. Der Kurs faellt
+    unter den Stop, die Historie antwortet nicht. Nach zehn Minuten verkauft der Bot nur eine, mehr ist nicht sicher seine. Trading 212 fuehrt die
+    Order erst eine Minute spaeter aus, oder die Antwort darauf geht verloren. Der Bot erkennt sie an ihrer Nummer oder an ihrer Menge, traegt sie aus
+    und verkauft noch seine letzte. Sonst hielte er beide fuer unverkauft und verkaufte eine des Menschen mit"""
+    for antwort in (True, False):
+        b, e, _ = beide([3.0, {AAA: 3.0}], [..., ..., ...])
+        mensch(b, -1.0, ohne_stop=True)
+        b.stoere("GET", HISTORIE, 500, mal=9999)
+        b.titel[AAA]["kurs"], echt = 94.9, b._fuehre_aus
+        if antwort:
+            b._fuehre_aus = lambda *a: None
+        else:
+            b.stoere("POST", "/market", "antwort_weg")
+        minuten(e, 14)
+        assert verkauft(b) == [1.0] and trade(e, AAA)["quantity"] == 2.0, (antwort, verkauft(b), b.depot, MELDUNGEN)
+        if antwort:
+            b._fuehre_aus = echt
+            echt(b.orders[-1], 94.9)
+        b.stoerungen.clear()
+        minuten(e, 3)
+        assert verkauft(b) == [1.0, 1.0] and b.menge(AAA) == 2.0 and trade(e, AAA) is None, (antwort, verkauft(b), b.depot, trade(e, AAA), MELDUNGEN)
+
+
+def test_21_storno_scheitert_und_der_stop_hat_schon_verkauft():
+    """Der Stop im Markt hat eben die 2 des Bots verkauft, Depot und Historie zeigen es erst in zwei Minuten. Daneben liegen 3 eigene des Menschen. Der
+    Bot will selbst verkaufen und vorher den Stop stornieren, aber das Storno scheitert an einem Serverfehler. In der Liste der offenen Orders steht
+    der Stop nicht mehr: Er hat wohl ausgeloest, also wartet der Bot. Sonst verkaufte er 2 des Menschen"""
+    b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    b.historie_nach_s = 120.0
+    b.titel[AAA]["kurs"] = 94.5
+    depot_hinkt(b, e, 120.0)
+    b.kurs(AAA, 94.5)
+    b.stoere("DELETE", f"/{b.orders[-1]['id']}", 500, mal=99)
+    minuten(e, 2)
+    assert not verkauft(b) and trade(e, AAA), (verkauft(b), MELDUNGEN)
+    b.stoerungen.clear()
+    minuten(e, 3)
+    assert not verkauft(b) and b.menge(AAA) == 3.0 and [t["exit_price"] for t in geschlossen(e)] == [94.5], (verkauft(b), geschlossen(e))
+
+
+def test_22_kein_stop_solange_ein_verkauf_von_hand_nur_halb_belegt_ist():
+    """Der Bot haelt 2, der Mensch 3. Der loescht in der App den Stop des Bots, der Bot merkt es. Bevor er einen neuen setzt, verkauft der Mensch die 2 des
+    Bots und speichert seine Datei noch einmal. In der Historie steht vielleicht noch nicht alles, also traegt der Bot sie erst im naechsten Durchlauf
+    aus. Bis dahin setzt er keinen Stop: Der laege auf den Stuecken des Menschen"""
+    b, e, _ = beide([3.0, {AAA: 3.0}], [..., ..., ...])
+    b.stops(AAA)[0].update(status="CANCELLED", um=UHR.jetzt)
+    minuten(e, 1)
+    assert e.broker_stops.record(AAA) is None and not b.stops(AAA)
+    mensch(b, -2.0)
+    UHR.vor(seconds=5)
+    eintragen(e, {AAA: 3.0})
+    e._tick(S)
+    assert not b.stops(AAA) and trade(e, AAA), b.stops(AAA)
+    UHR.vor(minutes=1)
+    minuten(e, 1)
+    assert not b.stops(AAA) and trade(e, AAA) is None and b.menge(AAA) == 3.0 and not verkauft(b), (b.stops(AAA), trade(e, AAA), verkauft(b))
+
+
+def test_23_storno_bestaetigt_und_der_stop_hat_trotzdem_verkauft():
+    """Der Bot will verkaufen und storniert vorher seinen Stop. Trading 212 bestaetigt das, im selben Moment hat der Stop die 2 des Bots aber noch
+    verkauft. Die Historie zeigt es, ihre naechsten Antworten sind wieder aelter, und auch das Depot hinkt zwei Minuten nach. Daneben liegen 3 eigene des
+    Menschen. Der Bot merkt sich, dass der Stop noch verkauft hat, und wartet. Sonst verkaufte er noch einmal 2, und das waeren die des Menschen"""
+    b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    b.titel[AAA]["kurs"], stop = 94.9, b.stops(AAA)[0]
+    depot_hinkt(b, e, 120.0)
+
+    def zu_spaet():
+        vorher = b._bearbeite("GET", "/equity/history/orders", None, {"limit": "50"}).json()
+        b._fuehre_aus(stop, 94.72)
+        b.stoere("GET", HISTORIE, lambda: httpx.Response(200, json=vorher), mal=4, erst_nach=1)
+        return httpx.Response(200)
+    b.stoere("DELETE", f"/{stop['id']}", zu_spaet)
+    minuten(e, 6)
+    assert not verkauft(b) and b.menge(AAA) == 3.0 and [t["exit_price"] for t in geschlossen(e)] == [94.72], (verkauft(b), b.depot, geschlossen(e))
+
+
+# ================================================================ Absturz
+def absturz(*a, **k):
+    raise KeyboardInterrupt("Stromausfall")
+
+
+def test_19_absturz_nach_dem_eintrag_eines_teilverkaufs():
+    """Der Stop im Markt verkauft nur 1,2 von 2 Aktien. Der Bot traegt sie aus und stuerzt ab, bevor er den erledigten Stop vergisst. Nach dem Neustart
+    liegt der Kurs unter dem Stop: Er verkauft die uebrigen 0,8. Zaehlte der alte Stop dabei noch einmal, gaelten sie als schon verkauft und laegen ohne
+    Stop und ohne Eintrag im Depot"""
+    b, e = position(2.0)
+    b._fuehre_aus(b.stops(AAA)[0], 94.72, 0.6)
+    e.broker_stops.forget = absturz
+    fehler(KeyboardInterrupt, e._tick, S)
+    assert trade(e, AAA)["quantity"] == 0.8 and not verkauft(b), geschlossen(e)
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(bot(b, ordner=e.ordner), 1)
+    assert verkauft(b) == [0.8] and not b.depot and sorted(t["quantity"] for t in geschlossen(e)) == [0.8, 1.2], (verkauft(b), b.depot, geschlossen(e))
 
 
 if __name__ == "__main__":

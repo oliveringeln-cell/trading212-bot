@@ -4,7 +4,7 @@ Fortsetzung von test_etf_luecken.py. Hier stehen die Ablaeufe, in denen sich ein
 (gemeinsam/wissen/mutationstests.md). Broker, Uhr und Kurse kommen von dort.
 Kein Netzwerk, kein Konto, kein echter API-Aufruf.
 Start:  python tests/test_etf_luecken_2.py   (aus dem Projektordner)"""
-import contextlib, pathlib, sys
+import contextlib, json, pathlib, sys
 from datetime import datetime, timedelta
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -50,16 +50,18 @@ def test_03_vergessener_verkauf_und_zwei_neustarts():
 
 # ================================================================ Kill-Switch
 def test_04_kill_waehrend_der_bot_auf_antwort_wartet():
-    """Der Mensch hat die 5 Stueck des Bots verkauft, seine 4 liegen noch da. Der Bot hat danach gefragt und noch keine Antwort. Inzwischen hat der
-    Mensch 5 fuer sich gekauft und nicht eingetragen. Beim Kill-Switch kommt das Depot fuenf Sekunden lang leer an. Damals lag vom Bot nichts mehr da:
-    Er ist sofort fertig und sagt, was fehlt. Wartete er auf das Depot, hielte er die neuen 5 des Menschen fuer seine und verkaufte sie"""
-    w = mit_eigenen(halten()); mensch(w, -5.0); w.tick(12)
-    assert w.zustand["frage"] == TK and w.zustand["frage_depot"] == 4.0, w.zustand
-    mensch(w, 5.0)
-    depot, bis = w.b.get_portfolio, Uhr.jetzt + timedelta(seconds=5)
-    w.b.get_portfolio = lambda: depot() if Uhr.jetzt >= bis else []
-    zu, fehler, dauer = druecken(w)
-    assert w.b.nr == 1 and w.broker == 9.0 and not zu and dauer < 5 and "5 Stück sind NICHT verkauft" in str(fehler), (w.orders, zu, fehler, dauer)
+    """Der Mensch hat die 5 Stueck des Bots verkauft, seine eigenen (4 oder nur 0,8) liegen noch da. Der Bot hat danach gefragt und noch keine Antwort.
+    Inzwischen hat der Mensch 5 fuer sich gekauft und nicht eingetragen. Beim Kill-Switch kommt das Depot fuenf Sekunden lang leer an. Damals lag vom Bot
+    nichts mehr da: Er ist sofort fertig und sagt, was fehlt. Wartete er auf das Depot, hielte er die neuen 5 des Menschen fuer seine und verkaufte sie"""
+    for eigene in (4.0, 0.8):
+        w = halten(); w.b.pos[TK] = (5.0 + eigene, 100.0); w.eigene(eigene); mensch(w, -5.0); w.tick(12)
+        assert w.zustand["frage"] == TK and w.zustand["frage_depot"] == eigene, w.zustand
+        mensch(w, 5.0)
+        depot, bis = w.b.get_portfolio, Uhr.jetzt + timedelta(seconds=5)
+        w.b.get_portfolio = lambda: depot() if Uhr.jetzt >= bis else []
+        zu, fehler, dauer = druecken(w)
+        assert w.b.nr == 1 and w.broker == 5.0 + eigene and not zu and dauer < 5 and "5 Stück sind NICHT verkauft" in str(fehler), (
+            eigene, w.orders, zu, fehler, dauer)
     print("OK 04: Kill-Switch bei offener Frage -> neue Stuecke des Menschen bleiben")
 
 
@@ -156,6 +158,17 @@ def test_10_ab_17_uhr_zaehlt_der_naechste_handelstag():
         wann = datetime.strptime(f"{tag} {uhrzeit}", "%Y-%m-%d %H:%M").replace(tzinfo=BERLIN).timestamp()
         assert em.EtfModus._handelstag_ab(wann).isoformat() == soll, (tag, uhrzeit)
     print("OK 10: ab 17 Uhr gilt eine Order fuer den naechsten Handelstag")
+
+
+# ================================================================ Zustandsdatei
+def test_11_kaputter_eintrag_bei_der_freigabe():
+    """In data/etf_modus.json steht bei einem Titel der Freigabe Unsinn. Der Bot meldet die Datei als unlesbar, kauft nichts und verkauft weiter wie
+    geplant. Sonst scheiterte jeder Durchlauf an diesem Eintrag, und er verkaufte auch nicht mehr"""
+    for unsinn in (5, ["nur ein Text"], "ja"):
+        w = halten("tief"); (w.ordner / "etf_modus.json").write_text(json.dumps({**w.zustand, "freigabe": {TK: unsinn}}), encoding="utf-8")
+        MELDUNGEN.clear(); w.neustart(); w.tick(2)
+        assert w.orders == [5.0, -5.0] and not w.lose and w.sperre.exists() and meldung("unlesbar"), (unsinn, w.orders, MELDUNGEN)
+    print("OK 11: ein kaputter Eintrag bei der Freigabe haelt den Verkauf nicht auf")
 
 
 if __name__ == "__main__":
