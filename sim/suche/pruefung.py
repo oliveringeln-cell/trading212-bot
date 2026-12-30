@@ -103,6 +103,9 @@ def zusatz(f, taktik: dict, korb: Korb, von, bis) -> dict:
     s = rechner.zeitraum(korb.welt.tage, von, bis)
     X = _erste_zeile(W[:s.stop], s.start)
     letzte = [X[:, k][~np.isnan(X[:, k])][-1] for k in range(X.shape[1])]
+    leer = np.isnan(X)
+    if (leer.any(1) & ~leer.all(1)).any():       # Familie K: Oft entscheidet nur ein Teil des Kontos. Für die anderen Anlagen gilt die letzte Entscheidung weiter
+        X = np.stack([x[np.maximum.accumulate(np.where(np.isnan(x), 0, np.arange(len(x))))] for x in X.T], axis=1)
     return dict(einsatz_50=ohne_verlauf(konto(W, korb, von, bis, h, f.kosten, 0.5)),
                 notbremse=ohne_verlauf(konto(W, korb, von, bis, h, f.kosten, 1.0, NOTBREMSE)),
                 notbremse_50=ohne_verlauf(konto(W, korb, von, bis, h, f.kosten, 0.5, NOTBREMSE)),

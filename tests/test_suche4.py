@@ -1,8 +1,9 @@
-"""Tests für die vierte Runde der Taktik-Suche: Branchen-Rotation auf den French-Daten und mit den Branchen-ETFs.
+"""Tests für die vierte Runde der Taktik-Suche: Branchen-Rotation auf den French-Daten und mit den Branchen-ETFs, allein und im geteilten Konto mit A.
 Die ganze Regel wird aus den Rohdaten von Hand nachgerechnet, mit eigener Zuordnung, eigenen Kosten und eigenem Handelstag. Dazu: veränderte Zukunft
 ändert keine frühere Entscheidung, Zufallsproben ziehen alle Branchen gemeinsam, zufällig gewählte Branchen, Siegel.
 Künstliche Daten, kein Netzwerk, kein Broker.   Start:  python tests/test_suche4.py"""
 import contextlib, io, os, pathlib, re, sys, tempfile, time, types, zipfile
+from dataclasses import replace
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 T0 = time.time()
 TMP = pathlib.Path(tempfile.mkdtemp())
@@ -13,7 +14,7 @@ os.environ["KERZEN_DB"] = str(TMP / "gibt-es-nicht.db")
 import numpy as np
 import pandas as pd
 
-from sim.suche import bausteine as bs, branchen, daten, eichung4, mutation as mu, protokoll, pruefung, quellen, rechner, runde4, siegel, suche, vergleich, welten, wertung, zufall, zukunft
+from sim.suche import bausteine as bs, branchen, daten, eichung4, geteilt, mutation as mu, protokoll, pruefung, quellen, rechner, runde4, siegel, suche, vergleich, welten, wertung, zufall, zukunft
 from sim.suche.daten import Reihe, datum, kalender, tag
 from sim.suche.welten import Korb
 
@@ -213,9 +214,9 @@ def ziel_von_hand(p, t, sig):
     return g
 
 
-def depot_von_hand(p, handel, schluss, sig, von, bis, gebuehr=0.0005):
+def depot_von_hand(p, handel, schluss, sig, von, bis, gebuehr=0.0005, tun=None):
     """Depot mit Stückzahlen: Am ersten Handelstag des Monats wird zu dessen Handelskurs umgeschichtet, sonst nie. Jeder Kauf und jeder Verkauf kostet
-    0,05 %. Weniger als 5 Punkte Abstand bleiben liegen, außer eine Branche muss ganz raus."""
+    0,05 %. Weniger als 5 Punkte Abstand bleiben liegen, außer eine Branche muss ganz raus. tun: notiert Tag -> {Nummer der Branche: Ziel} für jeden Auftrag."""
     T, H, C = schluss.index, handel[NAMEN].to_numpy(), schluss[NAMEN].to_numpy()
     bar, stueck, E = 1.0, np.zeros(10), []
     for i in range(T.searchsorted(pd.Timestamp(von)), T.searchsorted(pd.Timestamp(bis), side="right")):
@@ -234,6 +235,8 @@ def depot_von_hand(p, handel, schluss, sig, von, bis, gebuehr=0.0005):
             for k in kauf:
                 stueck[k] += weg[k] * teil / H[i, k]
                 bar -= weg[k] * teil * (1 + gebuehr)
+            if tun is not None:
+                tun[T[i]] = {k: z[k] for k in range(10) if abs(weg[k]) > 0.05 * konto or z[k] == 0 and weg[k] < 0}
         E.append(bar + np.where(stueck > 0, stueck * C[i], 0.0).sum())
     return np.array(E)
 
@@ -318,10 +321,10 @@ def entscheidungen(Y):
     return {wo: (k.welt.tage, [bs.gewichte(t, k) for t in ALLE]) for wo, k in (("French", J.welten(Y)[0]), ("ETF", J.handel(Y)))}
 
 
-def unterschiede(stichtag, echt):
-    """Je Welt: Wie viele der 90 Varianten entscheiden bis einschließlich Stichtag anders, wie viele danach?"""
+def unterschiede(stichtag, echt, was=entscheidungen):
+    """Je Welt: Wie viele der Varianten entscheiden bis einschließlich Stichtag anders, wie viele danach?"""
     out = {}
-    for wo, (t1, W1) in entscheidungen(andere_zukunft(stichtag)).items():
+    for wo, (t1, W1) in was(andere_zukunft(stichtag)).items():
         t0, W0 = echt[wo]
         assert np.array_equal(t0, t1)
         d = np.array([~((a == b) | (np.isnan(a) & np.isnan(b))).all(1) for a, b in zip(W0, W1)])
@@ -467,9 +470,8 @@ assert abs(x["mittel"] - np.mean([pd.Series(M[q, 1:]).rank().corr(pd.Series(komm
 a, b = (eichung4.erfunden(5, 0.0)(KORB[wo].welt, (12,)) for wo in ("French", "ETF"))
 t0, t1 = (branchen.monatstage(KORB[wo].welt) for wo in ("French", "ETF"))
 assert np.array_equal(a[t0[-90:]], b[t1[-90:]])                             # derselbe Zufall je Monat auf beiden Datenstufen
-eichung4.SUCHEN, eichung4.FAELLE = 19, 1
-leer = {a: [eichung4.leere_suche((n, a)) for n in range(19)] for a in eichung4.ARTEN}
-faelle = [eichung4.ein_fall((0, stufe, leer, 200)) for stufe in (0.0, 0.4)]
+leer = {a: [eichung4.leere_suche((n, a, J.name)) for n in range(19)] for a in eichung4.ARTEN}
+faelle = [eichung4.ein_fall((0, stufe, leer, 200, J.name)) for stufe in (0.0, 0.4)]
 assert faelle[0]["p"]["lossuche"] > 0.05 and faelle[1]["p"] == dict(zufall=0.05, zusatzprobe=0.05, lossuche=0.05, zufallswahl=1 / 201) and faelle[1]["wert"] > faelle[0]["wert"] + 5
 x = eichung4.tabelle([{**faelle[1], "p": dict(zufall=0.01, zusatzprobe=0.05, zufallswahl=0.05, lossuche=0.04), "gates": 2, "besser": [True, True]},
                       {**faelle[1], "p": dict(zufall=0.011, zusatzprobe=0.05, zufallswahl=0.06, lossuche=0.05), "gates": 0, "besser": [True, False]}])
@@ -543,7 +545,7 @@ tage = [d for d in erste["ETF"] if d >= pd.Timestamp("2013-01-01")]
 ziele = [ziel_von_hand(t["branchen"], d, HAND["ETF"][2]) for d in tage]
 assert y["monate"] == len(tage) == 96 and all(abs(y["anteil"][n] - 100 * np.mean([z_.get(n, 0) > 0 for z_ in ziele])) < 1e-9 for n in NAMEN) and abs(y["investiert"] - 100 * np.mean([sum(z_.values()) for z_ in ziele])) < 1e-9
 assert abs(y["wechsel"] - sum(len({n for n, x in b.items() if x > 0} - {n for n, x in a_.items() if x > 0}) for a_, b in zip(ziele, ziele[1:])) / 8) < 1e-9
-y = runde4.auswahl_je_jahrzehnt(t, zz[runde4.GANZ].regel, n=30)
+y = runde4.auswahl_allein(t, zz[runde4.GANZ].regel, [*runde4.JAHRZEHNTE, ("ganze Zeit", "1927-07-01", "2020-12-31")], n=30)
 ohne = depot_von_hand(t["branchen"], *HAND["French"], "1927-07-01", "2020-12-31", 0.0)
 assert abs(y[-1]["regel"] - 100 * (ohne[-1] ** (365.25 / (tag("2020-12-31") - tag("1927-06-30"))) - 1)) < 0.01 and [q_["name"] for q_ in y][:2] == ["1927–1939", "1940–1949"] and y[-1]["besser_als"] > 95
 y = {q_["name"]: q_ for q_ in runde4.gleichlauf(R)}
@@ -559,7 +561,7 @@ assert y[0]["p"]["zufall"] == zu["zufall"]["p"] and "Könnte eine gute Rotation 
 print(f"OK 9: Suche, Gates, alle Proben und der Bericht laufen über die Befehle, die Zahlen im Bericht stimmen mit der Handrechnung überein ({time.time() - T0:.0f} s)")
 
 # ------------------------------------------------------------------ 10 Drei Proben entscheiden, und das Siegel gilt auch für die Branchen
-gut = {"zufall": dict(p=0.01, n=1000), "zusatzprobe": dict(p=0.05, n=1000), "zufallswahl": dict(p=0.05, n=1000)}
+gut = gut_alle = {"zufall": dict(p=0.01, n=1000), "zusatzprobe": dict(p=0.05, n=1000), "zufallswahl": dict(p=0.05, n=1000)}
 for name in ("branchen_rotation", "branchen_geteilt"):
     assert all(zufall.urteil(name, gut).values()) and len(zufall.urteil(name, {})) == 3
     for n in gut:
@@ -583,8 +585,10 @@ d = siegel.lies(J.name)["ergebnis"]
 assert d["bis"] == "2023-12-29" and d["zukunftsblick"] == "bestanden" and d["gates"]["von"] >= "2021" and geht_nicht(siegel.SiegelFehler, branchen.dazu, bis_heute)      # danach ist wieder zu
 text = runde4.text(J, R)
 k = welten.handel_einzeln(bis_heute, "nasdaq")
-assert "Gates ab 2021 (bis 2023-12-29)" in text and list(d["vergleich"]) == list(v) and d["vergleich"]["Branchen-Rotation"] == d["gates"]["ergebnis"]
+assert "Ab 2021 (bis 2023-12-29), einmal geöffnet" in text and list(d["vergleich"]) == list(v) and d["vergleich"]["Branchen-Rotation"] == d["gates"]["ergebnis"]
 assert abs(d["vergleich"]["A auf dem Nasdaq"]["calmar"] - pruefung.konto(bs.gewichte(A, k), k, *pruefung.VERSIEGELT, 0.10)["calmar"]) < 1e-12
+assert d["anderer_tag"]["1"] == d["handelszeit"]["eroeffnung"] == {n: x for n, x in d["gates"]["ergebnis"].items()} or np.isclose(d["anderer_tag"]["1"]["calmar"], d["gates"]["ergebnis"]["calmar"], rtol=1e-9)
+assert d["startmonate"]["Branchen-Rotation"]["zahl"] == 25 and d["auswahl"]["name"] == "ab 2021" and set(d["verlaeufe"]) == set(v) and d["auftraege"]["verkaeufe"] == d["gates"]["ergebnis"]["verkaeufe"]
 print(f"OK 10: Ohne alle drei Proben kein Siegel. Branchen-Zahlen ab 2021 gibt es nur in der einen erlaubten Rechnung ({time.time() - T0:.0f} s)")
 
 # ------------------------------------------------------------------ 11 Branchen-ETFs holen: nur bis Ende 2020, nichts zweimal, Umschalttage nach Regel
@@ -618,6 +622,261 @@ y[x >= "2020-11-01"] = 0
 assert branchen.umschaltquartal(y, x) is None
 quellen.lies_forschung = roh
 print("OK 11: Branchen-ETFs werden nur bis Ende 2020 geholt, der Umschalttag folgt allein aus dem Umsatz")
+
+# ------------------------------------------------------------------ 12 Familie K: A und Branchen in einem Konto, von Hand mit drei Depots
+K = suche.lade_familie("branchen_geteilt")
+VK = [t for x in K.raeume for t in mu.raster(x)]
+WK = {"French": K.welten(R)[0], "ETF": K.handel(R)}
+TEIL_B = {"monate": (3, 6, 12), "anzahl": 3, "filter": "branche", "gewichtung": "gleich", "bremse": "aus"}      # die in J ausgewählte Regel
+assert [t["a_und_branchen"] for t in VK] == [{"anteil": n, **TEIL_B} for n in (30, 50, 70)] and TEIL_B in [t["branchen"] for t in ALLE] and {bs.zahlen(t) for t in VK} == {14} and {bs.schwelle(t) for t in VK} == {0}
+assert all({**x.welt.__dict__}["rollen"] == ["nasdaq", MARKT, *NAMEN] and x.kern == 0 and not x.aktiv[1] and bs.nutzt(VK[0], x) == [0, *range(2, 12)] for x in WK.values())
+nq = R["nasdaq"]
+NQ = pd.Series(nq.close, index=kalender(nq.tage))                           # Signal von A. Die Reihe selbst prüft test_suche.py
+
+
+def teil_a_von_hand(H, T, gebuehr=0.0005):
+    """Teil A als eigenes Konto, jeden Tag: ein Drittel je Durchschnitt, über dem der Nasdaq gestern schloss, gebremst nach Schwankung. Gehandelt wird erst ab
+    10 Punkten Abstand oder wenn alles raus muss. Ergebnis: Tag -> Ziel, nur an den Tagen mit Auftrag."""
+    c, bar, stueck, tun = NQ.to_numpy(), 1.0, 0.0, {}
+    for i, t in enumerate(T):
+        x = c[:NQ.index.searchsorted(t)][-201:]
+        z = sum(len(x) >= m and x[-1] > x[-m:].mean() for m in (50, 150, 200)) / 3 * (min(1, 20 / schw(x, 20)) if len(x) > 20 else 0)
+        wert = stueck * H[i] if stueck else 0.0
+        weg = z * (bar + wert) - wert
+        if abs(weg) > 0.1 * (bar + wert) or z == 0 and stueck > 0:
+            weg = min(weg, bar / (1 + gebuehr))
+            bar -= weg + abs(weg) * gebuehr
+            stueck = 0.0 if z == 0 else stueck + weg / H[i]
+            tun[t] = z
+    return tun
+
+
+def gemeinsam_von_hand(anteil, tun, H, C, T, von, bis, gebuehr=0.0005):
+    """Ein Konto für beide Teile. tun: Tag -> {Spalte: Ziel im eigenen Konto des Teils}. Gehandelt wird auf Anteil mal Ziel vom ganzen Konto, erst Verkäufe,
+    dann Käufe. Am ersten Tag gilt für jede Anlage die letzte Entscheidung davor."""
+    a, bar, stueck, E, start = T.searchsorted(pd.Timestamp(von)), 1.0, np.zeros(11), [], {}
+    for t in T[:a + 1]:
+        start.update(tun.get(t, {}))
+    for i in range(a, T.searchsorted(pd.Timestamp(bis), side="right")):
+        ziel = start if i == a else tun.get(T[i], {})
+        wert = np.where(stueck > 0, stueck * H[i], 0.0)
+        konto = bar + wert.sum()
+        weg = {k: (anteil if k == 0 else 1 - anteil) * z * konto - wert[k] for k, z in ziel.items()}
+        for k, d in weg.items():
+            if d < 0:
+                bar -= d * (1 - gebuehr)
+                stueck[k] = (wert[k] + d) / H[i, k] if ziel[k] else 0.0
+        kauf = {k: d for k, d in weg.items() if d > 0}
+        teil = min(1.0, bar / (sum(kauf.values()) * (1 + gebuehr))) if kauf else 1.0
+        for k, d in kauf.items():
+            stueck[k] += d * teil / H[i, k]
+            bar -= d * teil * (1 + gebuehr)
+        E.append(bar + np.where(stueck > 0, stueck * C[i], 0.0).sum())
+    return np.array(E)
+
+
+HAND_K = {}
+for wo, x in WK.items():
+    handel, schluss, sig = HAND[wo]
+    if wo == "ETF":
+        d = roh("SXRV.DE")["2010-11-02":"2020-12-31"]
+        h0, c0 = frisch(roh("SXRV.DE"))[d.index], d["close"]
+    else:
+        c0 = pd.Series(nq.tr, index=NQ.index) * euro_je_dollar(NQ.index)
+        h0 = c0 * nq.handel / nq.close
+    T = schluss.index[schluss.index >= "1971-02-05"]
+    T = T[T.isin(c0.index) | (T < c0.index[0])]                             # nur Tage, an denen auch der Nasdaq bzw. SXRV gehandelt wurde (hier gibt es ihn erst ab 1972)
+    assert np.array_equal(T, kalender(x.welt.tage)) and x.welt.tage[x.welt.start] < tag("1973-01-01" if wo == "French" else "2010-11-10")
+    H, C = (np.column_stack([a_.reindex(T), b.reindex(T)[NAMEN]]) for a_, b in ((h0, handel), (c0, schluss)))
+    tun, zwei = {}, {t: {0: z} for t, z in teil_a_von_hand(H[:, 0], T).items()}
+    depot_von_hand(TEIL_B, handel.reindex(T), schluss.reindex(T), sig, T[1], T[-1], tun=tun)
+    for t, z in tun.items():
+        zwei.setdefault(t, {}).update({k + 1: y for k, y in z.items()})
+    HAND_K[wo] = zwei, H, C, T
+for wo, zeiten in (("French", [("1973-01-01", "1988-12-31"), ("1999-06-15", "2020-12-31")]), ("ETF", [pruefung.PRUEFEN])):
+    for von, bis in zeiten:
+        for t, anteil in zip(VK, (0.3, 0.5, 0.7)):
+            for kosten in (0.1, 0.2):
+                k = pruefung.konto(bs.gewichte(t, WK[wo]), WK[wo], von, bis, bs.schwelle(t), kosten)
+                e = gemeinsam_von_hand(anteil, *HAND_K[wo], von, bis, kosten / 200)
+                assert np.allclose(k["_konto"], e, rtol=1e-9) and abs(e[-1] - 1) > 0.1, (wo, von, anteil)
+for wo, x in WK.items():                                                    # an den Rändern: 100 % nach A ist genau A, 0 % nach A ist genau die Branchen-Rotation
+    nur_a, nur_b, tage = Korb(x.welt, ohne=(MARKT, *NAMEN)), Korb(x.welt, ohne=("nasdaq", MARKT)), (datum(x.welt.tage[0]), "2020-12-31")
+    for anteil, allein in ((100, pruefung.konto(bs.gewichte(A, nur_a), nur_a, *tage, 0.10)), (0, pruefung.konto(bs.gewichte(geteilt.branchen_teil(VK[0]["a_und_branchen"]), nur_b), nur_b, *tage, 0.05))):
+        t = {"a_und_branchen": {**VK[0]["a_und_branchen"], "anteil": anteil}}
+        assert np.allclose(pruefung.konto(bs.gewichte(t, x), x, *tage, 0.0)["_konto"], allein["_konto"], rtol=1e-12)
+print(f"OK 12: A und Branchen in einem Konto, alle drei Anteile gleich der Rechnung von Hand mit drei Depots ({time.time() - T0:.0f} s)")
+
+# ------------------------------------------------------------------ 13 K: Zukunft, Zufallsmärkte, dritte Probe
+def entscheidungen_k(Y):
+    return {wo: (x.welt.tage, [bs.gewichte(t, x) for t in VK]) for wo, x in (("French", K.welten(Y)[0]), ("ETF", K.handel(Y)))}
+
+
+def ziele_am(stichtag, wo, echt):
+    """Größter Unterschied der Ziele am Stichtag selbst, wo mit echter und mit veränderter Zukunft gehandelt wird. Ob gehandelt wird, darf sich dort
+    unterscheiden: Der Abstand zum Ziel hängt am Handelskurs dieses Tages, wie bei jeder Handelsschwelle."""
+    t1, W1 = entscheidungen_k(andere_zukunft(stichtag))[wo]
+    i = int(np.searchsorted(t1, tag(stichtag)))
+    paare = list(zip(echt[wo][1], W1))                                      # rtol: Die Nasdaq-Reihe wird am Übergang 1985 neu skaliert, das ändert nur die 16. Stelle
+    return (max(float(np.nan_to_num(np.abs(a - b)[i]).max()) for a, b in paare), all(np.allclose(a[:i], b[:i], rtol=1e-9, equal_nan=True) for a, b in paare),
+            all(not np.allclose(a[i + 1:], b[i + 1:], rtol=1e-9, equal_nan=True) for a, b in paare))
+
+
+assert zukunft.pruefe(VK, K.welten, R) == [] and zukunft.pruefe(VK, lambda Y: [K.handel(Y)], R, stichtage=("2016-02-11", "2018-10-05", "2020-04-20")) == []
+echt_k, tage_k = entscheidungen_k(X), {wo: [str(d.date()) for d in erste[wo] if d >= pd.Timestamp("1975-01-01" if wo == "French" else "2013-01-01")] for wo in WK}
+for wo in WK:
+    for stichtag in tage_k[wo][5::len(tage_k[wo]) // 3]:
+        unterschied, vorher, danach = ziele_am(stichtag, wo, echt_k)
+        assert unterschied < 1e-9 and vorher and danach, (wo, stichtag, unterschied)
+branchen.mehrmarkt = geteilt.mehrmarkt = schummeln
+for wo, x, zeit in (("French", K.welten(R)[0], ("1999-06-15", "2020-12-31")), ("ETF", K.handel(R), pruefung.PRUEFEN)):      # ein eingebauter Blick voraus fällt auf
+    assert not np.allclose(pruefung.konto(bs.gewichte(VK[1], x), x, *zeit, 0.0)["_konto"], gemeinsam_von_hand(0.5, *HAND_K[wo], *zeit), rtol=1e-2)
+branchen.mehrmarkt = geteilt.mehrmarkt = ehrlich
+for art in ("zufall", "zusatzprobe"):
+    Q = K.quelle(R, art)
+    q = Q.ziehe(np.random.default_rng(3))
+    wege = {n: Q.weg(n, q) for n in ["nasdaq", *REIHEN, "french:Dollarkurs"]}
+    for n, (t, idx, *_) in wege.items():                                    # Nasdaq, Branchen und Dollar kommen an jedem Zufallstag vom selben echten Tag
+        _, i, j = np.intersect1d(wege["nasdaq"][0], t, return_indices=True)
+        assert np.array_equal(Q.x["nasdaq"]["tage"][wege["nasdaq"][1][i]], Q.x[n]["tage"][idx[j]]) and len(i) > 10000
+    Z = Q.mische(np.random.default_rng([suche.SAAT, 0, zufall.NUMMER[art]]))
+    w = K.welten(Z)[0].welt
+    da = np.isfinite(w.wert[:, 0])
+    i, j = np.searchsorted(Z["nasdaq"].tage, w.tage[da]), np.searchsorted(Z["french:Dollarkurs"].tage, w.tage[da], side="right") - 1
+    assert da.sum() > 11000 and np.allclose(w.wert[da, 0], Z["nasdaq"].tr[i] * Z["french:Dollarkurs"].close[j], rtol=1e-12)
+    assert not np.allclose(Z["nasdaq"].close[-500:], R["nasdaq"].close[-500:]) and Z["SXRV.DE"] is R["SXRV.DE"]
+    sieger = suche.durchlauf(J, Z, None)["bester"]["branchen"]              # in jedem Zufallsmarkt zuerst die ganze Suche J
+    e = zufall._ein_lauf((K.name, 0, art))
+    assert K.vorstufe(K, Z).raeume == [{"a_und_branchen": {"anteil": [30, 50, 70], **{n: [x] for n, x in sieger.items()}}}] and {**e["bester"]["a_und_branchen"], "anteil": 0} == {"anteil": 0, **sieger} and e["varianten"] == 3
+assert len({bs.schluessel({"b": {**zufall._ein_lauf((K.name, n, "zufall"))["bester"]["a_und_branchen"], "anteil": 0}}) for n in range(6)}) > 1
+k = WK["French"]
+i, p = branchen.monatstage(k.welt), VK[1]["a_und_branchen"]
+gut, W = branchen.auswahl(p, k, i)
+Z = geteilt.zusammen(k, 0.5, i, branchen.losen(gut, W, 20, np.random.default_rng(1)))
+assert all(np.array_equal(Z[:, n, 0], bs.gewichte(VK[1], k)[:, 0], equal_nan=True) for n in range(20)) and not np.array_equal(Z[:, 0], Z[:, 1], equal_nan=True) and np.isnan(np.delete(Z, i, axis=0)[:, :, 1:]).all()
+x = K.wahl(VK[1], R, 100)
+y = [wertung.Pruefstand([k], kosten=kosten) for kosten in (0.1, 0.0)]
+assert y[0].zellen[0] == ("A und Branchen", (1973, 1977)) and len(y[0].zellen) == 10
+assert np.allclose([f["echt"] for f in x["fassungen"].values()], [s.wert(s.zellwerte([VK[1]]), [VK[1]], nur_lernen=False)[0] for s in y], atol=1e-9) and x == K.wahl(VK[1], R, 100) and x["p"] <= 0.03 and x["n"] == 100
+p, echt = [], FR
+for seed in range(40, 48):                                                 # Trend ohne Momentum: A und der Filter helfen, die Auswahl nicht. Dann darf auch K hier nicht bestehen
+    FR = franz(seed, 0.0, 0.0008)
+    x = geteilt.zufallswahl(VK[0], geteilt.lernkorb({**R, **branchen._baue(R, tag("2020-12-31"))})[0], 99, seed)
+    p.append(x["fassungen"]["ohne Kosten"]["p"])
+FR = echt
+assert 0.25 < np.mean(p) < 0.75 and np.mean(np.array(p) <= 0.05) <= 0.25, p
+for Z in (K.quelle(R, "lossuche").mische(np.random.default_rng(1)), {**X, branchen.ERSATZ: eichung4.erfunden(5, 0.0)}):      # J und K losen am selben Tag für dieselbe Branche dasselbe
+    a, b = J.welten(Z)[0].welt, K.welten(Z)[0].welt
+    i, j = (np.searchsorted(w.tage, tag("1990-01-01")) + np.flatnonzero(np.isin(w.tage[w.tage >= tag("1990-01-01")], x.tage)) for w, x in ((a, b), (b, a)))
+    a, b = branchen.staerke(a, (6,))[i, 1:], branchen.staerke(b, (6,))[j, 2:]
+    da = np.isfinite(a).all(1) & np.isfinite(b).all(1)                      # die erfundene Rangfolge gibt es nur an Entscheidungstagen
+    assert np.array_equal(a[da], b[da]) and da.sum() > 350
+
+
+def gelost_von_hand(wo, v, los, von, bis):
+    """Gemeinsames Konto, je die Hälfte. Im Branchen-Teil liegen jeden Monat die drei zugelassenen Branchen mit dem kleinsten Los."""
+    global ziel_von_hand
+    zwei, H, C, T = HAND_K[wo]
+    handel, schluss, sig = HAND[wo]
+    nach_staerke, tun, neu = ziel_von_hand, {}, {t: {0: z[0]} for t, z in zwei.items() if 0 in z}
+
+    def nach_los(p, t, sig):
+        frei = nach_staerke({**p, "anzahl": 10}, t, sig)
+        return {n: 1 / 3 for n in sorted(frei, key=lambda n: los[(t.year - 1971) * 12 + t.month - 1, v, 2 + NAMEN.index(n)])[:3]}
+    ziel_von_hand = nach_los
+    try:
+        depot_von_hand(TEIL_B, handel.reindex(T), schluss.reindex(T), sig, T[1], T[-1], tun=tun)
+    finally:
+        ziel_von_hand = nach_staerke
+    for t, z in tun.items():
+        neu.setdefault(t, {}).update({k + 1: y for k, y in z.items()})
+    return gemeinsam_von_hand(0.5, neu, H, C, T, von, bis)
+
+
+zz, los = runde4.zeiten(K, R), np.random.default_rng([suche.SAAT, 8]).random((600, 20, 12))
+x, ba = runde4.vorsprung_vor_a(VK[1], zz, 20, stueck=7), runde4.besser_als_a(VK[1], zz)       # Vorsprung vor A: die echte Regel und zwei Ziehungen, in beiden Zeiträumen
+y = x["fassungen"]["mit Kosten"]
+durch_a = lambda c, a: 1 + (c - a) / abs(a)
+assert np.allclose(y["je_zeit"], [durch_a(c, a) for c, a, _ in ba.values()], rtol=1e-9) and y["echt"] == min(y["je_zeit"]) and y["ohne"]["A unverändert"]["wert"] == 1
+for v in (0, 19):
+    z = []
+    for n, wo in ((runde4.ECHT, "ETF"), (runde4.EURO, "French")):
+        q = zz[n]
+        z.append(durch_a(kennzahl(gelost_von_hand(wo, v, los, q.von, q.bis), q.regel.welt.tage[rechner.zeitraum(q.regel.welt.tage, q.von, q.bis)])["calmar"], ba[n][1]))
+    assert abs(min(z) / y["werte"][v] - 1) < 1e-6, (v, z, y["werte"][v])
+assert y["p"] == (1 + sum(w >= y["echt"] for w in y["werte"])) / 21 and y["ueber_a"] == np.mean(np.array(y["werte"]) > 1) and x["p"] == max(f["p"] for f in x["fassungen"].values())
+k = runde4.vergleichszeilen(VK[1], zz[runde4.ECHT])
+assert y["ohne"]["Nasdaq halten"]["wert"] <= durch_a(k["Nasdaq halten"]["calmar"], k["A auf dem Nasdaq"]["calmar"]) + 1e-9
+assert np.allclose(x["fassungen"]["ohne Kosten"]["je_zeit"], [durch_a(*(pruefung.konto(bs.gewichte(t, k), k, q.von, q.bis, bs.schwelle(t), 0.0)["calmar"] for t, k in ((VK[1], q.regel), (A, q.nasdaq))))
+                                                              for q in (zz[n] for n in ba)], rtol=1e-9)
+z = [[runde4.vorsprung_vor_a(VK[1], runde4.zeiten(K, {**X, branchen.ERSATZ: eichung4.erfunden(s, stufe)}), 19)["p"] for s in range(4)] for stufe in (0.0, 0.6)]
+assert 0.2 < np.mean(z[0]) < 0.8 and max(z[1]) == 0.05, z                  # ohne Wissen Zufall, mit viel Wissen besser als jede Ziehung
+# Eichung für K: erst die ganze Suche J mit der erfundenen Rangfolge, dann das geteilte Konto mit der dort gewählten Regel
+rng = np.random.default_rng([78, 0, 0])
+Z = K.quelle(X, "zufall").mische(rng)
+Z = {**Z, branchen.ERSATZ: eichung4.erfunden(int(rng.integers(2 ** 62)), 0.0)}
+sieger = suche.durchlauf(J, Z, None)["bester"]["branchen"]
+leer = {a: [eichung4.leere_suche((n, a, K.name)) for n in range(2)] for a in eichung4.ARTEN}
+assert leer["zufall"][0] == suche.durchlauf(replace(K, raeume=[geteilt.raum(sieger)]), Z, None)["statistik"] and len({x for y in leer.values() for x in y}) == 6
+faelle = [eichung4.ein_fall((0, stufe, leer, 49, K.name)) for stufe in (0.0, 0.6)]
+Y = {**X, branchen.ERSATZ: eichung4.erfunden(77, 0.6)}
+regel = eichung4._waehle(J, Y)[0]["branchen"]
+e = suche.durchlauf(replace(K, raeume=[geteilt.raum(regel)]), Y, None)
+assert faelle[1]["wert"] in [x["glatt_gesamt"] for x in e["top"]] and faelle[1]["wissen"] > 0.4 and all(faelle[1]["besser"]) and faelle[1]["p"] == dict(zufall=1 / 3, zusatzprobe=1 / 3, lossuche=1 / 3, zufallswahl=0.02, vorsprung=0.02)
+assert abs(faelle[0]["wissen"]) < 0.1 and faelle[0]["p"]["zufallswahl"] > 0.05 and faelle[0]["wert"] < faelle[1]["wert"] - 2
+x = eichung4.tabelle([{**faelle[1], "p": dict(zufall=0.01, zusatzprobe=0.05, zufallswahl=0.05, lossuche=0.06, vorsprung=0.05), "gates": 1, "besser": [True, True]},
+                      {**faelle[1], "p": dict(zufall=0.01, zusatzprobe=0.05, zufallswahl=0.05, lossuche=0.05, vorsprung=0.06), "gates": 0, "besser": [True, False]}])
+assert "| 2 | 1 | 2 | 2 | 2 | 2 | 1 | 1 | 1 | 1 |" in x and len({z.count("|") for z in x.split("\n")}) == 1, x
+protokoll.speichere("alle", "eichung4_geteilt", dict(leer=leer, faelle=faelle))
+print(f"OK 13: K kennt keine Zukunft, Nasdaq und Branchen ziehen dieselben Tage, in jedem Zufallsmarkt wird zuerst J gesucht, Auswahl ohne Können besteht nicht (p im Mittel {np.mean(p):.2f}) ({time.time() - T0:.0f} s)")
+
+# ------------------------------------------------------------------ 14 K: ganzer Ablauf über die Befehle, Bericht gegen die Handrechnung, Siegel
+puffer = io.StringIO()
+with contextlib.redirect_stdout(puffer):
+    assert befehle.main(["suche", K.name]) == 0 and befehle.main(["pruefen", K.name]) == 0
+    for schalter in (["--n", "3"], ["--n", "3", "--zusatzprobe"], ["--n", "99", "--zufallswahl"], ["--n", "3", "--lossuche"]):
+        assert befehle.main(["zufall", K.name, *schalter]) == 0
+    assert befehle.main(["siegel", "festschreiben", K.name]) == 2 and siegel.lies(K.name) is None
+assert protokoll.zaehle(K.name) == 3 and "Zukunftsblick-Test für alle 3 Varianten: bestanden" in puffer.getvalue()
+zu, pr = protokoll.lade(K.name, "zufall"), protokoll.lade(K.name, "pruefen")
+runde4.ZIEHUNGEN = 30
+text, zz = runde4.text(K, R), runde4.zeiten(K, R)
+assert not re.findall(r".*(?:\bnan\b|\binf\b|202[1-9]).*", text), re.findall(r".*(?:\bnan\b|\binf\b|202[1-9]).*", text)
+t = bs.aus_json(pr["gewaehlt"])
+zeile = {name: next(x for x in text.split("\n") if x.startswith(f"| {name} |")) for name in ("A und Branchen", "nur Branchen-Rotation", "A auf dem Nasdaq", "Nasdaq und alle Branchen gleich halten", "Kandidat D")}
+for n, wo, von in ((runde4.ECHT, "ETF", "2013-01-01"), (runde4.LERN_K, "French", "1973-01-01"), (runde4.EURO, "French", str(datum(zz[runde4.EURO].regel.welt.tage[zz[runde4.EURO].regel.welt.start]).date()))):
+    q = zz[n]
+    e = gemeinsam_von_hand(t["a_und_branchen"]["anteil"] / 100, *HAND_K[wo], q.von, q.bis)
+    assert runde4._k(kennzahl(e, q.regel.welt.tage[rechner.zeitraum(q.regel.welt.tage, q.von, q.bis)])) in zeile["A und Branchen"], n
+    e = depot_von_hand(TEIL_B, *HAND[wo], q.von, q.bis)
+    assert runde4._k(kennzahl(e, q.branchen.welt.tage[rechner.zeitraum(q.branchen.welt.tage, q.von, q.bis)])) in zeile["nur Branchen-Rotation"], n
+    assert runde4._k(pruefung.konto(bs.gewichte(A, q.nasdaq), q.nasdaq, q.von, q.bis, 0.10)) in zeile["A auf dem Nasdaq"]
+import json
+eingetragen = json.loads((pathlib.Path(siegel.__file__).parent / "siegel" / "geteiltes_konto.json").read_text(encoding="utf-8"))["taktik"]
+assert bs.aus_json(eingetragen) == runde4.D                                 # Kandidat D ist der aus Suche 2
+k = Korb(welten.handelswelt(R))
+assert runde4._k(pruefung.konto(bs.gewichte(runde4.D, k), k, *pruefung.PRUEFEN, 0.05)) in zeile["Kandidat D"]
+g = pruefung.gates(K, t, WK["ETF"], *pruefung.PRUEFEN)
+q = zz[runde4.ECHT]
+v = runde4.vergleichszeilen(t, q)
+assert abs(g["massstab"]["halten"]["calmar"] / v["Nasdaq halten"]["calmar"] - 1) < 0.15 and g["massstab"]["mischung"]["calmar"] == v["Nasdaq und alle Branchen gleich halten"]["calmar"]      # im Gate zählen nur Tage, an denen auch die US-Börse offen war
+y = runde4.vorsprung_vor_a(t, zz)["fassungen"]
+assert f"| gewählte Regel | {runde4.z(y['mit Kosten']['echt'], 3)} | {runde4.z(100 * y['mit Kosten']['p'], 1)} % | {runde4.z(100 * y['ohne Kosten']['p'], 1)} % |" in text and "| A unverändert | 1,000 |" in text
+assert "als Branchen-Teil neben A, Zahl der bestandenen" in text and eichung4.tabelle(protokoll.lade("alle", "eichung4_geteilt")["faelle"]) in text
+y = runde4.ohne_koennen(t, R, zu)
+assert [x["name"] for x in y] == ["gewählte Regel", "A und alle Branchen gleich, derselbe Filter", "nur Kandidat A", "immer halten, Nasdaq und alle zehn gleich"] and y[3]["wert"] == 0
+s = wertung.Pruefstand([WK["French"]])
+assert abs(y[2]["wert"] - (s.wert(s.zellwerte([A]), [A], nur_lernen=False)[0] + 0.05 * (bs.zahlen(A) - 14))) < 1e-9
+y = runde4.anderer_tag(t, q)
+assert np.allclose(y[0]["_konto"], gemeinsam_von_hand(t["a_und_branchen"]["anteil"] / 100, *HAND_K["ETF"], *pruefung.PRUEFEN), rtol=1e-9) and all(not np.allclose(y[n]["_konto"], y[0]["_konto"]) for n in (5, 10, 15))
+protokoll.speichere(K.name, "pruefen", {**pr, "bestanden": True})
+protokoll.speichere(K.name, "zufall", {n: {**zu[n], **x} for n, x in gut_alle.items()})
+with contextlib.redirect_stdout(io.StringIO()):
+    assert befehle.main(["siegel", "festschreiben", K.name]) == 0 and befehle.main(["siegel", "öffnen", K.name]) == 0 and befehle.main(["siegel", "öffnen", K.name]) == 2
+d = siegel.lies(K.name)["ergebnis"]
+assert d["zukunftsblick"] == "bestanden" and d["vergleich"]["A und Branchen"] == d["gates"]["ergebnis"] and np.isclose(d["anderer_tag"]["1"]["calmar"], d["gates"]["ergebnis"]["calmar"], rtol=1e-9)
+assert list(d["vergleich"]) == list(v) and "Ab 2021 (bis 2023-12-29), einmal geöffnet" in runde4.text(K, R) and 0.3 < d["zusatz"]["investiert"] <= 1 and geht_nicht(siegel.SiegelFehler, K.handel, bis_heute)
+print(f"OK 14: Auch K läuft über die Befehle, die Zahlen im Bericht stimmen mit der Handrechnung überein, das Siegel öffnet einmal ({time.time() - T0:.0f} s)")
 
 assert "app.trading212_client" not in sys.modules
 print(f"\nALLE TESTS DER VIERTEN RUNDE BESTANDEN ({time.time() - T0:.0f} s)")

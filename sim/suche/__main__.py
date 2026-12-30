@@ -166,8 +166,8 @@ def oeffne(f):
             d["vergleich"] = vergleich.fenster(R, taktik, von, bis)
             d["startmonate"] = vergleich.startmonate(k, taktik, "2021-01", "2024-01", bis)
             d["anderer_tag"] = {str(n + 1): pruefung.ohne_verlauf(x) for (_, n), x in vergleich.anderer_tag(R, taktik, zeiten={"neu": (k, von, bis)}).items()}
-        if f.name in zufall.MIT_AUSWAHL:            # dieselben Vergleichszeilen wie in jeder Tabelle von Suche 4
-            d["vergleich"] = runde4.versiegelt(f, taktik, R)
+        if f.name in zufall.MIT_AUSWAHL:            # Vergleichszeilen, Startmonate, Handelszeit, anderer Tag und Auswahl für den Bericht zu Suche 4
+            d.update(runde4.versiegelt(f, taktik, R))
         return d
     return rechne
 

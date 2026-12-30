@@ -29,7 +29,7 @@ from sim.suche.bausteine import BAUSTEINE, TAGE_JE_MONAT, entscheidungstage, reg
 from sim.suche.daten import SIEGEL_AB, Reihe, _asof, _reihe, _sauber, datum, tag
 from sim.suche.welten import Korb, Welt, mehrmarkt
 from sim.suche.wertung import LERNEN, PRUEFEN, Pruefstand, mehrwert, rendite_und_ruecksetzer
-from sim.suche.zufall import Quelle
+from sim.suche.zufall import Quelle, p_wert
 
 GESAMT = "Gesamtmarkt"
 FRENCH_AB, WERTUNG_AB, EURO_AB, ETF_AB = "1926-06-30", "1927-07-01", "1971-01-01", "1998-12-22"
@@ -244,6 +244,15 @@ BAUSTEINE["branchen"]["klassen"] = ("branche",)
 
 # ---------------------------------------------------------------------------
 # Prüfstand: dieselbe Bewertungsformel wie immer (wertung.py), nur schneller, weil einmal im Monat entschieden wird
+def zellen(stand: Pruefstand, E: np.ndarray) -> np.ndarray:
+    """Kontoverläufe (T,V) -> Mehrwert je Spalte und Zelle (V, Zellen). Nur für Prüfstände mit einem einzigen Korb, wie bei J und K."""
+    k, = stand.koerbe
+    M = np.zeros((E.shape[1], len(stand.zellen)))
+    for b, a, z, j in stand.ab[id(k)]:
+        M[:, stand.nr[(b, 0)]] = mehrwert(*rendite_und_ruecksetzer(E, a, z, j), *stand.h[id(k)][b])
+    return M
+
+
 class Monatsstand(Pruefstand):
     def __init__(self, koerbe: list, kosten: float = rechner.KOSTEN):
         super().__init__(koerbe, BLOECKE, kosten)
@@ -258,17 +267,9 @@ class Monatsstand(Pruefstand):
 
     def aus_zielen(self, ziele, h) -> np.ndarray:
         """Mehrwert je Spalte und Zelle (V, Zellen). ziele(korb, Entscheidungstage) -> (Entscheidungen, V, Anlagen)."""
-        summe, zahl = 0.0, np.zeros(len(self.zellen))
-        for k in self.koerbe:
-            i, g = monatstage(k.welt), self.gruppen.index(k.gruppe)
-            e = rechner.lauf_selten(k.welt.on, k.welt.idt, i, ziele(k, i), h, self.kosten)[0]
-            M = np.zeros((e.shape[1], len(self.zellen)))
-            for b, a, z, j in self.ab[id(k)]:
-                r, d = rendite_und_ruecksetzer(e, a, z, j)
-                M[:, self.nr[(b, g)]] = mehrwert(r, d, *self.h[id(k)][b])
-                zahl[self.nr[(b, g)]] += 1
-            summe = summe + M
-        return summe / zahl
+        k, = self.koerbe
+        i = monatstage(k.welt)
+        return zellen(self, rechner.lauf_selten(k.welt.on, k.welt.idt, i, ziele(k, i), h, self.kosten)[0])
 
     def _stueck(self, taktiken):
         if any(set(t) != {"branchen", "takt", "schwelle"} or t["takt"]["takt"] != "monat" for t in taktiken):
@@ -282,15 +283,28 @@ def monatstage(w: Welt) -> np.ndarray:
 
 # ---------------------------------------------------------------------------
 # Zufallsproben
+SPALTEN = (GESAMT, *BRANCHEN)                # Reihenfolge der Anlagen in den Welten von J
+
+
+def spalten_nr(w: Welt) -> list[int]:
+    """Zu jeder Anlage der Welt ihre Nummer in SPALTEN. Der Nasdaq (nur bei K) bekommt irgendeine: Als Branche wird er nie gewählt."""
+    return [SPALTEN.index(r) if r in SPALTEN else 0 for r in w.rollen]
+
+
 class LosQuelle:
-    """Nur zur Information: echte Kurse, aber in der ganzen Suche entscheidet statt der Stärke ein Los, jeden Monat und je Rückblick neu gezogen."""
+    """Nur zur Information: echte Kurse, aber in der ganzen Suche entscheidet statt der Stärke ein Los, jeden Monat und je Rückblick neu gezogen. Es hängt
+    an Tag und Branche: K rechnet die in J ausgesuchte Regel mit demselben Los, mit dem sie dort gewonnen hat."""
 
     def __init__(self, R: dict):
-        self.R = R
+        self.R, self.tage = R, welt_french(R).tage
 
     def mische(self, rng) -> dict:
         saat = int(rng.integers(2 ** 62))
-        return {**self.R, ERSATZ: lambda w, monate: np.random.default_rng([saat, *monate]).random((w.T, w.K))}
+
+        def los(w, monate):
+            L = np.random.default_rng([saat, *monate]).random((len(self.tage), len(SPALTEN)))
+            return L[np.minimum(np.searchsorted(self.tage, w.tage), len(L) - 1)][:, spalten_nr(w)]
+        return {**self.R, ERSATZ: los}
 
 
 def quelle(R: dict, art: str):
@@ -300,9 +314,10 @@ def quelle(R: dict, art: str):
     return LosQuelle(R) if art == "lossuche" else Quelle(R, art, namen=[F + GESAMT, *(F + n for n in BRANCHEN), KURS])
 
 
-def losen(gut: np.ndarray, W: np.ndarray, n: int, rng) -> np.ndarray:
-    """n-mal dieselben Gewichte an denselben Tagen, aber auf zufällig gezogene unter den zugelassenen Branchen verteilt: (Entscheidungen, n, Anlagen)."""
-    los = np.where(gut[:, None, :], rng.random((len(W), n, W.shape[1])), np.inf)
+def losen(gut: np.ndarray, W: np.ndarray, n: int, rng, los: np.ndarray | None = None) -> np.ndarray:
+    """n-mal dieselben Gewichte an denselben Tagen, aber auf zufällig gezogene unter den zugelassenen Branchen verteilt: (Entscheidungen, n, Anlagen).
+    los: fertige Zufallszahlen statt rng, damit zwei Welten im selben Monat dasselbe Los bekommen."""
+    los = np.where(gut[:, None, :], rng.random((len(W), n, W.shape[1])) if los is None else los, np.inf)
     platz = np.argsort(los, axis=2, kind="stable")                              # zuerst die zugelassenen in zufälliger Reihenfolge
     out = np.zeros(los.shape)
     np.put_along_axis(out, platz, np.broadcast_to(-np.sort(-W, axis=1)[:, None, :], los.shape), axis=2)
@@ -315,20 +330,22 @@ def zufallswahl(taktik: dict, korb: Korb, n: int, saat, kosten: float = rechner.
       mit Kosten    wie im Auftrag
       ohne Kosten   Wer jeden Monat lost, wechselt öfter und zahlt mehr. Ohne Kosten bleibt nur die Frage: Waren die starken Branchen besser?
     Beide müssen bestanden sein, p ist das schlechtere von beiden."""
-    i, h, out = monatstage(korb.welt), schwelle(taktik), {}
+    i, h = monatstage(korb.welt), schwelle(taktik)
     gut, W = auswahl(taktik["branchen"], korb, i)
     staende = {"mit Kosten": Monatsstand([korb], kosten), "ohne Kosten": Monatsstand([korb], 0.0)}
-    rng, zz = np.random.default_rng(saat), {a: [] for a in staende}
+    rng, zz = np.random.default_rng(saat), {a: [s.aus_zielen(lambda k, i: W[:, None], h)] for a, s in staende.items()}
     for ab in range(0, n, stueck):
         Z = losen(gut, W, min(stueck, n - ab), rng)
         for a, s in staende.items():
             zz[a].append(s.aus_zielen(lambda k, i: Z, h))
-    for a, s in staende.items():
-        x = np.concatenate([s.aus_zielen(lambda k, i: W[:, None], h), *zz[a]])
-        w = s.wert(x, [taktik] * len(x), nur_lernen=False)
-        out[a] = dict(echt=float(w[0]), p=float((1 + (w[1:] >= w[0]).sum()) / (1 + n)), mitte=float(np.median(w[1:])), p95=float(np.quantile(w[1:], 0.95)),
-                      hoechster=float(w[1:].max()), werte=np.round(w[1:], 5).tolist())
-    return dict(p=max(x["p"] for x in out.values()), n=n, fassungen=out)
+    return auswerten({a: s.wert(np.concatenate(zz[a]), [taktik] * (n + 1), nur_lernen=False) for a, s in staende.items()})
+
+
+def auswerten(werte: dict) -> dict:
+    """werte: Fassung -> Werte nach der Bewertungsformel, zuerst die echte Regel, dann die Ziehungen. Es zählt das schlechtere p."""
+    out = {a: dict(echt=float(w[0]), p=p_wert(w[0], w[1:]), mitte=float(np.median(w[1:])), p95=float(np.quantile(w[1:], 0.95)), hoechster=float(w[1:].max()),
+                   werte=np.round(w[1:], 5).tolist()) for a, w in werte.items()}
+    return dict(p=max(x["p"] for x in out.values()), n=len(next(iter(werte.values()))) - 1, fassungen=out)
 
 
 # ---------------------------------------------------------------------------

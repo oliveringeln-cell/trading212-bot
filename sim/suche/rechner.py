@@ -115,10 +115,11 @@ def _lauf1(on, idt, W, h, c2):
     return E, umsatz, verk
 
 
-def lauf_selten(on, idt, tage, ziele, schwelle, kosten: float = KOSTEN):
+def lauf_selten(on, idt, tage, ziele, schwelle, kosten: float = KOSTEN, gehandelt: list | None = None):
     """Dasselbe Ergebnis wie `lauf`, nur viel schneller, wenn selten entschieden wird (Suche 4: einmal im Monat). Zwischen zwei
     Entscheidungen ändert sich keine Stückzahl, das Konto ist dort einfach Bargeld plus Stück mal Kurs.
     on, idt: (T,K) EINER Welt. tage: Nummern der Tage mit Entscheidung, aufsteigend. ziele: (Entscheidungen,V,K), ohne leere Felder.
+    gehandelt: leere Liste, bekommt je Entscheidung ein Feld (V,K): Wurde diese Anlage gehandelt?
     Gibt (Konto zum Schluss (T,V), Umsatz (V,), Zahl der Verkäufe (V,)) zurück."""
     T, (_, V, K) = len(on), ziele.shape
     c2 = kosten / 200.0
@@ -133,6 +134,8 @@ def lauf_selten(on, idt, tage, ziele, schwelle, kosten: float = KOSTEN):
         w = ziele[j]
         D = w * G[:, None] - H
         tun = (np.abs(D) > h * G[:, None]) | ((w == 0) & (H > 0))
+        if gehandelt is not None:
+            gehandelt.append(tun)
         if tun.any():
             D = np.where(tun, D, 0.0)
             ab, zu = np.minimum(D, 0.0), np.maximum(D, 0.0)

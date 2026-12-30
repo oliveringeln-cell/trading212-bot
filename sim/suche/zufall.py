@@ -185,7 +185,10 @@ def _ein_lauf(auftrag):
     if (familie, art) not in _Q:
         _Q[familie, art] = (f.quelle or Quelle)(daten.reihen(), art)
     rng = np.random.default_rng([suche.SAAT, nummer, NUMMER[art]])
-    e = suche.durchlauf(f, _Q[familie, art].mische(rng), rng)
+    X = _Q[familie, art].mische(rng)
+    if f.vorstufe:                                              # K: Auch die Branchen-Regel aus J wird in diesem Zufallsmarkt neu gesucht
+        f = f.vorstufe(f, X)
+    e = suche.durchlauf(f, X, rng)
     return dict(nummer=nummer, statistik=e["statistik"], lernen=e["bester_lernwert"], varianten=e["varianten"], bester=e["bester"])
 
 

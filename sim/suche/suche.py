@@ -45,6 +45,7 @@ class Familie:
     weitere: dict = field(default_factory=dict)   # Name -> Funktion Reihen -> Korb, nur für den Bericht
     quelle: object = None           # Funktion (Reihen, Art) -> Quelle der Zufallsmärkte, leer = zufall.Quelle (F, G, H: warner.py, J: branchen.py)
     wahl: object = None             # Funktion (Taktik, Reihen, Ziehungen) -> dritte Probe mit zufällig gewählten Branchen (nur J, K)
+    vorstufe: object = None         # Funktion (Familie, Reihen) -> Familie, nur in Zufallsmärkten: erst Suche J, dann K mit deren Sieger (nur K)
     stand: object = None            # Funktion (Körbe, kosten) -> Prüfstand, leer = wertung.Pruefstand (nur J: gleiche Rechnung, andere Blöcke, schneller)
 
     def raum_von(self, taktik: dict) -> dict:
