@@ -165,8 +165,9 @@ darf_nicht "darf nur nachsehen" fern lesen "sudo systemctl stop tradebot-uebung"
 darf_nicht "darf nur nachsehen" fern lesen "status; id"
 darf_nicht "darf nur nachsehen" fern lesen "cat $ZIEL/.env"
 muss scp -q -i "$W/haupt" "${SSH_WIE[@]}" "$USER@127.0.0.1:/etc/hostname" "$W/kopie"          # mit dem normalen Schlüssel geht Kopieren
-darf_nicht "darf nur nachsehen" scp -i "$W/lesen" "${SSH_WIE[@]}" "$USER@127.0.0.1:/etc/hostname" "$W/kopie2"
-darf_nicht "darf nur nachsehen" scp -i "$W/lesen" "${SSH_WIE[@]}" "$W/kopie" "$USER@127.0.0.1:/tmp/untergeschoben"
+darf_nicht "Connection closed" scp -i "$W/lesen" "${SSH_WIE[@]}" "$USER@127.0.0.1:/etc/hostname" "$W/kopie2"      # den Grund zeigt scp nicht an
+darf_nicht "Connection closed" scp -i "$W/lesen" "${SSH_WIE[@]}" "$W/kopie" "$USER@127.0.0.1:/tmp/untergeschoben"
+muss test ! -e "$W/kopie2"
 muss test ! -e /tmp/untergeschoben
 muss test "$(prozess)" = "$ALT"
 # Erst zeigen, dass derselbe Tunnel mit dem normalen Schlüssel geht. Sonst wäre der nächste Schritt auch bei einem Tippfehler grün
