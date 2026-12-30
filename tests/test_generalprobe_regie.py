@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WURZEL))
 sys.stdout.reconfigure(encoding="utf-8")
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 from sim.generalprobe import __main__ as gp
 from sim.generalprobe import bot, broker
 

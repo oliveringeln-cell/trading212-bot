@@ -3,6 +3,7 @@ Start:  python tests/test_push.py   (aus dem Projektordner)"""
 import io, json, os, pathlib, sys, tempfile, threading, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.notifications as n
 
 ordner = pathlib.Path(tempfile.mkdtemp())

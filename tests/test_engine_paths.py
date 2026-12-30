@@ -4,6 +4,7 @@ Start:  python tests/test_engine_paths.py   (aus dem Projektordner, venv aktiv)"
 import sys, tempfile, pathlib, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 from app.journal import Journal
 from app.state import BotState

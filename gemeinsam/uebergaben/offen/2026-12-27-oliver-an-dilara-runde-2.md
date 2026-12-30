@@ -275,6 +275,5 @@ Bitte in dieser Reihenfolge:
   1. **#49 und #52** (Server, Dilaras Ja nötig), gut wäre bis Montag, 2027-01-04, 18 Uhr. An #52 am wichtigsten: `server/uebung_plan.csv`.
   2. **#56** (116 neue Tests, kein Bot-Code) und **#58** (neu, Bot-Code, rund 50 Zeilen): drei seltene Fehler, gefunden mit Mutations- und Zufallstests. Der ernsteste: Nach einem ausgelösten Stop setzte der Swing-Bot einen neuen auf Aktien, die einem Menschen gehören. Er greift nur, wenn ihr denselben Titel von Hand haltet und nicht eingetragen habt. Kein Zeitdruck.
   3. **#54** (Übungstaktik „Halten“), nur nötig, falls die echte Taktik nächste Woche nichts kauft.
-- **#51 müsst ihr nicht mehr lesen,** das macht ein eigener Prüf-Agent hier. **#57 (Suche 9)** auch nicht: Eine genauere Messung der Schwankung macht A nicht besser, ein zweiter Agent hat es mit eigenem Code nachgerechnet.
-- **Suche 10 „Kalender auf A“ läuft** (Sommer, Monatswechsel, US-Feiertage, Fed-Tage, Präsidenten-Zyklus). Bitte nichts davon parallel anfangen.
+- **#51, #57 und #59 (Suchen 8 bis 10) sind gemergt,** alle drei Nein, je von einem eigenen Prüf-Agenten hier nachgerechnet. Ihr müsst sie nicht mehr lesen.
 - **Zufallsrunde 10** auf dem Stand von #43: 72.400 Läufe im ETF-Modus, zwei Verstöße. Einer war ein Fehler des Prüfstands (behoben in #56), einer der dritte Fehler aus #58.
