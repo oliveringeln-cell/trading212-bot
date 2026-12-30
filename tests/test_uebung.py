@@ -1,0 +1,348 @@
+"""Tests für das Zeugnis des Übungslaufs (sim/uebung/). Kein Netz, kein Konto, alle Daten sind erfunden. Nur 127.0.0.1.
+Start:  python tests/test_uebung.py   (aus dem Projektordner, rund 10 Sekunden)
+
+lauf() spielt einen Bot nach, der 22 Handelstage lang alles richtig macht, samt den vier absichtlichen Störungen. Er bekommt „SAUBER“.
+Danach wird je Punkt der Messlatte eine Sache kaputt gemacht, und genau dieser Punkt muss anschlagen."""
+import contextlib
+import copy
+import hashlib
+import io
+import json
+import pathlib
+import re
+import sqlite3
+import sys
+import tempfile
+from datetime import datetime, time, timedelta, timezone
+from unittest import mock
+
+import httpx
+import numpy as np
+import pandas as pd
+
+WURZEL = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WURZEL))
+sys.stdout.reconfigure(encoding="utf-8")
+from sim.etf_papier import BERLIN, xetra_offen
+from sim.generalprobe import broker
+from sim.uebung import __main__ as uebung
+from sim.uebung import quellen
+from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Bremse
+
+assert quellen.PAUSE >= 6, "Der Bot benutzt denselben Schlüssel, das Werkzeug muss sich zurückhalten"
+quellen.PAUSE = 0.0
+T = "SXRVd_EQ"
+TAGE = [d.date() for d in pd.date_range("2027-01-04", "2027-03-01") if xetra_offen(d.date())][:22]
+KILL, MENSCH, NETZ = 10, 13, 4                  # an diesen Tagen (gezählt ab 0) passieren die Störungen
+EIGENE = 0.51234                                # so viele Stücke gehören dem Menschen
+SCHLUESSEL = "T212_ENVIRONMENT=practice\nT212_API_KEY=mein-schluessel\nT212_API_SECRET=mein-geheimnis\n"
+SPALTEN = ("id INTEGER PRIMARY KEY, ticker TEXT, yf_symbol TEXT, quantity REAL, entry_time TEXT, entry_price REAL, entry_reason TEXT, exit_time TEXT, "
+           "exit_price REAL, exit_reason TEXT, t212_entry_order_id TEXT, t212_exit_order_id TEXT")
+
+# ---------------------------------------------------------------- Kurse: Zwischen zwei Punkten im Abstand von 5 Minuten läuft der ETF gerade
+zufall = np.random.default_rng(7)
+US = pd.bdate_range(end=str(TAGE[-1]), periods=330)
+NDX = pd.Series(15000 * np.exp(np.cumsum(zufall.normal(0.002, 0.016, len(US)))), index=US)          # steigt und schwankt: Die Bremse greift
+PUNKTE, p = {}, 1507.35
+for tag in TAGE:
+    p *= np.exp(zufall.normal(0, 0.006))
+    PUNKTE[tag] = p * np.exp(np.concatenate([[0], np.cumsum(zufall.normal(0, 0.0004, 102))]))
+    p = PUNKTE[tag][-1]
+MINUTEN = pd.concat([pd.DataFrame({"open": k[:-1], "high": np.maximum(k[:-1], k[1:]), "low": np.minimum(k[:-1], k[1:]), "close": k[1:], "volume": 5.0},
+                                  index=pd.date_range(datetime.combine(tag, time(9), BERLIN), periods=102, freq="5min")) for tag, k in PUNKTE.items()])
+KERZEN = pd.DataFrame({"open": [k[0] for k in PUNKTE.values()], "close": [k[-1] for k in PUNKTE.values()], "high": 9e3, "low": 1.0, "volume": 9.0},
+                      index=pd.DatetimeIndex([str(tag) for tag in PUNKTE]))
+KERZEN = KERZEN.drop(KERZEN.index[6])           # eine Tageskerze fehlt, wie so oft bei Yahoo
+
+
+def kurse(ab):
+    return dict(ndx=NDX, tage=KERZEN, minuten=MINUTEN)
+
+
+def kurs(wann: datetime) -> float:
+    minute = (wann - datetime.combine(wann.date(), time(9), BERLIN)).total_seconds() / 300
+    return float(np.interp(minute, range(103), PUNKTE[wann.date()]))
+
+
+# ---------------------------------------------------------------- Ein Bot, der alles richtig macht
+def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(), doppelt=()) -> dict:
+    """wechsel: Tage mit 40 statt 50 % Einsatz. still: Der Bot handelt nicht und sagt nichts. falsch: Er rechnet das Ziel falsch.
+    doppelt: Er handelt später am Tag noch einmal hin und her. spread: Basispunkte je Order gegenüber dem Kurs im Moment der Order."""
+    bar, journal, historie, meldungen = 5000.0, [], [], []
+
+    def melde(wann, titel, text=""):
+        meldungen.append({"ts": int(wann.timestamp()), "title": f"Trading212-Bot: {titel}", "message": text})
+
+    def besitz():
+        return sum(t["quantity"] for t in journal if not t["exit_time"])
+
+    def order(wann, menge, grund, ziel=0.0, api=True):
+        """Eine Order, wie Trading 212 sie zeigt und wie der Bot sie bucht: Verkauft werden die ältesten Lose zuerst, zur Not nur ein Teil davon."""
+        nonlocal bar
+        nr, preis = str(52_000_000_001 + len(historie)), round(kurs(wann) * (1 + np.sign(menge) * spread / 1e4), 2)
+        zeiten = [(wann + timedelta(seconds=s)).astimezone(timezone.utc) for s in (0, 2.4, 9)]
+        historie.insert(0, {"order": {"id": int(nr), "ticker": T, "status": "FILLED", "quantity": menge, "initiatedFrom": "API" if api else "IOS",
+                                      "createdAt": f"{zeiten[0]:%Y-%m-%dT%H:%M:%S}.000Z"},
+                            "fill": {"id": int(nr) * 10, "type": "TRADE", "price": preis, "quantity": menge, "filledAt": zeiten[1].isoformat()}})
+        bar -= menge * preis
+        if menge > 0:
+            journal.append(dict(ticker=T, yf_symbol=NASDAQ_ETF, quantity=menge, entry_time=zeiten[0].isoformat(), entry_price=preis, entry_reason=grund,
+                                exit_time=None, exit_price=None, exit_reason=None, t212_entry_order_id=nr, t212_exit_order_id=None))
+        rest = -menge
+        for t in [t for t in journal if not t["exit_time"]]:
+            if rest > 1e-9:
+                if t["quantity"] > rest + 1e-9:
+                    journal.append({**t, "quantity": round(t["quantity"] - rest, 5)})
+                    t["quantity"] = rest
+                t.update(exit_time=zeiten[2].isoformat(), exit_price=preis, exit_reason=grund, t212_exit_order_id=nr)
+                rest = round(rest - t["quantity"], 5)
+        if api:
+            melde(zeiten[2], f"{'Kauf' if menge > 0 else 'Verkauf'} {T}", f"{abs(menge):g} Stück zu {preis:.2f} | {grund}")
+
+    for i, tag in enumerate(TAGE):
+        morgens, abends = (datetime.combine(tag, t, BERLIN) for t in (time(9, 15, 20), time(17, 45)))
+        einsatz = 0.4 if i in wechsel else 0.5
+        ziel = einsatz * H1Bremse().ziel({NASDAQ: NDX[NDX.index < str(tag)]})[0][NASDAQ_ETF] * (0.9 if i in falsch else 1)
+        kapital = bar + besitz() * kurs(morgens)
+        if abs(ziel - besitz() * kurs(morgens) / kapital) > einsatz / 10 and i not in still:
+            order(morgens, round(ziel * kapital / kurs(morgens) - besitz(), 5), f"ETF-Ziel {ziel:.0%}: Nasdaq 21000: SMA50 drueber")
+        if i in doppelt:
+            order(morgens + timedelta(hours=1), 0.12345, f"ETF-Ziel {ziel:.0%}: noch einmal")
+        warnung = ""
+        if i == NETZ:                           # Die Antwort ging verloren: Die Order steht ohne Nummer im Journal
+            next(t for t in journal if t["entry_time"][:10] == str(tag))["t212_entry_order_id"] = None
+            melde(morgens, f"ETF-Modus: KAUF {T} unklar")
+            melde(morgens + timedelta(minutes=2), f"ETF-Modus: KAUF {T} geklärt")
+        if i == KILL:
+            order(datetime.combine(tag, time(14), BERLIN), -round(besitz(), 5), "Kill-Switch: Notfall-Liquidation")
+            melde(datetime.combine(tag, time(14, 1), BERLIN), "KILL-SWITCH ausgelöst")
+            warnung = "Der Handels-Thread läuft nicht (Status STOPPED)"
+        if i == mensch:                         # Ein Mensch verkauft in der App die Hälfte der Stücke des Bots
+            order(datetime.combine(tag, time(11), BERLIN), -round(besitz() / 2, 5), "Abgleich: von Hand verkauft", api=False)
+            melde(datetime.combine(tag, time(11, 2), BERLIN), f"ETF-Modus: {T} von Hand verkauft")
+        wert = besitz() * PUNKTE[tag][-1]
+        melde(abends, f"Tagesmeldung: WARNUNG, {warnung}" if warnung else "Tagesmeldung, alles normal", "Status RUNNING, letzter Durchlauf vor 0 Min.\n"
+              f"ETF (h1_bremse): {NASDAQ_ETF}: Ziel {round(ziel * 100, 1):g} %, jetzt {round(wert / (bar + wert) * 100, 1):g} %\nErgebnis: noch kein Trade")
+    zettel = {0: "server", 1: "Neustart", NETZ: "Netz weg", KILL: "Kill-Switch", MENSCH: "Mensch handelt in der App"}
+    return dict(journal=journal, historie=historie, meldungen=meldungen, depot=round(besitz() + EIGENE, 5), offen=[],
+                stoerungen=["Datum;was;richtig gemeldet"] + [f"{TAGE[12 if was == 'server' else i]};{was};ja" for i, was in zettel.items()],
+                modus={"tag": str(TAGE[-1]), "ziel": {NASDAQ_ETF: ziel}, "schwelle": einsatz / 10, "erledigt": True, "absicht": None, "notverkauf": []},
+                guard={"peak": 5123.45, "halted": False, "last_equity": 5012.34, "ts": 1.0}, sperre=None)
+
+
+# ---------------------------------------------------------------- Zeugnis ausstellen lassen
+def zeugnis(l: dict, schluessel=True, bis=TAGE[-1], *mehr) -> tuple[str, dict, str]:
+    """(Urteil, {Punkt: Ergebnis}, alle Ausgaben zusammen). Prüft nebenbei, dass am Ordner des Bots nichts geändert wurde und kein Betrag herauskommt."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as ordner:
+        ordner = pathlib.Path(ordner)
+        data, aus = ordner / "bot mit Leerzeichen" / "data", ordner / "aus"
+        data.mkdir(parents=True)
+        db = sqlite3.connect(data / "journal.db")
+        db.execute(f"CREATE TABLE trades ({SPALTEN})")
+        for t in l["journal"]:
+            db.execute(f"INSERT INTO trades ({','.join(t)}) VALUES ({','.join('?' * len(t))})", list(t.values()))
+        db.commit()
+        db.close()
+        for name, inhalt in (("etf_modus.json", l["modus"]), ("equity_guard.json", l["guard"]), ("eigene_bestaende.json", {T: EIGENE}),
+                             ("order_unklar.json", l["sperre"])):
+            if inhalt is not None:
+                (data / name).write_text(json.dumps(inhalt), encoding="utf-8")
+        (data / "notifications.jsonl").write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in l["meldungen"]) + '{"ts": 17', encoding="utf-8")
+        (data / "stoerungen.csv").write_text("\n".join(l["stoerungen"]), encoding="utf-8")
+        env = ordner / "konto.env"
+        env.write_text(SCHLUESSEL, encoding="utf-8")
+        antworten = {"/equity/history/orders": {"items": l["historie"], "nextPagePath": None}, "/equity/orders": l["offen"],
+                     "/equity/positions": [{"instrument": {"ticker": T}, "quantity": l["depot"]}]}
+        echt, quellen.hole = quellen.hole, lambda adresse, auth: antworten[adresse.removeprefix(quellen.UEBUNG).partition("?")[0]]
+        vorher = {d.name: hashlib.md5(d.read_bytes()).hexdigest() for d in data.iterdir()}
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                text = uebung.main(["zeugnis", "--ordner", str(data.parent), "--ziel", str(aus), "--ab", str(TAGE[0]), *mehr,
+                                    *(["--schluessel", str(env)] if schluessel else [])], jetzt=datetime.combine(bis, time(18, 5), BERLIN), kurse=kurse)
+        finally:
+            quellen.hole = echt
+        assert vorher == {d.name: hashlib.md5(d.read_bytes()).hexdigest() for d in data.iterdir()}, "Das Werkzeug darf im Ordner des Bots nichts ändern"
+        alles = "\n".join((aus / name).read_text(encoding="utf-8") for name in ("zeugnis.md", "tage.csv", "orders.csv"))
+    keine_betraege(alles, l)
+    return re.search(r"Urteil: ([A-Z ]+)", text)[1], dict(re.findall(r"^\| (.+?) \| (erfüllt|verletzt|noch offen) \|", text, re.M)), alles
+
+
+def keine_betraege(text: str, l: dict) -> None:
+    geheim = [EIGENE, l["depot"], *l["guard"].values()] + [t[f] for t in l["journal"] for f in ("quantity", "entry_price", "exit_price") if t[f]]
+    geheim += [z["order"]["id"] for z in l["historie"]] + [abs(z["fill"]["quantity"] * z["fill"]["price"]) for z in l["historie"]]
+    geheim = {form for g in geheim for form in (f"{g:g}", f"{g:.1f}", f"{g:.2f}", str(g)) if len(form) > 4}
+    zahlen = {z for t in (text.replace(",", " "), re.sub(r"(?<=\d),(?=\d)", ".", text)) for z in re.findall(r"\d+(?:\.\d+)?", t)}      # Punkt oder Komma
+    gefunden = geheim & zahlen
+    assert not gefunden and not re.search(r"€|EUR|Stück\b", text), f"Beträge, Kurse, Stückzahlen oder Order-Nummern in der Ausgabe: {gefunden}"
+
+
+def nur(l: dict, punkt: str, ergebnis: str, was: str, **mehr) -> str:
+    """Genau dieser Punkt schlägt an, alle anderen bleiben erfüllt."""
+    urteil, punkte, alles = zeugnis(l, **mehr)
+    auffaellig = {name: e for name, e in punkte.items() if e != "erfüllt"}
+    assert auffaellig == {punkt: ergebnis}, (was, auffaellig, alles)
+    assert urteil == {"verletzt": "NICHT SAUBER", "noch offen": "NOCH OFFEN"}[ergebnis], (was, urteil)
+    print(f"  {was} -> {punkt}: {ergebnis}")
+    return alles
+
+
+GUT = lauf()
+
+
+def kaputt(aendern) -> dict:
+    l = copy.deepcopy(GUT)
+    aendern(l)
+    return l
+
+
+# ---------------------------------------------------------------- Tests
+def test_sauber():
+    assert len([z for z in GUT["historie"] if z["order"]["initiatedFrom"] == "API"]) == 12, "Der Beispiel-Lauf soll 12 Orders des Bots haben"
+    urteil, punkte, alles = zeugnis(GUT)
+    assert urteil == "SAUBER" and len(punkte) == 10 and set(punkte.values()) == {"erfüllt"}, alles
+    assert "| Kosten | erfüllt | 4,0 Basispunkte" in alles, alles                     # 2 beim Kauf, 2 beim Verkauf
+    assert "Order bis Ausführung: Median 2 s, höchstens 2 s. Ausführung bis Meldung des Bots: Median 7 s" in alles, alles
+    assert "Einsatz: 50 % an 18 Tagen, 40 % an 4 Tagen" in alles and "Historie mit der neuesten Order zuerst: ja (13 Orders gesehen)" in alles, alles
+    print("OK 1: ein sauberer Lauf mit allen vier Störungen bekommt SAUBER, die Zahlen stimmen")
+
+
+def test_buchhaltung():
+    b, geschlossen = "Buchhaltung", next(i for i, t in enumerate(GUT["journal"]) if t["exit_time"])
+    alles = nur(kaputt(lambda l: l["journal"].pop(geschlossen)), b, "verletzt", "Order fehlt im Journal")
+    assert "Kauf fehlt im Journal" in alles or "Kauf zu wenig gebucht" in alles, alles
+    assert "doppelt?" in nur(kaputt(lambda l: l["journal"].append(dict(l["journal"][geschlossen]))), b, "verletzt", "doppelt gebucht")
+    assert "falscher Kurs" in nur(kaputt(lambda l: l["journal"][geschlossen].update(entry_price=1490.01)), b, "verletzt", "falscher Kurs beim Kauf")
+    assert "falscher Kurs" in nur(kaputt(lambda l: l["journal"][geschlossen].update(exit_price=1490.01)), b, "verletzt", "falscher Kurs beim Verkauf")
+    assert "Depot bei SXRVd_EQ" in nur(kaputt(lambda l: l.update(depot=l["depot"] + 0.01)), b, "verletzt", "Depot weicht ab")
+    alles = nur(kaputt(lambda l: l["historie"].pop(next(i for i, z in enumerate(l["historie"]) if z["order"]["initiatedFrom"] == "API"))), b, "verletzt",
+                "Buchung ohne Order")
+    assert "aber nicht bei Trading 212" in alles, alles
+
+    def anderer_tag(l):                         # Die Buchung ohne Order-Nummer passt nur, wenn auch die Zeit stimmt
+        ohne_nummer = next(t for t in l["journal"] if not t["t212_entry_order_id"])
+        ohne_nummer["entry_time"] = (datetime.fromisoformat(ohne_nummer["entry_time"]) + timedelta(days=1)).isoformat()
+    nur(kaputt(anderer_tag), b, "verletzt", "Buchung zur falschen Zeit")
+    nur(GUT, b, "noch offen", "ohne Schlüssel aufgerufen", schluessel=False)
+
+    def zwei_teile(l):                          # Trading 212 zeigt eine Order in zwei Teilen, je Teil eine Zeile: Das ist kein Fehler
+        z = l["historie"][3]
+        teile = [{"order": z["order"], "fill": {**z["fill"], "id": k, "quantity": z["fill"]["quantity"] / 2}} for k in (1, 2)]
+        l["historie"][3:4] = teile
+    assert zeugnis(kaputt(zwei_teile))[0] == "SAUBER"
+    print("OK 2: fehlende, doppelte, falsche und überzählige Buchungen und ein falsches Depot fallen auf")
+
+
+def test_tage():
+    alles = nur(lauf(still=[2]), "Ziel erreicht oder gemeldet", "verletzt", "stiller Tag")
+    assert f"- **Ziel erreicht oder gemeldet** verletzt: {TAGE[2]}\n" in alles, alles
+    tagesmeldung = [i for i, m in enumerate(GUT["meldungen"]) if "Tagesmeldung" in m["title"]]
+    alles = nur(kaputt(lambda l: l["meldungen"].pop(tagesmeldung[16])), "Lebenszeichen", "verletzt", "eine Tagesmeldung fehlt")
+    assert f"- **Lebenszeichen** verletzt: {TAGE[16]}\n" in alles, alles
+    nur(kaputt(lambda l: l.update(meldungen=[m for m in l["meldungen"] if "Tagesmeldung" not in m["title"]])), "Lebenszeichen", "verletzt", "alle fehlen")
+    alles = nur(lauf(falsch=[2]), "Ziel richtig gerechnet", "verletzt", "falsches Ziel")
+    assert re.search(rf"\*\*Ziel richtig gerechnet\*\* verletzt: {TAGE[2]} Bot \d+,\d %, richtig \d+,\d %\n", alles), alles
+
+    def keine_kurse(l):                         # Der Bot konnte nicht rechnen und sagt es. Die Tagesmeldung zeigt noch das Ziel von gestern
+        l["meldungen"].append({"ts": int(datetime.combine(TAGE[17], time(17, 1), BERLIN).timestamp()),
+                               "title": "Trading212-Bot: ETF-Modus: heute nicht gehandelt", "message": "Ziel noch keins. Grund: ^NDX: letzter Schluss fehlt."})
+        m = l["meldungen"][tagesmeldung[17]]
+        m["message"] = re.sub(r"Ziel [\d.]+ %", "Ziel 12.3 %", m["message"])
+    assert zeugnis(kaputt(keine_kurse))[0] == "SAUBER", "Ein altes Ziel an einem gemeldeten Tag ist kein Rechenfehler"
+    nur(lauf(doppelt=[8]), "Höchstens eine Order am Tag", "verletzt", "zweite Order am selben Tag")
+    print("OK 3: stille Tage, fehlende Tagesmeldungen und falsche Ziele fallen auf")
+
+
+def test_rest():
+    nur(lauf(spread=6.0), "Kosten", "verletzt", "zu teuer")
+    nur(lauf(wechsel=[1, 3], mensch=None), "Genug Orders", "noch offen", "nur 7 Orders")
+    nur(kaputt(lambda l: l["stoerungen"].insert(1, f"{TAGE[2]};server;ja")), "Dauer", "noch offen", "erst 18 Tage, 16 davon auf dem Server", bis=TAGE[17])
+    nur(kaputt(lambda l: l["stoerungen"].pop(1)), "Dauer", "noch offen", "22 Tage, aber nie auf dem Server")
+    nur(kaputt(lambda l: l["stoerungen"].pop()), "Störungen mit Absicht", "noch offen", "eine Störung nicht geprobt")
+    nur(kaputt(lambda l: l["stoerungen"].append(f"{TAGE[15]:%d.%m.%Y},Netz weg,nein")), "Störungen mit Absicht", "verletzt", "Störung nicht richtig gemeldet")
+    nur(kaputt(lambda l: l.update(sperre={})), "Nichts hängt", "verletzt", "Kaufsperre aktiv (Datei ohne Inhalt)")
+    assert zeugnis(kaputt(lambda l: l.update(sperre={"gesperrt": False})))[0] == "SAUBER", "So gibt ein Mensch die Käufe frei"
+    nur(kaputt(lambda l: l["guard"].update(halted=True)), "Nichts hängt", "verletzt", "Not-Aus aktiv")
+    print("OK 4: Kosten, Anzahl, Dauer, Störungen und hängende Sperren")
+
+
+# ---------------------------------------------------------------- Abrufe: nur lesen, nur das Übungskonto, selten genug
+def bricht_ab(was: str, aufruf) -> str:
+    try:
+        aufruf()
+    except SystemExit as e:
+        assert "ABBRUCH" in str(e) and "mein-" not in str(e), (was, str(e))        # verständlich, und kein Schlüssel im Text
+        return str(e)
+    raise AssertionError(f"{was}: hätte abbrechen müssen")
+
+
+def test_abbruch():
+    def konto(inhalt: str) -> str:
+        env.write_text(inhalt, encoding="utf-8")
+        return bricht_ab(inhalt, lambda: quellen.uebungskonto(env))
+
+    with tempfile.TemporaryDirectory() as ordner, mock.patch.object(httpx, "get", side_effect=AssertionError("Hier darf nichts abgefragt werden")):
+        env = pathlib.Path(ordner) / "konto.env"
+        for inhalt in (SCHLUESSEL.replace("practice", "live"), SCHLUESSEL.partition("\n")[2], "#" + SCHLUESSEL, SCHLUESSEL + "T212_ENVIRONMENT=live\n",
+                       SCHLUESSEL + "T212_BASE_URL=https://live.trading212.com/api/v0\n", "T212_ENVIRONMENT=practice\n"):
+            assert "nichts abgefragt" in konto(inhalt)
+        for adresse in ("https://live.trading212.com/api/v0/equity/orders", "http://demo.trading212.com/api/v0/equity/orders",
+                        "https://demo.trading212.com.example.org/api/v0/equity/orders"):
+            assert "nur das Übungskonto" in bricht_ab(adresse, lambda: quellen.hole(adresse, ("mein-schluessel", "mein-geheimnis")))
+        assert "journal.db" in bricht_ab("falscher Ordner", lambda: uebung.main(["zeugnis", "--ordner", ordner]))
+    bricht_ab("unlesbare Datei", lambda: zeugnis(kaputt(lambda l: l["stoerungen"].append("31.13.2027;Netz weg;ja"))))
+    gerade = {"ts": int(datetime.combine(TAGE[-1], time(18), BERLIN).timestamp()), "title": f"Trading212-Bot: Kauf {T}", "message": ""}
+    assert "in 10 Minuten" in bricht_ab("gerade gehandelt", lambda: zeugnis(kaputt(lambda l: l["meldungen"].append(gerade))))
+    print("OK 5: echtes Konto, fehlendes practice und fremde Adressen werden abgelehnt, bevor etwas abgefragt wird")
+
+
+class Konto(broker.Konto):
+    """Das nachgebaute Trading 212, dazu der Abruf /equity/positions und eine Historie in Seiten zu je 2 Orders."""
+    def get(self, pfad, frage):
+        if pfad == "/equity/positions":
+            return [{"instrument": {"ticker": p["ticker"]}, "quantity": p["quantity"]} for p in super().get("/equity/portfolio", frage)]
+        antwort = super().get(pfad, frage)
+        if pfad == "/equity/history/orders":
+            ab, alle = int(frage.get("cursor", ["0"])[0]), antwort["items"]
+            weiter = ("" if ab else "/api/v0/equity/history/orders?") + f"limit=50&cursor={ab + 2}"            # mal ein ganzer Pfad, mal nur das Ende
+            antwort = {"items": alle[ab:ab + 2], "nextPagePath": weiter if ab + 2 < len(alle) else None}
+        return antwort
+
+
+def test_abrufe():
+    k = Konto(1e6, lambda titel: 1500.0, verzug_depot=0.0, verzug_historie=0.0)
+    soll = [("Kauf", 2.0, True), ("Kauf", 1.5, False), ("Verkauf", 0.5, True), ("Kauf", 0.25, True), ("Verkauf", 0.25, False)]
+    for i, (seite, menge, bot) in enumerate(soll):
+        o = k._neue_order(T, menge if seite == "Kauf" else -menge, "MARKET", "API" if bot else "IOS")
+        o["erstellt"] += 60 * i - 600
+        k._ausfuehren(o)
+    k._neue_order(T, 1.0, "LIMIT", "IOS", 1000.0)                                  # bleibt offen
+    server, adresse = broker.starte(k)
+    with tempfile.TemporaryDirectory() as ordner, mock.patch.object(quellen, "UEBUNG", adresse):
+        env = pathlib.Path(ordner) / "konto.env"
+        env.write_text((WURZEL / ".env.example").read_text(encoding="utf-8"), encoding="utf-8")      # In der Vorlage steht die Live-Adresse, als Kommentar
+        with mock.patch.dict(broker.GRENZEN, {"GET /equity/history/orders": (2, 1)}):
+            b = quellen.uebungskonto(env)
+        assert k.zu_oft == {"GET /equity/history/orders": 1}, k.zu_oft             # einmal „zu viele Abrufe“ bekommen und gewartet
+        assert [(o["seite"], o["menge"], o["bot"]) for o in b["orders"]] == soll and b["depot"] == {T: 3.0}, b
+        assert b["neueste_zuerst"] and [o["initiatedFrom"] for o in b["offen"]] == ["IOS"], b
+        with (mock.patch.dict(broker.GRENZEN, {name: (99, 1) for name in broker.GRENZEN}), mock.patch.object(quellen, "PAUSE", 6.0),
+              mock.patch.object(quellen.time, "sleep") as pause):
+            quellen.uebungskonto(env)
+        gewartet = [aufruf.args[0] for aufruf in pause.call_args_list]
+        assert len(gewartet) == 5 and all(5 < s <= 6 for s in gewartet), gewartet  # 3 Seiten Historie, Depot, offene Orders
+        k.stoere("502", 60)
+        bricht_ab("Trading 212 antwortet nicht", lambda: quellen.uebungskonto(env))
+    assert all(name.startswith("GET ") for name in k.aufrufe), k.aufrufe
+    server.shutdown()
+    k.schliessen()
+    print("OK 6: Historie in mehreren Seiten, „zu viele Abrufe“, 6 Sekunden Pause, nur GET")
+
+
+if __name__ == "__main__":
+    test_sauber()
+    test_buchhaltung()
+    test_tage()
+    test_rest()
+    test_abbruch()
+    test_abrufe()
+    print("ALLE TESTS OK")
