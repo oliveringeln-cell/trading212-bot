@@ -3468,6 +3468,35 @@ def test_223_sperrdatei_kaputt_gespeichert_waehrend_einer_frage():
     print("OK 223: eine kaputte Sperrdatei ist keine Antwort auf die Frage")
 
 
+def test_224_nach_dem_kill_switch_keine_falsche_erklaerung():
+    """Die Antwort auf den Verkauf des Kill-Switch geht verloren, angekommen ist er nie. Dass das offen ist, hat der Mensch schon erfahren. Startet
+    der Bot danach wieder, wartet er bis zum naechsten Handelstag. Er behauptet dabei nicht, das Programm sei beim Senden abgestuerzt. Dann
+    steht fest, dass nichts verkauft ist, und er macht mit seinem Plan weiter."""
+    w = halten(); w.b.plan = ["unklar_weg"]; zu, fehler, _ = druecken(w)
+    assert not zu and any("Verkauf von 5 Stück ist schon unterwegs" in f and "ungeklärt" in f for f in fehler), (zu, fehler)
+    w.neustart(); w.tick(14)
+    assert w.zustand["notverkauf"] and w.journal == 5.0 and not meldung("Das Programm endete genau beim Senden"), (w.zustand, MELDUNGEN)
+    morgen(w)
+    assert w.zustand["notverkauf"] == [] and w.zustand["erledigt"] and w.journal == w.broker == 5.0 and w.b.nr == 2, (w.zustand, w.orders)
+    print("OK 224: nach dem Kill-Switch erklaert der Bot eine verlorene Antwort nicht mit einem Absturz")
+
+
+def test_225_datei_geloescht_statt_geleert():
+    """Der Mensch hat 2 eigene Stuecke, der Bot 5. Gekauft hat die noch eine aeltere Version des Bots, die sich nicht gemerkt hat, wie viele der
+    Mensch da schon hatte. Der verkauft jetzt seine 2 und loescht eigene_bestaende.json, statt {} zu speichern. Am Tag darauf verkauft er
+    eines vom Bot. Ausgetragen wird genau dieses eine, nicht auch noch seine 2. Ein Neustart dazwischen aendert daran nichts."""
+    for neustart in (False, True):
+        w = Welt(); Boerse.lage = "hoch"; Uhr.stelle("2027-01-12 09:00"); mensch(w, 2.0); w.eigene(2.0); w.am("2027-01-12 10:00")
+        alt = w.zustand; del alt["daneben"]; state_file.schreiben(w.ordner / "etf_modus.json", alt); w.neustart()
+        morgen(w, 2); mensch(w, -2.0); (w.ordner / "eigene_bestaende.json").unlink(); w.tick(3)
+        assert w.journal == w.broker == 5.0, (w.journal, w.broker)
+        if neustart:
+            w.neustart()
+        morgen(w, 2); mensch(w, -1.0); w.tick(4)
+        assert w.verkauft() == [(1.0, 100.0)] and w.journal == w.broker == 4.0, (neustart, w.verkauft(), w.broker)
+    print("OK 225: Datei geloescht statt geleert -> ausgetragen wird nur, was dem Bot gehoerte")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()
