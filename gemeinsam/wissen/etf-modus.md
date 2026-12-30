@@ -16,7 +16,7 @@ Bot-Kapital = freies Bargeld + ETF-Stücke aus dem Journal des Bots. Es gibt kei
 | Wert | Standard | Bedeutung |
 |---|---|---|
 | `strategy_mode` | `swing` | `etf` schaltet den Modus ein |
-| `etf_taktik` | `h1_bremse` | H1 mit Schwankungs-Bremse. `h1_nasdaq` = H1 ohne Bremse |
+| `etf_taktik` | `h1_bremse` | H1 mit Schwankungs-Bremse. `h1_nasdaq` = H1 ohne Bremse. `halten_nasdaq` = immer der volle Einsatz, nur für den Übungslauf: Am echten Konto verweigert der Bot diese Taktik |
 | `etf_einsatz_pct` | 50 | höchster Anteil am Bot-Kapital. 100 = voll, mehr geht nicht (kein Hebel) |
 | `etf_ticker` | `SXRV.DE` → `SXRVd_EQ` | Yahoo-Symbol → Trading-212-Ticker. Der Bot prüft ISIN und Währung selbst |
 | `etf_handel_von`, `etf_handel_bis` | 09:15, 17:00 | Handelsfenster, deutsche Zeit. Vor 9 Uhr geht nie eine Order raus |

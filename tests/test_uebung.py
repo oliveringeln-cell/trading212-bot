@@ -27,7 +27,7 @@ from sim.etf_papier import BERLIN, xetra_offen
 from sim.generalprobe import broker
 from sim.uebung import __main__ as uebung
 from sim.uebung import quellen
-from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Bremse
+from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Bremse, Halten
 
 assert quellen.PAUSE >= 6, "Der Bot benutzt denselben Schlüssel, das Werkzeug muss sich zurückhalten"
 quellen.PAUSE = 0.0
@@ -65,10 +65,11 @@ def kurs(wann: datetime) -> float:
 
 
 # ---------------------------------------------------------------- Ein Bot, der alles richtig macht
-def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(), doppelt=(), menge=1.0, kill=1.0) -> dict:
+def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(), doppelt=(), menge=1.0, kill=1.0, halten=()) -> dict:
     """wechsel: Tage mit 40 statt 50 % Einsatz. still: Der Bot handelt nicht und sagt nichts. falsch: Er rechnet das Ziel falsch.
     doppelt: Er handelt später am Tag noch einmal hin und her. spread: Basispunkte je Order gegenüber dem Kurs im Moment der Order.
-    menge: So viel von der nötigen Stückzahl handelt er. kill: So viel vom Bestand verkauft der Kill-Switch."""
+    menge: So viel von der nötigen Stückzahl handelt er. kill: So viel vom Bestand verkauft der Kill-Switch. halten: Tage mit der
+    Übungstaktik „Halten“, sie will immer den vollen Einsatz."""
     bar, journal, historie, meldungen = 5000.0, [], [], []
 
     def melde(wann, titel, text=""):
@@ -103,7 +104,8 @@ def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(),
     for i, tag in enumerate(TAGE):
         morgens, abends = (datetime.combine(tag, t, BERLIN) for t in (time(9, 15, 20), time(17, 45)))
         einsatz = 0.4 if i in wechsel else 0.5
-        ziel = einsatz * H1Bremse().ziel({NASDAQ: NDX[NDX.index < str(tag)]})[0][NASDAQ_ETF] * (0.9 if i in falsch else 1)
+        taktik = Halten() if i in halten else H1Bremse()
+        ziel = einsatz * taktik.ziel({NASDAQ: NDX[NDX.index < str(tag)]})[0][NASDAQ_ETF] * (0.9 if i in falsch else 1)
         kapital = bar + besitz() * kurs(morgens)
         if abs(ziel - besitz() * kurs(morgens) / kapital) > einsatz / 10 and i not in still:
             order(morgens, round(menge * (ziel * kapital / kurs(morgens) - besitz()), 5), f"ETF-Ziel {ziel:.0%}: Nasdaq 21000: SMA50 drueber")
@@ -123,7 +125,7 @@ def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(),
             melde(datetime.combine(tag, time(11, 2), BERLIN), f"ETF-Modus: {T} von Hand verkauft")
         wert = besitz() * PUNKTE[tag][-1]
         melde(abends, f"Tagesmeldung: WARNUNG, {warnung}" if warnung else "Tagesmeldung, alles normal", "Status RUNNING, letzter Durchlauf vor 0 Min.\n"
-              f"ETF (h1_bremse): {NASDAQ_ETF}: Ziel {round(ziel * 100, 1):g} %, jetzt {round(wert / (bar + wert) * 100, 1):g} %\nErgebnis: noch kein Trade")
+              f"ETF ({taktik.key}): {NASDAQ_ETF}: Ziel {round(ziel * 100, 1):g} %, jetzt {round(wert / (bar + wert) * 100, 1):g} %\nErgebnis: noch kein Trade")
     zettel = {0: "server", 1: "Neustart", NETZ: "Netz weg", KILL: "Kill-Switch", MENSCH: "Mensch handelt in der App"}
     return dict(journal=journal, historie=historie, meldungen=meldungen, depot=round(besitz() + EIGENE, 5), offen=[],
                 stoerungen=["Datum;was;richtig gemeldet"] + [f"{TAGE[12 if was == 'server' else i]};{was};ja" for i, was in zettel.items()],
@@ -294,6 +296,27 @@ def test_rest():
     print("OK 5: Kosten, Anzahl, Dauer, Störungen und hängende Sperren")
 
 
+def test_uebungstaktik():
+    """Tag 3 bis 9 mit der Übungstaktik „Halten“, davor und danach die echte. Der Zettel nennt beide Wechsel."""
+    halten, zettel = range(2, 9), [f"{TAGE[2]};Taktik halten_nasdaq;ja", f"{TAGE[9]};Taktik h1_bremse;ja"]
+
+    def mit(l, *zeilen):
+        l["stoerungen"] += zeilen
+        return l
+    urteil, punkte, alles = zeugnis(mit(lauf(halten=halten), *zettel))
+    assert urteil == "SAUBER" and "und 15 mit der echten Taktik" in alles, alles
+    tage = [z.split(",") for z in alles.splitlines() if z.startswith("2027-")]
+    assert [z[2] for z in tage if len(z) > 9] == ["h1_bremse"] * 2 + ["halten_nasdaq"] * 7 + ["h1_bremse"] * 13, tage
+    richtig = "Ziel richtig gerechnet"
+    alles = nur(lauf(halten=halten), richtig, "verletzt", "„Halten“ ohne Zeile auf dem Zettel")
+    assert str(TAGE[2]) in alles and "richtig 50,0 %" not in alles, alles
+    _, punkte, alles = zeugnis(mit(lauf(halten=halten), zettel[0]))      # zurück zur echten Taktik, aber der Zettel sagt es nicht
+    assert punkte[richtig] == "verletzt" and "richtig 50,0 %" in alles and "und 2 mit der echten Taktik" in alles, alles
+    nur(mit(copy.deepcopy(GUT), *zettel), richtig, "verletzt", "laut Zettel „Halten“, aber der Bot rechnet nach der echten Taktik")
+    nur(mit(lauf(halten=range(2, 15)), zettel[0], f"{TAGE[15]};Taktik h1_bremse;ja"), "Dauer", "noch offen", "nur 9 Tage mit der echten Taktik")
+    print("OK 6: Tage mit der Übungstaktik rechnet das Zeugnis nach deren Regel, und mindestens 10 Tage gehören der echten")
+
+
 # ---------------------------------------------------------------- Abrufe: nur lesen, nur das Übungskonto, selten genug
 def bricht_ab(was: str, aufruf) -> str:
     try:
@@ -321,7 +344,7 @@ def test_abbruch():
     bricht_ab("unlesbare Datei", lambda: zeugnis(kaputt(lambda l: l["stoerungen"].append("31.13.2027;Netz weg;ja"))))
     gerade = {"ts": int(datetime.combine(TAGE[-1], time(18), BERLIN).timestamp()), "title": f"Trading212-Bot: Kauf {T}", "message": ""}
     assert "in 10 Minuten" in bricht_ab("gerade gehandelt", lambda: zeugnis(kaputt(lambda l: l["meldungen"].append(gerade))))
-    print("OK 6: echtes Konto, fehlendes practice und fremde Adressen werden abgelehnt, bevor etwas abgefragt wird")
+    print("OK 7: echtes Konto, fehlendes practice und fremde Adressen werden abgelehnt, bevor etwas abgefragt wird")
 
 
 class Konto(broker.Konto):
@@ -364,7 +387,7 @@ def test_abrufe():
     assert all(name.startswith("GET ") for name in k.aufrufe), k.aufrufe
     server.shutdown()
     k.schliessen()
-    print("OK 7: Historie in mehreren Seiten, „zu viele Abrufe“, 6 Sekunden Pause, nur GET")
+    print("OK 8: Historie in mehreren Seiten, „zu viele Abrufe“, 6 Sekunden Pause, nur GET")
 
 
 if __name__ == "__main__":
@@ -373,6 +396,7 @@ if __name__ == "__main__":
     test_tage()
     test_pruefung_pr42()
     test_rest()
+    test_uebungstaktik()
     test_abbruch()
     test_abrufe()
     print("ALLE TESTS OK")
