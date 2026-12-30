@@ -440,6 +440,29 @@ for stop, split, soll in ((59.14, None, 0), (5.92, 10, 0), (5.92, None, 0), (5.8
             haken("T9_US_EQ", split)
     p9.bei_order(Order(id=1, ticker="T9_US_EQ", sym="T9", art="STOP", menge=-1.0, erstellt=0.0, wirksam=0.0, stop=stop), None)
     assert gesunken() == soll, (stop, gesunken())
+# Zusammenlegung 10:1: Aus dem auf Cent gerundeten Stop 133,98 darf 1.339,76 werden (genau waren es 133,976), 1.339,60 wäre gesunken
+for tk, stop, soll in (("T10_US_EQ", 1339.76, 1), ("T11_US_EQ", 1339.60, 2)):
+    for kurs in (133.98, stop):
+        p9.bei_order(Order(id=1, ticker=tk, sym="T", art="STOP", menge=-1.0, erstellt=0.0, wirksam=0.0, stop=kurs), None)
+        if kurs == 133.98:
+            p9.bei_split(tk, 0.1)
+    assert gesunken() == soll, (tk, gesunken())
+
+
+def blind(regel: str, dauer, meldung) -> bool:
+    """Ein Verstoß, der `dauer` Minuten anhielt. `meldung` Minuten nach seinem Beginn sagte der Bot, dass er Trading 212 nicht erreicht."""
+    t, alt = r9.uhr.jetzt, list(r9.melder.liste)
+    r9.melder.liste[:] = [] if meldung is None else [(t + 60 * meldung, "Trading212-Bot: API-Fehler", "keine Antwort (seit 3 Versuchen in Folge)")]
+    v = dict(regel=regel, ts=t + 300, ts_beginn=t, titel="BLIND_US_EQ", dauer_min=dauer)
+    try:
+        return p9._gemeldet(v, t - 900, t + 300 + 60 * (dauer or 0) + 900)
+    finally:
+        r9.melder.liste[:] = alt
+
+
+assert blind("menge_ungleich", 18, 15) and blind("position_ohne_stop", 9, 4)       # Ausfall gemeldet, gleich danach stimmte alles wieder
+assert not blind("menge_ungleich", 40, 15)                      # 25 Minuten nach der letzten Meldung immer noch falsch: selbst nicht bemerkt
+assert not blind("menge_ungleich", 18, None) and not blind("doppelte_order", None, 4)       # nichts gesagt, oder der Ausfall ist keine Ausrede
 # Kill-Switch: Der Bot verlangt, equity_guard.json zu löschen. Setzt ein Mensch nur „halted“ auf false, darf er sich wieder sperren
 for art, soll in (("halted", 0), ("datei", 1)):
     waechter = r9.daten / "equity_guard.json"

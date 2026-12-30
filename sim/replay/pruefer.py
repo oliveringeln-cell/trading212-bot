@@ -176,10 +176,12 @@ class Pruefer:
             self._stop_hoch[tk] = max(alt, o.stop)
 
     def bei_split(self, tk: str, verhaeltnis: float) -> None:
-        """Aktiensplit: Aus 59,14 werden bei 1:10 5,91. Der alte Stop zählt ab jetzt in neuen Kursen, sonst sähe jeder neue nach „gesunken“ aus."""
+        """Aktiensplit: Aus 59,14 werden bei 1:10 5,91. Der alte Stop zählt ab jetzt in neuen Kursen, sonst sähe jeder neue nach „gesunken“ aus.
+        Der alte war auf Cent gerundet. Werden 10 Aktien zu einer zusammengelegt, wird aus dem halben Cent ein halbes Zehntel: Um so viel darf
+        der neue tiefer liegen, ohne dass ihn jemand gesenkt hat."""
         self._splits.append((tk, self.uhr.jetzt, verhaeltnis))
         if tk in self._stop_hoch:
-            self._stop_hoch[tk] /= verhaeltnis
+            self._stop_hoch[tk] = (self._stop_hoch[tk] - 0.005) / verhaeltnis
 
     def _split_seit(self, tk: str, ab: float, bis: float = math.inf) -> float:
         """So viele Stücke wurden zwischen diesen Zeitpunkten durch Aktiensplits aus einem."""
@@ -517,10 +519,18 @@ class Pruefer:
         for v in self.verstoesse:                             # hat der Bot selbst um Hilfe gerufen?
             v["gemeldet"] = self._gemeldet(v, v.get("ts_beginn", v["ts"]) - 900, v["ts"] + 60 * (v["dauer_min"] or 0) + 900)
 
+    # Diese Verstöße kann der Bot nur bemerken, wenn er Trading 212 erreicht
+    BLIND = ("position_ohne_journal", "menge_ungleich", "position_ohne_stop", "kauf_order_vergessen")
+
     def _gemeldet(self, v: dict, ab: float, bis: float) -> bool:
-        return any(ab <= ts <= bis and v["titel"] and v["titel"] in titel + text
-                   and any(w in (titel + text).lower() for w in ("prüfen", "unklar", "fehlgeschlagen"))
-                   for ts, titel, text in self.r.melder.liste)
+        if any(ab <= ts <= bis and v["titel"] and v["titel"] in titel + text
+               and any(w in (titel + text).lower() for w in ("prüfen", "unklar", "fehlgeschlagen"))
+               for ts, titel, text in self.r.melder.liste):
+            return True
+        # Trading 212 war nicht erreichbar, der Bot konnte über diesen Titel also nichts wissen. Dann genügt, dass er den Ausfall gemeldet
+        # hat („API-Fehler … in Folge“) und spätestens 10 Minuten nach der letzten solchen Meldung alles wieder stimmte.
+        ende = v.get("ts_beginn", v["ts"]) + 60 * (v["dauer_min"] or 0)
+        return v["regel"] in self.BLIND and any("API-Fehler" in titel and max(ab, ende - 600) <= ts <= bis for ts, titel, _ in self.r.melder.liste)
 
     def ergebnis(self) -> list[dict]:
         return [{k: v for k, v in x.items() if k not in ("ts_beginn",)} for x in self.verstoesse]

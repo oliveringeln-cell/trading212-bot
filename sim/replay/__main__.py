@@ -255,7 +255,8 @@ def stoerungs_bericht(zeilen: list[dict], alle: list[dict], kopf: dict) -> str:
     alle_arten, regeln = (stoerungen_etf.ARTEN, REGELN_ETF) if kopf.get("etf") else (stoerungen.ARTEN, REGELN)
     z = [f"# Störungsläufe ({len(zeilen)})", "", f"Bot-Code: {kopf['code']}. Annahmen: {kopf['annahmen']}. "
          f"Gerechnet mit {kopf.get('rechner') or 'unbekannt'}.", "",
-         "Gezählt werden Läufe mit mindestens einem Verstoß. „gemeldet“: Der Bot hat selbst um Hilfe gerufen.", "",
+         "Gezählt werden Läufe mit mindestens einem Verstoß. „gemeldet“: Der Bot hat selbst um Hilfe gerufen oder gesagt, dass er "
+         "Trading 212 nicht erreicht.", "",
          "| Störungsart | Läufe | mit Käufen | ohne schweren Verstoß | schwere Verstöße (Läufe) |", "|---|---|---|---|---|"]
     je_lauf = defaultdict(set)
     for v in alle:
