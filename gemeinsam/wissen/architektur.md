@@ -36,6 +36,12 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
                         python -m sim.replay lauf | stoerung | vergleich | zukunft | eichung (Anleitung, Ergebnis, Fehlerliste: replay.md)
   mutation/             Mutationstests: baut kleine Fehler in Kopien ein und prüft, ob die Tests sie merken. python -m sim.mutation, siehe mutationstests.md
   generalprobe/         Generalprobe: das echte Programm in echter Zeit gegen ein nachgebautes Trading 212, mit Störungen (generalprobe.md)
+  suche/                Taktik-Suche mit Index-ETFs: python -m sim.suche daten | suche | pruefen | zufall | siegel | bericht. Regeln: suchregeln.md,
+                        Berichte: taktik-suche-1.md bis -6.md. Ab Suche 3 hat jede ihr eigenes Programm (runde3.py, runde4.py, runde6.py)
+  aktien/               Suche mit Einzelaktien (backtest-aktien-2026-12-27.md), gegen/: Gegenrechnungen mit eigenem Code (gegenrechnung-*.md)
+  uebung/               Zeugnis für den Übungslauf: rechnet jeden Tag und jede Order nach (uebungslauf.md)
+  etf_papier.py         Papierkonten der Index-Taktiken, zielgewichte.py: ihre Regeln, dieselben wie im Bot
+  kerzen/               Kerzen-Archiv auf Olivers PC (betrieb.md)
 run.py          Start, Dashboard auf http://127.0.0.1:8000
 settings.json (gemeinsam), settings.local.json (je Rechner, nicht im Repo), watchlist.json ("market": "EU"/"US"), datahub.json
 settings_trennen.py  einmaliger Umstieg auf settings.local.json, zeigt sonst die wirksamen Werte
