@@ -1,6 +1,7 @@
-"""Woher das Zeugnis seine Zahlen hat: Ordner des Bots, Übungskonto, Yahoo. Hier wird nur gelesen, nie geschrieben."""
+"""Woher das Zeugnis seine Zahlen hat: Ordner des Bots, Übungskonto, Yahoo, US-Notenbank. Hier wird nur gelesen, nie geschrieben."""
 from __future__ import annotations
 
+import io
 import json
 import re
 import sqlite3
@@ -9,7 +10,10 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import pandas as pd
+
 from sim.etf_papier import BERLIN
+from sim.marketdata import is_trading_day
 from sim.zielgewichte import NASDAQ, NASDAQ_ETF
 
 UEBUNG = "https://demo.trading212.com/api/v0"      # die einzige Adresse, die dieses Werkzeug bei Trading 212 abfragt
@@ -110,4 +114,20 @@ def yahoo(ab: date) -> dict:
     from sim.marketdata import download
     tage = download([NASDAQ, NASDAQ_ETF], "1d", start=str(ab - timedelta(days=400)), min_interval=5)
     minuten = download([NASDAQ_ETF], "5m", period="60d", min_interval=5)[NASDAQ_ETF]
-    return dict(ndx=tage[NASDAQ]["close"], tage=tage[NASDAQ_ETF], minuten=minuten.tz_convert(BERLIN))
+    return dict(ndx=tage[NASDAQ]["close"], ndx_notenbank=notenbank(ab), tage=tage[NASDAQ_ETF], minuten=minuten.tz_convert(BERLIN))
+
+
+def notenbank(ab: date) -> pd.Series | None:
+    """Die Schlusskurse des Nasdaq-100 noch einmal, von der US-Notenbank (Datenbank FRED, ohne Anmeldung, nur für private Zwecke). Sie bekommt
+    sie direkt von der Nasdaq. None = gerade nicht zu haben, dann vergleicht das Zeugnis nur mit Yahoo."""
+    import httpx
+    try:
+        antwort = httpx.get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": "NASDAQ100", "cosd": str(ab - timedelta(days=400))}, timeout=30)
+        tabelle = pd.read_csv(io.StringIO(antwort.raise_for_status().text))
+        tage, kurse = pd.to_datetime(tabelle.iloc[:, 0], format="%Y-%m-%d"), pd.to_numeric(tabelle.iloc[:, 1], errors="coerce")
+    except (httpx.HTTPError, ValueError, IndexError) as e:
+        print(f"Die US-Notenbank ist gerade nicht zu erreichen, verglichen wird nur mit Yahoo ({type(e).__name__}).")
+        return None
+    reihe = pd.Series(kurse.to_numpy(), index=pd.DatetimeIndex(tage)).dropna()
+    reihe = reihe[reihe.index.notna()].sort_index()
+    return reihe[[is_trading_day(t.date()) for t in reihe.index]]      # an Feiertagen steht dort meist nichts, Karfreitag 2019 aber doch ein Kurs
