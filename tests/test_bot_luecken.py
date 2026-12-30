@@ -561,7 +561,11 @@ def test_31_mensch_handelt_denselben_titel():
             ([], [2.3, {AAA: 2.3}, -1.1, -1.2, -1.0], {3: 1.0}, {}),
             ([], [5.0, -1.0, -0.5, {AAA: 5.0}], {1: 1.0, 2: 0.5}, {"haelt": 4.0}),      # laut Datei hat er noch alle fuenf
             ([], [-0.5, ..., -0.5], {0: 0.5, 1: 0.5}, {}),                    # zweimal eine halbe vom Bot, zu zwei Kursen
-            ([], [5.0, {AAA: 5.0}, -0.1, {AAA: 5.0}, ..., -0.2], {1: 0.1, 2: 0.2}, {"haelt": 0.3})):      # zuletzt genau den Rest des Bots
+            ([], [5.0, {AAA: 5.0}, -0.1, {AAA: 5.0}, ..., -0.2], {1: 0.1, 2: 0.2}, {"haelt": 0.3}),      # zuletzt genau den Rest des Bots
+            ([], [3.0, -4.0, {}], {1: 1.0}, {}),                              # erst nach dem Verkauf eingetragen: eine vom Bot war dabei
+            ([], [3.0, -4.0, 2.0, {AAA: 2.0}], {1: 1.0}, {}),                 # ... und danach wieder zwei fuer sich gekauft
+            ([], [3.0, -2.0, -2.0, {}], {2: 1.0}, {}),
+            ([], [5.0, -2.0, -3.0, {}, ..., -1.0], {3: 1.0}, {"haelt": 4.0})):      # eigene gekauft und verkauft, spaeter eine vom Bot
         b, e, seine = beide(waehrend, danach, **k)
         minuten(e, 7)
         zu, rest = geschlossen(e), round(k.get("haelt", 2.0) - sum(vom_bot.values()), 6)
@@ -592,6 +596,7 @@ def test_33_verkauf_fuer_einen_betrag():
     seine[0]["quantity"] = seine[0]["filledQuantity"] = -0.934579
     minuten(e, 2)
     assert abs(trade(e, AAA)["quantity"] - 1.0654) < 1e-6 and b.menge(AAA) == 1.0654, (trade(e, AAA), b.menge(AAA))
+    assert abs(geschlossen(e)[0]["exit_price"] - seine[0]["fillPrice"]) < 1e-6, geschlossen(e)
     assert [o["quantity"] for o in b.stops(AAA)] == [-1.0654], b.stops(AAA)
 
 
@@ -712,6 +717,78 @@ def test_40_kill_nach_verschwundenem_verkauf():
     r = e.kill()
     assert verkauft(b) == [1.0] and trade(e, AAA) and r["closed_positions"] == [], (verkauft(b), r)
     assert len(r["errors"]) == 1 and "Ein Verkauf ist schon unterwegs, es wurde kein zweiter gesendet" in r["errors"][0], r
+
+
+# ================================================================ Ein Mensch hat gerade eben gehandelt
+def depot_hinkt(b, e, sekunden: float) -> None:
+    """So viele Sekunden lang zeigt das Depot noch den Stand von jetzt."""
+    echt, alt, bis = e.client.get_portfolio, e.client.get_portfolio(), UHR.jetzt + sekunden
+    e.client.get_portfolio = lambda: alt if UHR.jetzt < bis else echt()
+
+
+def test_41_datei_gerade_erst_gespeichert():
+    """Der Mensch verkauft seine 3 eigenen und eine der 2 Aktien des Bots, gleich danach noch eine halbe, und leert dann seine Datei. Die
+    letzte Order zeigt Trading 212 erst nach 50 Sekunden. Wer gerade die Datei gespeichert hat, hat gerade gehandelt: Der Bot wartet eine
+    Minute, bevor er etwas austraegt. Bis dahin bleibt sein Stop, danach gilt der neue genau fuer den Rest"""
+    b, e, _ = beide([], [3.0, {AAA: 3.0}, ...])
+    stop = b.stops(AAA)[0]["id"]
+    mensch(b, -4.0)
+    UHR.vor(seconds=5)
+    depot_hinkt(b, e, 50)
+    mensch(b, -0.5)["um"] += 50
+    eintragen(e, {})
+    UHR.vor(seconds=20)
+    e._tick(S)
+    assert trade(e, AAA)["quantity"] == 2.0 and not geschlossen(e), (stop, geschlossen(e))
+    UHR.vor(seconds=45)
+    e._tick(S)
+    assert [t["quantity"] for t in geschlossen(e)] == [1.5] and trade(e, AAA)["quantity"] == 0.5, geschlossen(e)
+    assert [-o["quantity"] for o in b.stops(AAA)] == [0.5], b.stops(AAA)
+
+
+def test_42_kill_gleich_nach_dem_verkauf_von_hand():
+    """Der Mensch haelt 3 eigene, der Bot 2. Er verkauft in der App genau die 2 des Bots und drueckt gleich danach den Kill-Switch. Das Depot
+    zeigt den Verkauf noch nicht, die Order-Historie schon: Es geht nichts mehr raus, seine 3 bleiben"""
+    b, e, _ = beide([], [3.0, {AAA: 3.0}, ...])
+    depot_hinkt(b, e, 30)
+    mensch(b, -2.0)
+    UHR.vor(seconds=2)
+    b.gesendet.clear()
+    r = e.kill()
+    assert not b.verkaeufe() and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (b.gesendet, b.menge(AAA), r)
+
+
+def test_43_ein_verkauf_steht_noch_nicht_in_der_historie():
+    """Der Mensch verkauft zweimal eine halbe der 2 Aktien des Bots. Im Depot fehlen beide, die Historie zeigt zehn Minuten lang nur die
+    zweite. Der Bot wartet ein paar Minuten auf die andere, dann traegt er die eine aus. Taucht die andere auf, traegt er auch sie aus. Jede
+    steht mit ihrem eigenen Kurs und ihrer Nummer im Journal"""
+    b, e, _ = beide([], [])
+    spaet = mensch(b, -0.5)
+    spaet["um"] += 600
+    UHR.vor(seconds=10)
+    sofort = mensch(b, -0.5)
+    minuten(e, 3)
+    assert not geschlossen(e), geschlossen(e)
+    minuten(e, 4)
+    soll = [(0.5, o["fillPrice"], str(o["id"])) for o in (spaet, sofort)]
+    ist = lambda: sorted((t["quantity"], t["exit_price"], t["t212_exit_order_id"]) for t in geschlossen(e))
+    assert ist() == soll[1:], ist()
+    minuten(e, 8)
+    assert ist() == soll and trade(e, AAA)["quantity"] == 1.0, ist()
+
+
+def test_44_mehr_verkauft_als_im_depot_fehlt():
+    """Der Mensch hat 3 eigene eingetragen und noch 1,5 dazugekauft. Diesen Kauf zeigt die Historie nicht mehr, so viel anderes hat er seitdem
+    gehandelt. Jetzt verkauft er 4 und gleich danach noch eine. Im Depot fehlt eine halbe Aktie des Bots: Die gehoert zum letzten
+    Verkauf, mit dessen Kurs und Nummer steht sie im Journal"""
+    b, e, _ = beide([], [3.0, {AAA: 3.0}, ..., 1.5, ...])
+    handelt_viel_anderes(b)
+    mensch(b, -4.0)
+    UHR.vor(seconds=10)
+    letzter = mensch(b, -1.0)
+    minuten(e, 6)
+    ist = [(t["quantity"], t["exit_price"], t["t212_exit_order_id"]) for t in geschlossen(e)]
+    assert ist == [(0.5, letzter["fillPrice"], str(letzter["id"]))] and trade(e, AAA)["quantity"] == b.menge(AAA) == 1.5, (ist, b.menge(AAA))
 
 
 if __name__ == "__main__":

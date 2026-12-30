@@ -1231,6 +1231,8 @@ def test_79_herkunft_der_offenen_order_fehlt():
             w.b.offen.append(w.b._zeile("hand1", TK, -5.0, "NEW")); w.neustart()
         liste_zeigt(w, "initiatedFrom"); Boerse.lage, nr = "tief", w.b.nr; w.tick(5)
         assert w.b.nr == nr and w.journal == 5.0 and not MELDUNGEN, (vom_bot, w.orders, MELDUNGEN)
+        w.am("2027-01-13 17:01")
+        assert meldung("heute nicht gehandelt") and meldung("nennt ihre Herkunft nicht"), MELDUNGEN
         w.b.ausfuehren(); w.tick(5)
         assert w.b.nr == nr and w.verkauft() == [(5.0, 100.0)], (w.orders, w.verkauft())
         assert meldung("nachgetragen") == vom_bot and meldung("von Hand verkauft") != vom_bot, MELDUNGEN
@@ -2441,6 +2443,223 @@ def test_160_notverkauf_vor_ostern():
         w.am("2027-03-30 09:31", 3)
     assert w.b.nr == 2 and w.verkauft() == [(5.0, 100.0)] and w.broker == 4.0, (w.orders, w.verkauft())
     print("OK 160: ueber einen Notverkauf vor Ostern entscheidet das Depot erst nach dem naechsten Handelstag")
+
+
+# ================================================================ Freigabe neben anderen Sperren
+def test_161_frage_erledigt_sich_die_freigabe_fehlt_weiter():
+    """Ein Mensch hat 2 der 5 Stueck des Bots verkauft, der kauft erst nach Freigabe wieder. Bevor sie kommt, verkauft der Mensch eines
+    seiner 4 eigenen, ohne es einzutragen. Der Bot fragt nach. Der Mensch berichtigt die Zahl, und die Frage ist erledigt. Die Freigabe fehlt
+    aber immer noch: Der Bot kauft nichts zurueck, bis der Mensch die Sperrdatei loescht."""
+    w = halten(); mensch(w, -2.0); w.tick(5)
+    assert w.journal == 3.0 and w.sperre.exists()
+    mit_eigenen(w); w.tick(2); mensch(w, -1.0); w.tick(12)
+    assert w.zustand["frage"] == TK, w.zustand
+    w.eigene(3.0); w.tick(4)
+    assert w.zustand["frage"] is None and w.sperre.exists() and "außerhalb des Bots verkauft" in w.sperre.read_text(encoding="utf-8"), MELDUNGEN
+    assert w.b.nr == 1, w.orders
+    w.sperre.unlink(); w.tick(3)
+    assert w.b.nr == 2 and w.journal == 4.0 and not w.sperre.exists(), w.orders          # der halbe Kontostand, der ist kleiner als vorher
+    print("OK 161: erledigt sich eine Frage, fehlt die Freigabe von vorher immer noch")
+
+
+def test_162_verkauf_von_hand_neben_einem_unklaren_kauf():
+    """Der Bot lief vorher im Swing-Modus, und dort ist der Ausgang eines Kaufs noch offen: Dafuer gibt es schon eine Sperrdatei. Jetzt
+    verkauft ein Mensch 2 der 5 Stueck des ETF. Klaert sich der andere Kauf, loescht der Bot dessen Sperre selbst. Das ist keine Freigabe: Die
+    Sperre fuer den ETF kommt nach, und er kauft nichts zurueck."""
+    w = halten(); w.e._kaufsperre_setzen("AAPL_US_EQ", "Antwort verloren"); mensch(w, -2.0); w.tick(6)
+    assert w.journal == 3.0 and "Antwort verloren" in w.sperre.read_text(encoding="utf-8")
+    w.e._kaufsperre_loesen(); w.tick(4)
+    assert w.sperre.exists() and TK in w.sperre.read_text(encoding="utf-8") and w.orders == [5.0, -2.0], w.orders
+    w.sperre.unlink(); w.tick(3)
+    assert w.b.nr == 2 and w.journal == 4.0 and not w.sperre.exists(), w.orders
+    print("OK 162: der Bot loest seine eigene Sperre, das ist keine Freigabe fuer einen Verkauf von Hand")
+
+
+def test_163_eine_freigabe_genuegt():
+    """In einem Titel der Watchlist liegen Aktien, die der Bot nicht kennt, deshalb kauft er nichts. Dann verkauft ein Mensch 2 der 5 Stueck
+    des ETF. In der Sperrdatei steht jetzt der Verkauf. Der Mensch traegt die Aktien als seine ein und loescht die Datei einmal: Das genuegt,
+    der Bot kauft wieder. Auch wenn sie sich erst abends schreiben liess und das Programm gleich nach der Freigabe endet."""
+    w = halten(); w.b.pos["AAPL_US_EQ"] = (3.0, 100.0)
+    w.e.watchlist_getter = lambda: [{"t212_ticker": "AAPL_US_EQ", "yf_symbol": "AAPL", "market": "US"}]; w.tick(3)
+    assert "AAPL_US_EQ" in w.sperre.read_text(encoding="utf-8")
+    mensch(w, -2.0); w.tick(5)
+    assert w.journal == 3.0 and f"In {TK} wurden 2 Stück" in w.sperre.read_text(encoding="utf-8"), w.sperre.read_text(encoding="utf-8")
+    (w.ordner / "eigene_bestaende.json").write_text(json.dumps({"AAPL_US_EQ": 3.0}), encoding="utf-8")
+    w.sperre.unlink(); w.tick(2); morgen(w, 2)
+    assert w.b.nr == 2 and not w.sperre.exists(), (w.orders, MELDUNGEN)
+    w = halten()
+    with platte_voll(lambda path, data: path.name == "order_unklar.json"):
+        mensch(w, -2.0); w.tick(5)
+    w.am("2027-01-13 18:00")
+    assert w.sperre.exists()
+    with platte_voll():
+        w.sperre.unlink(); w.tick()
+    w.tick(); w.neustart(); w.tick(2)
+    assert not w.sperre.exists(), "die Freigabe gilt schon"
+    morgen(w, 2)
+    assert w.b.nr == 2, w.orders
+    print("OK 163: eine Freigabe genuegt")
+
+
+def test_164_kill_gibt_einen_verkauf_verloren():
+    """Ein Verkauf ueber 5 Stueck kam nie an, und nach 20 Minuten drueckt der Mensch den Kill-Switch. Der sendet ihn noch einmal. Der Mensch haelt
+    im selben ETF 4 eigene: Zeigt Trading 212 den ersten Verkauf nur sehr spaet, waeren beide ausgefuehrt. Das steht im Bericht, auch wenn
+    der zweite erst noch wartet. Drueckt er spaeter noch einmal, steht es nicht mehr dort, und ohne eigene Stuecke auch nicht. Liegt der erste
+    noch offen da, sendet der Kill-Switch keinen zweiten und sagt auch das."""
+    w = halten("tief"); w.b.plan = ["wartet"]; w.tick(20)
+    assert "Es wird kein zweiter gesendet" in w.e.kill()["errors"][0] and w.b.nr == 2
+    for eigene in (True, False):
+        for wartet in (True, False):
+            w = halten("tief")
+            if eigene:
+                mit_eigenen(w)
+            w.b.plan = ["unklar_weg", "wartet" if wartet else "ok"]; w.tick(20)
+            assert w.b.nr == 2
+            texte = w.e.kill()["errors"]
+            assert w.b.nr == 3 and any("Der Verkauf von 5 Stück von vorhin war bei Trading 212 nirgends zu finden" in t for t in texte) == eigene, texte
+            assert any("schon unterwegs" in t for t in texte) == wartet and not any("kein zweiter gesendet" in t for t in texte), texte
+            assert len(texte) == eigene + wartet
+            w.b.ausfuehren(); Uhr.weiter(60); texte = w.e.kill()["errors"]
+            assert not texte and not w.lose and w.b.nr == 3 and w.broker == (4.0 if eigene else 0.0), (texte, w.orders)
+    print("OK 164: gibt der Kill-Switch einen Verkauf verloren und sendet ihn neu, sagt er es")
+
+
+# ================================================================ Stueckzahl und Merken beim Senden
+def test_165_ein_hauch_mehr_oder_weniger_im_depot():
+    """Im Depot liegt ein halbes Hundertstel Stueck weniger oder mehr, als Journal und eigene Stuecke des Menschen ergeben (vom Runden). Soll alles
+    verkauft werden, geht das nie auf Kosten des Menschen: Fehlt etwas, verkauft der Bot entsprechend weniger. Liegt mehr da, bleibt es liegen.
+    Ein Nachkauf wird davon nicht kleiner."""
+    for im_depot, verkauft in ((8.995, 4.99), (9.005, 5.0), (9.01, 5.0)):
+        w = mit_eigenen(halten("tief")); w.b.pos[TK] = (im_depot, 100.0); w.tick(2)
+        assert w.orders == [5.0, -verkauft] and w.broker >= 4.0, (im_depot, w.orders, w.broker)
+    w = halten(); w.b.pos[TK] = (4.995, 100.0); w.b.bar += 1000.0; w.tick(2)
+    assert w.orders == [5.0, 5.0], w.orders
+    print("OK 165: ein Hauch weniger im Depot geht nicht auf Kosten des Menschen")
+
+
+def test_166_neustart_direkt_nach_dem_senden():
+    """Das Programm startet neu, gleich nachdem eine Order rausging. Was es ueber sie wusste, steht in der Zustandsdatei: Ihre Nummer, dann
+    zaehlt der Verkauf noch am selben Tag, auch wenn die Order-Historie zwei Stunden hinterherhinkt. Dass sie gar nicht gesendet wurde, dann
+    geht sie gleich noch einmal raus. Dass die Antwort fehlte, dann hebt der Bot die Kaufsperre selbst auf, sobald er den Kauf findet."""
+    w = halten("tief"); w.b.historie_nach = 7200.0; w.tick(); w.neustart(); w.tick(7)
+    assert w.verkauft() == [(5.0, 100.0)] and w.orders == [5.0, -5.0], (w.verkauft(), w.orders)
+    w = Welt(); w.b.plan = ["nicht_gesendet"]; w.tick(); w.neustart(); w.tick(2)
+    assert w.orders == [1.66] and w.journal == 1.66, w.orders
+    w = Welt(); w.b.plan = ["unklar_da"]; w.tick(); assert w.sperre.exists()
+    w.neustart(); w.tick(8)
+    assert w.orders == [1.66] and w.journal == 1.66 and not w.sperre.exists(), (w.orders, w.journal)
+    print("OK 166: nach einem Neustart weiss der Bot, was aus der letzten Order wurde")
+
+
+def test_167_kleinste_order_aus_den_einstellungen():
+    """swing_min_order_value steht auf 200 Euro: Ein Kauf ueber 166 Euro geht nicht raus, einer ueber 500 Euro schon."""
+    w = Welt(swing_min_order_value=200.0); w.tick(2)
+    assert not w.orders and meldung("Order zu klein"), (w.orders, MELDUNGEN)
+    Boerse.lage = "hoch"; morgen(w, 2)
+    assert w.orders == [5.0], w.orders
+    print("OK 167: die kleinste Order aus den Einstellungen gilt")
+
+
+# ================================================================ Noch einmal: vergessene Verkaeufe
+def ohne_nummer(w):
+    """Der naechste Verkauf wird ausgefuehrt, aber die Antwort geht verloren, und in der Order-Historie steht er nie. Am naechsten Handelstag
+    zeigt das Depot, dass er ausgefuehrt ist. Im Journal steht er dann ohne Nummer."""
+    w.b.plan, w.b.historie_nach = ["unklar_da"], 1e12; w.tick(2)
+    w.b.historie_nach = 0.0; morgen(w)
+
+
+def test_168_gebuchte_verkaeufe_verdecken_den_vergessenen_nicht():
+    """Der Bot hat einen Notverkauf vergessen und sucht nach dem Neustart in der Historie. Im Journal stehen auch andere Verkaeufe. Die
+    darf er nicht dagegen aufrechnen, sonst faende er den vergessenen nicht und verkaufte dieselben Stuecke noch einmal: einen von vor dem
+    letzten Kauf, einen im anderen ETF, einen, den nur der Mensch bestaetigt hat, und einen, der gleich vor dem letzten Kauf rausging."""
+    w = halten("tief"); ohne_nummer(w)
+    assert w.verkauft() == [(5.0, 100.0)] and w.e.journal.get_trades(1)[0]["t212_exit_order_id"] is None
+    Boerse.lage = "hoch"; morgen(w, 2); mit_eigenen(w); vergessen(w); Boerse.lage = "tief"; w.tick(4)
+    assert w.verkauft() == [(5.0, 100.0)] * 2 and w.b.nr == 4 and w.broker == 4.0, (w.verkauft(), w.orders)
+    with zwei_etfs() as w:
+        Zwei.soll = {ETF: 0.4, ETF2: 0.3}; w.tick(4); Zwei.soll = {ETF: 0.4, ETF2: 0.0}; Uhr.stelle("2027-01-13 10:00"); ohne_nummer(w)
+        assert w.verkauft() == [(3.0, 100.0)], w.verkauft()
+        vergessen(w); Zwei.soll = {ETF: 0.0, ETF2: 0.0}; w.tick(4)
+        assert not w.lose and w.b.nr == 4 and w.verkauft() == [(3.0, 100.0), (4.0, 100.0)], (w.verkauft(), w.b.nr)
+    w = mit_eigenen(halten()); w.tick(); mensch(w, -2.0); w.tick(12); w.sperre.unlink(); w.tick(2)
+    assert w.verkauft() == [(2.0, 100.0)] and w.journal == 3.0
+    vergessen(w); Boerse.lage = "tief"; w.tick(4)
+    assert sorted(w.verkauft()) == [(2.0, 100.0), (3.0, 100.0)] and not w.lose and w.b.nr == 2, (w.verkauft(), w.orders)
+    w = halten(); w.b.depot_nach = w.b.historie_nach = 40.0; w.e.kill(); w.b.depot_nach = w.b.historie_nach = 0.0
+    Uhr.stelle("2027-01-13 10:01"); Uhr.weiter(10); w.neustart(); w.tick(3)              # 10:01 Uhr gebucht, 10:02 Uhr kauft er schon wieder
+    assert w.verkauft() == [(5.0, 100.0)] and w.journal == 5.0
+    mit_eigenen(w); vergessen(w); Boerse.lage = "tief"; w.tick(4)
+    assert w.verkauft() == [(5.0, 100.0)] * 2 and w.b.nr == 4 and w.broker == 4.0, (w.verkauft(), w.orders)
+    print("OK 168: schon gebuchte Verkaeufe verdecken den vergessenen nicht")
+
+
+def test_169_neustart_am_naechsten_tag_im_schnellen_takt():
+    """Das Programm stuerzte beim Kauf ab und startet erst am naechsten Tag, im Fuenf-Sekunden-Takt. Trading 212 zeigt den Kauf anderthalb Minuten
+    nach dem Start. Der Bot sieht erst zwei Minuten lang nach, bevor er ihn fuer nie angekommen haelt: Es bleibt bei einem Kauf. Das gilt auch
+    beim Aufstocken."""
+    for neu, orders in ((Welt, [1.66]), (aufstocken, [1.66, 3.34])):
+        w = neu(); w.b.plan, w.b.depot_nach, w.b.historie_nach = ["absturz"], 86490.0, 86490.0; stirbt(w)
+        Uhr.weiter(86400); w.neustart(); w.tick(40, abstand=5)
+        assert w.orders == orders and w.journal == sum(orders), (w.orders, w.journal)
+    print("OK 169: auch im schnellen Takt entscheidet nicht der erste Blick")
+
+
+# ================================================================ Eigene Stuecke des Menschen, anderer Modus
+def test_170_eigene_datei_geloescht():
+    """Ein Mensch haelt 4 eigene Stuecke im selben ETF und hat sie eingetragen. Er verkauft sie und loescht die Datei, statt eine leere zu
+    speichern. Am naechsten Tag verkauft er 2 Stuecke des Bots. Ausgetragen werden genau die 2, nicht auch seine eigenen von gestern. Das gilt
+    auch, wenn das Programm dazwischen neu startet."""
+    for geloescht in (True, False):
+        for neu in (True, False):
+            w = halten(); w.tick(2); mit_eigenen(w); w.tick(2); mensch(w, -4.0)
+            if geloescht:
+                (w.ordner / "eigene_bestaende.json").unlink()
+            else:
+                w.eigene(0.0)
+            for _ in range(2):
+                if neu:
+                    w.neustart()
+                w.tick(2)
+            assert w.journal == 5.0 and not w.sperre.exists(), (geloescht, neu, w.verkauft())
+            morgen(w, 2); mensch(w, -2.0); w.tick(5)
+            assert w.verkauft() == [(2.0, 100.0)] and w.journal == 3.0, (geloescht, neu, w.verkauft())
+    print("OK 170: eigene Stuecke verkauft und die Datei geloescht -> der Bot haelt sie nicht fuer seine")
+
+
+def test_171_verkauf_von_hand_im_anderen_modus():
+    """Der Bot laeuft im Swing-Modus und haelt noch 5 Stueck des ETF. Ein Mensch verkauft 2 davon. Das kommt ins Journal, sperrt aber keine
+    Kaeufe, denn im ETF kauft gerade niemand. Dann kauft er 4 fuer sich und traegt sie nicht ein. Ist das Journal spaeter unlesbar, verkauft
+    der Kill-Switch die 3 uebrigen des Bots, nicht 5: Die 4 des Menschen bleiben."""
+    w = halten(); w.s["strategy_mode"] = "swing"; w.tick(); mensch(w, -2.0); w.tick(5)
+    assert w.verkauft() == [(2.0, 100.0)] and w.journal == 3.0 and not w.sperre.exists(), (w.verkauft(), MELDUNGEN)
+    mensch(w, 4.0); w.tick(2)
+    with journal_unlesbar():
+        w.e.kill()
+    assert w.b.orders[-1]["stueck"] == -3.0 and w.broker == 4.0, w.orders
+    print("OK 171: Verkauf von Hand im anderen Modus -> gebucht, keine Sperre, der Kill-Switch kennt den neuen Bestand")
+
+
+def test_172_alte_antwort_gilt_nicht_fuer_den_naechsten_kauf():
+    """Ein Mensch hat alle 5 Stueck verkauft, ohne dass ein Beleg zu finden ist. Der Bot fragt, der Mensch bestaetigt, die 5 sind ausgetragen, und
+    genau da endet das Programm. Nach dem Neustart kauft der Bot wieder, und der Mensch verkauft auch diese Stuecke sofort. Der Bot fragt
+    neu: Die alte Antwort galt nur fuer damals."""
+    w = halten(); w.b.hand_sichtbar = False; mensch(w, -5.0); w.tick(12)
+    assert w.zustand["frage"] == TK
+    echt = state_file.schreiben
+
+    def schreiben(path, data, mit_sicherung=True):
+        if not w.lose:
+            raise Absturz()
+        echt(path, data, mit_sicherung)
+    w.sperre.unlink()
+    with ersetzt(state_file, "schreiben", schreiben):
+        stirbt(w)
+    assert not w.lose and w.zustand["frage"] == TK
+    w.neustart(); w.tick(); neu = w.journal
+    assert neu > 0 and w.broker == neu, w.orders
+    mensch(w, -neu); w.tick(12)
+    assert w.journal == neu and w.zustand["frage"] == TK and w.sperre.exists(), (w.verkauft(), w.zustand)
+    print("OK 172: jede Antwort gilt nur einmal")
 
 
 if __name__ == "__main__":
