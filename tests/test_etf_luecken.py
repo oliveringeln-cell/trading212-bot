@@ -3444,6 +3444,30 @@ def test_221_in_einem_etf_zu_viel_im_anderen_zu_wenig():
     print("OK 221: in einem ETF zu viel, im anderen zu wenig -> der Bot handelt erst, wenn er beide geprueft hat")
 
 
+def test_222_angenommener_verkauf_verschwindet_und_das_depot_kommt_leer():
+    """Trading 212 hat den Verkauf aller Stuecke angenommen, danach ist er nirgends mehr zu finden, ausgefuehrt wurde er nie. Am naechsten
+    Morgen kommt das Depot beim ersten Blick leer an. Das beweist keinen Verkauf: Der Bot bucht nichts aus, sieht wieder hin und verkauft dann."""
+    w = halten("tief"); w.b.plan = ["wartet"]; w.tick(); w.b.offen = []; w.tick(12)
+    assert w.journal == 5.0 and w.zustand["absicht"], w.zustand
+    w.b.stoerung = True; morgen(w, 1); w.b.stoerung = False
+    assert w.journal == 5.0, w.verkauft()
+    w.tick(8)
+    assert w.orders == [5.0, -5.0] and w.verkauft() == [(5.0, 100.0)] and not w.broker and not meldung("unbekannte"), (w.orders, w.verkauft(), MELDUNGEN)
+    print("OK 222: ein leeres Depot am naechsten Morgen beweist keinen Verkauf")
+
+
+def test_223_sperrdatei_kaputt_gespeichert_waehrend_einer_frage():
+    """Zwei Stueck des Bots fehlen, und er fragt danach. Der Mensch oeffnet die Sperrdatei und speichert sie halb leer. Das ist keine Antwort:
+    Der Bot traegt nichts aus und kauft nichts. Erst wenn die Datei weg ist, gelten die zwei als verkauft."""
+    w = halten(); w.b.hand_sichtbar = False; w.b.mensch(TK, -2.0); w.tick(10)
+    assert w.zustand["frage"] == TK and w.sperre.exists()
+    w.sperre.write_text('{"gesperrt": tr', encoding="utf-8"); w.tick(4)
+    assert w.zustand["frage"] == TK and w.journal == 5.0 and vom_bot(w) == 5.0, (w.zustand, w.orders)
+    w.sperre.unlink(); w.tick()
+    assert w.journal == 3.0 and not w.zustand["frage"], w.zustand
+    print("OK 223: eine kaputte Sperrdatei ist keine Antwort auf die Frage")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()
