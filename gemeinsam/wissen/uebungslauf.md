@@ -36,9 +36,9 @@ Es gibt drei Urteile: **SAUBER** (alles erfüllt), **NOCH OFFEN** (nichts falsch
 | Wann | Was |
 |---|---|
 | erledigt am 2026-12-30 | Start auf dem PC um 12:57, Umzug auf den Server um 14:00 |
-| Tag 1 (2027-01-04) | Ab hier wird gezählt. Ab 9:15 Uhr handelt der Bot, wenn er weit genug vom Ziel weg ist |
+| Tag 1 (2027-01-04) | Ab hier wird gezählt. Der Einsatz steht seit 2026-12-30 auf 10 %, der Bot verkauft also gegen 9:20 Uhr den größten Teil |
 | jeden Abend nach 18 Uhr | Zeugnis ausstellen und die Zeilen mit „verletzt“ ansehen |
-| Tag 2 bis 9 | jeden Abend den Einsatz umstellen, damit der Bot am nächsten Morgen handelt (nächster Abschnitt) |
+| Tag 1 bis 7 | jeden Abend den Einsatz umstellen, damit der Bot am nächsten Morgen handelt (nächster Abschnitt). Das und drei der vier Störungen soll der Server selbst machen: PR #52 |
 | dazwischen | die vier Störungen, höchstens eine am Tag |
 | nach Tag 20 | letztes Zeugnis hier eintragen. Dilara entscheidet |
 
