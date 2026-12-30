@@ -895,5 +895,75 @@ def test_50_fremdes_konto_und_das_depot_klemmt():
     assert trade(e, AAA) and not fremd.gesendet, (geschlossen(e), fremd.gesendet)
 
 
+def test_51_alter_eintrag_verhindert_den_kauf():
+    """Der Mensch hat seine Aktien laengst verkauft, aber der Titel steht noch in eigene_bestaende.json. Der Bot kauft ihn nicht und sagt einmal,
+    woran es liegt. Ist der Eintrag weg, kauft er im naechsten Durchlauf"""
+    x = kaufsignal()
+    eintragen(x.e, {AAA: 3.0})
+    for _ in range(5):
+        x.e._tick(x.st)
+        UHR.vor(minutes=1)
+    assert not x.b.gesendet and trade(x.e, AAA) is None, x.b.gesendet
+    assert gemeldet(f"kein Kauf von {AAA}") == 1 and gemeldet("bitte den Eintrag löschen") == 1, MELDUNGEN
+    eintragen(x.e, {})
+    x.e._tick(x.st)
+    assert len(x.b.kaeufe()) == 1 and trade(x.e, AAA), x.b.gesendet
+
+
+def test_52_stop_nachziehen_nach_dem_eintragen():
+    """Der Kurs steigt, der Bot will seinen Stop im Markt hoeher setzen. Hat ein Mensch gerade eine eigene Aktie im selben Titel eingetragen,
+    wartet er damit zehn Minuten, denn dann hat der Mensch dort eben gehandelt. Betrifft der Eintrag einen anderen Titel, wartet er nicht"""
+    for eigene, wartet in (({AAA: 1.0}, True), ({"BBB_US_EQ": 1.0}, False)):
+        frisch()
+        b, e = position()
+        eintragen(e, eigene)
+        b.depot[AAA][0] += eigene.get(AAA, 0.0)
+        b.titel[AAA]["kurs"] = 106.0
+        minuten(e, 8)
+        assert (b.stops(AAA)[0]["stopPrice"] == 94.72) == wartet, (eigene, b.stops(AAA))
+        minuten(e, 4)
+        stop, = b.stops(AAA)
+        assert stop["stopPrice"] > 99 and stop["quantity"] == -1.0 and not verkauft(b), (eigene, stop)
+
+
+def test_53_eben_dazugekauft_und_noch_nicht_eingetragen():
+    """Der Bot haelt 2 Aktien, der Stop im Markt ist ausgeschaltet. Ein Mensch kauft 3 im selben Titel, und weder die Historie noch
+    eigene_bestaende.json zeigen das schon. Faellt gleich danach der Kurs, wartet der Bot mit dem Verkauf, bis der Kauf drei Minuten her ist.
+    Ist er schon laenger her, hatte der Mensch vorher eine eigene eingetragen, oder ist es der Kill-Switch, wartet er nicht. Verkauft werden
+    genau die 2 des Bots"""
+    ohne = {**S, "swing_broker_stop_enabled": False}
+    for her, eigene, kill, wartet in ((1, 0.0, False, True), (5, 0.0, False, False), (1, 1.0, False, False), (1, 0.0, True, False)):
+        b, e, _ = beide([], [1.0, {AAA: 1.0}, ...] if eigene else [], st=ohne)
+        mensch(b, 3.0)["um"] += 1800
+        minuten(e, her, ohne)
+        b.titel[AAA]["kurs"] = 90.0
+        if kill:
+            e.kill()
+        else:
+            e._tick(ohne)
+        assert verkauft(b) == ([] if wartet else [2.0]), (her, eigene, kill, verkauft(b))
+        if not kill:
+            UHR.vor(minutes=1)
+            minuten(e, 3, ohne)
+        assert verkauft(b) == [2.0] and b.menge(AAA) == 3.0 + eigene and trade(e, AAA) is None, (her, eigene, kill, verkauft(b))
+
+
+def test_54_alles_verkaufen_und_der_erste_versuch_wird_abgelehnt():
+    """Kill-Switch mit „alles verkaufen“: 2 Aktien sind vom Bot, eine gehoert einem Menschen. Den ersten Verkauf lehnt Trading 212 ab: Die Aktien
+    sind erst sechs Sekunden nach dem Storno des Stops frei, oder der Mensch hat eben 2 verkauft, und die Historie zeigt es noch nicht. Mal
+    steht in der Ablehnung, wie viele da sind, mal nicht. Der zweite Versuch passt, und am Ende ist alles weg"""
+    for eben_verkauft, text, versuche in ((False, None, [2.0, 2.0, 1.0]), (True, None, [2.0, 1.0]),
+                                          (True, "selling-equity-not-owned, owned: 1.0", [2.0, 1.0])):
+        frisch()
+        b, e = position(2.0, eigene=1.0)
+        b.freigabe_s = 6.0
+        if eben_verkauft:
+            mensch(b, -2.0)["um"] += 1800
+        if text:
+            b.stoere("POST", "/market", (400, text))
+        r = e.kill(liquidate_all=True)
+        assert verkauft(b) == versuche and not b.depot and not r["errors"] and trade(e, AAA) is None, (text, verkauft(b), b.depot, r)
+
+
 if __name__ == "__main__":
     alle(globals(), "weitere Ablaeufe im Swing-Teil")

@@ -449,7 +449,8 @@ def test_18_fuenf_minuten_kurse():
 
 def test_19_papier_einmal_am_tag_pruefen():
     """Vor der ersten Order des Tages prueft der Bot, ob der Ticker der richtige ETF ist. Danach braucht er die Liste von Trading 212 an
-    diesem Tag nicht mehr. Am naechsten Tag schon: Ohne sie handelt er nicht, und abends steht das in der Meldung."""
+    diesem Tag nicht mehr. Am naechsten Tag schon: Ohne sie handelt er nicht, und abends steht das in der Meldung. Kommt sie waehrend der
+    Pruefung zurueck, haelt er den ETF nicht fuer unbekannt, sondern kauft im naechsten Durchlauf."""
     with zwei_etfs() as w:
         Zwei.soll = {ETF: 0.3, ETF2: 0.2}; w.tick()
         assert len(w.b.orders) == 1
@@ -457,6 +458,9 @@ def test_19_papier_einmal_am_tag_pruefen():
         assert len(w.b.orders) == 2, "zwischen zwei Schritten faellt die Liste aus: der zweite geht trotzdem raus"
         Zwei.soll = {ETF: 0.0, ETF2: 0.0}; w.am("2027-01-13 10:00", 3); w.am("2027-01-13 17:01")
         assert len(w.b.orders) == 2 and meldung("Grund: Die Instrumentenliste von Trading 212 ist nicht abrufbar"), MELDUNGEN
+    w = Welt(); echt, w.b.get_instrument_metadata = w.b.get_instrument_metadata, lambda tk: None; w.tick()
+    w.b.get_instrument_metadata = echt; w.tick()
+    assert w.orders == [1.66] and not meldung("unbekannt"), (w.orders, MELDUNGEN)
     print("OK 19: das Papier wird einmal am Tag geprueft")
 
 
@@ -1296,17 +1300,22 @@ def test_82_noch_einmal_gedrueckt():
 
 def test_83_nur_der_vergessene_wird_nachgetragen():
     """In der Historie stehen zwei Verkaeufe, deren Nummern der Bot nicht kennt. Der erste ist laengst gebucht: Damals ging die Antwort
-    verloren und spaeter auch die Zustandsdatei. Der zweite ist ein halb ausgefuehrter Notverkauf, den er vergessen hat. Nachgetragen
-    wird nur der zweite. Auch auf einem kleinen Konto mit weniger als einem Stueck wird ein gebuchter Verkauf nicht noch einmal gebucht."""
+    verloren, die Historie zeigte ihn auch am naechsten Tag noch nicht, also hat das Depot entschieden. Der zweite ist ein halb ausgefuehrter
+    Notverkauf, den er vergessen hat, und auch die Zustandsdatei ist weg. Nachgetragen wird nur der zweite. Auch auf einem kleinen Konto mit
+    weniger als einem Stueck wird ein gebuchter Verkauf nicht noch einmal gebucht."""
+    def spaet_in_der_historie(w):
+        w.b.plan, w.b.historie_nach = ["ok", "unklar_da"][-len(w.b.pos):], 1e9; w.am("2027-01-13 10:00", 4); morgen(w)
+        for zeile in w.b.historie:
+            zeile["sichtbar_ab"] = 0.0
+        w.b.historie_nach = 0.0
     with zwei_etfs() as w:
-        Zwei.soll = {ETF: 0.5, ETF2: 0.3}; w.tick(4); Zwei.soll = {ETF: 0.35, ETF2: 0.0}
-        w.b.plan = ["ok", "unklar_da"]; w.am("2027-01-13 10:00", 4)
+        Zwei.soll = {ETF: 0.5, ETF2: 0.3}; w.tick(4); Zwei.soll = {ETF: 0.35, ETF2: 0.0}; spaet_in_der_historie(w)
         assert [(o["ticker"], round(o["stueck"], 6)) for o in w.b.orders[2:]] == [(TK2, -3.0), (TK, -1.5)] and w.journal == 3.5, w.b.orders
         vergessen(w, "teil", *["abgelehnt"] * 9); (w.ordner / "etf_modus.json").unlink(); w.neustart()
         assert w.journal == 3.5 and w.broker == 1.75
         Zwei.soll = {ETF: 0.175, ETF2: 0.0}; w.tick(5)
         assert w.journal == 1.75 and sorted(w.verkauft()) == [(1.5, 100.0), (1.75, 100.0), (3.0, 100.0)], w.verkauft()
-    w = halten("mitte", bar=100.0); w.b.plan = ["unklar_da"]; w.tick(3); (w.ordner / "etf_modus.json").unlink(); w.neustart(); w.tick(3); w.gleich()
+    w = halten("mitte", bar=100.0); spaet_in_der_historie(w); (w.ordner / "etf_modus.json").unlink(); w.neustart(); w.tick(3); w.gleich()
     assert w.journal == 0.17 and w.verkauft() == [(0.33, 100.0)] and not meldung("nachgetragen"), (w.verkauft(), MELDUNGEN)
     print("OK 83: ein laengst gebuchter Verkauf ohne Nummer wird nicht noch einmal gebucht")
 
@@ -3509,6 +3518,33 @@ def test_226_zwei_gleich_grosse_verkaeufe_kurz_nacheinander():
         assert w.journal == w.broker == 2.5 and w.verkauft() == [(2.5, 100.0)], (w.journal, w.broker, w.verkauft())
         assert not w.sperre.exists() and not meldung("unbekannte Stücke"), MELDUNGEN
     print("OK 226: zwei gleich grosse Verkaeufe kurz nacheinander -> gebucht wird nur der, den es gab")
+
+
+def test_227_kill_ohne_depot_verkauft_nicht_zweimal():
+    """Wie in 210: Offen ist, wessen 2 Stueck fehlen, 4 gehoeren dem Menschen, und das Depot kommt leer an oder gar nicht. Diesmal geht der Notverkauf
+    sofort durch und steht gleich in der Historie. Der Kill-Switch sieht danach noch einmal nach, was uebrig ist. Verkaufen darf er davon
+    nichts mehr, es koennten die Stuecke des Menschen sein. Er nennt den Rest."""
+    for leer in (False, True):
+        for berichtigt, verkauft in ((None, 3.0), (6.0, 1.0)):
+            w = gefragt(halten())
+            if berichtigt is not None:
+                w.eigene(berichtigt)
+            w.b.get_portfolio = (lambda: []) if leer else nicht_erreichbar
+            zu, fehler, _ = druecken(w)
+            assert w.orders == [5.0, -2.0, -verkauft] and not zu, (leer, berichtigt, w.orders, zu)
+            assert any(f"{5.0 - verkauft:g} Stück sind NICHT verkauft" in f for f in fehler), (leer, berichtigt, fehler)
+    print("OK 227: Kill-Switch ohne Depot bei offener Frage -> ein Verkauf, auch wenn er gleich durchgeht")
+
+
+def test_228_bis_zum_abend_war_der_bestand_unklar():
+    """Heute will der Bot verkaufen. Erst fehlen noch Kurse, dann zeigt das Depot bis zum Abend 2 Stueck zu wenig, und die Order-Historie antwortet
+    nicht. Kurz nach Handelsschluss ist alles wieder da. Die Meldung am Abend nennt, woran es lag: am Bestand, nicht an den Kursen."""
+    w = halten("tief"); Boerse.datenstand = date(2027, 1, 11); w.tick(); Boerse.datenstand = None
+    w.b.pos[TK], w.b.historie_weg = (3.0, 100.0), True; w.tick(40, abstand=600)
+    assert w.orders == [5.0] and not meldung("heute nicht gehandelt"), MELDUNGEN
+    w.b.pos[TK], w.b.historie_weg = (5.0, 100.0), False; w.am("2027-01-13 17:01")
+    assert w.orders == [5.0] and meldung("Grund: Der Bestand im Depot ist noch nicht geklärt"), MELDUNGEN
+    print("OK 228: der Bestand war bis zum Abend unklar -> das steht in der Meldung")
 
 
 if __name__ == "__main__":
