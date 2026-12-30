@@ -5,7 +5,7 @@ Oliver will T3 wie ein Unternehmen aufbauen: Alle Abteilungen arbeiten an einem 
 
 ## Ziel
 **1 % Rendite pro Monat nach Gebühren, gemessen über 12 Monate, bei höchstens 20 % Rücksetzer.** Maßstab dazu: Calmar über 12 Monate besser als einfaches Halten des Index. Alles innerhalb der beschlossenen Risiko-Grenzen (0,75 % pro Trade, Kill-Switch 10 %, siehe `entscheidungen.md`). Mehr Risiko ist kein Weg zum Ziel, das entscheidet nur Dilara.
-3 % pro Monat (Ziel bis 2026-12-18) bleibt nur ein Fernziel, nach dem nicht aktiv gesucht wird, solange Hebel ausgeschlossen ist. Grund: `uebergaben/offen/2026-12-19-oliver-an-dilara-ziel-3-prozent.md`.
+3 % pro Monat (Ziel bis 2026-12-18) bleibt nur ein Fernziel, nach dem nicht aktiv gesucht wird, solange Hebel ausgeschlossen ist. Grund: `uebergaben/erledigt/2026-12-19-oliver-an-dilara-ziel-3-prozent.md`.
 
 ## Leitung
 Die Gründer Dilara und Oliver, je mit einem Head-Thread in T3. Die Leitung setzt Ziel und OKRs, bewertet Ergebnisse, plant den nächsten Schritt und verteilt die Ideen. Über echtes Geld (Bot starten oder stoppen, Live-Handel, Risiko) entscheidet nur die Leitung im direkten Gespräch, nie eine Abteilung.
