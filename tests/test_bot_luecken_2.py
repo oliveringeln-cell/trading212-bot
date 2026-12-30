@@ -2104,15 +2104,15 @@ def test_112_auch_kleine_aktiensplits():
     """Aus 0,55 Aktien werden bei einem Split 3 zu 2 genau 0,825. Der Rechner macht daraus aber den Faktor 1,4999999999999998, und das war dem Bot zu wenig. Auch 5
     zu 4, 4 zu 3, 6 zu 5, 11 zu 10 und das Zusammenlegen sind Splits: Journal und Stop ziehen mit, verkauft wird nichts. Sonst laege der Kurs unter dem
     alten Stop, der Bot verkaufte die alte Stueckzahl, und der Rest bliebe ohne Stop liegen. Der Einstand bei Trading 212 darf dabei etwas anders sein als der
-    im Journal, hier 1,5 %"""
+    im Journal, hier bis 1,5 %"""
     assert 0.825 / 0.55 < 1.5
-    for menge, neu, alt in ((0.55, 3, 2), (2.0, 5, 4), (3.0, 4, 3), (2.0, 6, 5), (2.0, 11, 10), (3.0, 2, 3), (2.0, 4, 5)):
+    for menge, neu, alt, mal in ((0.55, 3, 2, 1), (2.0, 5, 4, 1.015), (3.0, 4, 3, 1), (2.0, 6, 5, 1.015), (2.0, 11, 10, 1.015), (3.0, 2, 3, 1), (2.0, 4, 5, 0.985)):
         frisch()
         b, e = position(menge)
         for o in b.stops(AAA):
             o.update(status="CANCELLED", um=UHR.jetzt)
         danach, kurs = round(menge * neu / alt, 6), round(100.0 * alt / neu, 2)
-        b.depot[AAA], b.titel[AAA]["kurs"] = [danach, kurs * 1.015], kurs
+        b.depot[AAA], b.titel[AAA]["kurs"] = [danach, kurs * mal], kurs
         minuten(e, 3)
         t = trade(e, AAA)
         assert t and nah(t["quantity"], danach) and nah(t["stop_loss"], 95.0 * alt / neu) and not verkauft(b), (neu, alt, t, verkauft(b))
@@ -2122,8 +2122,9 @@ def test_112_auch_kleine_aktiensplits():
 
 def test_113_kauf_und_verkauf_von_hand_sind_kein_aktiensplit():
     """Ein Mensch kauft in der App einen kleinen oder groesseren Teil dazu, auch weit unter dem Einstand, oder er verkauft einen Teil. Dabei aendert sich der
-    eingesetzte Betrag, also ist es kein Split: Das Journal bleibt bei 2. Sonst hielte der Bot die Aktien des Menschen fuer seine und verkaufte sie mit"""
-    for dazu, zu in ((0.2, 100.0), (0.2, 45.0), (0.5, 60.0), (1.2, 60.0), (2.0, 80.0), (-0.2, 100.0), (-0.5, 100.0), (-1.0, 100.0)):
+    eingesetzte Betrag, also ist es kein Split: Das Journal bleibt bei 2. Sonst hielte der Bot die Aktien des Menschen fuer seine und verkaufte sie mit. Zuletzt
+    ein Split 10 zu 1, und am selben Tag kauft der Mensch 10 Stueck zu 10: Auch die gehoeren nicht dem Bot"""
+    for dazu, zu in ((0.2, 100.0), (0.2, 45.0), (0.5, 60.0), (1.2, 60.0), (2.0, 80.0), (-0.2, 100.0), (-0.5, 100.0), (-1.0, 100.0), (28.0, 100.0 / 28)):
         frisch()
         b, e = position(2.0)
         b.depot[AAA] = [2.0 + dazu, (200.0 + dazu * zu) / (2.0 + dazu) if dazu > 0 else 100.0]
