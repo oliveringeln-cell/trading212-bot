@@ -4,6 +4,7 @@ Nur von Dilara oder Oliver bestätigt. Neueste oben. Überholtes nicht löschen,
 
 | Datum | Wer | Entscheidung | Grund | Status |
 |---|---|---|---|---|
+| 2026-12-30 | Dilara (im Chat) | Rechnungen auf Dilaras Mac nutzen höchstens **30 % der Kapazität** (höchstens 3 Prozesse, `nice -n 15 taskpolicy -c background`). Ersetzt für den Mac „höchstens die Hälfte der Kerne“ aus der Arbeitsteilung | Der Mac ist auch die Live-Maschine und Dilaras Arbeitsrechner | gilt |
 | 2026-12-30 | Oliver (im Chat: „Ja übung“) | **Übungsbot auf Olivers PC starten**, nur Spielgeld im Übungskonto. Um 12:57 gestartet | Echter Order-Weg, bevor irgendwo echtes Geld handelt | gilt |
 | 2026-12-30 | Oliver (im Chat: „ja server“) | **Übungsbot auf dem Server einrichten** und danach vom PC dorthin umziehen, nur Spielgeld | Ziel bis 2027-01-03: sauberer Bot auf dem Server | gilt. Echtes Geld bleibt Dilaras Entscheidung |
 | 2026-12-30 | Dilara (im Chat) | **Ja zu PR #43** (enthält #30, #35, #36, #38, #40). Merge, sobald Oliver ihn aus dem Entwurf nimmt und die Tests grün sind. **Danach Mac-Live-Bot auf diesen Stand aktualisieren und neu starten** (vorher `tests/alle.py`). Gleiche Taktik und Risikowerte | Absicherung vor 2027-01-06, Server-Übungslauf mit genau diesem Stand | gilt |
