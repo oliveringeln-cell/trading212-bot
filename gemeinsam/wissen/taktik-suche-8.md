@@ -254,14 +254,14 @@ Beim späteren Handel ist die Messlatte bis 2020 der Rücksetzer von A um 9 Uhr,
 
 | | Gebühr im Jahr | Größe | Geld-Brief-Spanne am 30.12.2026 | Vorsprung ab 2021 mit echten Kursen / wie oben gerechnet | seit |
 |---|---|---|---|---|---|
-| `IB1T` iShares | 0,15 % bis Ende 2027, dann 0,25 % | 1.118 Mio. € | 0,11 % | −0,129 / −0,132 | März 2025 |
-| `BTCE` Bitwise Physical | 2,00 % | 489 Mio. € | 0,25 % | −0,103 / −0,097 | nur 32 Tage, November 2026 |
+| `IB1T` iShares | 0,15 % bis Ende 2027, dann 0,25 % | 1.118 Mio. € | 0,10 % | −0,129 / −0,132 | März 2025 |
+| `BTCE` Bitwise Physical | 2,00 % | 489 Mio. € | 0,26 % | −0,103 / −0,097 | nur 32 Tage, November 2026 |
 | `21BC` 21Shares Core | 0,10 % bis Juni 2027, dann 0,21 % | 395 Mio. € | 0,15 % | −0,009 / +0,021 | Juli 2022 |
 | `VBTC` VanEck | 1,00 % | 324 Mio. € | 0,12 % | −0,030 / −0,031 | Januar 2021 |
-| `BTC1` Bitwise Core | 0,05 % bis Ende 2026, dann 0,08 % | 146 Mio. € | 0,24 % | −0,127 / −0,115 | August 2024 |
+| `BTC1` Bitwise Core | 0,05 % bis Ende 2026, dann 0,08 % | 146 Mio. € | 0,25 % | −0,127 / −0,115 | August 2024 |
 
 - **Unsere Rechnung trifft die echten Papiere.** Der Vorsprung weicht höchstens um 0,03 Punkte ab, die Bewegung eines Tages in der Mitte um 0,3 bis 0,4 %. Yahoo und Bitstamp messen nicht in derselben Sekunde.
-- **Unsere Kosten waren vorsichtig.** Einmal kaufen und wieder verkaufen kostet etwa die Spanne, gerechnet haben wir mit 0,3 %. Gemessen ist sie aber nur an einem Tag, 11:06 bis 13:26 Uhr alle fünf Minuten (Mitte aus mindestens 28 Werten je Papier, Kurse von Yahoo). Um 9 Uhr, wenn die Regel handelt, ist sie vermutlich größer.
+- **Unsere Kosten waren vorsichtig.** Einmal kaufen und wieder verkaufen kostet etwa die Spanne, gerechnet haben wir mit 0,3 %. Gemessen ist sie aber nur an einem Tag, 11:06 bis 14:01 Uhr alle fünf Minuten (Mitte aus mindestens 35 Werten je Papier, Kurse von Yahoo). Um 9 Uhr, wenn die Regel handelt, ist sie vermutlich größer.
 
 ## Wie gut sind die Daten?
 
