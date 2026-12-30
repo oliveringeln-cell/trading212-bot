@@ -37,7 +37,7 @@ def test_02_ein_euro_und_das_depot_kommt_leer_an():
 
 
 # ================================================================ Vergessene Verkaeufe
-def test_04_vergessener_verkauf_und_zwei_neustarts():
+def test_03_vergessener_verkauf_und_zwei_neustarts():
     """Der Bot hat seinen Notverkauf vergessen, die Order wartet noch. Nach dem Neustart findet er sie. In derselben Minute wird sie ausgefuehrt, und das
     Programm startet noch einmal neu. Depot und Historie zeigen den Verkauf erst nach 100 Sekunden. Dass es die Order gibt, steht da schon in der
     Zustandsdatei: Der Bot wartet und verkauft nicht noch einmal 5, das waeren die des Menschen"""
@@ -45,11 +45,11 @@ def test_04_vergessener_verkauf_und_zwei_neustarts():
     w.b.depot_nach = w.b.historie_nach = 100.0
     w.b.ausfuehren(); w.neustart(); w.tick(6)
     assert w.b.nr == 2 and vom_bot(w) == 0.0 and w.broker == 7.0 and not w.lose, (w.orders, w.journal)
-    print("OK 04: ein wiedergefundener Verkauf wird sofort gemerkt")
+    print("OK 03: ein wiedergefundener Verkauf wird sofort gemerkt")
 
 
 # ================================================================ Kill-Switch
-def test_05_kill_waehrend_der_bot_auf_antwort_wartet():
+def test_04_kill_waehrend_der_bot_auf_antwort_wartet():
     """Der Mensch hat die 5 Stueck des Bots verkauft, seine 4 liegen noch da. Der Bot hat danach gefragt und noch keine Antwort. Inzwischen hat der
     Mensch 5 fuer sich gekauft und nicht eingetragen. Beim Kill-Switch kommt das Depot fuenf Sekunden lang leer an. Damals lag vom Bot nichts mehr da:
     Er ist sofort fertig und sagt, was fehlt. Wartete er auf das Depot, hielte er die neuen 5 des Menschen fuer seine und verkaufte sie"""
@@ -60,10 +60,10 @@ def test_05_kill_waehrend_der_bot_auf_antwort_wartet():
     w.b.get_portfolio = lambda: depot() if Uhr.jetzt >= bis else []
     zu, fehler, dauer = druecken(w)
     assert w.b.nr == 1 and w.broker == 9.0 and not zu and dauer < 5 and "5 Stück sind NICHT verkauft" in str(fehler), (w.orders, zu, fehler, dauer)
-    print("OK 05: Kill-Switch bei offener Frage -> neue Stuecke des Menschen bleiben")
+    print("OK 04: Kill-Switch bei offener Frage -> neue Stuecke des Menschen bleiben")
 
 
-def test_06_kill_waehrend_der_ersten_suche():
+def test_05_kill_waehrend_der_ersten_suche():
     """Gleich nach dem Start sucht der Bot nach vergessenen Verkaeufen. Genau dabei drueckt jemand den Kill-Switch. Der Durchlauf hoert auf, ohne zu
     stolpern und ohne selbst zu verkaufen: Das macht der Kill-Switch"""
     w = halten("tief"); w.neustart(); historie = w.b.get_order_history
@@ -74,7 +74,7 @@ def test_06_kill_waehrend_der_ersten_suche():
     w.b.get_order_history = gedrueckt
     w.tick()
     assert w.b.nr == 1 and w.journal == 5.0, w.orders
-    print("OK 06: Kill-Switch waehrend der ersten Suche -> der Durchlauf hoert einfach auf")
+    print("OK 05: Kill-Switch waehrend der ersten Suche -> der Durchlauf hoert einfach auf")
 
 
 @contextlib.contextmanager
@@ -87,7 +87,7 @@ def stirbt_nach(name):
         yield
 
 
-def test_07_kill_nach_einem_absturz_beim_eintragen():
+def test_06_kill_nach_einem_absturz_beim_eintragen():
     """Der Kauf steht im Journal, da stirbt das Programm: In der Zustandsdatei gilt er noch als offen. Nach dem Neustart drueckt jemand den Kill-Switch,
     Trading 212 antwortet nicht, und der Verkauf geht unterwegs verloren. Zwanzig Minuten spaeter drueckt er noch einmal, jetzt kommt das Depot leer an.
     Der Verkauf ist nirgends zu finden, also geht er noch einmal raus. Dafuer muss der Bot wissen, dass der Kauf damals schon im Journal stand. Sonst
@@ -103,20 +103,20 @@ def test_07_kill_nach_einem_absturz_beim_eintragen():
     w.b.historie_weg, w.b.get_portfolio = False, lambda: []
     Uhr.weiter(1200); zu, fehler, _ = druecken(w)
     assert w.orders == [5.0, -5.0] and zu == [TK] and not w.lose, (w.orders, w.b.nr, zu, fehler)
-    print("OK 07: Kill-Switch nach einem Absturz beim Eintragen -> der verlorene Verkauf geht noch einmal raus")
+    print("OK 06: Kill-Switch nach einem Absturz beim Eintragen -> der verlorene Verkauf geht noch einmal raus")
 
 
-def test_10_frage_offen_und_der_mensch_hat_mehr_eingetragen_als_da_ist():
+def test_07_frage_offen_und_der_mensch_hat_mehr_eingetragen_als_da_ist():
     """Der Mensch hat 4 eigene eingetragen und verkauft dann 6 Stueck: die 5 des Bots und eine eigene. Im Depot liegen noch 3. Sicher dem Bot gehoert
     davon nichts mehr, das Dashboard zeigt also 0 % und keinen negativen Anteil"""
     w = mit_eigenen(halten()); mensch(w, -6.0); gezeigt = []
     for _ in range(14):
         w.tick(); gezeigt.append(w.anzeige()["reason"])
     assert w.zustand["frage"] == TK and any("heute 0%" in x for x in gezeigt) and not any("heute -" in x for x in gezeigt), gezeigt
-    print("OK 10: weniger da als eingetragen -> die Anzeige wird nicht negativ")
+    print("OK 07: weniger da als eingetragen -> die Anzeige wird nicht negativ")
 
 
-def test_11_kill_kauf_gebucht_und_der_verkauf_wartet_noch():
+def test_08_kill_kauf_gebucht_und_der_verkauf_wartet_noch():
     """Der Bot haelt ein Stueck, der Mensch 2. Eben hat der Bot noch eins gekauft, das zeigen weder Depot noch Historie. Der Kill-Switch verkauft das erste,
     die Order wartet. Jetzt steht der Kauf in der Historie und wird gebucht. Das Depot von eben ist damit zu alt: Dort fehlt das neue Stueck, und das
     saehe aus, als waere der Verkauf schon durch. Der Bot fragt es neu ab und sagt am Ende, dass der Verkauf noch wartet"""
@@ -138,24 +138,24 @@ def test_11_kill_kauf_gebucht_und_der_verkauf_wartet_noch():
     zu, fehler, _ = druecken(w)
     assert w.orders == [1.0, 1.0, -1.0] and len(w.b.offen) == 1, (w.orders, w.b.offen)
     assert not zu and "Verkauf von 1 Stück ist schon unterwegs" in str(fehler) and w.journal > 0, (zu, fehler, w.journal)
-    print("OK 11: Kill-Switch, ein Verkauf wartet noch -> er gilt nicht als erledigt")
+    print("OK 08: Kill-Switch, ein Verkauf wartet noch -> er gilt nicht als erledigt")
 
 
 # ================================================================ Grenzen
-def test_08_genau_der_mindestbetrag():
+def test_09_genau_der_mindestbetrag():
     """Die kleinste Order steht auf 500 Euro, und genau so viel will der Bot kaufen: Die Order geht raus"""
     w = Welt(swing_min_order_value=500.0); Boerse.lage = "hoch"; w.tick()
     assert w.orders == [5.0] and not meldung("Order zu klein"), (w.orders, MELDUNGEN)
-    print("OK 08: eine Order ueber genau den Mindestbetrag geht raus")
+    print("OK 09: eine Order ueber genau den Mindestbetrag geht raus")
 
 
-def test_09_ab_17_uhr_zaehlt_der_naechste_handelstag():
+def test_10_ab_17_uhr_zaehlt_der_naechste_handelstag():
     """Eine Order von 17:00 schafft es vielleicht nicht mehr vor Boersenschluss, sie wird spaetestens am naechsten Handelstag ausgefuehrt. So lange muss
     der Bot auf sie warten. Eine von 16:59 gilt noch fuer denselben Tag, eine vom Freitag um 17:00 bis Montag"""
     for tag, uhrzeit, soll in (("2027-01-12", "16:59", "2027-01-12"), ("2027-01-12", "17:00", "2027-01-13"), ("2027-01-15", "17:00", "2027-01-18")):
         wann = datetime.strptime(f"{tag} {uhrzeit}", "%Y-%m-%d %H:%M").replace(tzinfo=BERLIN).timestamp()
         assert em.EtfModus._handelstag_ab(wann).isoformat() == soll, (tag, uhrzeit)
-    print("OK 09: ab 17 Uhr gilt eine Order fuer den naechsten Handelstag")
+    print("OK 10: ab 17 Uhr gilt eine Order fuer den naechsten Handelstag")
 
 
 if __name__ == "__main__":
