@@ -23,7 +23,7 @@ Stand: 2026-12-18 · Auftrag Oliver („Heute ist Research Day“) · Ausgewerte
 | Order-Anfragen sind **nicht idempotent**: Wiederholung nach Timeout kann doppelt ordern | API-Doku |
 | API-Schlüssel kann an eine IP gebunden sein. Ändert sich die Heim-IP, wird abgelehnt. Demo und Live haben getrennte Schlüssel | Video Yuyin 2026-08-16, ungeprüft gegen Doku |
 
-Ungeprüft: Zinsen auf USD, Steuer auf Währungsgewinne, Höhe des Spreads bei EUR-ETFs, Handel außerhalb der Kernzeit per API, ob Trading 212 seit 2026 Abgeltungsteuer automatisch abführt (Quellen widersprechen sich).
+Ungeprüft: Zinsen auf USD, Steuer auf Währungsgewinne, Handel außerhalb der Kernzeit per API. Geklärt am 2026-12-30: Trading 212 führt die Abgeltungsteuer seit dem 2026-01-05 automatisch ab (`steuern-trading212.md`). Den Spread der EUR-ETFs messen wir seit dem 2026-12-30 (Zeile „Spread von SXRV“ in `../aufgaben.md`).
 
 **Lösungswege für die FX-Kosten**, Reihenfolge nach Aufwand:
 1. EUR-UCITS-ETFs auf S&P 500 und Nasdaq-100. Geht heute über die API, Kosten nur Spread. Prüfung in der App: Dilara (Gameplan Aufgabe 3).
