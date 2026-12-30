@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WURZEL))
 import httpx
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 from app.kalender import xetra_offen
 
