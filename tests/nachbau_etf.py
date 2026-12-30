@@ -21,7 +21,8 @@ Der Nachbau fuehrt Buch, wem jedes Stueck gehoert (Bot oder Mensch). Daraus folg
   R8  nach dem Ende aller Stoerungen und der Freigabe durch den Menschen kommt der Bot wieder auf sein Ziel (nichts haengt)
   R9  liegt beim Broker etwas, das der Bot gekauft hat und nicht kennt, dann gab es dazu eine Meldung
   R10 keine Programmfehler (TypeError, KeyError ...) im Durchlauf
-  R11 liegt der Anteil drei Tage in Folge weiter als die Schwelle neben dem Ziel, dann gab es dazu eine Meldung"""
+  R11 liegt der Anteil drei Tage in Folge weiter als die Schwelle neben dem Ziel, dann gab es dazu eine Meldung
+  R12 hat der Bot nach einem Verkauf von Hand gemeldet, dass er erst nach Freigabe wieder kauft, dann kauft er vorher auch nicht"""
 from __future__ import annotations
 
 import os
@@ -746,6 +747,7 @@ class Lauf:
         self.etf_weg_bis = None
         self.daneben = 0
         b.journal = lambda: self.w.journal
+        self.freigegeben = 0.0                              # wann der Mensch zuletzt order_unklar.json geloescht hat
         self.schon_gewarnt = set()
         self.verstoesse = []
         self.statistik = Counter()
@@ -769,6 +771,8 @@ class Lauf:
                 self.bruch("R2", f"Kauf {q:g} zu {k}: danach {wert:.2f} € im ETF, erlaubt {soll:.1%} von {kapital:.2f} = {soll * kapital:.2f}")
             if w.e._stop_event.is_set() or w.e._pause_event.is_set():
                 self.statistik["kauf trotz pause/stop (Rennen)"] += 1
+            if any(s > self.freigegeben and "kauft erst nach Freigabe wieder" in x for s, _, x in w.meldungen):
+                self.bruch("R12", f"Kauf {q:g}, obwohl der Mensch den Verkauf von Hand noch nicht freigegeben hat")
         else:
             offen = sum(abs(x["quantity"]) - x["filled"] for x in b.offen() if x["quantity"] < 0)
             kill = threading.current_thread() is not threading.main_thread() or w.e._stop_event.is_set()
@@ -962,6 +966,7 @@ class Lauf:
             if w.zustand.get("frage"):
                 w.b.genommen = 0.0                          # „die des Bots sind verkauft“: Was er ab jetzt kauft, gehoert ihm
             w.sperre.unlink(missing_ok=True); w.b.notiz("MENSCH loescht order_unklar.json")
+            self.freigegeben = Rechner.wahr()
         wache = w.ordner / "equity_guard.json"
         if state_file.lesen(wache)[1].get("halted") and (sofort or self.z.random() < 0.15):
             wache.unlink(); w.b.notiz("MENSCH loescht equity_guard.json")
