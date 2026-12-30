@@ -1,12 +1,14 @@
 # Mutationstests: Merken unsere Tests, wenn im Bot etwas kaputtgeht?
 
-Stand: 2026-12-30 · Oliver · Werkzeug `sim/mutation/` · Neue Tests `tests/test_bot_*.py` (PR #17, steckt in PR #30), `tests/test_etf_luecken.py` · **Lies auch:** `fallen.md`
+Stand: 2026-12-30 · Oliver · Werkzeug `sim/mutation/` · Neue Tests `tests/test_bot_*.py` (PR #17, steckt in PR #30), `tests/test_etf_luecken.py`, zweite Runde `tests/test_*_luecken_2.py` · **Lies auch:** `fallen.md`
 
 ## Kurz
 - Ein Programm hat 3.595 kleine Fehler in Kopien des Bots eingebaut. Unsere bisherigen Tests bemerkten **36 %**, mit den neuen Tests sind es **97 %**. Das gilt für den Bot mit PR #8 und den Tests aus PR #17. Bis beide gemergt sind, gilt auf `main` weiter der alte Wert.
 - Im Code, an dem direkt Geld hängt (Order, Stop, Größe, Not-Aus): von 38 % auf **99 %**, Ziel waren 90 %.
 - Beim Schreiben der Tests sind **23 echte Fehler im Bot** aufgefallen, 3 davon schwer. PR #19 (Bot-Härtung) und PR #26 beheben 22 davon, auch die 3 schweren. Der 23. (Nr. 17) bleibt mit Absicht: Freigegeben wird der Kill-Switch durch Löschen der Datei. Siehe [Gefundene Fehler](#gefundene-fehler-im-bot).
-- **ETF-Modus (30.12.2026):** von 69 % auf **87 %**. Der Rest ändert nach unserer Durchsicht nichts Wichtiges. Siehe [ETF-Modus](#etf-modus-und-nachträge-im-swing-teil).
+- **ETF-Modus (30.12.2026):** von 69 % auf **88 %**. Siehe [ETF-Modus](#etf-modus-und-nachträge-im-swing-teil).
+- **Order-Code im Swing-Teil, neu gemessen nach der Härtung (30.12.2026):** von 82 % auf **91 %**. Siehe [Zweite Runde](#zweite-runde).
+- **Was kein Test merkt, ist jetzt gegengelesen:** Von den Einstufungen „ändert nichts“ waren aus der ersten Runde 4 von 100 falsch, aus der zweiten 9 von 100. Dafür gibt es nun Tests. Dabei fielen zwei seltene Fehler im Bot auf (`fallen.md`, „gefunden 2026-12-30“).
 
 ## Was das ist
 Das Programm ändert je Versuch genau eine Stelle: `<` statt `<=`, Plus statt Minus, eine Zeile fehlt, eine Bedingung ist umgedreht. Danach laufen unsere Tests.
@@ -206,33 +208,81 @@ Stand 30.12.2026. 289 weitere Abläufe: `tests/test_etf_luecken.py` (231, ETF-Mo
 
 | Stelle | Fehler vorher | erwischt | Fehler jetzt | erwischt | gleichwertig |
 |---|---:|---:|---:|---:|---:|
-| **ETF-Modus gesamt** | 1956 | 69 % | 2516 | **87 %** | 321 |
+| **ETF-Modus gesamt** | 1956 | 69 % | 2516 | **88 %** | 306 |
 | Umschichten: Mengen, Reihenfolge, Handelsfenster (`_handeln`) | 119 | 71 % | 141 | **94 %** | 9 |
-| Order senden (`_order`) | 78 | 82 % | 79 | **92 %** | 6 |
-| Eintrag ins Journal (`_buchen`) | 122 | 66 % | 154 | **79 %** | 32 |
+| Order senden (`_order`) | 78 | 82 % | 79 | **94 %** | 5 |
+| Eintrag ins Journal (`_buchen`) | 122 | 66 % | 154 | **80 %** | 31 |
 | Ausgang einer Order klären (`_absicht_klaeren`) | 117 | 68 % | 164 | **90 %** | 16 |
 | … wenn sie nirgends zu finden ist (`_laut_bestand`) | 86 | 67 % | 99 | **88 %** | 12 |
-| Vergessene Orders suchen (`_vergessene_suchen`) | 103 | 46 % | 109 | **83 %** | 19 |
-| Depot und Journal vergleichen (`_bestand_pruefen`) | 92 | 71 % | 114 | **78 %** | 25 |
+| Vergessene Orders suchen (`_vergessene_suchen`) | 103 | 46 % | 109 | **84 %** | 17 |
+| Depot und Journal vergleichen (`_bestand_pruefen`) | 92 | 71 % | 114 | **79 %** | 24 |
 | Es fehlen Stücke (`_fehlbestand`) | 95 | 69 % | 117 | **91 %** | 10 |
 | Es liegt mehr da als erwartet (`_mehr_da`) | – | neu | 60 | **82 %** | 11 |
 | Kurs prüfen (`_kurs`) | 73 | 70 % | 75 | **84 %** | 12 |
 | Kill-Switch: Ablauf (`not_aus`) | 57 | 67 % | 63 | **92 %** | 5 |
-| Kill-Switch: Mengen (`_not_mengen`) | 92 | 55 % | 109 | **81 %** | 21 |
+| Kill-Switch: Mengen (`_not_mengen`) | 92 | 55 % | 109 | **84 %** | 17 |
 | Kill-Switch: Verkauf (`_not_verkauf`) | 29 | 48 % | 29 | **93 %** | 2 |
 | Kill-Switch: Antwort an den Menschen (`_not_bericht`) | 42 | 71 % | 47 | **89 %** | 5 |
-| **Swing-Teil gesamt** (17 Funktionen) | 696 | 72 % | 801 | **89 %** | 91 |
+| **Swing-Teil gesamt** (17 Funktionen) | 696 | 72 % | 801 | **89 %** | 87 |
 | Verkauf von Hand erkennen (`_handverkauf`) | 190 | 62 % | 250 | **80 %** | 49 |
 | Hat der Stop im Markt verkauft? (`_stop_hat_verkauft`) | 45 | 51 % | 47 | **87 %** | 6 |
 | Richtiges Konto? (`_konto_passt`) | 36 | 89 % | 77 | **95 %** | 4 |
 
-- **Gleichwertig:** Alle Fehler, die kein Test findet. Sie ändern am Ergebnis nichts oder nur etwas Unwichtiges, zum Beispiel `<` statt `<=` bei Kommazahlen oder eine Sekunde mehr Wartezeit. Jeder ist einzeln begründet, gegengelesen hat das noch niemand. In diesen Prozentzahlen zählen sie als nicht erwischt, in der Tabelle oben sind solche Fehler herausgerechnet. Die Liste liegt bei Oliver und muss noch nach `sim/mutation/gleichwertig.json`.
+- **Gleichwertig:** Alle Fehler, die kein Test findet. Sie ändern am Ergebnis nichts oder nur etwas Unwichtiges, zum Beispiel `<` statt `<=` bei Kommazahlen oder eine Sekunde mehr Wartezeit. Jeder ist einzeln begründet und gegengelesen (siehe [Zweite Runde](#zweite-runde)). In diesen Prozentzahlen zählen sie als nicht erwischt, in der Tabelle oben sind solche Fehler herausgerechnet. Die Liste liegt bei Oliver (`trading212-daten/pruefungen/testluecken-2/gleichwertig.json`) und muss noch nach `sim/mutation/gleichwertig.json`.
 - **Vorher:** Lauf auf GitHub vom 29.12., Bot-Stand `0a9da30` (PR #30), alle Tests von damals ohne die Zufallstests. **Jetzt:** ETF-Modus auf `0ab29f9`, Swing-Teil auf `a317c7a` (beides PR #35). Der Bot ist dazwischen gewachsen, deshalb sind es mehr Fehler.
-- **Zeilen, die sich danach bis `4fcce84` geändert haben:** 404 Fehler, 313 erwischt, 90 gleichwertig, 1 offen. Die Zeilen aus Teil 15 (`9c76a93`) sind nicht gemessen, alle Tests laufen dort aber grün.
+- **Zeilen, die sich danach bis `4fcce84` geändert haben:** 404 Fehler, 313 erwischt, 90 gleichwertig, 1 offen (den findet jetzt ein Test). Danach bis `33c327a`: 160 Fehler, 141 erwischt, 19 gleichwertig.
 - **Selbst nachmessen:** Den ETF-Modus kennt das Werkzeug erst mit dem Zweig `oliver/mutation-ziele`, sonst findet `--datei etf_modus.py` nichts.
 - **Neuen Ablauf schreiben:** Die Hilfen am Anfang von `test_etf_luecken.py` spielen Broker, Uhr, Kurse, einen Menschen in der App und Ausfälle nach. Ein Ablauf ist damit 3 bis 10 Zeilen lang.
 
+## Zweite Runde
+Stand 30.12.2026, Bot-Stand `33c327a` (PR #35). 116 neue Abläufe: `tests/test_bot_luecken_2.py` (104, Swing-Teil und Kill-Switch) und `tests/test_etf_luecken_2.py` (12), zusammen rund 15 Sekunden.
+
+**1. Die Liste „gleichwertig“ gegengelesen.** 475 Fehler in 303 Einträgen, jeder gegen den Code gehalten. 19 ändern doch etwas (15 im ETF-Modus, 4 im Swing-Teil), jeder hat jetzt einen Test. Woran es lag:
+- „Kommt genau so nicht vor“ stimmte nicht: Genau 1 Euro, genau 2,00 Euro und genau 17:00 Uhr kommen vor.
+- Der Kill-Switch läuft neben dem normalen Durchlauf. Was dort „vorher schon gesetzt“ ist, ist es für ihn nicht immer.
+- Zwei Fehler, die in `fallen.md` als behoben stehen, hätte niemand bemerkt, wenn sie zurückkommen.
+
+**2. Der Order-Code im Swing-Teil, neu gemessen.** Die große Tabelle oben ist der Stand vor der Härtung (PR #19), seitdem ist fast alles davon neu geschrieben. „Vorher“ heißt hier: mit allen Tests bis `33c327a`.
+
+| Bereich | Fehler | vorher erwischt | jetzt | gleichwertig |
+|---|---:|---:|---:|---:|
+| Order senden, Kauf | 826 | 85 % | **92 %** | 65 |
+| Größe, Kontostand, Wechselkurs | 185 | 80 % | **95 %** | 10 |
+| Kauf ohne Antwort, Kaufsperre | 317 | 67 % | **85 %** | 49 |
+| Verkauf | 572 | 77 % | **91 %** | 50 |
+| Stop im Markt | 422 | 82 % | **93 %** | 30 |
+| Abgleich mit dem Depot | 247 | 78 % | **86 %** | 35 |
+| Kill-Switch, Tagesgrenze, Pause | 435 | 80 % | **89 %** | 46 |
+| Ablauf, Einstieg, Kurse | 542 | 93 % | **95 %** | 25 |
+| ETF-Modus (nur geänderte Zeilen) | 105 | 90 % | **92 %** | 8 |
+| **gesamt** | 3651 | 82 % | **91 %** | 318 |
+
+Nicht dabei sind die feinsten Fehler, leicht verschobene Zahlen wie 601 statt 600 Sekunden.
+
+**3. Auch die eigenen Einstufungen noch einmal geprüft.** Von 333 waren 31 falsch, auch sie haben jetzt Tests. Die meisten fielen beim zweiten Lesen auf, der Rest in einem Vergleich: Ein Programm spielt 160 zufällige Abläufe (Kurse, Handel von Hand, Ausfälle, Neustarts, Kill-Switch) einmal mit und einmal ohne den Fehler und vergleicht Orders, Depot, Stops, Journal und Meldungen. 281 Fehler sind so geprüft (`zufall.py`, liegt bei Oliver neben der Liste), darunter 84 aus der ersten Runde. Auch dort fiel so noch eine falsche Einstufung auf, die beim Lesen richtig aussah: Der Kill-Switch hätte Stücke eines Menschen verkauft. Ein häufiger Denkfehler war „das räumt der nächste Durchlauf auf“: Kommt vorher ein Neustart oder der Kill-Switch, räumt niemand auf.
+
+Dieselben Zufallsabläufe ohne eingebauten Fehler, 1.390 Stück, prüfen auch den Bot selbst: Aktien eines Menschen, die sofort eingetragen waren, hat er nie verkauft, und keinen eigenen Rest vergessen. Ausgenommen ist der bekannte Fall, dass ein Mensch genau so viele verkauft, wie der Bot hat.
+
+**4. Die gefährlichsten Lücken, die jetzt zu sind.** Vorher hätte kein Test gemerkt, wenn der Bot
+- Stücke eines Menschen verkauft oder seinen Stop darauf legt, zum Beispiel nach einem Verkauf ohne Antwort, nach einem Neustart kurz nach dem Verkauf oder wenn die Zahl in `eigene_bestaende.json` nicht stimmt
+- einen Trade austrägt, obwohl die Aktie noch da ist, oder den Rest nach einem Teilverkauf ohne Stop vergisst
+- beim zweiten Versuch, einen Stop zu setzen, eine Kauf-Order daraus macht
+- nach dem Druck auf Kill-Switch oder Pause noch eine Order sendet
+- im Kill-Switch nach einem Fehler die nächste Aktie auslässt, oder die ETF-Anteile, wenn der ETF-Modus abstürzt
+- den Kill-Switch bei 10 % Verlust vergisst, weil sich seine Datei einmal nicht speichern ließ
+- nach dem Start mit zwei Durchläufen gleichzeitig handelt
+- im Trockenlauf echte Stops storniert
+
+**5. Was offen bleibt:**
+- Leicht verschobene Zahlen: rund 1.400 Fehler in diesen Funktionen, nicht gemessen.
+- Tageskerzen im Swing-Teil (`_swing_completed_bars`, `_swing_needs_refresh`, `_swing_validate_tickers`, `_swing_refresh_daily`, `_swing_next_earnings`, `_swing_attempted_today`): zuletzt mit PR #17 gemessen.
+- Alter Intraday-Modus und die Startwerte in `__init__`: nicht gemessen.
+- Der Zufallsvergleich fehlt noch für 74 Fehler der ersten Runde im Swing-Teil und für alle im ETF-Modus.
+- Ein fremder Blick auf die übrigen Einstufungen dieser Runde fehlt: Gelesen hat sie zweimal derselbe Agent. Sie stehen mit Grund in derselben Liste (`gegengelesen`: „neu gemessen“).
+
 ## Was im Geld-Code offen bleibt
+Gehört zur großen Tabelle oben (Stand `4816c94`, vor der Härtung).
+
 20 von 1.360 Fehlern, alle ohne Folgen für echtes Geld:
 
 | Stelle | Fehler | Warum kein Test |
@@ -286,5 +336,5 @@ In den übrigen Bereichen sind 103 offen. Fast alle sitzen in doppelten Absicher
 - PR #19 schreibt viel Order-Code neu. Nach dem Merge neu messen.
 - Trading 212 ist nachgebaut, nach der API-Doku. Verhält sich der echte Broker anders, merkt das kein Test. Das zeigt nur das Übungskonto.
 - Die Quote sagt, ob Änderungen am Code auffallen. Sie sagt nichts darüber, ob die Strategie Geld verdient.
-- Nicht geprüft: alter Intraday-Modus, Dashboard, `market_data.py`, die Schleife mit Start und Pause.
+- Nicht geprüft: alter Intraday-Modus, Dashboard, `market_data.py`.
 - Neue Dateien und Funktionen (z. B. aus PR #19 oder dem ETF-Modus) in `sim/mutation/ziele.py` eintragen, sonst werden sie nicht geprüft.
