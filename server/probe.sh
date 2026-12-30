@@ -212,6 +212,12 @@ wait $SPAETER
 muss grep -q "Start;.*Der Bot läuft wieder" $NOTIZEN
 bot status 0 | tee "$W/status.txt"
 muss grep -q "Bot: RUNNING" "$W/status.txt"
+for _ in $(seq 60); do                                                         # bis zum ersten Durchlauf nach dem Neustart meldet der Lesezugang zu Recht: steht
+  bot status 0 > "$W/status.txt"
+  if grep -q "letzter Durchlauf: vor" "$W/status.txt"; then break; fi
+  sleep 5
+done
+muss grep -q "letzter Durchlauf: vor" "$W/status.txt"
 
 schritt "lesezugang: ein eigener Schlüssel, der nur nachsehen darf"
 [ -x /usr/sbin/sshd ] || { sudo apt-get update -qq; sudo apt-get install -y -qq openssh-server >/dev/null; }
