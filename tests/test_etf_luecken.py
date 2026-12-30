@@ -137,6 +137,11 @@ def ersetzt(objekt, name, neu):
         setattr(objekt, name, echt)
 
 
+def morgen(w, mal=8):
+    """Weiter geht es am naechsten Handelstag um 10 Uhr. Erst dann entscheidet der Bot, was aus einer Order wurde, die nirgends zu finden ist."""
+    w.am((Uhr.jetzt + timedelta(days=1)).strftime("%Y-%m-%d 10:00"), mal)
+
+
 def stirbt(w, was=None):
     """Das Programm stirbt im naechsten Durchlauf (oder in `was`), an der Stelle aus w.b.plan: "absturz" gleich nach der Order,
     "absturz_davor" kurz vorher."""
@@ -745,7 +750,7 @@ def test_46_uhr_von_trading_212_geht_falsch():
     Haelfte."""
     for uhr in (-90, 90):
         w = Welt(); w.b.uhr = uhr; w.b.plan = ["unklar_teil"]; w.tick()
-        assert w.sperre.exists() and meldung("Findet er bis morgen nichts, entscheidet der Bestand im Depot")
+        assert w.sperre.exists() and meldung("Findet er bis zum nächsten Handelstag nichts, entscheidet der Bestand im Depot")
         w.tick(5)
         assert w.journal == 0.83 and w.b.nr == 1 and not w.sperre.exists(), (uhr, w.journal, w.b.nr)
     print("OK 46: Order ohne Antwort wird auch gefunden, wenn die Uhren verschieden gehen")
@@ -830,21 +835,24 @@ def test_52_depot_leer_waehrend_der_verkauf_wartet():
 
 def test_53_verkauf_kam_nie_an_trotz_kaufsperre():
     """Die Antwort auf den Verkauf ging verloren, er kam nie an. Zugleich gilt eine Kaufsperre zu einem anderen Titel. Die haelt den Verkauf
-    nicht auf: Nach gut zehn Minuten sendet der Bot ihn noch einmal, nicht erst morgen."""
+    nicht auf: Am selben Tag geht nichts mehr raus, am naechsten sendet der Bot ihn noch einmal."""
     w = halten("tief"); w.sperre.write_text(json.dumps({"gesperrt": True, "art": "kauf_unklar", "ticker": "AAPL_US_EQ"}), encoding="utf-8")
     w.b.plan = ["unklar_weg"]; w.tick(14)
+    assert w.orders == [5.0] and w.b.nr == 2, w.orders
+    morgen(w)
     assert w.orders == [5.0, -5.0] and not w.lose and w.sperre.exists(), w.orders
-    print("OK 53: ein verlorener Verkauf wird am selben Tag wiederholt, auch bei einer Kaufsperre")
+    print("OK 53: ein verlorener Verkauf wird am naechsten Tag wiederholt, auch bei einer Kaufsperre")
 
 
 def test_54_absturz_und_ein_mensch_kauft():
     """Der Bot stuerzt beim Kauf ab, die Order wurde ausgefuehrt, steht aber noch nicht in der Historie. Der Mensch kauft 3 Stueck desselben
-    ETF. Aus Depot und Historie folgt trotzdem noch am selben Tag: 1,66 gehoeren dem Bot."""
+    ETF. Aus Depot und Historie folgt am naechsten Tag trotzdem: 1,66 gehoeren dem Bot."""
     w = Welt(); w.b.plan, w.b.historie_nach = ["absturz"], 1e9
     stirbt(w)
     w.neustart(); w.b.historie_nach = 0.0; w.b.mensch(TK, 3.0); w.tick(14)
+    w.s["strategy_mode"] = "swing"; morgen(w)                                              # nur klaeren, nichts Neues senden
     assert w.journal == 1.66 and w.broker == 4.66 and w.b.nr == 1, (w.journal, w.broker, w.b.nr)
-    print("OK 54: Absturz beim Kauf und ein Kauf von Hand -> gebucht wird nur der eigene, am selben Tag")
+    print("OK 54: Absturz beim Kauf und ein Kauf von Hand -> gebucht wird nur der eigene")
 
 
 # ================================================================ Zustandsdatei und Journal
@@ -1455,7 +1463,7 @@ def verschollen(w, plan, davor=(), danach=(), eigene=0.0, berichtigt=None, spaet
 
 def test_95_verschollener_kauf_und_ein_mensch():
     """Beim Kauf stuerzt das Programm ab, und in der Order-Historie steht der Kauf nie. Im selben ETF handelt auch ein Mensch. Der Bot
-    rechnet dessen Orders heraus und weiss noch am selben Tag, ob sein Kauf ausgefuehrt wurde. Egal ist, ob das Depot die Orders des
+    rechnet dessen Orders heraus und weiss am naechsten Tag, ob sein Kauf ausgefuehrt wurde. Egal ist, ob das Depot die Orders des
     Menschen vorher schon zeigte, ob die Uhren gleich gehen und ob die Historie seine Orders zeigt, solange er seine Stueckzahl
     berichtigt."""
     faelle = (dict(danach=(3.0,)), dict(danach=(0.5,)), dict(danach=(3.0, -1.0)), dict(davor=(3.0,), spaet=60.0),
@@ -1465,9 +1473,11 @@ def test_95_verschollener_kauf_und_ein_mensch():
     for fall in faelle:
         for kam_an in (True, False):
             w = verschollen(Welt(), "absturz" if kam_an else "absturz_davor", **fall); w.tick(14)
+            assert w.zustand["absicht"] and not w.lose, "am selben Tag entscheidet der Bot nichts"
+            morgen(w)
             assert w.zustand["absicht"] is None, (fall, kam_an, w.zustand["absicht"])
             assert w.journal == vom_bot(w) == (1.66 if kam_an else 0.0), (fall, kam_an, w.journal)
-    w = verschollen(Welt(), "absturz", danach=(1.66,)); w.tick(14)                          # der Mensch kauft zufaellig genauso viel
+    w = verschollen(Welt(), "absturz", danach=(1.66,)); morgen(w)                          # der Mensch kauft zufaellig genauso viel
     assert w.journal == 1.66 and w.broker == 3.32
     print("OK 95: verschollener Kauf neben Orders eines Menschen -> der Bot bucht genau seine Stuecke")
 
@@ -1480,9 +1490,9 @@ def test_96_verschollener_verkauf_und_ein_mensch():
               dict(danach=(-1.0,), berichtigt=3.0, sichtbar=False), dict(danach=(2.0,), berichtigt=6.0, sichtbar=False))
     for fall in faelle:
         for kam_an in (True, False):
-            w = verschollen(mit_eigenen(halten("mitte")), "unklar_da" if kam_an else "unklar_weg", **{"eigene": 4.0, **fall}); w.tick(5)
-            assert w.zustand["absicht"] and w.journal == 5.0, "die ersten zehn Minuten entscheidet der Bot nichts"
-            w.tick(9)
+            w = verschollen(mit_eigenen(halten("mitte")), "unklar_da" if kam_an else "unklar_weg", **{"eigene": 4.0, **fall}); w.tick(14)
+            assert w.zustand["absicht"] and w.journal == 5.0, "am selben Tag entscheidet der Bot nichts"
+            morgen(w)
             assert w.zustand["absicht"] is None and w.journal == vom_bot(w), (fall, kam_an, w.journal, w.zustand["absicht"])
             assert not kam_an or w.b.nr == 2, (fall, w.orders)
     print("OK 96: verschollener Verkauf neben Orders eines Menschen -> gebucht wird nur, was wirklich verkauft ist")
@@ -1490,14 +1500,14 @@ def test_96_verschollener_verkauf_und_ein_mensch():
 
 def test_97_teilverkauf_und_notverkauf_ohne_beleg():
     """Der Bot verkauft 3,33 seiner 5 Stueck, eine Minute spaeter verkauft der Kill-Switch die uebrigen 1,67. Keiner von beiden steht je in
-    der Order-Historie, und das Depot zeigt sie erst nach zwei Minuten. Am Depot erkennt der Bot nach dem Neustart, welche ausgefuehrt
+    der Order-Historie, und das Depot zeigt sie erst nach zwei Minuten. Am Depot erkennt der Bot am naechsten Tag, welche ausgefuehrt
     wurden: beide, einer oder keiner."""
     for erster in (True, False):
         for zweiter in (True, False):
             w = mit_eigenen(halten("mitte")); w.b.depot_nach, w.b.historie_nach = 120.0, 1e12
             w.b.plan = ["unklar_da" if kam_an else "unklar_weg" for kam_an in (erster, zweiter)]; w.tick(); w.e.kill()
             assert w.b.nr == 3 and len(w.zustand["notverkauf"]) == 1 and w.zustand["absicht"], (w.b.nr, w.zustand)
-            w.neustart(); w.s["strategy_mode"] = "swing"; w.tick(16)                        # nur klaeren, nichts Neues senden
+            w.neustart(); w.s["strategy_mode"] = "swing"; w.tick(16); morgen(w)             # nur klaeren, nichts Neues senden
             assert not w.zustand["notverkauf"] and not w.zustand["absicht"] and w.b.nr == 3, w.zustand
             assert w.journal == vom_bot(w) == round(5.0 - 3.33 * erster - 1.67 * zweiter, 6), (erster, zweiter, w.journal, w.verkauft())
     print("OK 97: zwei Verkaeufe ohne Beleg -> das Depot zeigt, welcher ausgefuehrt wurde")
@@ -1511,7 +1521,7 @@ def test_98_notverkauf_ist_schon_gebucht():
         w = halten("mitte"); w.b.pos[TK] = (9.0, 100.0); w.b.plan, w.b.historie_nach = ["unklar_da" if kam_an else "unklar_weg"], 1e12; w.tick()
         w.b.historie_nach = 0.0; Uhr.weiter(180); w.e.kill()
         assert w.verkauft() == [(1.67, 100.0)] and w.journal == 3.33, w.verkauft()
-        w.neustart(); w.s["strategy_mode"] = "swing"; w.tick(14)
+        w.neustart(); w.s["strategy_mode"] = "swing"; w.tick(14); morgen(w)
         assert w.journal == vom_bot(w) and not w.zustand["absicht"] and w.b.nr == 3, (kam_an, w.journal, w.zustand["absicht"])
     print("OK 98: ein schon gebuchter Notverkauf erklaert nicht den verschollenen Teilverkauf")
 
@@ -1529,12 +1539,12 @@ def test_99_halb_ausgefuehrt_ohne_beleg():
 
 def test_100_depot_mal_leer_mal_nicht():
     """Der Verkauf aller Stuecke kam nie an. Trading 212 zeigt das Depot abwechselnd leer und richtig. Dass der ETF immer mal wieder fehlt,
-    beweist keinen Verkauf: Nur mehrmals direkt nacheinander zaehlt. Danach verkauft der Bot noch einmal."""
+    beweist keinen Verkauf: Nur mehrmals direkt nacheinander zaehlt. Am naechsten Tag verkauft der Bot noch einmal."""
     w = halten("tief"); w.b.plan = ["unklar_weg"]; w.tick()
     for leer in (True, True, True, True, False, True, True, True, True):
         w.b.stoerung = leer; w.tick()
     assert w.journal == 5.0 and not w.verkauft()
-    w.b.stoerung = False; w.tick(4)
+    w.b.stoerung = False; w.tick(4); morgen(w)
     assert w.orders == [5.0, -5.0] and w.verkauft() == [(5.0, 100.0)], w.orders
     print("OK 100: ein Depot, das ab und zu leer ankommt, gilt nicht als verkauft")
 
@@ -1563,12 +1573,16 @@ def test_102_teilkauf_und_journal_gesperrt():
 
 
 def test_103_notverkauf_neben_unklarem_kauf_kam_nie_an():
-    """Der Bot haelt 1,66 Stueck, ein weiterer Kauf ist unklar, und auch der Notverkauf des Kill-Switch kommt nie an. Nach dem Neustart
-    merkt der Bot, dass nichts verkauft wurde. Das klaert nicht den Kauf: Auf den wartet er weiter, und die Kaufsperre bleibt."""
+    """Der Bot haelt 1,66 Stueck, ein weiterer Kauf ist unklar, und auch der Notverkauf des Kill-Switch kommt nie an. Am selben Tag wartet
+    der Bot auf beide, und die Kaufsperre bleibt. Am naechsten Tag steht fest, dass beide nie ankamen. Gemeldet wird das fuer den Kauf, und
+    nur der zaehlt als gescheiterter Versuch: Danach kauft der Bot."""
     w = aufstocken(); w.b.plan = ["unklar_weg", "unklar_weg"]; w.tick(); w.e.kill()
     w.neustart(); MELDUNGEN.clear(); w.tick(14)
-    assert w.zustand["notverkauf"] == [] and w.zustand["absicht"]["stueck"] == 3.34 and w.sperre.exists(), w.zustand
-    assert w.journal == 1.66 and w.b.nr == 3 and not meldung("geklärt.") and not any(f"{TK} geklärt" in t for t, _ in MELDUNGEN), MELDUNGEN
+    assert len(w.zustand["notverkauf"]) == 1 and w.zustand["absicht"]["stueck"] == 3.34 and w.sperre.exists(), w.zustand
+    assert w.journal == 1.66 and w.b.nr == 3 and not any(f"{TK} geklärt" in t for t, _ in MELDUNGEN), MELDUNGEN
+    morgen(w)
+    assert w.zustand["notverkauf"] == [] and w.orders == [1.66, 3.34] and w.journal == 5.0 and not w.sperre.exists(), (w.orders, w.zustand)
+    assert [t for t, _ in MELDUNGEN if t.endswith(f"{TK} geklärt")] == [f"Trading212-Bot: ETF-Modus: KAUF {TK} geklärt"], MELDUNGEN
     print("OK 103: ein verlorener Notverkauf klaert nicht den Kauf davor")
 
 
@@ -1594,20 +1608,23 @@ def test_105_nummer_der_order_im_journal():
 
 def test_106_kill_gleich_nach_dem_neustart():
     """Beim Kauf stirbt das Programm, bevor die Order raus ist. Eine Viertelstunde spaeter startet der Bot, und der Mensch drueckt sofort
-    auf den Kill-Switch. Die Order ist nirgends zu finden, also ist nichts gekauft: keine Warnung vor einem ungeklaerten Kauf."""
-    w = Welt(); w.b.plan = ["absturz_davor"]
-    stirbt(w)
-    Uhr.weiter(900); w.neustart(); zu, fehler, dauer = druecken(w)
-    assert not fehler and not w.orders and w.zustand["absicht"] is None and dauer < 30, (zu, fehler, dauer)
-    print("OK 106: Kill-Switch nach einem Absturz vor dem Senden -> keine falsche Warnung")
+    auf den Kill-Switch. Vielleicht zeigt Trading 212 die Order erst spaeter, also warnt er vor dem ungeklaerten Kauf. Passiert das erst am
+    naechsten Tag, steht fest: Es ist nichts gekauft. Dann kommt keine Warnung."""
+    for spaeter, gewarnt in ((900, True), (86400, False)):
+        w = Welt(); w.b.plan = ["absturz_davor"]
+        stirbt(w)
+        Uhr.weiter(spaeter); w.neustart(); zu, fehler, dauer = druecken(w)
+        assert not w.orders and bool(w.zustand["absicht"]) == gewarnt and dauer < (60 if gewarnt else 30), (zu, fehler, dauer)
+        assert ("ist noch ungeklärt" in fehler[0] and len(fehler) == 1) if gewarnt else not fehler, (spaeter, fehler)
+    print("OK 106: Kill-Switch nach einem Absturz vor dem Senden -> Warnung nur, solange der Kauf wirklich offen ist")
 
 
 def test_107_historie_faellt_beim_entscheiden_aus():
-    """Der Verkauf kam nie an. Genau als der Bot nach Depot und Historie entscheiden will, faellt die Historie aus. Er wartet, statt zu
-    raten, und verkauft danach noch einmal."""
-    w = halten("mitte"); w.b.plan = ["unklar_weg"]
+    """Der Verkauf kam nie an. Genau als der Bot am naechsten Tag nach Depot und Historie entscheiden will, faellt die Historie aus. Er
+    wartet, statt zu raten, und verkauft danach noch einmal."""
+    w = halten("mitte"); w.b.plan = ["unklar_weg"]; w.tick(16)
     with ersetzt(em, "orders_laut_historie", nicht_erreichbar):
-        w.tick(16)
+        morgen(w, 16)
     assert w.zustand["absicht"] and w.b.nr == 2 and w.journal == 5.0
     w.tick(3); w.gleich()
     assert w.orders == [5.0, -3.33], w.orders
@@ -1712,12 +1729,12 @@ def test_112_kill_wartet_nach_seinem_letzten_verkauf():
 # ================================================================ Lange gewartet, neu gestartet, Platte voll
 def test_113_order_wartet_lange_und_hinkt_dann_nach():
     """Der Verkauf wartet 20 Minuten bei Trading 212, seine Nummer kennt der Bot nicht (Antwort verloren). Dann wird er ausgefuehrt, aber
-    sieben Minuten lang zeigen es weder Depot noch Historie. Die zehn Minuten Geduld zaehlen ab dem letzten Mal, als die Order noch zu
-    sehen war: Es geht kein zweiter Verkauf raus."""
+    sieben Minuten lang zeigen es weder Depot noch Historie. Der Bot sieht weiter nach und bucht ihn dann. Es geht kein zweiter Verkauf
+    raus."""
     w = mit_eigenen(halten("mitte")); w.b.plan = ["unklar_wartet"]; w.tick(20)
     w.b.depot_nach = w.b.historie_nach = 420.0; w.b.ausfuehren(); w.tick(10)
     assert w.b.nr == 2 and w.journal == 1.67 and w.broker == 5.67 and w.verkauft() == [(3.33, 100.0)], (w.orders, w.journal)
-    print("OK 113: die Geduld zaehlt ab dem letzten Lebenszeichen der Order")
+    print("OK 113: eine Order, die lange wartet und dann erst spaet zu sehen ist, geht nicht zweimal raus")
 
 
 def test_114_neustart_lange_nach_dem_absturz():
@@ -1827,13 +1844,14 @@ def test_120_schneller_takt():
 
 
 def test_121_absturz_beim_kauf_neben_fremder_sperre():
-    """Beim Kauf stirbt das Programm, bevor die Order raus ist. Nach dem Neustart gilt eine Kaufsperre wegen einer Aktie. Nach gut zehn
-    Minuten steht fest, dass der Bot nichts gekauft hat. Damit wartet er nicht, bis der Mensch die Sperre loescht."""
+    """Beim Kauf stirbt das Programm, bevor die Order raus ist. Nach dem Neustart gilt eine Kaufsperre wegen einer Aktie. Am naechsten Tag
+    steht fest, dass der Bot nichts gekauft hat. Damit wartet er nicht, bis der Mensch die Sperre loescht."""
     w = Welt(); w.b.plan = ["absturz_davor"]
     stirbt(w)
-    w.sperre.write_text(json.dumps({"gesperrt": True, "art": "kauf_unklar", "ticker": "AAPL_US_EQ"}), encoding="utf-8"); w.neustart(); w.tick(16)
+    w.sperre.write_text(json.dumps({"gesperrt": True, "art": "kauf_unklar", "ticker": "AAPL_US_EQ"}), encoding="utf-8")
+    w.neustart(); w.tick(16); morgen(w)
     assert w.zustand["absicht"] is None and not w.orders and w.sperre.exists(), w.zustand
-    print("OK 121: ein nie gesendeter Kauf ist am selben Tag geklaert, auch neben einer fremden Sperre")
+    print("OK 121: ein nie gesendeter Kauf ist am naechsten Tag geklaert, auch neben einer fremden Sperre")
 
 
 def test_122_halb_verkauft_und_das_depot_hinkt():
@@ -1866,8 +1884,8 @@ def test_123_zwei_gleich_grosse_verkaeufe():
                 with journal_gesperrt("log_exit"):
                     w.b.ausfuehren(); w.tick(14)
                 w.tick(20)
-                assert w.journal == vom_bot(w) == 2.5 and not w.zustand["notverkauf"], (w.orders, w.verkauft())
-                w.am("2027-01-14 10:00", 3)
+                assert w.journal == vom_bot(w) == 2.5 and w.b.nr == 3, (w.orders, w.verkauft())
+                morgen(w)                              # jetzt steht fest, dass die zweite nie ankam: Der Bot verkauft den Rest
             assert not w.lose and vom_bot(w) == 0.0 and w.broker == 4.0, (zweite, w.orders, w.verkauft(), w.broker)
     print("OK 123: zwei gleich grosse Verkaeufe werden nicht verwechselt")
 
@@ -1899,7 +1917,7 @@ def test_125_kauf_nicht_gebucht_und_der_notverkauf_kam_nie_an():
         with journal_gesperrt():
             w.tick(); w.b.pos[TK] = (w.broker + fremd, 100.0); druecken(w)
         assert w.b.nr == 3 and w.broker == 5.0 + fremd and w.journal == 1.66, (w.b.nr, w.broker, w.journal)
-        w.neustart(); w.tick(16)
+        w.neustart(); w.tick(16); morgen(w)
         assert w.journal == 5.0 and not w.verkauft() and w.zustand["notverkauf"] == [], (fremd, w.journal, w.verkauft(), w.zustand)
     print("OK 125: ein verlorener Notverkauf gilt nicht als halb ausgefuehrt, nur weil der Kauf davor spaet gebucht wurde")
 
@@ -1942,7 +1960,7 @@ def test_129_uhren_gehen_weit_auseinander():
     Bots, und er kauft nicht noch einmal."""
     w = Welt(); w.b.plan, w.b.uhr = ["absturz"], 900
     stirbt(w)
-    w.b.uhr = 0; w.neustart(); mensch(w, 3.0); w.eigene(3.0); w.tick(16)
+    w.b.uhr = 0; w.neustart(); mensch(w, 3.0); w.eigene(3.0); w.tick(16); morgen(w)
     assert w.b.nr == 1 and w.journal == 1.66 and w.broker == 4.66, (w.orders, w.journal, w.zustand["absicht"])
     print("OK 129: Uhren weit auseinander -> der Bot erkennt seinen Kauf am Depot")
 
@@ -2008,7 +2026,7 @@ def test_132_zweiter_verkauf_gleicht_dem_ersten():
         zu, fehler, _ = druecken(w)
         assert w.journal == vom_bot(w) == 2.5, (w.journal, w.orders)
         assert not zu and any("2.5 Stück ist schon unterwegs" in f for f in fehler), (zu, fehler)
-        w.neustart(); w.tick(16)
+        w.neustart(); w.tick(16); morgen(w)
         assert w.journal == vom_bot(w) == 2.5 and w.zustand["notverkauf"] == [], (w.journal, w.orders, w.zustand)
     print("OK 132: ein schon gebuchter Verkauf gilt nicht als Beleg fuer den naechsten")
 
@@ -2046,7 +2064,7 @@ def test_134_zwei_gleich_grosse_notverkaeufe_und_ein_mensch():
         w.b.plan, w.b.depot_nach, w.b.historie_nach = ["unklar_da", "unklar_da"], 120.0, 1e12; druecken(w)
         assert w.orders[2:] == [-4.0, -4.0] and len(w.lose) == 2, (w.orders, w.lose)
         w.b.depot_nach = w.b.historie_nach = 0.0; w.b.mensch(TK, -1.0); w.b.mensch(TK2, -1.0); eigene(3.0)
-        w.s["strategy_mode"] = "swing"; w.neustart(); w.tick(16)                             # nur klaeren, nichts Neues senden
+        w.s["strategy_mode"] = "swing"; w.neustart(); w.tick(16); morgen(w)                  # nur klaeren, nichts Neues senden
         assert not w.lose and w.verkauft() == [(4.0, 100.0)] * 2 and w.zustand["notverkauf"] == [], (w.lose, w.verkauft(), w.zustand)
     print("OK 134: zwei gleich grosse Verkaeufe in zwei ETFs werden nicht verwechselt")
 
@@ -2114,7 +2132,7 @@ def test_140_verkauft_und_der_mensch_kauft():
     """Der Bot verkauft seine 5 Stueck zu 100 Euro, die Antwort geht verloren, und die Order-Historie zeigt den Verkauf nie. Der Mensch
     kauft gleich danach 8 Stueck zu 101 Euro vom selben Geld. Ins Journal gehoert der Kurs vor dem Verkauf: Aus Kontostand und
     Durchschnittskurs laesst er sich jetzt nicht mehr ausrechnen."""
-    w = verschollen(halten("tief"), "unklar_da"); Boerse.kurs = 101.0; w.b.mensch(TK, 8.0); w.tick(14)
+    w = verschollen(halten("tief"), "unklar_da"); Boerse.kurs = 101.0; w.b.mensch(TK, 8.0); w.tick(14); morgen(w)
     assert w.verkauft() == [(5.0, 100.0)] and not w.lose and w.broker == 8.0, (w.verkauft(), w.journal, w.broker)
     print("OK 140: der Kauf eines Menschen verfaelscht nicht den Kurs des Verkaufs")
 
