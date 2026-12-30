@@ -1,0 +1,62 @@
+{
+ "familie": "bitcoin_neben_a",
+ "taktik": {
+  "kandidat_a": {
+   "einsatz": 50,
+   "schwelle_punkte": 5
+  },
+  "bitcoin": {
+   "platz": 20,
+   "laengen": [
+    50,
+    150,
+    200
+   ],
+   "fenster": 20,
+   "ziel": 20,
+   "schwelle_punkte": 2
+  }
+ },
+ "kurz": "kandidat_a(einsatz 50, schwelle_punkte 5) + bitcoin(platz 20, laengen 50/150/200, fenster 20, ziel 20, schwelle_punkte 2)",
+ "schluessel": "{\"bitcoin\": {\"fenster\": 20, \"laengen\": [50, 150, 200], \"platz\": 20, \"schwelle_punkte\": 2, \"ziel\": 20}, \"kandidat_a\": {\"einsatz\": 50, \"schwelle_punkte\": 5}}",
+ "festgeschrieben": "2026-12-30T12:57:17",
+ "beleg": {
+  "varianten": 6,
+  "gates_bestanden": true,
+  "p": 0.015996831103933695,
+  "p_grenze": 0.05,
+  "zufall_bestanden": true,
+  "p_einzeln": {
+   "a, 4 Wochen": 0.0009995002498750624,
+   "a, 12 Wochen": 0.01199400299850075,
+   "b": 0.015996831103933695
+  },
+  "bedingungen": {
+   "in beiden Hälften besser als A": true,
+   "alle sechs Gates 2013–2020": true,
+   "höherer Calmar als A, 2013–2020 und seit Juni 2012": true,
+   "Probe (a) höchstens 5 %, beide Stücklängen": true,
+   "Probe (b) höchstens 5 %": true,
+   "mit halbem Mehrertrag in beiden Hälften besser als A": true,
+   "ohne die 20 besten Tage, ohne 2013 und ohne 2017 noch besser als A": true,
+   "2013–2020 besser als jede einfache Alternative im selben Platz": true
+  },
+  "vorsprung": {
+   "2013–2020": 0.5995019852457206,
+   "2013–2016": 1.025170871457326,
+   "2017–2020": 0.39720579051227833,
+   "seit Juni 2012": 0.7689355156928146
+  },
+  "pruefen": {
+   "monat": 1.432332033162953,
+   "dd": -9.859680280472439,
+   "calmar": 1.8873638089879212,
+   "gleich": 1.1609748550751142,
+   "vorsprung": 0.5995019852457206,
+   "a_calmar": 0.8825858679045904,
+   "calmar_halten": 0.8350860748913693
+  }
+ },
+ "geoeffnet": null,
+ "ergebnis": null
+}
