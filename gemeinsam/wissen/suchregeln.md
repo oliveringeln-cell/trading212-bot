@@ -1,6 +1,6 @@
 # Regeln der Taktik-Suche („simulieren – mutieren“)
 
-Stand: 2026-12-27 · Auftrag Oliver · Gilt für beide Claudes. Aufteilung der Arbeit: `../uebergaben/offen/2026-12-27-oliver-an-dilara-arbeitsteilung.md`
+Stand: 2026-12-30 · Auftrag Oliver · Gilt für beide Claudes. Aufteilung der Arbeit: `../uebergaben/offen/2026-12-27-oliver-an-dilara-arbeitsteilung.md`
 
 **Warum es Regeln braucht:** Wer genug Varianten probiert, findet immer eine, die zufällig gut aussieht. Diese Regeln sorgen dafür, dass ein Fund echt ist.
 
@@ -22,6 +22,13 @@ Schon verbraucht ist „Versiegelt“ für Index-Trend (H1, H1b), Dip-Kauf (H2),
 5. **Siegel öffnen:** ein Lauf. Ergebnis ins Protokoll, auch wenn es schlecht ist. Danach wird an dieser Familie nichts mehr gedreht.
 6. **Gegenrechnung** durch den anderen Claude, nur nach dem Regeltext, ohne den Code anzusehen.
 7. **Papierhandel.** Echtes Geld entscheidet Dilara.
+
+## Passt die Probe zur Idee? (für jede Familie, die nach dem 2026-12-30 angemeldet wird)
+Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil sie etwas anderes maßen (`taktik-suche-3.md`). Ein Nein sagt nur dann etwas, wenn ein guter Fund hätte bestehen können.
+1. **Vorher ausprobieren:** Eine erfundene Fassung der Idee, die mit Absicht etwas über die Zukunft weiß, läuft durch Gates und Proben. Fällt sie auch mit viel Vorwissen durch, braucht die Familie eine passendere Probe. Die wird zusammen mit den Varianten angemeldet, bevor gerechnet wird.
+2. **Bremse auf A oder Zusatz zu A:** Die Probe ist der Vorsprung vor A in beiden Zeiträumen, verglichen mit demselben Warner zur falschen Zeit. Erlaubt sind 5 % (`alle_verschoben` in `sim/suche/runde3.py`).
+3. **Auswahl unter mehreren Titeln:** Die Probe ist dieselbe Regel mit denselben Handelstagen, aber zufällig gewählten Titeln. Erlaubt sind 5 %. Sonst belohnt sie den Trendfilter und nicht die Auswahl.
+4. **Neben jedes Prozent** gehört, was eine Regel ohne Können in derselben Probe bekäme (A unverändert, Halten).
 
 ## Gates (nach Kosten, in „Prüfen“ UND „Versiegelt“)
 - Calmar (Jahresrendite geteilt durch größten Rücksetzer) besser als Halten desselben Marktes. Bei Einzelaktien: besser als dieselben Titel gleich gewichtet halten.

@@ -1,0 +1,78 @@
+# Generalprobe: das echte Programm gegen ein nachgebautes Trading 212
+
+Stand: 2026-12-30 · Oliver · Code: `sim/generalprobe/` · Tests: `tests/test_generalprobe.py` (Nachbau), `tests/test_generalprobe_regie.py` (Regie)
+
+**Kurz:** Die Probe startet den Bot so, wie er auf dem Server läuft, und spielt ihm in echter Zeit Handelstage mit Störungen vor. Sie braucht kein Konto und keinen Schlüssel. Trading 212 ist dabei gesperrt, statt dessen antwortet ein Server auf dem eigenen Rechner. Vor jedem neuen Stand für das Übungskonto oder den Server einmal laufen lassen.
+
+## Wozu, wenn es schon die Zufallstests gibt?
+Die Zufallstests (`tests/nachbau_etf.py`) spielen Tausende Handelstage in Sekunden durch, aber mit einer erfundenen Uhr und ohne das eigentliche Programm. Was dort nicht vorkommt, prüft diese Probe: Programmstart, Dashboard, echte Verbindungen und Zeitgrenzen, der Kursabruf bei Yahoo, Absturz und Neustart, ein Rechner, der einschläft.
+
+## Starten
+```
+python -m sim.generalprobe --stand origin/main --plan kurz                rund 55 Minuten, zu jeder Tageszeit
+python -m sim.generalprobe --stand origin/main --plan tag --ab 08:50      ein Handelstag in echter Zeit, 9 bis 14 Uhr
+```
+Auf dem Mac nicht aus dem Ordner starten, in dem der echte Bot läuft, sondern aus einem eigenen Worktree, und mit `nice -n 15` davor.
+
+| Angabe | Bedeutung |
+|---|---|
+| `--stand` | der Commit oder Branch, der geprüft wird. Er kommt in einen eigenen Ordner, der eigene Arbeitsordner bleibt, wie er ist. Er muss den ETF-Modus kennen: `main` erst nach dem Merge von PR #30, bis dahin `origin/oliver/nachlese` |
+| `--plan kurz` | bis zu drei Handelstage. Die Uhr des Bots wird verstellt: Er glaubt, es sei 10:02 Uhr an einem der letzten 15 Handelstage. Die Regie nimmt die letzten drei, an denen die Taktik kaufen wollte. Die Kurse sind die heutigen |
+| `--plan tag` | ein Handelstag in echter Zeit. Geht nur an einem Handelstag und nur vor 9:10 Uhr los. Mit `--bis-abend` läuft er bis 17:40 statt bis 14:10 Uhr |
+| `--ab 08:50` | wartet bis zu dieser Uhrzeit, heute oder morgen |
+| `--python` | die Python-Umgebung, mit der der Bot später auch läuft |
+| `--port` | Port für das Dashboard des Probe-Bots, sonst 8020. 8000 (echter Bot) und 8010 (Übungsbot) lehnt sie ab. Antwortet auf dem Port schon jemand, geht nichts los |
+| `--bar` | Startgeld im nachgebauten Konto, sonst 1.000 € |
+| `--ziel` | Ordner für das Ergebnis, sonst `data/generalprobe/<Zeit>/` |
+
+Im Ordner liegt danach `bericht.md`, daneben der Ordner des Bots mit Log und Journal. Exit-Code 0 = alles in Ordnung, 1 = Fehler gefunden, 2 = nicht spielbar, weil die Taktik gerade nicht kaufen will.
+
+## Was sie prüft
+| Baustein | Erwartet wird |
+|---|---|
+| erster Kauf | genau eine Order, der Anteil trifft das Ziel, alle Seiten des Dashboards antworten |
+| Programm abgewürgt (Stromausfall) | nach 15 Sekunden wieder da, nichts doppelt gekauft |
+| Einstellungen im Dashboard speichern, ohne etwas zu ändern | alles bleibt, wie es war |
+| Pause, dann Absturz | nach dem Neustart immer noch pausiert |
+| Rechner schläft | danach läuft der Bot normal weiter |
+| Trading 212 antwortet mit 502, gar nicht, bricht ab oder schickt ein leeres Depot | keine Order, danach normal weiter |
+| Mensch verkauft Stücke des Bots, hat selbst keine | der Bot findet den Verkauf, trägt ihn aus und sperrt Käufe |
+| Mensch kauft im selben ETF | der Bot meldet unbekannte Stücke und sperrt Käufe, bis sie eingetragen sind |
+| Mensch verkauft Stücke des Bots und hat auch eigene | der Bot fragt nach rund 10 Minuten und rät nicht |
+| Kill-Switch | alles vom Bot verkauft, nichts vom Menschen, der Bot bleibt nach dem Neustart aus und sagt es |
+| nächster Tag: Programm mitten im Kauf abgewürgt (nur `kurz`) | der Bot findet die Order wieder, kein zweiter Kauf |
+| nächster Tag: die Antwort auf die Order geht verloren (nur `kurz`) | genau ein Kauf |
+| Start am selben Tag nach dem Kill-Switch | kein Kauf mehr an diesem Tag |
+
+Nach jedem Baustein wird verglichen:
+- **Journal gegen Konto:** Stücke laut Journal gegen Stücke, die dem Bot im nachgebauten Konto wirklich gehören.
+- **Zahl der Orders seit Beginn der Probe.** Jede abgeschickte zählt, auch wenn sie nicht ankam oder abgelehnt wurde. Ein zweiter Kauf fällt so auf, egal wann er kommt.
+- **Läuft er wirklich?** Der Status RUNNING genügt nicht. Es muss ein neuer Durchlauf ohne Fehler zu Ende gegangen sein.
+
+## Ergebnisse
+| Datum | Bot-Stand | Plan | Ergebnis |
+|---|---|---|---|
+| 2026-12-29 | `3835d88` (PR #35) | kurz, ein Handelstag | Bot in Ordnung. Vier Prüfungen schlugen an, weil die Regie etwas Falsches erwartete (Mensch mit eigenen Stücken: Da fragt der Bot, statt zu buchen). Seitdem berichtigt |
+| 2026-12-29 | `3835d88` (PR #35) | kurz, zwei Handelstage | alles in Ordnung, noch mit den lockeren Prüfungen (siehe unten) |
+| 2026-12-30 | `daf02b2` (PR #35) | kurz, drei Handelstage | **alles in Ordnung**, mit den strengen Prüfungen: 72 Prüfungen, 8 Programmstarts, 54 Minuten |
+| 2026-12-30 | `17a026c` (PR #35), **Mac** (venv des Live-Bots, Python 3.14, numpy 1.26.4), Dilaras Claude | kurz, drei Handelstage | **alles in Ordnung**, Exit 0: 72 Prüfungen, 8 Programmstarts, 53 Minuten, eigener Worktree, `nice -n 15` |
+
+Gemessen in diesen Läufen: Verkauf eines Menschen nach 2 bis 3 Minuten ausgetragen, unbekannte Stücke nach 1 bis 2 Minuten gemeldet, Rückfrage nach 11 Minuten, Kill-Switch fertig nach 10 bis 47 Sekunden. Eine Order ohne Antwort fand der Bot nach einer Minute wieder. Anfragen an Trading 212: rund 4 in der Minute.
+
+## Prüft die Probe selbst richtig?
+Ein Prüf-Agent hat ihr am 2026-12-29 absichtlich kaputte Bots vorgesetzt. Mehrere kamen durch: Ein doppelter Kauf gleich nach dem Neustart fiel nicht auf, ein hängender Bot galt als „läuft normal weiter“. Seitdem prüft sie strenger (Liste oben), und dieselben kaputten Bots fallen durch:
+
+| Absichtlicher Fehler | Woran die Probe ihn merkt |
+|---|---|
+| kauft nach dem Neustart, nach der Pause und bei leer angezeigtem Depot noch einmal nach und bucht es sauber ins Journal | „Orders bisher 2 statt 1“ gleich nach dem ersten Neustart, danach noch zweimal |
+| hängt nach dem ersten Kauf für immer, der Status bleibt RUNNING | nach der ersten Störung 180 Sekunden lang kein neuer Durchlauf |
+| nach dem Kauf scheitert jeder Durchlauf | nach dem ersten Neustart kein Durchlauf ohne Fehler |
+| vergisst die Pause beim Neustart, sendet eine Order ohne Antwort blind noch einmal, der Kill-Switch lässt ein Drittel liegen | alle drei gefunden: nicht mehr pausiert, zwei Orders statt einer, Rest im Depot |
+
+## Grenzen
+- Das nachgebaute Trading 212 antwortet so, wie wir die Schnittstelle gemessen haben (`architektur.md`). Verhält sich die echte anders, merkt es die Probe nicht. Das zeigt erst das Übungskonto.
+- Sie spielt nur, wenn die Taktik kaufen will. Liegt der Nasdaq längere Zeit unter allen Durchschnitten, meldet sie „nicht spielbar“. Findet sie weniger als drei passende Tage, steht im Bericht, was nicht geprüft ist.
+- Die Sperre von Trading 212 gilt für das Programm selbst, nicht für die kleinen Prozesse, die Kurse abrufen. Die fragen nur Yahoo und bekommen weder die Adresse noch einen Schlüssel.
+- Depot und Historie zeigen eine Ausführung hier nach 2 und 4 Sekunden. Der echte Wert ist noch nicht gemessen.
+- Nur der ETF-Modus. Der Swing-Modus hat dafür den Replay (`replay.md`).
+- Bei `--plan kurz` ist nur die Uhr des Bots verstellt. Pausen und Zeitgrenzen sind echt.
