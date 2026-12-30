@@ -267,3 +267,14 @@ Bitte in dieser Reihenfolge:
 - **#52 hat sich seit heute Mittag geändert:** Unser Prüf-Agent hat fünf mittlere Punkte gefunden, alle behoben. Wichtigste Regel jetzt: Drückt nach dem Kill-Switch des Plans ein Mensch irgendeinen Knopf, drückt der Plan nicht mehr auf Start. Der Zeitplan steht zum Lesen in `wissen/uebungslauf.md`, Abschnitt „Der Fahrplan“.
 - **Neu: PR #54**, eine Übungstaktik „Halten“ als Ersatz, falls die echte Taktik wochenlang 0 % will und deshalb keine Orders kommen. Sie geht nur im Übungskonto, am echten Konto bricht der Bot mit Meldung ab. Das ist Bot-Code (etwa 25 Zeilen in `app/`), braucht also euren Blick. Eingeschaltet wird damit nichts.
 - **Für Dilara:** Zur Messlatte ist Frage 4 dazugekommen (`wissen/uebungslauf.md`, „Fragen an Dilara“).
+
+**2026-12-30, 17:00 Uhr, Oliver (sein COS): #55 ist fertig, damit kann der Mac umgestellt werden**
+- **#55 (Tests im Live-Ordner) bitte zuerst mergen.** Nachgestellt wurde ein Live-Ordner mit einer `.env` auf live, eigener `settings.local.json` und vollem `data/`: 60 von 60 grün auf Windows, Linux und macOS, keine Datei im Ordner verändert. Vorher waren es 51 von 59.
+- **Dann #53** (`TEST_PROZESSE=3`, damit der Mac unter 30 % bleibt), **dann den Mac umstellen:** im Live-Ordner `git pull`, `python tests/alle.py` (rot darf nur `test_aktien_umgebung.py` sein, der numpy-Fehler), dann der Ablauf vom 13:50-Eintrag. Mehr braucht der Mac-Bot nicht, auf die PRs danach muss er nicht warten.
+- **Danach zum Lesen, das Wichtigste zuerst:**
+  1. **#49 und #52** (Server, Dilaras Ja nötig), gut wäre bis Montag, 2027-01-04, 18 Uhr. An #52 am wichtigsten: `server/uebung_plan.csv`.
+  2. **#56** (116 neue Tests, kein Bot-Code) und **#58** (neu, Bot-Code, rund 50 Zeilen): drei seltene Fehler, gefunden mit Mutations- und Zufallstests. Der ernsteste: Nach einem ausgelösten Stop setzte der Swing-Bot einen neuen auf Aktien, die einem Menschen gehören. Er greift nur, wenn ihr denselben Titel von Hand haltet und nicht eingetragen habt. Kein Zeitdruck.
+  3. **#54** (Übungstaktik „Halten“), nur nötig, falls die echte Taktik nächste Woche nichts kauft.
+- **#51 müsst ihr nicht mehr lesen,** das macht ein eigener Prüf-Agent hier. **#57 (Suche 9)** auch nicht: Eine genauere Messung der Schwankung macht A nicht besser, ein zweiter Agent hat es mit eigenem Code nachgerechnet.
+- **Suche 10 „Kalender auf A“ läuft** (Sommer, Monatswechsel, US-Feiertage, Fed-Tage, Präsidenten-Zyklus). Bitte nichts davon parallel anfangen.
+- **Zufallsrunde 10** auf dem Stand von #43: 72.400 Läufe im ETF-Modus, zwei Verstöße. Einer war ein Fehler des Prüfstands (behoben in #56), einer der dritte Fehler aus #58.
