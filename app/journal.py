@@ -69,6 +69,7 @@ class Journal:
         "mfe_pct": "REAL",             # max. Buchgewinn in % (wie weit lief der Kurs fuer uns)
         "mae_pct": "REAL",             # max. Buchverlust in % (wie weit gegen uns)
         "exit_price_source": "TEXT",   # broker / kontostand / schaetzung
+        "fx_rate": "REAL",             # Wechselkurs Aktie -> Konto beim Kauf (Rueckfall fuer die P&L beim Verkauf)
     }
 
     def _migrate_add_measure_columns(self) -> None:
@@ -92,8 +93,9 @@ class Journal:
                   entry_reason: str, stop_loss: float, take_profit: float,
                   t212_entry_order_id: Optional[str], initial_stop_loss: Optional[float] = None,
                   signal_price: Optional[float] = None, atr_at_entry: Optional[float] = None,
-                  data_age_min: Optional[float] = None) -> int:
-        now = datetime.now(timezone.utc).isoformat()
+                  data_age_min: Optional[float] = None, fx_rate: Optional[float] = None,
+                  entry_time: Optional[str] = None) -> int:
+        now = entry_time or datetime.now(timezone.utc).isoformat()      # entry_time: nur bei einem nachgetragenen Kauf
         # initial_stop_loss ist der Stop-Loss-Preis zum Einstiegszeitpunkt, unveraendert ueber
         # die Laufzeit des Trades - wird fuer die Breakeven-Stop-Logik gebraucht (RiskManager),
         # da `stop_loss` selbst spaeter vom Trailing-Stop ueberschrieben wird. Faellt auf
@@ -105,11 +107,11 @@ class Journal:
                 """INSERT INTO trades
                    (ticker, yf_symbol, quantity, entry_time, entry_price, entry_reason,
                     status, stop_loss, initial_stop_loss, take_profit, t212_entry_order_id,
-                    signal_price, atr_at_entry, data_age_min, max_price, min_price)
-                   VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    signal_price, atr_at_entry, data_age_min, max_price, min_price, fx_rate)
+                   VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (ticker, yf_symbol, quantity, now, entry_price, entry_reason,
                  stop_loss, initial_stop_loss, take_profit, t212_entry_order_id,
-                 signal_price, atr_at_entry, data_age_min, entry_price, entry_price),
+                 signal_price, atr_at_entry, data_age_min, entry_price, entry_price, fx_rate),
             )
             conn.commit()
             return cur.lastrowid
@@ -117,19 +119,32 @@ class Journal:
     def log_exit(self, trade_id: int, *, exit_price: float, exit_reason: str,
                  t212_exit_order_id: Optional[str], round_trip_fee_pct: float = 0.0,
                  exit_signal_price: Optional[float] = None, exit_price_source: Optional[str] = None,
-                 fx_rate: float = 1.0) -> float:
+                 fx_rate: float = 1.0, teil: Optional[float] = None) -> float:
         """Schließt einen Trade im Journal ab und berechnet den NETTO-P&L, d.h. inklusive
         der geschätzten Trading212-Kosten. `round_trip_fee_pct` ist die geschätzte Gesamt-
         Gebühr in % (z.B. 0.30 für 2x 0.15% FX-Gebühr bei einer USD-Aktie auf einem
         EUR-Konto) - wird auf den Einstiegs-Gegenwert (entry_price * quantity) angewendet.
         Bei 0.0 (z.B. Instrument in Kontowährung) bleibt das P&L unveraendert brutto=netto.
-        Gibt den berechneten Netto-P&L (pnl_abs) zurück, u.a. für Benachrichtigungen."""
+        Gibt den berechneten Netto-P&L (pnl_abs) zurück, u.a. für Benachrichtigungen.
+        teil: Nur so viele Stueck sind verkauft. Sie wandern in einen eigenen, geschlossenen Eintrag mit demselben Einstieg, der Rest
+        bleibt offen. Beides geschieht in einem Schritt, ganz oder gar nicht. Sonst staenden nach einem Fehler dazwischen zwei offene
+        Eintraege da, und der Stop im Markt spraenge zwischen ihren Mengen hin und her."""
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone()
+            if teil is not None and (row is None or row["status"] != "open" or not 0 < teil < row["quantity"]):
+                raise ValueError(f"Trade {trade_id} kann nicht um {teil} Stueck geteilt werden")
             if row is None:
                 return 0.0
+            if row["status"] != "open":
+                return row["pnl_abs"] or 0.0      # schon geschlossen: den ersten Eintrag nicht ueberschreiben
             entry_price = row["entry_price"]
-            quantity = row["quantity"]
+            quantity = row["quantity"] if teil is None else teil
+            if teil is not None:
+                spalten = [c for c in row.keys() if c != "id"]
+                werte = [teil if c == "quantity" else row[c] for c in spalten]
+                neu = conn.execute(f"INSERT INTO trades ({', '.join(spalten)}) VALUES ({', '.join('?' * len(spalten))})", werte).lastrowid
+                conn.execute("UPDATE trades SET quantity = quantity - ? WHERE id = ?", (teil, trade_id))
+                trade_id = neu
             # fx_rate: Instrument -> Kontowaehrung (1.0 = gleiche Waehrung). Preise sind in Instrumentenwaehrung,
             # P&L soll in Kontowaehrung stehen (z.B. USD-Aktie auf EUR-Konto).
             notional = entry_price * quantity * fx_rate
@@ -153,6 +168,18 @@ class Journal:
             conn.commit()
             return pnl_abs
 
+    def scale_trade(self, trade_id: int, faktor: float) -> None:
+        """Aktiensplit: Aus 1 Stueck zu 1.500 werden z. B. 10 Stueck zu 150 (faktor = 10). Der Einsatz bleibt gleich."""
+        if faktor <= 0:
+            raise ValueError(f"Split-Faktor {faktor} ungueltig")
+        with self._connect() as conn:
+            conn.execute("""UPDATE trades SET quantity = quantity * :f, entry_price = entry_price / :f,
+                            stop_loss = stop_loss / :f, initial_stop_loss = initial_stop_loss / :f, take_profit = take_profit / :f,
+                            signal_price = signal_price / :f, max_price = max_price / :f, min_price = min_price / :f,
+                            atr_at_entry = atr_at_entry / :f
+                            WHERE id = :id AND status = 'open'""", {"f": faktor, "id": trade_id})
+            conn.commit()
+
     def update_stop_loss(self, trade_id: int, new_stop_loss: float) -> None:
         """Für den Trailing-Stop: zieht den gespeicherten Stop-Loss eines offenen
         Trades nach, ohne sonst etwas am Trade zu verändern."""
@@ -161,6 +188,13 @@ class Journal:
                 "UPDATE trades SET stop_loss = ? WHERE id = ? AND status = 'open'",
                 (new_stop_loss, trade_id),
             )
+            conn.commit()
+
+    def update_quantity(self, trade_id: int, quantity: float, entry_price: float) -> None:
+        """Vom selben Kauf wurde nachtraeglich noch mehr ausgefuehrt: Menge und Durchschnittskurs anpassen."""
+        with self._connect() as conn:
+            conn.execute("UPDATE trades SET quantity = ?, entry_price = ? WHERE id = ? AND status = 'open'",
+                         (quantity, entry_price, trade_id))
             conn.commit()
 
     def update_extremes(self, trade_id: int, price: float) -> None:
@@ -262,18 +296,18 @@ class Journal:
             ).fetchone()
 
     def get_last_exit_time(self, ticker: str) -> Optional[datetime]:
-        """Zeitpunkt (UTC) des letzten geschlossenen Trades dieses Tickers (fuer die Wiedereinstiegs-Sperre)."""
+        """Zeitpunkt (UTC) des letzten Verkaufs dieses Tickers (fuer die Wiedereinstiegs-Sperre). Das ist nicht immer der Eintrag mit der
+        hoechsten Nummer: Verkauft ein Mensch einen Teil, bekommt der einen neuen Eintrag, und der Rest geht erst spaeter raus."""
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT exit_time FROM trades WHERE ticker = ? AND status = 'closed' AND exit_time IS NOT NULL "
-                "ORDER BY id DESC LIMIT 1", (ticker,)).fetchone()
-        if not row or not row["exit_time"]:
-            return None
-        try:
-            dt = datetime.fromisoformat(row["exit_time"])
-            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-        except ValueError:
-            return None
+            rows = conn.execute("SELECT exit_time FROM trades WHERE ticker = ? AND status = 'closed'", (ticker,)).fetchall()
+        zeiten = []
+        for row in rows:
+            try:
+                dt = datetime.fromisoformat(row["exit_time"])
+            except (TypeError, ValueError):      # leer oder unlesbar
+                continue
+            zeiten.append(dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+        return max(zeiten, default=None)
 
     def get_all_open_trades(self) -> list[sqlite3.Row]:
         with self._connect() as conn:

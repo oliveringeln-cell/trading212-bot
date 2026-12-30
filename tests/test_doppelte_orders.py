@@ -189,6 +189,22 @@ def test_08_kauf_und_verkauf_nicht_verwechseln():
     print("OK 8: Kauf derselben Menge kurz vorher gilt nicht als der gesuchte Verkauf")
 
 
+def test_08b_zwei_gleich_grosse_orders_nacheinander():
+    # Der Bot verkauft die Haelfte, gleich darauf der Kill-Switch genauso viele Stuecke. Kam die zweite nie an, ist die erste nicht die Antwort.
+    for erste in ("ok", "timeout"):                     # ihre Nummer stand in der Antwort oder kam aus der Suche
+        b = FakeBroker([erste, "weg", "timeout"])
+        c = client_for(b)
+        nr = c.place_market_order("AAPL_US_EQ", -3.0).order_id
+        erwarte(OrderStatusUnknownError, c.place_market_order, "AAPL_US_EQ", -3.0)
+        dritte = c.place_market_order("AAPL_US_EQ", -3.0).order_id      # die kam an: gefunden wird sie, nicht die erste
+        assert nr == str(b.orders[0]["id"]) and dritte == str(b.orders[1]["id"]), (nr, dritte, b.orders)
+    b = FakeBroker(["ok", "weg"])                        # genauso bei Stop-Orders, die noch offen in der Liste stehen
+    c = client_for(b)
+    c.place_stop_order("AAPL_US_EQ", -3.0, 90.0)
+    erwarte(OrderStatusUnknownError, c.place_stop_order, "AAPL_US_EQ", -3.0, 90.0)
+    print("OK 8b: Eine Order, die der Bot schon kennt, gilt nicht als Antwort auf die naechste gleich grosse")
+
+
 def test_09_antwort_unlesbar_oder_ohne_id():
     for was in ("muell", "ohne_id"):
         b = FakeBroker([was])
@@ -197,15 +213,17 @@ def test_09_antwort_unlesbar_oder_ohne_id():
     print("OK 9: Antwort unlesbar oder ohne Order-ID -> Order beim Broker gefunden")
 
 
-def test_10_storno_wiederholt_nicht_gefunden_ist_ok():
-    b = FakeBroker([])
-    b.delete_plan = ["weg", "404"]
-    client_for(b).cancel_order("55")            # darf keinen Fehler werfen
-    assert b.deletes == 2
-    b2 = FakeBroker([])
-    b2.delete_plan = ["404"]
-    erwarte(Trading212ApiError, client_for(b2).cancel_order, "55")
-    print("OK 10: Storno nach Verbindungsfehler wiederholt, 'nicht gefunden' gilt als storniert")
+def test_10_storno_nicht_gefunden_heisst_nur_nicht_mehr_offen():
+    """404 kommt nach einem gelungenen Storno genauso wie nach einer Ausfuehrung. Der Client darf daraus kein "storniert" machen."""
+    for plan in (["weg", "404"], ["404"]):
+        b = FakeBroker([])
+        b.delete_plan = list(plan)
+        try:
+            client_for(b).cancel_order("55")
+            raise SystemExit(f"{plan}: 404 muss beim Aufrufer ankommen")
+        except Trading212ApiError as exc:
+            assert exc.status_code == 404 and b.deletes == len(plan)
+    print("OK 10: Storno nach Verbindungsfehler wiederholt, 'nicht gefunden' heisst nur: nicht mehr offen")
 
 
 # ================================================================ Broker-Stop
@@ -238,6 +256,7 @@ def test_11_broker_stop_uebernimmt_statt_doppelt():
 # ================================================================ Engine
 class FakeClient:
     """Broker fuer die Engine: `limit` = was beim Senden der Limit-Order passiert, `fuellt` = Order wird ausgefuehrt."""
+    server, schluessel = "demo.trading212.com", "test"
     def __init__(self, limit=None, fuellt=True):
         self.limit, self.fuellt = limit, fuellt
         self.gesendet, self.markt, self.storno = [], 0, 0
@@ -266,8 +285,14 @@ class FakeClient:
             self.pos_fehler -= 1
             raise Trading212ApiError("Netz weg")
         return next((p for p in self.get_portfolio() if p.ticker == ticker), None)
+    def get_account_info(self):
+        return {"id": 1, "currencyCode": "EUR"}
     def get_account_cash(self):
         return AccountCash(free=1000.0, total=1000.0, invested=0.0, ppl=0.0, result=0.0, raw={})
+    def get_open_orders(self):
+        return []
+    def get_order_history(self, limit=20):
+        return {"items": []}
 
 
 S = {"entry_order_type": "limit", "entry_fill_timeout_seconds": 4, "desktop_notifications_enabled": False}
@@ -307,20 +332,23 @@ def test_13_freigabe_per_wert_und_kaputte_datei():
     e._buy("AAPL_US_EQ", 1.0, 100.0, S)
     datei = ordner / "order_unklar.json"
     info = json.loads(datei.read_text(encoding="utf-8"))
-    datei.write_text(json.dumps({**info, "gesperrt": False}), encoding="utf-8")
-    assert e._order_unklar_sperre(S, []) is False
+    for schreibweise in ("utf-8", "utf-8-sig"):       # mit "-sig" speichern manche Windows-Editoren
+        datei.write_text(json.dumps({**info, "gesperrt": False}), encoding=schreibweise)
+        assert e._order_unklar_sperre(S, []) is False, schreibweise
     datei.write_text("{kaputt", encoding="utf-8")
     assert e._order_unklar_sperre(S, []) is True, "unlesbare Datei muss sperren, nicht freigeben"
     print("OK 13: Freigabe auch ueber \"gesperrt\": false, kaputte Datei sperrt")
 
 
-def test_14_datei_nicht_schreibbar_sperrt_im_speicher():
+def test_14_datei_nicht_schreibbar_heisst_nicht_kaufen():
     c = FakeClient(limit=OrderStatusUnknownError("unklar"))
     e, ordner = engine(c)
     e._order_unklar_datei = lambda: ordner / "gibt" / "es" / "nicht" / "order_unklar.json"
-    e._buy("AAPL_US_EQ", 1.0, 100.0, S)
-    assert e._order_unklar_sperre(S, []) is True
-    print("OK 14: Datei nicht schreibbar -> Sperre gilt trotzdem (bis zum Neustart)")
+    assert e._buy("AAPL_US_EQ", 1.0, 100.0, S) is None and not c.gesendet and c.markt == 0
+    assert e._order_unklar_sperre(S, []) is False, "es ging nichts raus, also ist auch nichts unklar"
+    e._order_status_unknown("AAPL_US_EQ", OrderStatusUnknownError("unklar"), S)      # unklar und nicht speicherbar
+    assert e._order_unklar_sperre(S, []) is True and e._buy("MSFT_US_EQ", 1.0, 100.0, S) is None and not c.gesendet
+    print("OK 14: Datei nicht schreibbar -> gar nicht erst kaufen. Eine Sperre gilt dann aus dem Speicher (bis zum Neustart)")
 
 
 def test_15_nicht_gesendet_ist_kein_drama():
@@ -339,7 +367,11 @@ def test_16_abfrage_bricht_nach_angenommener_order_ab():
     c = FakeClient(); c.pos_fehler = 2
     e, _ = engine(c)
     r = e._buy("AAPL_US_EQ", 1.0, 100.0, S)
-    assert r is not None and r[1] == 1.0 and e._order_unklar_sperre(S, []) is False
+    assert r is not None and r[1] == 1.0
+    assert e._order_unklar_sperre(S, []) is True, "gesperrt, bis der Kauf im Journal steht"
+    e._kauf_ins_journal(S, ticker="AAPL_US_EQ", yf_symbol="AAPL", quantity=r[1], entry_price=r[2], entry_reason=r[3],
+                        stop_loss=90.0, take_profit=130.0, t212_entry_order_id=r[0])
+    assert e._order_unklar_sperre(S, []) is False
     # Dauerhaft weg: Order liegt evtl. beim Broker -> stornieren, sperren, nichts nachkaufen
     c = FakeClient(); c.pos_fehler = 99
     e, _ = engine(c)
@@ -352,12 +384,18 @@ def test_17_storno_scheitert_und_keine_position():
     c = FakeClient(fuellt=False); c.storno_fehler = True
     e, _ = engine(c)
     assert e._buy("AAPL_US_EQ", 1.0, 100.0, S) is None and e._order_unklar_sperre(S, []) is True
-    # normaler Fall zum Vergleich: Storno klappt -> nur kurze Pause fuer diesen Titel, keine Sperre
+    # normaler Fall zum Vergleich: Storno klappt -> gesperrt nur bis zum Nachsehen im naechsten Durchlauf, keine Meldung
+    MELDUNGEN.clear()
     c = FakeClient(fuellt=False)
     e, _ = engine(c)
-    assert e._buy("AAPL_US_EQ", 1.0, 100.0, S) is None and e._order_unklar_sperre(S, []) is False
+    assert e._buy("AAPL_US_EQ", 1.0, 100.0, S) is None and e._order_unklar_sperre(S, []) is True
     assert e._no_fill_until["AAPL_US_EQ"] > time.time()
-    print("OK 17: Order nicht stornierbar und keine Position -> gesperrt. Normales Storno -> keine Sperre")
+    e._kauf_nachsehen([], S)
+    assert e._order_unklar_sperre(S, []) is True, "nur Sekunden nach dem Storno ist es noch nicht sicher"
+    e._kaufsperre_aendern(storniert=time.time() - 60)
+    e._kauf_nachsehen([], S)
+    assert e._order_unklar_sperre(S, []) is False and len(MELDUNGEN) == 1 and "Kein Einstieg" in MELDUNGEN[0][0], MELDUNGEN
+    print("OK 17: Order nicht stornierbar und keine Position -> gesperrt. Normales Storno -> eine Minute spaeter geht es weiter")
 
 
 def test_18_erinnerung_nennt_position_ohne_stop():
@@ -365,7 +403,7 @@ def test_18_erinnerung_nennt_position_ohne_stop():
     c = FakeClient(limit=OrderStatusUnknownError("unklar"))
     e, _ = engine(c)
     e._buy("AAPL_US_EQ", 1.0, 100.0, S)
-    e._order_unklar_erinnert = 0.0
+    e._order_unklar_erinnert = time.time() - 7 * 3600
     c.pos["AAPL_US_EQ"] = 1.0
     e._order_unklar_sperre(S, c.get_portfolio())
     assert "OHNE Eintrag im Journal" in MELDUNGEN[-1][1], MELDUNGEN[-1]

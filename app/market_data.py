@@ -73,11 +73,44 @@ def _fetch_candles_impl(symbol: str, timeframe: str, lookback_period: str | None
     return df[["open", "high", "low", "close", "volume"]].dropna()
 
 
-def _download_worker(symbol: str, timeframe: str, lookback_period: str | None, q: "mp.Queue") -> None:
+def _run_isolated(worker, args: tuple, timeout_seconds: float, was: str):
+    """Fuehrt `worker(*args, kanal)` in einem eigenen Prozess aus und gibt dessen Antwort zurueck.
+
+    Die Reihenfolge ist wichtig: erst die Antwort abholen, dann auf das Ende des Prozesses warten. Andersherum bleibt
+    der Prozess bei einer groesseren Antwort beim Abgeben stehen, weil der Zwischenspeicher voll ist (Windows: 8 KB,
+    ein Jahr Tageskerzen sind 13 KB), und der fertige Abruf sieht wie ein Timeout aus."""
+    empfang, kanal = mp.Pipe(duplex=False)
+    p = mp.Process(target=worker, args=(*args, kanal), daemon=True)
+    fertig = False
     try:
-        q.put(("ok", _fetch_candles_impl(symbol, timeframe, lookback_period)))
+        p.start()
+        kanal.close()                               # sonst faellt nicht auf, wenn der Prozess ohne Antwort stirbt
+        if not empfang.poll(timeout_seconds):
+            raise MarketDataError(f"{was} hat länger als {timeout_seconds}s gedauert und wurde abgebrochen.")
+        status, payload = empfang.recv()
+        fertig = True
+    except (EOFError, OSError) as exc:
+        raise MarketDataError(f"{was} lieferte kein Ergebnis (Prozess-Fehler: {exc!r})") from exc
+    finally:
+        empfang.close()
+        if fertig:
+            p.join(timeout=3)
+        if p.is_alive():
+            p.kill()                                # nicht terminate(): das kann ein Prozess unter Linux ignorieren
+            p.join(timeout=3)
+    if status == "error":
+        raise MarketDataError(payload)
+    return payload
+
+
+def _download_worker(symbol: str, timeframe: str, lookback_period: str | None, kanal) -> None:
+    try:
+        antwort = ("ok", _fetch_candles_impl(symbol, timeframe, lookback_period))
+    except MarketDataError as exc:
+        antwort = ("error", str(exc))
     except Exception as exc:
-        q.put(("error", exc))
+        antwort = ("error", f"Konnte Kursdaten für {symbol} nicht laden: {exc}")
+    kanal.send(antwort)
 
 
 def fetch_candles(symbol: str, timeframe: str, lookback_period: str | None = None,
@@ -92,31 +125,11 @@ def fetch_candles(symbol: str, timeframe: str, lookback_period: str | None = Non
     :param timeout_seconds: nach dieser Zeit wird der Abruf zwangsweise abgebrochen.
     :return: DataFrame mit Spalten Open/High/Low/Close/Volume, Index = Zeitstempel (UTC)
     """
-    q: "mp.Queue" = mp.Queue()
-    p = mp.Process(target=_download_worker, args=(symbol, timeframe, lookback_period, q), daemon=True)
-    p.start()
-    p.join(timeout=timeout_seconds)
-
-    if p.is_alive():
-        p.terminate()
-        p.join(timeout=3)
-        raise MarketDataError(
-            f"Kursabruf für {symbol} hat länger als {timeout_seconds}s gedauert und wurde abgebrochen."
-        )
-
-    try:
-        status, payload = q.get_nowait()
-    except Exception as exc:
-        raise MarketDataError(f"Kursabruf für {symbol} lieferte kein Ergebnis (Prozess-Fehler: {exc})")
-
-    if status == "error":
-        if isinstance(payload, MarketDataError):
-            raise MarketDataError(str(payload))
-        raise MarketDataError(f"Konnte Kursdaten für {symbol} nicht laden: {payload}")
-    return payload
+    return _run_isolated(_download_worker, (symbol, timeframe, lookback_period), timeout_seconds,
+                         f"Kursabruf für {symbol}")
 
 
-def _earnings_worker(symbol: str, q: "mp.Queue") -> None:
+def _earnings_worker(symbol: str, kanal) -> None:
     try:
         cal = yf.Ticker(symbol).calendar
         raw = []
@@ -126,28 +139,16 @@ def _earnings_worker(symbol: str, q: "mp.Queue") -> None:
             raw = list(cal.loc["Earnings Date"].dropna())
         if not isinstance(raw, (list, tuple)):
             raw = [raw]
-        q.put(("ok", sorted(pd.Timestamp(d).date() for d in raw)))
+        antwort = ("ok", sorted(pd.Timestamp(d).date() for d in raw))
     except Exception as exc:
-        q.put(("error", str(exc)))
+        antwort = ("error", f"Earnings-Termin fuer {symbol} nicht ladbar: {exc}")
+    kanal.send(antwort)
 
 
 def fetch_next_earnings(symbol: str, timeout_seconds: int = DEFAULT_FETCH_TIMEOUT_SECONDS):
     """Naechster Quartalszahlen-Termin (datetime.date) laut Yahoo, oder None (kein Termin bekannt, z. B. ETF).
     Wirft MarketDataError, wenn der Abruf scheitert. Liegt der Termin in der Vergangenheit, wird er ignoriert."""
-    q: "mp.Queue" = mp.Queue()
-    p = mp.Process(target=_earnings_worker, args=(symbol, q), daemon=True)
-    p.start()
-    p.join(timeout=timeout_seconds)
-    if p.is_alive():
-        p.terminate()
-        p.join(timeout=3)
-        raise MarketDataError(f"Earnings-Abruf fuer {symbol} hat laenger als {timeout_seconds}s gedauert.")
-    try:
-        status, payload = q.get_nowait()
-    except Exception as exc:
-        raise MarketDataError(f"Earnings-Abruf fuer {symbol} lieferte kein Ergebnis: {exc}")
-    if status == "error":
-        raise MarketDataError(f"Earnings-Termin fuer {symbol} nicht ladbar: {payload}")
+    payload = _run_isolated(_earnings_worker, (symbol,), timeout_seconds, f"Earnings-Abruf fuer {symbol}")
     today = pd.Timestamp.now().date()
     upcoming = [d for d in payload if d >= today]
     return upcoming[0] if upcoming else None
