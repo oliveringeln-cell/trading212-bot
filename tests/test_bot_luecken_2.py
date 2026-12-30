@@ -223,7 +223,7 @@ def test_13_zweiter_verkauf_laesst_sich_nicht_mehr_stornieren():
     b.kurs(AAA, 94.5)
     minuten(e, 1)
     assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(1.0, 94.5)] and AAA not in e._verkauf_unklar, geschlossen(e)
-    assert not gemeldet("Journal-Fehler") and any(m == "DELETE" and pfad.endswith("/777") for _, m, pfad, _ in b.anfragen), MELDUNGEN
+    assert gemeldet(f"Verkauf {AAA}") == 1 and not gemeldet("Journal-Fehler") and any(m == "DELETE" and pfad.endswith("/777") for _, m, pfad, _ in b.anfragen), MELDUNGEN
 
 
 def test_14_verschwundener_stop_hat_nur_einen_teil_verkauft():
@@ -243,6 +243,7 @@ def test_14_verschwundener_stop_hat_nur_einen_teil_verkauft():
         e._tick(S)
         assert verkauft(b) == verkauf and [-o["quantity"] for o in b.stops(AAA)] == stops, (kurs, verkauft(b), b.stops(AAA))
         assert (1.2, 94.72) in [(t["quantity"], t["exit_price"]) for t in geschlossen(e)], (kurs, geschlossen(e))
+        assert gemeldet("nur zum Teil ausgeführt") == 1, (kurs, MELDUNGEN)
 
 
 # ================================================================ Depot und Journal
@@ -1309,6 +1310,12 @@ def test_68_kill_switch_verkauft_genau_was_dem_bot_gehoert():
     b._fuehre_aus(b.stops(AAA)[0], 94.72, 0.25)
     r = e.kill()
     assert verkauft(b) == [1.5] and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.depot, r)
+    b, e = position(2.0)
+    minuten(e, 1)
+    mensch(b, 3.0)                                # drei eigene, nirgends eingetragen
+    b._fuehre_aus(b.stops(AAA)[0], 94.72, 0.25)
+    r = e.kill()
+    assert verkauft(b) == [1.5] and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.depot, r)
     b, e = position(2.0, 3.0)
     b.depot[AAA][0] = 4.5
     r = e.kill()
@@ -1424,20 +1431,30 @@ def keine_antwort():
 
 def test_74_verkauf_ohne_antwort_und_der_kurs_steigt_wieder():
     """Der Bot haelt 2, ein Mensch 3 und hat nichts eingetragen. Der Bot verkauft am Stop, die Antwort bleibt aus, und die Historie zeigt den Verkauf erst nach
-    fuenf Minuten. Gleich danach steht der Kurs wieder ueber dem Stop. Im Depot liegen 3, mehr als im Journal stehen. Bis die Historie es klaert, sendet der Bot
-    nichts und setzt auch keinen neuen Stop, denn der laege auf den 3 des Menschen. Kam der Verkauf dagegen nie an, sendet er ihn nach zwei Minuten neu"""
+    fuenf oder erst nach sechzehn Minuten. Gleich danach steht der Kurs wieder ueber dem Stop. Im Depot liegen 3, mehr als im Journal stehen. Bis die Historie
+    es klaert, sendet der Bot nichts und setzt auch keinen neuen Stop, denn der laege auf den 3 des Menschen. Kam der Verkauf dagegen nie an, sendet er ihn nach
+    zwei Minuten neu, oder er setzt nach zehn Minuten einen neuen Stop, falls der Kurs wieder darueber steht"""
+    for still in (5, 16):
+        b, e = position(2.0)
+        b.depot[AAA][0] += 3.0
+        minuten(e, 12)
+        b.historie_nach_s, b.titel[AAA]["kurs"] = still * 60.0, 94.9
+        b.stoere("POST", "/equity/orders/market", "antwort_weg")
+        minuten(e, 1)
+        b.titel[AAA]["kurs"] = 96.0
+        for minute in range(still - 2):
+            minuten(e, 1)
+            assert verkauft(b) == [2.0] and not b.stops(AAA) and trade(e, AAA), (still, minute, verkauft(b), b.stops(AAA))
+        minuten(e, 4)
+        assert verkauft(b) == [2.0] and not b.stops(AAA) and b.menge(AAA) == 3.0, (still, b.depot, b.stops(AAA))
+        assert [t["exit_price"] for t in geschlossen(e)] == [94.9], (still, geschlossen(e))
     b, e = position(2.0)
-    b.depot[AAA][0] += 3.0
-    minuten(e, 12)
-    b.historie_nach_s, b.titel[AAA]["kurs"] = 300.0, 94.9
-    b.stoere("POST", "/equity/orders/market", "antwort_weg")
+    b.titel[AAA]["kurs"] = 94.9
+    b.stoere("POST", "/equity/orders/market", "verschluckt")
     minuten(e, 1)
     b.titel[AAA]["kurs"] = 96.0
-    for minute in range(3):
-        minuten(e, 1)
-        assert verkauft(b) == [2.0] and not b.stops(AAA) and trade(e, AAA), (minute, verkauft(b), b.stops(AAA))
-    minuten(e, 4)
-    assert verkauft(b) == [2.0] and not b.stops(AAA) and b.menge(AAA) == 3.0 and [t["exit_price"] for t in geschlossen(e)] == [94.9], (b.depot, geschlossen(e))
+    minuten(e, 14)
+    assert verkauft(b) == [2.0] and trade(e, AAA) and [o["quantity"] for o in b.stops(AAA)] == [-2.0], (verkauft(b), b.stops(AAA))
     b, e = position(2.0, 3.0)
     UHR.vor(minutes=15)
     minuten(e, 1)
@@ -1484,11 +1501,15 @@ def test_76_unbekannte_aktien_im_depot():
     minuten(e, 1, x.st)
     assert f"liegen 4 Stück {AAA}" in sperre() and gemeldet("unbekannte Stücke") == 1, (sperre(), MELDUNGEN)
     del b.depot[BBB]
-    alles, b.depot = b.depot, {}
-    minuten(e, 1, x.st)
-    b.depot = alles
-    assert sperre() and not b.gesendet, "ein Aussetzer loest keine Sperre"
-    minuten(e, 1, x.st)
+    for aussetzer in ({}, {AAA: [1.0, 100.0]}):
+        alles, b.depot = b.depot, aussetzer
+        minuten(e, 1, x.st)
+        b.depot = alles
+        assert sperre() and not b.gesendet, ("ein Aussetzer loest keine Sperre", aussetzer)
+        minuten(e, 1, x.st)
+    eintragen(e, {AAA: 3.0})
+    minuten(e, 3, x.st)
+    assert f"liegen 4 Stück {AAA}" in sperre() and gemeldet("unbekannte Stücke") == 1, ("eine zu wenig eingetragen", sperre(), MELDUNGEN)
     eintragen(e, {AAA: 4.0})
     minuten(e, 1, x.st)
     assert not sperre() and not b.gesendet, sperre()
@@ -1507,6 +1528,8 @@ def test_77_aktiensplit_und_danach_fehlt_eine():
     """Aus 2 Aktien zu 100 werden durch einen Split 4 zu 50, das Journal zieht mit. Danach fehlt im Depot eine, niemand weiss warum. In der Historie steht der Kauf
     noch mit 2 Stueck. Daraus darf der Bot nicht schliessen, dass er nur 2 gekauft hat, sonst vergaesse er die anderen"""
     b, e = position(2.0)
+    assert b._neue_order("MARKET", {"ticker": AAA, "quantity": 2.0}).status_code == 200
+    b.orders[-1]["id"] = int(trade(e, AAA)["t212_entry_order_id"])      # so steht der Kauf des Bots in der Historie
     for o in b.stops(AAA):
         o.update(status="CANCELLED", um=UHR.jetzt)
     b.depot[AAA], b.titel[AAA]["kurs"] = [4.0, 50.0], 50.0
@@ -1556,17 +1579,105 @@ def test_80_zweimal_von_hand_verkauft():
     stehen mit ihrem echten Kurs im Journal. Zaehlte der erste beim zweiten Mal noch mit, haette der Bot fuer den zweiten keinen Beleg"""
     b, e = position(2.0)
     minuten(e, 1)
-    mensch(b, -2.0)
+    mensch(b, -1.0), mensch(b, -1.0)
     minuten(e, 7)
-    assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 100.0)], geschlossen(e)
+    assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 100.5)], geschlossen(e)
     UHR.vor(days=2)
     kaufe(e, b, AAA, 2.0, 100.0, 95.0)
     minuten(e, 2)
     b.titel[AAA]["kurs"] = 103.0
-    mensch(b, -2.0)
+    mensch(b, -1.0), mensch(b, -1.0)
     minuten(e, 7)
     zeilen = [(t["quantity"], t["exit_price"], t["exit_price_source"]) for t in geschlossen(e)]
-    assert zeilen == [(2.0, 103.0, "broker"), (2.0, 100.0, "broker")] and not b.stops(AAA), zeilen
+    assert zeilen == [(2.0, 103.5, "broker"), (2.0, 100.5, "broker")] and not b.stops(AAA), zeilen
+
+
+def test_81_verkauf_haengt():
+    """Der Bot verkauft am Stop, aber der Handel ist gerade ausgesetzt: Seine Order liegt eine Viertelstunde lang offen beim Broker. Daneben liegen 3 Aktien eines
+    Menschen, eingetragen oder nicht, und der Kurs steht wieder ueber dem Stop. Der Bot sendet keinen zweiten Verkauf und legt keinen neuen Stop, sonst gingen am
+    Ende auch Aktien des Menschen weg. Danach steht der echte Kurs im Journal"""
+    for eingetragen in (0.0, 3.0):
+        b, e = position(2.0, eingetragen)
+        b.depot[AAA][0] = 5.0
+        minuten(e, 12)
+        b.titel[AAA]["kurs"], echt = 94.9, b._fuehre_aus
+        b._fuehre_aus = lambda *a: None
+        minuten(e, 1)
+        b.titel[AAA]["kurs"] = 96.0
+        for minute in range(15):
+            minuten(e, 1)
+            assert verkauft(b) == [2.0] and not b.stops(AAA) and trade(e, AAA), (eingetragen, minute, verkauft(b), b.stops(AAA))
+        b._fuehre_aus = echt
+        echt(next(o for o in b.orders if o["type"] == "MARKET"), 96.5)
+        minuten(e, 3)
+        assert verkauft(b) == [2.0] and not b.stops(AAA) and b.menge(AAA) == 3.0, (eingetragen, b.depot, b.stops(AAA))
+        assert [t["exit_price"] for t in geschlossen(e)] == [96.5], (eingetragen, geschlossen(e))
+
+
+def test_82_verkauf_ohne_antwort_und_das_depot_hinkt_nach():
+    """Der Bot haelt 2, ein Mensch 3 und hat sie eingetragen. Der Bot verkauft, die Antwort bleibt aus, und gleich danach steht der Kurs wieder ueber dem Stop.
+    Depot und Historie zeigen den Verkauf nicht, also haelt der Bot ihn nach einer Minute fuer verloren und legt einen neuen Stop. Sobald das Depot die 2 nicht
+    mehr zeigt, storniert er ihn. Sonst verkaufte der beim naechsten Rutsch 2 Aktien des Menschen"""
+    b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    b.historie_nach_s, b.titel[AAA]["kurs"] = 600.0, 94.9
+    b.stoere("POST", "/equity/orders/market", "antwort_weg")
+    echt, bis = e.client.get_portfolio, UHR.jetzt + 100.0
+    alt = lambda: [SimpleNamespace(ticker=AAA, quantity=5.0, average_price=100.0, current_price=b.titel[AAA]["kurs"], ppl=0.0)]
+    e.client.get_portfolio = lambda: alt() if UHR.jetzt < bis else echt()
+    minuten(e, 1)
+    b.titel[AAA]["kurs"] = 96.0
+    minuten(e, 2)
+    assert not b.stops(AAA) and trade(e, AAA), b.stops(AAA)
+    b.kurs(AAA, 94.5)
+    minuten(e, 12)
+    assert verkauft(b) == [2.0] and b.menge(AAA) == 3.0 and [t["exit_price"] for t in geschlossen(e)] == [94.9], (verkauft(b), b.depot, geschlossen(e))
+
+
+def test_83_kauf_ohne_antwort_und_die_aktien_liegen_schon_da():
+    """Auf den Kauf fehlt die Antwort, im Depot liegen die Aktien schon, und die Historie zeigt nichts. In der Kaufsperre steht dann weiter, dass der Kauf ungeklaert
+    ist. Stuende dort, der Mensch solle sie als seine eintragen, haette der Bot nie einen Trade dazu, und sie laegen ohne Stop da"""
+    x = kaufsignal()
+    x.b.historie_nach_s = 600.0
+    x.b.stoere("POST", "/equity/orders/limit", "antwort_weg")
+    minuten(x.e, 5, x.st)
+    sperre = x.e._order_unklar_lesen()
+    assert x.b.menge(AAA) and sperre["art"] == "kauf_unklar" and "eigene_bestaende" not in sperre["grund"], (x.b.depot, sperre)
+
+
+def test_84_minuszeichen_bei_den_eigenen_aktien():
+    """In data/eigene_bestaende.json steht -3. Der Bot tut, als stuende da nichts. Rechnete er damit, faende er 3 unbekannte Aktien und kaufte nichts mehr"""
+    b, e = position(2.0)
+    e.watchlist_getter = lambda: [{"yf_symbol": "AAA", "t212_ticker": AAA, "market": "US"}]
+    eintragen(e, {AAA: -3.0})
+    minuten(e, 15)
+    assert e._order_unklar_lesen() is None and [o["quantity"] for o in b.stops(AAA)] == [-2.0], (e._order_unklar_lesen(), b.stops(AAA))
+
+
+def test_85_neustart_und_das_journal_ist_unlesbar():
+    """Das Programm startet neu, der Bot bleibt aus, und das Journal laesst sich nicht lesen. Dann kommt trotzdem eine Meldung: Vielleicht ist noch etwas offen"""
+    _, e = position()
+    e.journal.get_all_open_trades = kaputt
+    e.ohne_auto_start()
+    assert gemeldet("bleibt nach dem Neustart aus") == gemeldet("journal.db ist nicht lesbar") == 1, MELDUNGEN
+
+
+def test_86_unvollstaendige_watchlist_und_fehlende_zeitzonen():
+    """In der Watchlist fehlt bei einem Eintrag der Titel bei Trading 212: Die anderen kauft der Bot trotzdem. Kennt der Rechner die Zeitzone der Boerse nicht
+    (Windows ohne das Paket tzdata), weiss der Bot nicht, ob sie offen ist, und kauft nichts"""
+    uhrzeiten = be._MARKET_SCHEDULES["US"]
+    for zone, kaeufe in ((uhrzeiten["timezone"], 1), (None, 0)):
+        x = kaufsignal()
+        x.e.watchlist_getter = lambda wl=x.wl: [{"yf_symbol": "BBB", "market": "US"}, *wl]
+        UHR.stelle("2026-03-10T14:10", timezone.utc)
+        be._MARKET_SCHEDULES["US"] = {**uhrzeiten, "timezone": zone}
+        try:
+            minuten(x.e, 3, x.st)
+        finally:
+            be._MARKET_SCHEDULES["US"] = uhrzeiten
+        assert len(x.b.kaeufe()) == kaeufe and gemeldet("Watchlist fehlerhaft") == 1, (zone, x.b.gesendet, MELDUNGEN)
+        MELDUNGEN.clear()
 
 
 # ================================================================ Absturz
