@@ -6,6 +6,7 @@ import json, pathlib, subprocess, sys, tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 from app.config import DEFAULT_SETTINGS, load_settings
 
 # 1: Standardwerte = Beschluesse. Greifen, wenn settings.json fehlt oder ein Schluessel fehlt.
