@@ -12,6 +12,8 @@
 #   stoppen                 Dienst ausschalten. Offene Positionen bleiben, wie sie sind.
 #   aktualisieren COMMIT    Neue Fassung erst daneben testen, dann umschalten. Läuft sie nicht, zurück zur alten.
 #   entfernen               Dienst abmelden, Ordner nach /opt/tradebot/papierkorb verschieben. Löscht nichts.
+#   lesezugang < DATEI.pub  Einen eigenen SSH-Schlüssel eintragen, der nur nachsehen darf (nur_lesen.sh: status, daten).
+#   lesezugang_weg          Diesen Schlüssel wieder austragen.
 #
 # COMMIT muss in main stehen. Für eine Fassung, die noch nicht gemergt ist, „ungemergt“ dahinter schreiben.
 # Den vorhandenen Bot (Dienst tradebot) und die Papier-Simulation (tradebot-sim) fasst dieses Skript nicht an.
@@ -29,6 +31,7 @@ PRUEFORDNER=$BASIS/uebungsbot-pruefung  # nur kurz da, während eine neue Fassun
 KORB=$BASIS/papierkorb
 DIENST=tradebot-uebung
 BENUTZER=tradebot
+LESEN=/usr/local/sbin/uebungsbot-lesen  # hier liegt nur_lesen.sh, wenn es einen Lesezugang gibt. Gehört root, der Bot kann es nicht ändern
 WARTEN=180                              # so viele Sekunden darf der erste Durchlauf nach einem Start brauchen
 TESTS="test_engine_paths test_swing test_haertung test_kalender test_etf_modus test_etf_befunde test_not_aus"
 if [ "${GITHUB_ACTIONS:-}" = true ]; then WARTEN=${PROBE_WARTEN:-$WARTEN}; TESTS=${PROBE_TESTS:-$TESTS}; fi      # nur für probe.sh
@@ -262,9 +265,48 @@ entfernen() {
   sag "Verschoben nach $weg (samt Journal und Zugangsdaten)"
 }
 
+# authorized_keys entscheidet, wer auf den Server kommt. Deshalb: neue Fassung daneben schreiben, nachzählen, dass keine andere Zeile
+# fehlt, die alte als authorized_keys.vorher aufheben, erst dann tauschen.
+schluessel_tauschen() {                 # $1 = neue Zeile für den Lesezugang oder nichts
+  local datei=$HOME/.ssh/authorized_keys neu
+  neu=$(mktemp "$datei.XXXXXX")
+  { grep -vF "$LESEN" "$datei" || true; if [ -n "$1" ]; then echo "$1"; fi; } > "$neu"
+  if [ ! -s "$neu" ] || ! diff <(grep -vF "$LESEN" "$datei") <(grep -vF "$LESEN" "$neu") >/dev/null; then
+    rm -f "$neu"; stop "authorized_keys ließ sich nicht sauber ändern. Nichts geändert."
+  fi
+  cp -p "$datei" "$datei.vorher"
+  mv "$neu" "$datei"
+}
+
+lesezugang() {
+  [ ! -t 0 ] || stop "Der öffentliche Schlüssel kommt aus der Eingabe: lesezugang < DATEI.pub"
+  local zeile quelle sonst
+  quelle=$(dirname "$SKRIPT")/nur_lesen.sh
+  [ -f "$quelle" ] || stop "nur_lesen.sh fehlt neben diesem Skript. Nichts geändert."
+  zeile=$(tr -d '\r')
+  [[ $zeile =~ ^ssh-ed25519\ [A-Za-z0-9+/=]{60,100}(\ [A-Za-z0-9@._-]+)?$ ]] ||
+    stop "Das ist kein öffentlicher ed25519-Schlüssel (eine Zeile, beginnt mit ssh-ed25519). Nichts geändert."
+  [ -s "$HOME/.ssh/authorized_keys" ] || stop "authorized_keys fehlt. Nichts geändert."
+  # Steht derselbe Schlüssel schon ohne Einschränkung da, gilt die erste Zeile, und er dürfte weiter alles.
+  sonst=$(grep -vF "$LESEN" "$HOME/.ssh/authorized_keys" || true)
+  if grep -qF "$(cut -d' ' -f2 <<<"$zeile")" <<<"$sonst"; then
+    stop "Dieser Schlüssel darf auf dem Server schon mehr. Für den Lesezugang einen eigenen erzeugen. Nichts geändert."
+  fi
+  sudo install -m 755 -o root -g root "$quelle" "$LESEN"
+  # restrict: kein Tunnel, kein Terminal, keine Weitergabe des Schlüssels. command: Egal, was der Aufrufer schickt, es läuft nur das.
+  schluessel_tauschen "restrict,command=\"$LESEN\" $zeile"
+  sag "Lesezugang eingetragen. Er kann nur: status, daten"
+}
+
+lesezugang_weg() {
+  schluessel_tauschen ""
+  sudo rm -f "$LESEN"
+  sag "Der Lesezugang ist ausgetragen."
+}
+
 befehl=${1:-hilfe}
 shift || true
 case "$befehl" in
-  pruefen|einrichten|schluessel|einspielen|starten|status|stoppen|aktualisieren|entfernen) "$befehl" "$@" ;;
+  pruefen|einrichten|schluessel|einspielen|starten|status|stoppen|aktualisieren|entfernen|lesezugang|lesezugang_weg) "$befehl" "$@" ;;
   *) sed -n '2,/^set /p' "$SKRIPT" | sed '$d; s/^# \{0,1\}//' ;;
 esac

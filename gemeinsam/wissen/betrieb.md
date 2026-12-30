@@ -168,6 +168,9 @@ Handelt die beste bisher bekannte Taktik (`strategy_mode: etf`, `h1_bremse`, hal
 | `starten`, `stoppen` | gilt auch nach einem Neustart des Servers. Beim Stoppen wartet der Bot bis zu 50 Sekunden auf eine laufende Order |
 | `aktualisieren COMMIT` | testet die neue Fassung neben dem laufenden Bot, schaltet dann um. Läuft sie nicht, geht es von selbst zurück zur alten, auch zu ihren Paketen. „Läuft“ heißt: ein Durchlauf ohne Fehler binnen 180 Sekunden. Sind Yahoo oder Trading 212 gerade dann gestört, schaltet es auch eine gute Fassung zurück. Dann noch einmal aufrufen |
 | `entfernen` | verschiebt alles nach `/opt/tradebot/papierkorb`, löscht nichts |
+| `lesezugang < DATEI.pub`, `lesezugang_weg` | trägt einen eigenen SSH-Schlüssel ein, der nur nachsehen darf, oder nimmt ihn wieder heraus |
+
+**Lesezugang:** Für alles andere braucht es Olivers Passphrase, sie gilt 4 Stunden. Damit der Bot trotzdem alle paar Stunden angesehen wird, gibt es einen zweiten Schlüssel ohne Passphrase. Er hängt auf dem Server fest an `server/nur_lesen.sh` und kann genau zwei Dinge: `status` (Dienste, Stand des Übungs-Bots, letzte Warnungen, kein Kontostand) und `daten` (Kopie von `data/` für das Zeugnis, ohne `.env`). Starten, stoppen, ändern oder einen Tunnel öffnen geht damit nicht. Angelegt wird er nur auf Olivers Ansage.
 
 Den Dienst `tradebot`, seinen Klon und die Papier-Simulation fasst das Skript nicht an, es hat einen eigenen Klon (`uebungsbot-klon`). `server/probe.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch die Fälle, die scheitern müssen (rote Tests, fehlendes Paket, kaputte Fassung, Absturz, abgerissene Verbindung, falsche oder doppelte Schlüssel).
 

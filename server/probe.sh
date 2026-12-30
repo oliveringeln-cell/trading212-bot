@@ -127,6 +127,51 @@ muss test "$(prozess)" != 0
 sleep 20; bot status | tee "$W/status.txt"
 muss grep -q "Neustarts: 1" "$W/status.txt"
 
+schritt "lesezugang: ein eigener Schlüssel, der nur nachsehen darf"
+[ -x /usr/sbin/sshd ] || { sudo apt-get update -qq; sudo apt-get install -y -qq openssh-server >/dev/null; }
+sudo systemctl start ssh
+mkdir -p ~/.ssh; chmod 700 ~/.ssh
+for s in haupt lesen lesen2; do ssh-keygen -q -t ed25519 -N '' -C "$s" -f "$W/$s"; done
+printf '%s' "$(cat "$W/haupt.pub")" >> ~/.ssh/authorized_keys      # absichtlich ohne Zeilenumbruch am Ende: Der nächste Schlüssel darf nicht daran kleben
+chmod 600 ~/.ssh/authorized_keys
+SSH_WIE=(-o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new)
+fern() { ssh -n -i "$W/$1" "${SSH_WIE[@]}" "$USER@127.0.0.1" "${@:2}"; }
+muss test "$(fern haupt 'echo da')" = da
+darf_nicht "kein öffentlicher" bot lesezugang < "$W/lesen"         # der private Schlüssel
+darf_nicht "darf auf dem Server schon mehr" bot lesezugang < "$W/haupt.pub"
+bot lesezugang < "$W/lesen.pub"
+muss test "$(fern haupt 'echo da')" = da                           # der eigentliche Zugang geht noch
+muss test "$(stat -c '%a %U %G' /usr/local/sbin/uebungsbot-lesen)" = "755 root root"
+fern lesen | tee "$W/lesen.txt"
+muss grep -q "Umgebung: PRACTICE" "$W/lesen.txt"
+muss grep -q "Warnungen und Fehler im Log" "$W/lesen.txt"
+muss grep -q "Dienst tradebot-uebung: active" "$W/lesen.txt"
+if grep -qiE "probe-geheim|bargeld" "$W/lesen.txt"; then echo "SCHLÜSSEL ODER KONTOSTAND IM STATUS"; false; fi
+fern lesen daten > "$W/lesen.tar"
+tar -tf "$W/lesen.tar" | tee "$W/inhalt.txt"
+muss grep -qx "journal.db" "$W/inhalt.txt"
+if grep -qE "env|[.]log" "$W/inhalt.txt"; then echo "ZU VIEL IM PAKET"; false; fi
+mkdir "$W/gelesen"; tar -xf "$W/lesen.tar" -C "$W/gelesen"
+muss test "$(python3 -c "import sqlite3; print(sqlite3.connect('$W/gelesen/journal.db').execute('pragma integrity_check').fetchone()[0])")" = ok
+ALT=$(prozess)
+darf_nicht "darf nur nachsehen" fern lesen "sudo systemctl stop tradebot-uebung"
+darf_nicht "darf nur nachsehen" fern lesen "status; id"
+darf_nicht "darf nur nachsehen" fern lesen "cat $ZIEL/.env"
+darf_nicht "darf nur nachsehen" fern lesen "/usr/lib/openssh/sftp-server"
+muss test "$(prozess)" = "$ALT"
+ssh -n -N -i "$W/lesen" "${SSH_WIE[@]}" -L 9999:127.0.0.1:8010 "$USER@127.0.0.1" >/dev/null 2>&1 & TUNNEL=$!
+sleep 3
+if curl -s -o /dev/null --max-time 5 http://127.0.0.1:9999/api/status; then echo "DER TUNNEL GEHT"; false; fi
+kill $TUNNEL 2>/dev/null || true
+bot lesezugang < "$W/lesen2.pub"                                   # ein neuer Schlüssel ersetzt den alten
+muss test "$(grep -c uebungsbot-lesen ~/.ssh/authorized_keys)" = 1
+darf_nicht "Permission denied" fern lesen status
+fern lesen2 status >/dev/null
+bot lesezugang_weg
+darf_nicht "Permission denied" fern lesen2 status
+muss test "$(fern haupt 'echo da')" = da
+muss test ! -e /usr/local/sbin/uebungsbot-lesen
+
 export PROBE_TESTS="test_engine_paths test_swing"   # ab hier reichen die kurzen Tests
 schritt "aktualisieren: gute Fassung"
 ANFANG=$(aktuell)
