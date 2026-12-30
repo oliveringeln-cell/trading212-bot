@@ -388,7 +388,8 @@ assert "ausnahme" in mit_fehler(Risiko, "check_daily_drawdown", lambda echt: lam
 luecke = kunstmarkt()                                          # Fehlt im Archiv ein Tag, kauft der Bot nicht „auf alten Daten“
 luecke["T7"] = luecke["T7"][luecke["T7"][:, 0] != dt.date(2025, 2, 11).toordinal()]
 _, el = replay(tage=luecke)
-assert [t["ts_ein"] for t in el["trades"] if t["titel"] == "T7"][0] < ny("2025-02-12", 16)
+am_12 = [t for t in el["trades"] if t["titel"] == "T7" and t["ts_ein"] < ny("2025-02-12", 16)]
+assert bool(am_12) != hasattr(Engine, "_swing_veraltet"), am_12       # Seit PR #26 kauft der Bot ohne die Kerze vom Vortag gar nicht
 assert "kauf_auf_alten_daten" not in {v["regel"] for v in el["verstoesse"]}, el["verstoesse"]
 m.config.env_settings.t212_api_key = "echt"                    # Schlüssel, die der Bot erst nach dem Laden bekam: kein Start
 try:

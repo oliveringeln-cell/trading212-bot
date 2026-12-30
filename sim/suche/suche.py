@@ -43,6 +43,10 @@ class Familie:
     kosten: float = rechner.KOSTEN  # % je Rundreise
     min_trades: int = 30            # 100 bei Einzelaktien
     weitere: dict = field(default_factory=dict)   # Name -> Funktion Reihen -> Korb, nur für den Bericht
+    quelle: object = None           # Funktion (Reihen, Art) -> Quelle der Zufallsmärkte, leer = zufall.Quelle (F, G, H: warner.py, J: branchen.py)
+    wahl: object = None             # Funktion (Taktik, Reihen, Ziehungen) -> dritte Probe mit zufällig gewählten Branchen (nur J, K)
+    vorstufe: object = None         # Funktion (Familie, Reihen) -> Familie, nur in Zufallsmärkten: erst Suche J, dann K mit deren Sieger (nur K)
+    stand: object = None            # Funktion (Körbe, kosten) -> Prüfstand, leer = wertung.Pruefstand (nur J: gleiche Rechnung, andere Blöcke, schneller)
 
     def raum_von(self, taktik: dict) -> dict:
         """Der Raum, aus dem die Taktik stammt (für ihre Nachbarn)."""
@@ -66,7 +70,7 @@ def lade_familie(name: str) -> Familie:
 # ---------------------------------------------------------------------------
 def durchlauf(f: Familie, R: dict, rng, melde=None) -> dict:
     """Eine komplette Suche. Läuft genauso auf echten Daten und auf Zufallsmärkten."""
-    stand = Pruefstand(f.welten(R), kosten=f.kosten)
+    stand = (f.stand or Pruefstand)(f.welten(R), kosten=f.kosten)
     if f.zucht:
         alle, Z = evolution(f.raeume[0], stand, rng, f.start, melde=melde, **f.zucht)
         w = stand.wert(Z, alle)

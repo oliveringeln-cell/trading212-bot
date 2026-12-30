@@ -1,0 +1,155 @@
+"""Prüft die Orders und die Tage des Übungslaufs. Kein Netz und kein Bot-Code: Die Daten kommen aus quellen.py, die zweite Rechnung des
+Ziels aus sim/gegen/kandidat_a.py (nur nach dem Regeltext geschrieben)."""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from datetime import date, datetime, time, timedelta
+
+import pandas as pd
+
+from sim.etf_papier import BERLIN
+from sim.gegen.kandidat_a import signal, soll_fuer_handelstage
+from sim.uebung.quellen import zeit
+from sim.zielgewichte import NASDAQ_ETF
+
+TICKER = "SXRVd_EQ"     # so heißt der ETF bei Trading 212
+NACH_ORDER = 1.0        # Prozentpunkte. So nah muss er nach einer eigenen Order am Ziel sein. Ein Zehntel des Einsatzes gilt nur für Tage ohne Order
+GENAU = 2e-5            # Stück. Kleinere Unterschiede kommen vom Runden
+SPIEL = 0.3             # Prozentpunkte. Die Anteile in der Tagesmeldung sind gerundet, und Yahoo trifft den Kurs nicht ganz genau
+IM_BERICHT = re.compile(re.escape(NASDAQ_ETF) + r": Ziel (?:([\d.]+) %|\?), jetzt (?:([\d.]+) %|\?)")
+
+
+# ---------------------------------------------------------------- Orders
+def gleich(a: float, b: float) -> bool:
+    return abs(a / b - 1) <= 1e-4       # Kurse: höchstens 1 Basispunkt auseinander
+
+
+def orders_pruefen(daten: dict, ab: date) -> tuple[list[dict], list[str]]:
+    """Alle ausgeführten Orders des Bots seit ab, gemessen, und alles, was in der Buchhaltung nicht stimmt."""
+    # Jede Zeile im Journal ist ein Kauf und, sobald sie geschlossen ist, auch ein Verkauf. Eine Order kann auf mehrere Zeilen verteilt
+    # sein. Grund „Abgleich“ heißt: Nicht der Bot hat verkauft, sondern ein Mensch. Das zählt hier nicht.
+    buch = [dict(seite=seite, nr=str(t[f"t212_{e}_order_id"] or ""), zeit=zeit(t[f"{e}_time"]), kurs=t[f"{e}_price"], menge=t["quantity"],
+                 grund=str(t[f"{e}_reason"])) for t in daten["journal"] for seite, e in (("Kauf", "entry"), ("Verkauf", "exit"))
+            if t[f"{e}_time"] and not str(t[f"{e}_reason"]).startswith("Abgleich")]
+    broker, fehler = daten["broker"], []
+    if not broker:                      # ohne Schlüssel gilt, was im Journal steht
+        for b in buch:
+            b["nr"] = b["nr"] or f"{b['zeit']:%Y-%m-%d %H:%M}"
+        orders = [*{(b["seite"], b["nr"]): {**b, "fertig": None, "buchung": "nicht verglichen"} for b in buch}.values()]
+    else:
+        orders, bekannt = [o for o in broker["orders"] if o["bot"]], {b["nr"] for b in buch}
+        for b in (b for b in buch if not b["nr"]):       # Die Antwort ging verloren, also fehlt die Nummer. Dann müssen Kurs und Zeit passen
+            frist = timedelta(minutes=10) if b["seite"] == "Kauf" else timedelta(days=5)          # ein Verkauf wird evtl. erst Tage später gebucht
+            b["nr"] = next((o["nr"] for o in orders if o["nr"] not in bekannt and o["seite"] == b["seite"] and gleich(o["kurs"], b["kurs"])
+                            and timedelta(minutes=-10) < b["zeit"] - o["zeit"] < frist), "")
+        for o in orders:
+            meine = [b for b in buch if b["nr"] == o["nr"]]
+            zu_viel = sum(b["menge"] for b in meine) - o["menge"]
+            o["buchung"] = ("fehlt im Journal" if not meine else "zu viel gebucht (doppelt?)" if zu_viel > GENAU else "zu wenig gebucht" if zu_viel < -GENAU
+                            else "stimmt" if all(gleich(b["kurs"], o["kurs"]) for b in meine) else "falscher Kurs im Journal")
+            if o["buchung"] != "stimmt" and o["zeit"].date() >= ab:
+                fehler.append(f"{o['zeit']:%Y-%m-%d} {o['seite']} {o['buchung']}")
+        fehler += [f"{b['zeit']:%Y-%m-%d} {b['seite']} steht im Journal, aber nicht bei Trading 212" for b in buch
+                   if b["nr"] not in {o["nr"] for o in orders} and b["zeit"].date() >= ab]
+        soll = Counter(daten["eigene"])
+        for t in daten["journal"]:
+            soll[t["ticker"]] += 0 if t["exit_time"] else t["quantity"]
+        fehler += [f"Depot bei {tk} ist nicht Journal + eigene" for tk in sorted({*soll, *broker["depot"]})
+                   if abs(soll[tk] - broker["depot"].get(tk, 0.0)) > GENAU]
+    orders = sorted((o for o in orders if o["zeit"].date() >= ab), key=lambda o: o["zeit"])
+    for o in orders:
+        messen(o, next((b["grund"] for b in buch if b["nr"] == o["nr"]), ""), daten)
+        if o.get("ticker", TICKER) != TICKER or abs(o["kosten_bp"] or 0.0) > 100:
+            fehler.append(f"{o['zeit']:%Y-%m-%d} {o['seite']} in einem fremden Titel oder mehr als 1 % neben dem Kurs des ETF")
+    return orders, fehler
+
+
+def kurs_um(minuten: pd.DataFrame, wann: datetime) -> float | None:
+    """Kurs in diesem Moment: in der 5-Minuten-Kerze gerade von der Eröffnung zum Schluss gezogen. None, wenn 20 Minuten lang keine kam."""
+    davor = minuten.loc[wann - timedelta(minutes=20):wann]
+    if davor.empty:
+        return None
+    k, vergangen = davor.iloc[-1], (wann - davor.index[-1]).total_seconds() / 300
+    return float(k["open"] + (k["close"] - k["open"]) * min(vergangen, 1.0))
+
+
+def messen(o: dict, grund: str, daten: dict) -> None:
+    """Kosten in Basispunkten (plus = schlechter für uns) gegenüber dem Kurs im Moment der Order und dem Eröffnungskurs, dazu die Sekunden."""
+    ziel, richtung = re.match(r"ETF-Ziel (\d+)%", grund), 1 if o["seite"] == "Kauf" else -1
+    o.update(anlass="Kill-Switch" if grund.startswith("Kill") else "Ziel", ziel=float(ziel[1]) if ziel else None)
+    eroeffnung = daten["tage"]["open"].get(pd.Timestamp(o["zeit"].date())) if o["anlass"] == "Ziel" else None
+    for name, kurs in (("kosten_bp", kurs_um(daten["minuten"], o["zeit"])), ("zur_eroeffnung_bp", eroeffnung)):
+        o[name] = richtung * (o["kurs"] / kurs - 1) * 1e4 if kurs else None
+    danach = [(m["zeit"] - o["fertig"]).total_seconds() for m in daten["meldungen"] if o["fertig"] and re.fullmatch(rf"{o['seite']} \S+", m["titel"])]
+    o["sekunden_bis_ausgefuehrt"] = max(0.0, (o["fertig"] - o["zeit"]).total_seconds()) if o["fertig"] else None
+    o["sekunden_bis_gemeldet"] = min((s for s in danach if -2 <= s < 3600), default=None)
+
+
+# ---------------------------------------------------------------- Tage. Alle Anteile in Prozent des Kapitals
+def nach_kurs(anteil: float, faktor: float) -> float:
+    """So groß ist der Anteil, nachdem sich der Kurs um diesen Faktor geändert hat, ohne dass gehandelt wurde."""
+    return 100 * anteil * faktor / (100 - anteil + anteil * faktor)
+
+
+def erklaert(m: dict) -> bool:
+    """Kann diese Störmeldung erklären, warum er heute nicht gehandelt hat? Nicht, wenn sie nachts kam oder Trading 212 nur kurz weg war."""
+    ende = time(13) if (m["zeit"].month, m["zeit"].day) == (12, 30) else time(16)
+    return m["stoerung"] and m["zeit"].time() >= (ende if m["titel"] in ("API-Fehler", "Fehler") else time(9, 15))
+
+
+def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: list[float]) -> list[dict]:
+    """Je Handelstag: Welches Ziel nannte der Bot, stimmt es, war er danach nah genug dran, und wenn nicht, hat er es gesagt?"""
+    modus, minuten, aus = daten["modus"], daten["minuten"], []
+    zweite_rechnung = soll_fuer_handelstage(signal(daten["ndx"]), pd.DatetimeIndex(alle))["soll"] * 100       # bei vollem Einsatz
+    schluss = {**daten["tage"]["close"].groupby(daten["tage"].index.date).last(), **minuten["close"].groupby(minuten.index.date).last()}
+    lose = [(zeit(t["entry_time"]).date(), zeit(t["exit_time"]).date() if t["exit_time"] else date.max, t["quantity"])
+            for t in daten["journal"] if t["yf_symbol"] == NASDAQ_ETF]
+    notiert = sorted((ab, float(e[1])) for ab, was, _ in daten["zettel"] if (e := re.match(r"einsatz (\d+)", was)))      # ab diesem Morgen gilt er
+    anteil, stueck, kurs, einsatz, gestern = 0.0, 0.0, 1.0, einsaetze[0], None
+    for d, voll in zip(alle, zweite_rechnung):
+        heute, handel = [m for m in daten["meldungen"] if m["zeit"].date() == d], [o for o in orders if o["zeit"].date() == d]
+        bericht = next((m for m in heute if m["titel"].startswith("Tagesmeldung")), None)
+        zahlen = IM_BERICHT.search(bericht["text"]) if bericht else None
+        laut_bericht, jetzt = (float(x) if x else None for x in (zahlen.groups() if zahlen else (None, None)))
+
+        # 1) Ziel des Bots, die genaueste Angabe zuerst. Im Journal steht es nur auf ganze Prozent
+        geplant = modus["ziel"][NASDAQ_ETF] * 100 if modus.get("tag") == str(d) else None
+        laut_order = next((o["ziel"] for o in reversed(handel) if o["ziel"] is not None), None)
+        ziel, genau = next(((z, g) for z, g in ((geplant, 0.15), (laut_bericht, 0.15), (laut_order, 0.6)) if z is not None), (None, 0))
+        if any("Ziel noch keins" in m["text"] for m in heute):
+            ziel = None                 # Er konnte heute nicht rechnen. Die Tagesmeldung zeigt dann noch das Ziel von gestern
+        if geplant is not None:
+            einsatz = modus["schwelle"] * 1000                       # die Schwelle ist ein Zehntel des Einsatzes
+        elif laut_zettel := [e for ab, e in notiert if ab <= d]:
+            einsatz = laut_zettel[-1]
+        elif ziel and voll > 0:                                      # geraten: Ist der Bot nach einer Umstellung stehen geblieben, fällt es so nicht auf
+            einsatz = min(einsaetze, key=lambda e: abs(ziel - e * voll / 100))
+        richtig, gruende = einsatz * voll / 100, [m for m in heute if erklaert(m)]
+        if gruende and geplant is None and not handel and ziel is not None and ziel == gestern and abs(ziel - richtig) > genau:
+            ziel = None                 # Bot aus oder Trading 212 weg, und er hat es gemeldet: In der Tagesmeldung steht noch das Ziel von gestern
+        gestern = laut_bericht if laut_bericht is not None else gestern
+
+        # 2) Anteil am Abend: aus der Tagesmeldung. Fehlt sie, aus dem Anteil von gestern, dem Kurs und den Stückzahlen im Journal
+        neu, abend = sum(q for von, bis, q in lose if von <= d < bis), schluss.get(d, kurs)
+        if jetzt is None:
+            jetzt = 0.0 if neu <= GENAU else nach_kurs(anteil, abend / kurs) * neu / stueck if stueck > GENAU else laut_order or 0.0
+        anteil, stueck, kurs = jetzt, neu, abend
+
+        # 3) Entschieden hat der Bot am Morgen oder bei seiner letzten Order. Es zählt der Anteil, zurückgerechnet auf den Kurs von da
+        damals = kurs_um(minuten, handel[-1]["zeit"] if handel else datetime.combine(d, time(9, 15), BERLIN))
+        dabei, verlangt = nach_kurs(anteil, (damals or abend) / abend), richtig if ziel is None else ziel
+        daneben, schwelle = abs(verlangt - dabei), einsatz / 10 if verlangt > 0 else 0.0
+        if verlangt > 0 and any(o["anlass"] == "Ziel" for o in handel):
+            schwelle = min(schwelle, NACH_ORDER)
+        kill = next((m["zeit"] for m in heute if m["titel"].startswith("KILL-SWITCH") and time(9) <= m["zeit"].time() < time(17)), None)
+        rest = kill and any(t["yf_symbol"] == NASDAQ_ETF and zeit(t["entry_time"]) < kill and (not t["exit_time"] or zeit(t["exit_time"]).date() > d)
+                            for t in daten["journal"])
+        stoerungen = sorted({m["titel"] for m in heute if m["stoerung"]})
+        aus.append(dict(tag=d, tagesmeldung="fehlt" if not bericht else "Warnung" if "WARNUNG" in bericht["titel"] else "ja", einsatz_pct=einsatz,
+                        ziel_bot_pct=ziel, ziel_zweite_rechnung_pct=richtig, ziel_stimmt="" if ziel is None else "ja" if abs(ziel - richtig) <= genau else "nein",
+                        anteil_pct=dabei, daneben_punkte=daneben, schwelle_punkte=schwelle,
+                        orders=sum(o["anlass"] == "Ziel" and not (o["seite"] == "Verkauf" and o["menge"] < o.get("bestellt", 0.0) - GENAU) for o in handel),
+                        ergebnis="Kill-Rest" if rest else "erreicht" if daneben <= schwelle + SPIEL else "gemeldet" if gruende else "still",
+                        stoerungen=" / ".join(stoerungen)))
+    return aus

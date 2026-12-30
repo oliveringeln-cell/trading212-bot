@@ -7,14 +7,16 @@ Gegliedert nach den Abteilungen aus `organisation.md`. Ziel, OKRs, Organisation,
 - 2026-12-19 Oliver: 3 % pro Monat ansteuern. Hebel nur, wenn wir uns sehr sicher sind, und nur mit klarem Signal. Entscheidet Dilara (Risiko), Übergabe `uebergaben/offen/2026-12-19-oliver-an-dilara-server-und-hebel.md`.
 
 - 2026-12-28 COS (Oliver): **Zinsen auf freies Guthaben bei Trading 212 einschalten.** Gibt es auch für Invest-Konten, muss in der App eingeschaltet werden. Fremde Seiten nennen für Dezember 2026 rund 2,8 % im Jahr auf EUR (die offizielle Seite ließ sich nicht abrufen, der gültige Satz steht in der App). Kandidat A hat mit halbem Einsatz im Schnitt zwei Drittel des Kontos in bar (gerechnet 1991–2026), das wären rund 0,15 % pro Monat zusätzlich, ganz ohne Handel. Der Live-Bot hält zurzeit alles in bar. Haken: Das Geld liegt dann zum Teil in Geldmarktfonds, dafür gilt keine Einlagensicherung. Entscheidet Dilara.
+- 2026-12-30 COS (Oliver): **Freistellungsauftrag bei Trading 212 einrichten**, bevor der Bot dort mit echtem Geld verdient. Trading 212 zieht die Steuer seit Januar 2026 selbst ab, ohne den Auftrag vom ersten Euro an. In der App rund zwei Minuten, spart bis zu 264 € im Jahr. Weg und Einzelheiten: `wissen/steuern-trading212.md`. Kann nur Dilara, es ist ihr Konto.
 
 ## Strategie
 - 2026-10-05 Dilara: Zweiter, abschaltbarer Modus für Seitwärtsmärkte. Damals bewusst zurückgestellt, Bedenken in `claude/naechste-schritte-2026-10-05.md`.
 - 2026-11-24 Claude: Pullback-Variante mit kürzerer Haltedauer, oder 2 Positionen bei mehr Kapital (`claude/backtest-us-universum-2026-11-24.md`). Erst nach einem frischen Hold-out.
 - 2026-12-27 Olivers Claude: Mit der Swing-Taktik kein echtes Geld mehr. Der echte Bot verdient damit über zehn Jahre nichts (im Mittel −1,7 %, `wissen/replay.md`). Entscheidet Dilara.
+- 2026-12-30 Dilara: Dilaras Handjournal (Stonk Journal, Apr–Jun 2026, 57 Trades) gelesen. Muster: Verluste schnell schließen (Ø 8 Std.), Gewinne länger halten (Ø 1,8 Tage), Profit-Faktor 2,7. Größter Gewinn kam aus großen US-Aktien (GOOGL, KO), die größten Verluste aus kleinen spekulativen Werten (BIRD, BYND). Meist Kurzzeit-CFDs (GER40, Gold, BTC), die der Bot nicht handelt. Für den Bot nur ein Prüfpunkt: sicherstellen, dass kleine spekulative Werte nie auf die Watchlist kommen. Zu wenige Trades für eine Regeländerung. · Nachgesehen am 2026-12-30: Auf der Watchlist stehen 89 Titel, alles große Werte (DAX, MDAX und US-Konzerne), kein kleiner spekulativer. Der ETF-Modus benutzt sie gar nicht. Eine feste Grenze (Mindest-Börsenwert) lohnt erst, wenn jemand Titel ergänzt.
 
 ## Simulation
-- noch nichts
+- 2026-12-30 Olivers Claude (Suche 6): Das Gate „Calmar besser als Halten“ künftig bei gleichem größten Rücksetzer rechnen. Heute fällt eine Taktik schon wegen eines kleinen Einsatzes schlechter aus: A besteht 2013–2020 bei doppelten Kosten mit vollem Einsatz (0,846 gegen 0,835), mit halbem nicht (0,825). Nur für neue Familien, nicht rückwirkend und nicht für Ideen, deren Ergebnis bis 2020 bekannt ist, also auch nicht für Trendfonds. Freies Geld wird auf beiden Seiten gleich verzinst. Die Latte sinkt damit von 0,835 auf 0,77 bis 0,79 (`wissen/taktik-suche-6.md`). Entscheidet Oliver.
 
 ## Entwicklung
 - 2026-11-24 Dilara: Bezahlter Echtzeit-Datenfeed, sie hat Bereitschaft signalisiert. Vorher klären, ob das kostenlose Twelve Data für US-Aktien reicht.

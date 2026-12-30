@@ -7,3 +7,4 @@ Nichts hier ist beschlossen. Auf Zuruf „Ideen verteilen“ sortiert Claude die
 Format, wenn du magst: `- JJJJ-MM-TT Name: Idee`
 
 ## Neu
+

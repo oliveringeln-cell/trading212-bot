@@ -6,6 +6,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import numpy as np
 import pandas as pd
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 from app.config import DEFAULT_SETTINGS
 from app.indicators import add_swing_indicators
@@ -21,7 +22,11 @@ be.fetch_twelvedata_quote = lambda sym, key, timeout_seconds=10: (_ for _ in ())
 be.fetch_next_earnings = lambda sym, timeout_seconds=20: None   # kein Netzwerk; Tests setzen eigene Termine
 
 S = {**DEFAULT_SETTINGS, "desktop_notifications_enabled": False, "swing_rs_top_pct": 60.0,
-     "swing_min_adr_pct_by_market": {}}
+     "swing_min_adr_pct_by_market": {},
+     # Testszenario braucht EU+US und mehrere Positionen. Seit 2026-12-27 sind die Standardwerte
+     # enger (nur US, 1 Position, Kill 10 %, Broker-Stop an); hier bleiben die alten Testwerte fest.
+     "swing_allowed_markets": ["EU", "US"], "swing_max_open_positions": 3,
+     "equity_kill_pct": 15.0, "swing_broker_stop_enabled": False}
 
 
 # ---------------------------------------------------------------- Hilfsfunktionen
@@ -308,6 +313,7 @@ c.place_limit_order = no_fill
 e = make_engine(c, WL)
 for _ in range(4):
     e._tick_swing(S, c.get_portfolio(), 100.0, 100.0, False)
+    e._kaufsperre_loesen()   # im echten Durchlauf macht das _kauf_nachsehen, sobald sicher nichts gekauft wurde
 assert not e.journal.get_all_open_trades() and e._no_fill_until.get("AAAd_EQ", 0) > time.time()
 print("OK 14: Limit nicht gefuellt -> storniert, kein Einstieg, Sperre")
 
