@@ -627,15 +627,16 @@ def test_34_verkauf_von_hand_gleich_nach_dem_kauf():
 
 
 def test_35_winzige_fehlmenge():
-    """Von 50 Stueck fehlen 0,1 %, und ein Verkauf ist nicht zu finden: Nach zehn Minuten macht der Bot weiter. Bei 0,3 % fragt er. Hat er
-    alles verkauft, ist auch das Journal leer: Zu den fehlenden 5 Euro fragt er spaeter nicht noch."""
+    """Von 50 Stueck fehlen 0,1 %, und ein Verkauf ist nicht zu finden: Nach zehn Minuten macht der Bot weiter. Hat er alles verkauft, ist
+    auch das Journal leer: Zu den fehlenden 5 Euro fragt er spaeter nicht noch. Bei 0,3 % fragt er. Verkaufen soll er trotzdem alles, also
+    verkauft er, was da ist. Die fehlenden 15 Euro bleiben im Journal, bis der Mensch geantwortet hat."""
     for fehlt, fragt in ((0.05, False), (0.15, True)):
         w = halten("tief", bar=10000.0); w.b.pos[TK] = (50.0 - fehlt, 100.0); w.tick(9)
         assert len(w.orders) == 1 and not w.sperre.exists(), (fehlt, w.orders)
         w.tick(4)
-        assert w.sperre.exists() == fragt and w.orders[1:] == ([] if fragt else [-49.95]), (fehlt, w.orders)
+        assert w.sperre.exists() == fragt and w.orders[1:] == [fehlt - 50.0], (fehlt, w.orders)
         w.tick(12)
-        assert bool(w.lose) == fragt and bool(meldung("Bestand unklar")) == fragt, (fehlt, w.lose, MELDUNGEN)
+        assert w.journal == (fehlt if fragt else 0.0) and bool(meldung("Bestand unklar")) == fragt, (fehlt, w.lose, MELDUNGEN)
     print("OK 35: 0,1 % Fehlmenge haelt den Bot nicht auf, 0,3 % schon")
 
 
@@ -767,12 +768,13 @@ def test_47_trading_212_verwirft_die_order():
 
 def test_48_kurs_im_journal():
     """Ins Journal gehoert der echte Kurs der Order. Nennt ihn die Order-Historie nicht, folgt er beim Verkauf aus dem Kontostand und beim
-    Kauf aus dem Durchschnittskurs im Depot. Passt der nicht, oder zeigt das Depot den Kauf noch nicht, gilt der Kurs vor der Order."""
+    Kauf aus dem Durchschnittskurs im Depot. Passt der nicht, oder zeigt das Depot den Kauf noch nicht, gilt der Kurs vor der Order.
+    Beim ersten Kauf ist der Durchschnittskurs genau der bezahlte. Dann passt er auch, wenn er 14 % neben dem Kurs von Yahoo liegt."""
     w = halten("tief"); w.b.ohne_kurs, w.b.aufschlag = True, 0.99; w.tick()
     assert w.verkauft() == [(5.0, 99.0)], w.verkauft()
     w = Welt(); w.b.aufschlag = 1.004; depot_nennt(w, average_price=100.0); w.tick()             # das Depot rundet, die Historie ist genau
     assert [round(t["entry_price"], 6) for t in w.lose] == [100.4], w.lose[0]["entry_price"]
-    for schnitt, kurs in ((102.0, 102.0), (108.0, 100.0)):
+    for schnitt, kurs in ((102.0, 102.0), (114.0, 114.0), (116.0, 100.0)):
         w = Welt(); w.b.ohne_kurs = True; depot_nennt(w, average_price=schnitt); w.tick()
         assert [round(t["entry_price"], 6) for t in w.lose] == [kurs], (schnitt, w.lose[0]["entry_price"])
     w = Welt(); w.b.ohne_kurs, w.b.depot_nach = True, 400.0; w.tick(5)                   # erster Kauf: Der Titel fehlt im Depot noch
@@ -2285,6 +2287,160 @@ def test_152_rechner_im_ruhezustand():
     Uhr.weiter(1800); w.b.depot_nach = w.b.historie_nach = 110.0; w.b.ausfuehren(); w.tick(5)
     assert w.b.nr == 2 and w.journal == 1.67 and w.broker == 5.67 and w.verkauft() == [(3.33, 100.0)], (w.orders, w.journal)
     print("OK 152: nach dem Ruhezustand entscheidet nicht der erste Blick")
+
+
+# ================================================================ Der Bot wartet auf eine Antwort oder eine Freigabe
+def test_153_sperrdatei_laesst_sich_nicht_schreiben():
+    """Ein Mensch hat 2 der 5 Stueck des Bots verkauft, und der will erst nach Freigabe wieder kaufen. Die Sperrdatei laesst sich gerade nicht
+    schreiben (in einem Editor offen). Auch nach einem Neustart kauft er die 2 nicht zurueck, und die Anzeige sagt, warum. Sobald es geht,
+    schreibt er die Datei. Loescht der Mensch sie, kauft er wieder."""
+    w = halten()
+    with platte_voll(lambda path, data: path.name == "order_unklar.json"):
+        w.b.mensch(TK, -2.0); w.tick(5)
+        assert w.journal == 3.0 and not w.sperre.exists() and "Käufe ruhen" in w.anzeige()["reason"], (w.journal, w.anzeige())
+        MELDUNGEN.clear(); w.neustart(); w.tick()
+        assert "Käufe ruhen (ein Verkauf von Hand ist noch nicht freigegeben)" in w.anzeige()["reason"], w.anzeige()
+        w.tick(2)
+    w.tick(3)
+    assert w.orders == [5.0, -2.0] and w.sperre.exists() and sum("Käufe bleiben gesperrt" in titel for titel, _ in MELDUNGEN) == 1, (w.orders, MELDUNGEN)
+    w.sperre.unlink(); w.tick(3)
+    assert w.orders[2:] == [2.0] and not w.sperre.exists() and not w.zustand["freigabe"], (w.orders, w.zustand)
+    print("OK 153: ohne Freigabe kein Rueckkauf, auch wenn sich die Sperrdatei nicht schreiben liess")
+
+
+def test_154_zwei_verkaeufe_von_hand_eine_freigabe():
+    """Ein Mensch verkauft von beiden ETFs des Bots je ein Stueck. Zu beiden kommt eine Meldung, und der Bot kauft keines zurueck, auch nicht
+    nach einem Neustart. Der Mensch loescht die Sperrdatei einmal: Das gilt fuer beide."""
+    with zwei_etfs() as w:
+        Zwei.soll = {ETF: 0.4, ETF2: 0.3}; w.tick(4)
+        w.b.mensch(TK, -1.0); w.b.mensch(TK2, -1.0); MELDUNGEN.clear(); w.am("2027-01-13 10:00", 6)
+        w.neustart(); w.tick(3)
+        assert meldung(f"{TK} von Hand verkauft") and meldung(f"{TK2} von Hand verkauft") and len(w.b.orders) == 4, (w.b.orders, MELDUNGEN)
+        w.sperre.unlink(); w.tick(4)
+        assert sorted((o["ticker"], round(o["stueck"], 6)) for o in w.b.orders[4:]) == [(TK2, 1.0), (TK, 1.0)] and not w.sperre.exists(), w.b.orders
+    print("OK 154: zwei Verkaeufe von Hand, eine Freigabe")
+
+
+def gefragt(w, verkauft=2.0, gekauft=0.0):
+    """Der Mensch haelt 4 eigene Stuecke desselben ETF. Er verkauft welche, eigene oder die des Bots, das weiss nur er. gekauft: So viele hat
+    er danach noch gekauft und nicht eingetragen. Der Bot fragt nach und wartet auf die Antwort."""
+    mensch(mit_eigenen(w), -verkauft); w.tick(2)
+    if gekauft:
+        mensch(w, gekauft)
+    w.tick(10)
+    assert w.zustand["frage"] == TK and w.sperre.exists(), w.zustand
+    return w
+
+
+def test_155_frage_offen_und_alles_soll_raus():
+    """Dem Bot fehlen 2 von 5 Stueck. Er hat gefragt, der Mensch hat noch nicht geantwortet, und heute soll alles verkauft werden. Der Bot
+    verkauft die 3, die sicher ihm gehoeren. Sagt der Mensch, es waren seine eigenen, kommen am selben Tag die uebrigen 2 dran. Sagt er, es waren
+    die des Bots, ist das Journal danach leer. Hat er inzwischen selbst welche gekauft und nicht eingetragen, bleiben auch die liegen."""
+    for gekauft in (0.0, 1.5):
+        for antwort in ("meine", "die des Bots"):
+            w = gefragt(halten("tief"), gekauft=gekauft); w.tick(3)
+            assert vom_bot(w) == 2.0 and w.b.orders[-1]["stueck"] == -3.0, (gekauft, w.orders)
+            if antwort == "meine":
+                w.eigene(2.0 + gekauft)
+            else:
+                w.eigene(4.0 + gekauft); w.sperre.unlink()
+            w.tick(5)
+            assert w.journal == 0.0 and vom_bot(w) == (0.0 if antwort == "meine" else 2.0), (gekauft, antwort, w.journal, w.orders)
+            assert w.broker == (2.0 if antwort == "meine" else 4.0) + gekauft and not w.sperre.exists(), (gekauft, antwort, w.broker)
+    print("OK 155: solange die Frage offen ist, verkauft der Bot nur, was sicher seins ist")
+
+
+def test_156_frage_offen_und_ein_teil_soll_raus():
+    """Dasselbe, wenn nur ein Teil verkauft werden soll: Der Bot rechnet mit seinen 3 sicheren Stuecken. Nach der Antwort (es waren eigene des
+    Menschen) rechnet er am selben Tag neu, und am Ende ist genauso viel verkauft wie ohne die Frage. Ist dabei nichts zu verkaufen, sondern
+    zu kaufen, wartet er: Die Anzeige sagt, dass der Bestand unklar ist."""
+    w = gefragt(halten("mitte")); w.tick(3)
+    assert w.b.orders[-1]["stueck"] == -1.66 and vom_bot(w) == 3.34, w.orders          # 500 Euro und 3 Stueck: ein Sechstel davon bleibt
+    w.eigene(2.0); w.tick(4)
+    assert w.b.orders[-1]["stueck"] == -1.67 and vom_bot(w) == w.journal == 1.67 and w.broker == 3.67, w.orders
+    w = gefragt(halten("hoch")); w.tick(3)
+    assert "Käufe ruhen" in w.anzeige()["reason"] and "Bestand unklar" in w.anzeige()["reason"] and vom_bot(w) == 5.0, (w.anzeige(), w.orders)
+    print("OK 156: ein Teilverkauf rechnet mit den sicheren Stuecken und nach der Antwort neu")
+
+
+def test_157_frage_offen_ohne_historie():
+    """Der Bot weiss nur aus der Order-Historie, ob der Mensch inzwischen eigene Stuecke dazugekauft hat. Ist sie nicht abrufbar, oder stehen
+    dort nur noch andere, neuere Orders, verkauft er nichts. Ist sie wieder da, verkauft er. Was der Mensch gekauft und eingetragen hat, als
+    noch alles stimmte, zaehlt nicht noch einmal ab."""
+    w = halten("tief"); w.b.historie_weg = True; gefragt(w); w.tick(5)
+    assert vom_bot(w) == 5.0, w.orders
+    w.b.historie_weg = False; w.tick(3)
+    assert vom_bot(w) == 2.0, w.orders
+    w = halten("tief"); mit_eigenen(w); mensch(w, -2.0)
+    w.b.historie += [w.b._zeile(f"hand{i}", "AAPL_US_EQ", 1.0, "FILLED", 1.0, 200.0) for i in range(100, 150)]; w.tick(16)
+    assert w.zustand["frage"] == TK and vom_bot(w) == 5.0, w.orders
+    w = halten("tief"); Uhr.stelle("2027-01-13 07:30"); mensch(w, 4.0); w.eigene(4.0); w.tick(20)
+    mensch(w, -2.0); w.am("2027-01-13 10:00", 14)
+    assert w.zustand["frage"] == TK and vom_bot(w) == 2.0, w.orders
+    print("OK 157: ohne vollstaendige Historie wird bei offener Frage nichts verkauft")
+
+
+# ================================================================ Wessen Order war das?
+def nach_der_naechsten_order(w, was):
+    """`was` passiert direkt nach der naechsten Order des Bots."""
+    echt = w.b.place_market_order
+
+    def senden(t, q):
+        w.b.place_market_order = echt
+        try:
+            return echt(t, q)
+        finally:
+            was()
+    w.b.place_market_order = senden
+
+
+def test_158_mensch_kauft_genauso_viel():
+    """Trading 212 nimmt den Kauf ueber 1,66 Stueck an und verwirft ihn gleich wieder, oder er wartet noch. In derselben Minute kauft ein
+    Mensch genau 1,66 Stueck. Im Depot sieht das aus wie der Kauf des Bots, aber die Order-Historie und die offenen Orders wissen es besser:
+    Ins Journal kommt nur, was der Bot wirklich gekauft hat."""
+    w = Welt(); w.b.plan = ["storniert"]; nach_der_naechsten_order(w, lambda: mensch(w, 1.66)); w.tick(7)
+    assert w.journal == vom_bot(w) == 0.0 and w.sperre.exists(), (w.journal, w.orders)          # unbekannte Stuecke
+    w.eigene(1.66); w.tick(3)
+    assert w.journal == vom_bot(w) == 1.66 and w.broker == 3.32, (w.journal, w.orders)
+    w = Welt(); w.b.plan = ["wartet"]; nach_der_naechsten_order(w, lambda: mensch(w, 1.66)); w.tick(4)
+    assert w.journal == 0.0 and meldung("wartet noch"), (w.journal, MELDUNGEN)
+    w.eigene(1.66); w.b.ausfuehren(); w.tick(3)
+    assert w.journal == vom_bot(w) == 1.66 and w.b.nr == 1, (w.journal, w.orders)
+    print("OK 158: die Stuecke eines Menschen haelt der Bot nicht fuer seine")
+
+
+def test_159_historie_zeigt_erst_einen_teil():
+    """Eine Order wird in zwei Schritten ausgefuehrt. Das Depot zeigt schon alles, die Historie erst die erste Haelfte: Gebucht wird alles.
+    Anders, wenn Trading 212 nur die Haelfte verkauft hat und das Depot gleich danach leer ankommt: Verkauft ist die Haelfte, der Rest geht
+    noch einmal raus."""
+    w = Welt(); echt = w.b.get_order_history
+
+    def erst_die_haelfte(*a, **k):
+        return {"items": [{"order": {**z["order"], "filledQuantity": 0.83}, "fill": {**z["fill"], "quantity": 0.83}} for z in echt(*a, **k)["items"]]}
+    w.b.get_order_history = erst_die_haelfte; w.tick(2)
+    assert w.journal == 1.66 and w.b.nr == 1, (w.journal, w.orders)
+    w = halten("tief"); w.b.plan = ["teil"]; nach_der_naechsten_order(w, lambda: setattr(w.b, "stoerung", True)); w.tick(6)
+    assert w.verkauft() == [(2.5, 100.0)] and w.b.nr == 2, (w.verkauft(), w.orders)
+    w.b.stoerung = False; w.tick(3)
+    assert w.verkauft() == [(2.5, 100.0)] * 2 and not w.lose and w.broker == 0.0, (w.verkauft(), w.orders)
+    print("OK 159: das Depot ist manchmal schneller als die Historie, ein leeres beweist nichts")
+
+
+def test_160_notverkauf_vor_ostern():
+    """Gruendonnerstag, 17:20 Uhr: Der Kill-Switch verkauft, die Antwort geht verloren, und die Order ist nirgends zu sehen. Karfreitag und
+    Ostermontag ist die Boerse zu, also wird sie erst am Dienstag ausgefuehrt, und das zeigt Trading 212 erst eine halbe Stunde spaeter. Bis
+    dahin sendet der Bot keinen zweiten Verkauf: Der traefe die 4 Stuecke des Menschen."""
+    w = mit_eigenen(halten()); w.am("2027-03-25 10:00", 2); Boerse.lage = "tief"
+    Uhr.stelle("2027-03-25 17:20"); w.b.plan = ["unklar_wartet"]
+    with ersetzt(w.b, "get_open_orders", lambda: []):
+        w.e.kill(); w.neustart()
+        for tag in ("2027-03-26", "2027-03-27", "2027-03-29"):
+            w.am(f"{tag} 10:00", 8)
+        Uhr.stelle("2027-03-30 09:00"); w.b.depot_nach = w.b.historie_nach = 1800.0; w.b.ausfuehren(); w.am("2027-03-30 09:16", 8)
+        assert w.b.nr == 2 and w.journal == 5.0, (w.orders, w.journal)
+        w.am("2027-03-30 09:31", 3)
+    assert w.b.nr == 2 and w.verkauft() == [(5.0, 100.0)] and w.broker == 4.0, (w.orders, w.verkauft())
+    print("OK 160: ueber einen Notverkauf vor Ostern entscheidet das Depot erst nach dem naechsten Handelstag")
 
 
 if __name__ == "__main__":
