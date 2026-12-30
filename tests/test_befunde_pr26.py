@@ -1089,6 +1089,40 @@ def test_h19h_zu_hohe_zahl_und_der_kurs_steigt():
     print("OK H19h: zu hohe Zahl in eigene_bestaende.json -> der Stop im Markt steigt trotzdem mit")
 
 
+def test_h19i_zu_hohe_zahl_und_trading212_verwirft_den_verkauf():
+    """Trading 212 nimmt den Verkauf an, fuehrt hoechstens einen Teil aus und verwirft den Rest. Die Historie zeigt das erst zwei Minuten spaeter, das Depot
+    sofort. Der Bot zog davon aber die zu hohe Zahl aus der Datei ab, hielt alles fuer verkauft und trug den Trade aus. Der Kill-Switch meldete
+    „geschlossen“, und seine Stuecke lagen ohne Stop weiter da (Zufallstest 13006514). Beim naechsten Druck verkauft er sie: Zeigt die Historie, dass
+    die Order ganz verworfen wurde, kann es kein zweiter Verkauf sein. Ging ein Teil durch, muss der Mensch vorher die Zahl berichtigen."""
+    for art in ("alt", "alle"):
+        for wer, pause, berichtigt in (("Bot", 0, False), ("Kill-Switch", 150, False), ("Kill-Switch", 700, False), ("Kill-Switch", 150, True)):
+            for teil in (0.0, 0.6) if wer == "Bot" or berichtigt else (0.0,):
+                b, e, o, seine = zahl_zu_hoch(art)
+                b.hist_verzug = 120.0
+                b.fuellplan = lambda x, teil=teil: [(0.5, teil)] if teil else []
+                b.bei_post = lambda x: Uhr.wecker.append((Uhr.mono + 1.0, lambda: x.update(status="CANCELLED", _fertig=Uhr.mono)))
+                wo = f"{art}, {wer} {pause}, {teil:g} von 1.53 verkauft"
+                if wer == "Bot":
+                    tick(e)
+                else:
+                    r = e.kill()
+                    assert not r["closed_positions"] and A in str(r["errors"]) and "nicht ausgeführt" in str(r["errors"]), (wo, r)
+                assert round(b.bestand(A), 4) == round(seine + 1.53 - teil, 4) and im_journal(e) == 1.53, (wo, b.bestand(A), journal(e))
+                b.bei_post, b.fuellplan = lambda x: None, lambda x: [(0.5, abs(x["quantity"]))]      # ab jetzt fuehrt er wieder aus
+                if wer == "Bot":
+                    for _ in range(3):
+                        tick(e)
+                else:                                 # der Mensch sieht in der App nach und drueckt noch einmal
+                    Uhr.vor(pause)
+                    if berichtigt:
+                        eigene(o, {A: seine} if seine else {})
+                    r = e.kill()
+                    Uhr.vor(5)
+                    assert not r["errors"], (wo, r)
+                assert round(b.bestand(A), 4) == seine and not journal(e), (wo, b.bestand(A), journal(e))
+    print("OK H19i: zu hohe Zahl, und der Verkauf wird verworfen -> der Bot haelt ihn nicht fuer erledigt")
+
+
 # ================================================================ H20) Die Pause nach dem Handel eines Menschen
 def test_h20_die_pause_schuetzt_die_stuecke_des_menschen():
     """Er verkauft die 1,53 des Bots, kauft gleich 40 eigene und traegt nichts ein. Der Kurs faellt sofort unter den Stop, die Historie zeigt beides erst

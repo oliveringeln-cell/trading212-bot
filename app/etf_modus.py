@@ -128,6 +128,7 @@ class EtfModus:
         self._im_fenster = ""                    # Tag, an dem der Bot zuletzt im Handelsfenster lief (siehe _feierabend)
         self._hindernis = ""                     # was heute zuletzt im Weg stand
         self._ruht = ""                          # warum Kaeufe ruhen, wenn der Grund nicht aus der Engine kommt
+        self._gebucht: list[tuple[float, str, float]] = []      # die letzten Orders: (wann gebucht, Ticker, Stueck: Kauf +, Verkauf -), siehe _neue_absicht
 
     # ------------------------------------------------------------------ Zustand und Meldungen
     @staticmethod
@@ -1034,7 +1035,9 @@ class EtfModus:
                     vorher=float(p.quantity) if p else 0.0,                   # Bestand beim Broker vor der Order
                     einstand=float(p.average_price or 0.0) if p else 0.0,     # Durchschnittskurs vor der Order
                     journal_vorher=journal, bargeld=free_cash, grund=grund, ziel=ziel,
-                    schon_drin=[x["zeit"] for x in fertig])                   # diese Orders zeigt `vorher` schon, das Journal noch nicht
+                    schon_drin=[x["zeit"] for x in fertig],                   # diese Orders zeigt `vorher` schon, das Journal noch nicht
+                    # Umgekehrt: eben gebucht, aber das Depot kann nachhinken. Vielleicht ist `vorher` noch der Stand davor (siehe _laut_bestand)
+                    vielleicht_drin=[-menge for wann, t, menge in self._gebucht if t == tk and be.time.monotonic() - wann < UHR_SPIELRAUM_S])
 
     @be._einzeln
     def _order(self, art: str, symbol: str, tk: str, stueck: float, kurs: float, pos: dict, free_cash: float, settings: dict,
@@ -1293,8 +1296,8 @@ class EtfModus:
         selben Titel seitdem bewegt haben, zaehlt nicht. Sicher fremd ist, was aus der App kam oder ueber eine andere Menge geht. Sonst kann
         es unsere sein, wenn die Uhren weit auseinandergehen.
         Bei fremden Orders rund um die Sendezeit ist offen, ob `vorher` sie schon enthielt: Die Uhren gehen verschieden, und das Depot kann
-        nachhinken. Deshalb rechnet der Bot beides durch. Ebenso bei einem Kauf des Bots, dessen Ausgang beim Senden noch offen war
-        (vielleicht_drin). Geht es einmal glatt auf (nichts oder alles bewegt), gilt das. „Nichts“ geht vor, denn eine ausgefuehrte Order
+        nachhinken. Deshalb rechnet der Bot beides durch. Ebenso bei einer Order des Bots, deren Ausgang beim Senden noch offen oder gerade erst
+        gebucht war (vielleicht_drin). Geht es einmal glatt auf (nichts oder alles bewegt), gilt das. „Nichts“ geht vor, denn eine ausgefuehrte Order
         stuende in der Historie. Sonst zaehlt, was nach Journal und eigenen Stuecken des Menschen im Depot liegen muesste.
         Stehen noch andere Orders des Bots aus (Kill-Switch neben einem Teilverkauf), geht es nur glatt auf, wenn sich nichts bewegt hat, genau so
         viel wie die anderen oder genau so viel wie alle zusammen. Sonst kann es eine der anderen sein, die erst zum Teil ausgefuehrt ist."""
@@ -1447,6 +1450,7 @@ class EtfModus:
                          f"nicht im Journal. Der Bot holt das nach und handelt so lange nicht.", settings)
             return False
         logger.info("ETF-Modus: %s %s x%g @ %.4f (%s), Kurs aus: %s", a["art"], tk, stueck, preis, a["grund"], quelle)
+        self._gebucht = [*self._gebucht[-9:], (be.time.monotonic(), tk, stueck if kauf else -stueck)]
         if not a["order_id"] and not self.e.dry_run:
             self.st["ohne_id"] = [*(self.st.get("ohne_id") or [])[-9:], a]      # siehe _bekannte_ids. Gespeichert wird gleich danach
         for x in self._offene():               # laufen noch andere Orders in diesem Titel, faengt deren Rechnung beim neuen Stand an

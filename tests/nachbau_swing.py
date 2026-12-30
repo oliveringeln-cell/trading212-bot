@@ -846,6 +846,10 @@ def lebendig():
         b.kurs_setzen(x, (n.KURS[x] + n.SETUP[SYM[x]].stop) / 2)
     b.kurs_setzen(t, n.KURS[t])
     WELT.schlafen(420)
+    for _ in range(14):                                         # mitten im Durchlauf steht im Dashboard kurz nur das Kaufsignal: noch einmal hinsehen
+        if b.besitz[t]["bot"] > 1e-4 or "steht noch in data/eigene_bestaende.json" in str((S.e.state.last_signals.get(t) or {}).get("reason")):
+            break
+        WELT.schlafen(5)
     if b.besitz[t]["bot"] <= 1e-4 and "steht noch in data/eigene_bestaende.json" in str((S.e.state.last_signals.get(t) or {}).get("reason")):
         eigene_schreiben()                                      # er hat seine Stuecke laengst verkauft und liest jetzt im Dashboard, woran es liegt
         WELT.schlafen(420)

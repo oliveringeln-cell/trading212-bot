@@ -2000,9 +2000,12 @@ class BotEngine:
                     return "wartet", None
             if notfall and any(str(o.get("id")) == stop_id for o in offen):
                 stop_id, warten = "", False                    # liegt noch im Markt, hat also noch nichts verkauft
-            if (frueher and frueher["order_id"] and time.time() - frueher["zeit"] < self.broker_stops.UNGEKLAERT_S
-                    and order_ausgang(self.client, order_id=frueher["order_id"]) is None):
-                return "wartet", None                          # angenommen, aber noch in keiner Liste
+            if frueher and frueher["order_id"]:
+                letzter = order_ausgang(self.client, order_id=frueher["order_id"])
+                if letzter is None and time.time() - frueher["zeit"] < self.broker_stops.UNGEKLAERT_S:
+                    return "wartet", None                      # angenommen, aber noch in keiner Liste
+                if letzter is not None and not letzter.menge:
+                    self._verkauf_unklar.pop(t212_ticker)      # verworfen, verkauft hat er nichts: Der naechste ist sicher kein zweiter
             stop_ausgang = order_ausgang(self.client, order_id=stop_id) if stop_id else None
             if warten and stop_ausgang is None:
                 return "wartet", None                          # Stop liegt noch da, oder er hat ausgeloest und die Historie hinkt nach
@@ -2050,16 +2053,21 @@ class BotEngine:
             logger.warning("Kill-Switch: Order-Historie zu %s nicht abrufbar.", t212_ticker, exc_info=True)
             return False
 
-    def _noch_im_depot(self, t212_ticker: str, settings: dict, order_id: Optional[str]) -> bool:
-        """Liegen nach einem angenommenen Verkauf (order_id) noch Stuecke im Depot, die niemand als eigene bestaetigt hat?"""
+    def _noch_im_depot(self, t212_ticker: str, settings: dict, order_id: Optional[str], gesendet: float) -> bool:
+        """Liegen nach einem angenommenen Verkauf (order_id, gesendet = Stueckzahl) noch Stuecke im Depot, die niemand als eigene bestaetigt hat?
+        Passte die Zahl in eigene_bestaende.json schon vorher nicht zum Depot, darf nur liegen bleiben, was dieser Verkauf uebrig laesst. Sonst
+        gilt er bei einer zu hohen Zahl als erledigt, auch wenn Trading 212 ihn verworfen hat."""
         try:
+            erlaubt, vorher = self._eigene_bestaende(settings).get(t212_ticker, 0.0), self._stand.get(t212_ticker, (None,))[0]
+            if vorher:
+                erlaubt = min(erlaubt, max(vorher[0] - gesendet, 0.0))
             pos = self.client.get_position(t212_ticker)
             if pos is None:                                   # ganz verkauft, oder das Depot kam nur leer an
                 if self._wartet_noch(order_id):
                     return True
                 time.sleep(3.0)                               # und ein zweiter Blick
                 pos = self.client.get_position(t212_ticker)
-            return pos is not None and pos.quantity > self._eigene_bestaende(settings).get(t212_ticker, 0.0) + 1e-4
+            return pos is not None and pos.quantity > erlaubt + 1e-4
         except Exception:
             logger.warning("Position %s nach dem Verkauf nicht abrufbar.", t212_ticker, exc_info=True)
             return True
@@ -2270,7 +2278,7 @@ class BotEngine:
                 if menge + rest < abs(quantity) * 0.999:
                     reason = f"{reason} | nur noch {menge + rest:g} von {abs(quantity):g} Stück waren da"
                 price, price_source = self._sell_fill_price(order_id, t212_ticker, menge, cash_before, price)
-                if price_source == "schaetzung" and self._noch_im_depot(t212_ticker, settings, order_id):
+                if price_source == "schaetzung" and self._noch_im_depot(t212_ticker, settings, order_id, menge):
                     # Angenommen ist nicht ausgefuehrt: Der Handel kann ausgesetzt sein, oder der Broker verwirft die Order noch. Der
                     # Vermerk aus _verkaufen bleibt deshalb stehen.
                     self._notify_selten(f"verkauf:{t212_ticker}", f"Trading212-Bot: Verkauf {t212_ticker} wartet",
@@ -2432,6 +2440,9 @@ class BotEngine:
         Im ETF-Modus zaehlt keine Order, die ueber die API kam: Die ist vom Bot, auch wenn er ihre Nummer nie erfahren hat.
         ersatzkurs: falls die Historie keinen Kurs nennt. Wirft, wenn sie nicht abrufbar ist."""
         seine, gespeichert = self._eigene_bestaende(settings).get(tk, 0.0), self._eigene_gespeichert() or geloescht
+        eben = abs(time.time() - gespeichert) < 60.0                    # abs: Ein Zeitstempel in der Zukunft gilt nicht als frisch
+        uhr = getattr(self.client, "uhr_abstand", None) or 0.0
+        gespeichert += uhr if abs(uhr) > 5.0 else 0.0                   # nach der Uhr von Trading 212, wie seine Orders. Weniger ist nur ungenau gemessen
         # Seine Orders zaehlen schon kurz vor dem Eintrag im Journal: Er kann gekauft haben, waehrend die Order des Bots lief.
         gefunden, vollstaendig = orders_laut_historie(self.client, tk, seit - 300.0, bekannt)
         alle = [(ausgang, bestellt > 0, wann) for ausgang, bestellt, wann in reversed(gefunden)      # aelteste zuerst
@@ -2446,6 +2457,14 @@ class BotEngine:
         orders = [o for o in alle if o[2] >= seit]
         if gespeichert < seit:
             seine = anfangs
+        if vorher_eigene and depot is not None:
+            # Passt alles genau, wenn seine ersten Orders nach dem Speichern schon in der Datei standen? Dann fehlt dem Bot nichts: Er hat sie vorher
+            # eingetragen, die Uhr hier ging damals falsch, oder er hat gleich zurueckgekauft, was er verkauft hatte.
+            nach = [ausgang.menge if kauf else -ausgang.menge for ausgang, kauf, wann in orders if wann > gespeichert]
+            for n in range(1, len(nach) + 1):
+                stand = [seine + sum(nach[n:m]) for m in range(n, len(nach) + 1)]      # so viele hatte er dann nach jeder der uebrigen Orders
+                if min(stand) > -1e-6 and abs(depot - vom_bot - stand[-1]) <= 1e-4:
+                    return ersatzkurs, "", 0.0, False, True
         verkauft: list[tuple[float, OrderAusgang, float]] = []        # (wann, Order, davon Stuecke des Bots)
         vorher = [o for o in orders if o[2] <= gespeichert]
         offen = seine - anfangs + sum(-ausgang.menge if kauf else ausgang.menge for ausgang, kauf, _ in vorher)
@@ -2453,7 +2472,7 @@ class BotEngine:
             if not kauf and offen > 1e-6:
                 verkauft.append((wann, ausgang, min(offen, ausgang.menge)))
                 offen -= ausgang.menge
-        frisch = bool(verkauft) and abs(time.time() - gespeichert) < 60.0      # abs: Ein Zeitstempel in der Zukunft gilt nicht als frisch
+        frisch = bool(verkauft) and eben
         for ausgang, kauf, wann in orders:
             if wann <= gespeichert:
                 continue
@@ -2715,7 +2734,7 @@ class BotEngine:
                 kurs, source, menge = von_hand or price, "broker" if von_hand else None, min(gesendet, offen)
                 if order_id and not von_hand:
                     kurs, source = self._sell_fill_price(order_id, ticker, menge, None, price)
-                    if source == "schaetzung" and self._noch_im_depot(ticker, settings, order_id):      # der Vermerk aus _verkaufen bleibt stehen
+                    if source == "schaetzung" and self._noch_im_depot(ticker, settings, order_id, gesendet):      # der Vermerk aus _verkaufen bleibt
                         closed.remove(ticker)
                         errors.append(f"{ticker}: Verkauf angenommen, aber noch nicht ausgeführt (Börse zu?). Bitte in der App prüfen. "
                                       f"Solange die Order dort offen ist, nicht zusätzlich von Hand verkaufen.")
