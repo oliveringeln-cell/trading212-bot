@@ -54,17 +54,6 @@
  },
  {
   "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._enter_swing",
-  "vorher": "tp = price + float(settings.get(\"swing_tp_r_cap\", 8.0)) * (price - stop)",
-  "nachher": [
-   "tp = price - float(settings.get(\"swing_tp_r_cap\", 8.0)) * (price - stop)",
-   "tp = price + float(settings.get(\"swing_tp_r_cap\", 8.0)) / (price - stop)",
-   "tp = price + float(settings.get(\"swing_tp_r_cap\", 8.0)) * (price + stop)"
-  ],
-  "grund": "Vorläufiges Ziel, das niemand liest. Nach dem Kauf wird es aus dem echten Kaufkurs neu berechnet."
- },
- {
-  "datei": "app/bot_engine.py",
   "funktion": "BotEngine._manage_swing_trade",
   "vorher": "live = float(getattr(pos, \"current_price\", 0.0) or 0.0) if pos is not None else 0.0",
   "nachher": [
@@ -4702,28 +4691,10 @@
  },
  {
   "datei": "app/trading212_client.py",
-  "funktion": "Trading212Client._place_order",
-  "vorher": "for attempt in (1, 2):",
-  "nachher": [
-   "for attempt in (1, 3):",
-   "for attempt in (1, 4):",
-   "for attempt in (1, 0):"
-  ],
-  "grund": "Gefragt wird nur, ob es der erste Versuch ist. Die zweite Zahl liest niemand."
- },
- {
-  "datei": "app/trading212_client.py",
   "funktion": "Trading212Client._find_sent_order",
   "vorher": "if items is None and isinstance(history, dict):",
   "nachher": "if items is None:",
   "grund": "get_order_history() liefert nie None. Fehlt 'items', ist die Antwort also immer ein Objekt."
- },
- {
-  "datei": "app/trading212_client.py",
-  "funktion": "Trading212Client._order_matches",
-  "vorher": "return \"no\"",
-  "nachher": "return None",
-  "grund": "Die Aufrufer fragen nur nach 'yes' und 'maybe'. Alles andere heißt nein."
  },
  {
   "datei": "app/trading212_client.py",
