@@ -32,7 +32,7 @@ from typing import Callable, Optional
 
 from sim.mutation.mutanten import Mutant, baue, einstellungen_lesen
 
-ORDNER = ("app", "sim", "tests", "datahub")                 # was die Tests brauchen
+ORDNER = ("app", "sim", "tests", "datahub", "server")       # was die Tests brauchen
 NIE_KOPIEREN = ("__pycache__", "data", ".env*", "*.db", "*.log", "settings.local.json", ".git")
 # Schluessel und Pfade zu echten Daten: nicht an die Tests geben
 GEHEIM = ("T212_", "TWELVEDATA_", "ALPACA_", "DASHBOARD_", "ENABLE_LIVE_TRADING", "PUSH_", "KERZEN_")
