@@ -210,6 +210,7 @@ DEFAULT_SETTINGS = {
 
     # Benachrichtigungen (nur macOS – auf anderen Systemen automatisch wirkungslos)
     "desktop_notifications_enabled": True,
+    "tagesbericht_enabled": False,   # einmal am Handelstag "Bot lebt" (ETF 17:45, Swing 22:15), siehe app/tagesbericht.py
 
     # Bot-Status
     "auto_start": False,
