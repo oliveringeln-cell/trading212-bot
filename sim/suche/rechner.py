@@ -115,6 +115,40 @@ def _lauf1(on, idt, W, h, c2):
     return E, umsatz, verk
 
 
+def lauf_selten(on, idt, tage, ziele, schwelle, kosten: float = KOSTEN):
+    """Dasselbe Ergebnis wie `lauf`, nur viel schneller, wenn selten entschieden wird (Suche 4: einmal im Monat). Zwischen zwei
+    Entscheidungen ändert sich keine Stückzahl, das Konto ist dort einfach Bargeld plus Stück mal Kurs.
+    on, idt: (T,K) EINER Welt. tage: Nummern der Tage mit Entscheidung, aufsteigend. ziele: (Entscheidungen,V,K), ohne leere Felder.
+    Gibt (Konto zum Schluss (T,V), Umsatz (V,), Zahl der Verkäufe (V,)) zurück."""
+    T, (_, V, K) = len(on), ziele.shape
+    c2 = kosten / 200.0
+    h = np.broadcast_to(np.asarray(schwelle, float), (V,))[:, None]
+    schluss = np.cumprod(on * idt, axis=0)
+    handel = schluss / idt                                                  # Kurs, zu dem an diesem Tag gehandelt wird
+    stueck, bar = np.zeros((V, K)), np.ones(V)
+    E, umsatz, verk = np.ones((T, V)), np.zeros(V), np.zeros(V, int)
+    for j, t in enumerate(tage):
+        H = stueck * handel[t]
+        G = bar + H.sum(1)
+        w = ziele[j]
+        D = w * G[:, None] - H
+        tun = (np.abs(D) > h * G[:, None]) | ((w == 0) & (H > 0))
+        if tun.any():
+            D = np.where(tun, D, 0.0)
+            ab, zu = np.minimum(D, 0.0), np.maximum(D, 0.0)
+            bar = bar - ab.sum(1) * (1 - c2)
+            bedarf = zu.sum(1) * (1 + c2)
+            f = np.where(bedarf > bar, np.maximum(bar, 0.0) / np.where(bedarf > 0, bedarf, 1.0), 1.0)
+            zu *= f[:, None]
+            stueck = np.where(tun, (H + ab + zu) / handel[t], stueck)       # ganz verkauft bleibt genau 0
+            bar = bar - bedarf * f
+            umsatz += (zu.sum(1) - ab.sum(1)) / G
+            verk += (ab < -REST * G[:, None]).sum(1)
+        ende = tage[j + 1] if j + 1 < len(tage) else T
+        E[t:ende] = bar + schluss[t:ende] @ stueck.T
+    return E, umsatz, verk
+
+
 def einfach(on, idt, W, schwelle: float, kosten: float = KOSTEN, notbremse: tuple | None = None) -> dict:
     """Langsame Schleife für EINE Taktik auf EINER Welt: on, idt, W je (T,K). Absichtlich ohne Vektoren.
 

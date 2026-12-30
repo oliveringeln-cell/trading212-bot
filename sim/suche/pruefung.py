@@ -134,6 +134,8 @@ def h1_gewichte(korb: Korb) -> np.ndarray:
     """H1 als Vergleich: je ein Drittel, solange der Schluss über SMA50, SMA150, SMA200 liegt."""
     w = korb.welt
     W = np.zeros((w.T, w.K))
+    if korb.kern is None:                    # nur Branchen, kein Gesamtmarkt: Dort gibt es H1 nicht, die Zeile bleibt bei 0
+        return W
     W[:, korb.kern] = sum(trend(w, korb.kern, n) for n in (50, 150, 200)) / 3
     return W
 

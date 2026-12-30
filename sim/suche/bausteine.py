@@ -6,6 +6,7 @@ Reihenfolge beim Rechnen, egal in welcher Reihenfolge sie notiert sind:
   1 Kern        trend | momentum | rotation     wie viel Prozent des Kontos in welche Anlage (mehrere Kerne: Mittelwert)
                 geteilt | trend_je_anlage       Familien D und E, seit 2026-12-27 dazu, die anderen Bausteine sind unverändert
                 warner                          Familien F, G, H, seit 2026-12-29: investiert, solange der Frühwarner nicht warnt
+                branchen                        Familie J, seit 2026-12-30: die stärksten US-Branchen, steht in branchen.py
   2 Schwankung  schwankung                      Einsatz kürzen, wenn der Markt stark schwankt
                 warner_bremse                   Einsatz kürzen, solange der Frühwarner warnt (F, G, H)
   3 Ausweichen  ausweich                        freies Geld in Gold oder Anleihen, solange sie steigen
@@ -338,6 +339,9 @@ def gewichte(taktik: dict, korb) -> np.ndarray:
 
 def nutzt(taktik: dict, korb) -> list[int]:
     """Risiko-Anlagen, die diese Taktik überhaupt halten kann (für den Vergleich mit einer festen Mischung)."""
+    for b in taktik:
+        if "klassen" in BAUSTEINE[b]:                           # Suche 4: nur Anlagen bestimmter Klassen, z. B. nur Branchen
+            return [int(k) for k in np.flatnonzero(korb.risiko) if korb.welt.klassen[k] in BAUSTEINE[b]["klassen"]]
     if "rotation" in taktik or any(BAUSTEINE[b].get("alle") for b in taktik):
         return [int(k) for k in np.flatnonzero(korb.risiko)]
     ks = [korb.kern]

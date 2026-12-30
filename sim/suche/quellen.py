@@ -9,6 +9,8 @@ Quellen
      aus Sicht eines deutschen Anlegers vor 2003 und Gold nur aus seinen besten Jahren.
   d) seit Suche 3 die Frühwarner: FRED BAA10Y (Risikoaufschlag von Firmenanleihen) und T10Y3M (Zinskurve), Yahoo ^VIX3M,
      dazu Tageskurse früherer S&P-500-Mitglieder von Yahoo, weil im Kerzen-Archiv nur die heutigen liegen (`titel_holen`)
+  e) seit Suche 4 die US-Branchen: Tagesrenditen seit 1926 aus der Kenneth French Data Library (`lies_french`, Zip-Dateien in french/zip/, von
+     Hand geladen: mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html), dazu Branchen-ETFs von Yahoo in branchen/ (`branchen_holen`)
 
 Ablage von b) und c): Umgebungsvariable FORSCHUNG_DIR, sonst ~/trading212-daten/forschung/
 Je Reihe eine Datei <Name>.csv.gz, dazu bestand.json (Quelle, Abruf, Zeitraum). Ein neuer Abruf löscht nichts:
@@ -23,6 +25,7 @@ import os
 import sqlite3
 import time
 import urllib.request
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -53,7 +56,7 @@ FRED = {
     "FRED_BAA10Y": "BAA10Y",                  # Rendite von Firmenanleihen (Moody's Baa) minus 10-jährige US-Staatsanleihe, täglich ab 1986
     "FRED_T10Y3M": "T10Y3M",                  # US-Zinskurve: 10 Jahre minus 3 Monate, täglich ab 1982
 }
-TITEL_BIS = "2021-01-01"         # Kurse früherer Mitglieder nur bis hier: Was nicht auf der Platte liegt, kann vor dem Siegel niemand ansehen
+TITEL_BIS = "2021-01-01"         # Kurse früherer Mitglieder und der Branchen-ETFs nur bis hier: Was nicht auf der Platte liegt, kann vor dem Siegel niemand ansehen
 
 
 def kerzen_db() -> Path:
@@ -81,10 +84,11 @@ def _ablegen(name: str, df: pd.DataFrame, quelle: str, stempel: str) -> dict:
     return dict(quelle=quelle, geholt=stempel, zeilen=len(df), von=str(df.index[0].date()), bis=str(df.index[-1].date()))
 
 
-def _yahoo(symbole: list[str]) -> dict[str, pd.DataFrame]:
+def _yahoo(symbole: list[str], bis: str | None = None) -> dict[str, pd.DataFrame]:
+    """bis: erster Tag, der nicht mehr geholt wird (leer = alles bis gestern)."""
     import yfinance as yf
-    raw = yf.download(symbole, period="max", interval="1d", auto_adjust=False, actions=True, group_by="ticker",
-                      progress=False, threads=True, timeout=40)
+    raw = yf.download(symbole, **(dict(period="max") if bis is None else dict(start="1990-01-01", end=bis)), interval="1d", auto_adjust=False,
+                      actions=True, group_by="ticker", progress=False, threads=True, timeout=40)
     out = {}
     for s in symbole:
         try:
@@ -192,6 +196,42 @@ def titel_holen(symbole: list[str]) -> dict:
         liste.write_text(json.dumps(fehlt, indent=0), encoding="utf-8")
         print(f"  frühere Mitglieder {i + len(teil)}/{len(offen)}", flush=True)
     return dict(da=[s for s in symbole if s not in fehlt], fehlt=[s for s in symbole if s in fehlt])
+
+
+def branchen_holen(symbole: list[str], bis: str | None = TITEL_BIS, neu: bool = False) -> dict:
+    """Fehlende Branchen-ETFs holen (neu=True: alle, alte Dateien wandern nach alt/). Lesen: lies_forschung("branchen/XLK").
+    bis=None erst, wenn das Siegel gleich geöffnet wird. Gibt den Bestand dieser Reihen zurück."""
+    b, stempel = bestand(), datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    offen = [s for s in symbole if neu or not (ordner() / dateiname("branchen/" + s)).exists()]
+    for i in range(0, len(offen), STUECK):
+        if i:
+            time.sleep(PAUSE_S)
+        daten = _yahoo(offen[i:i + STUECK], bis)
+        for s in offen[i:i + STUECK]:
+            if s in daten:
+                b["branchen/" + s] = _ablegen("branchen/" + s, daten[s], "yahoo", stempel)
+            else:
+                print(f"  FEHLER yahoo {s}: keine Daten", flush=True)
+    if offen:
+        (ordner() / "bestand.json").write_text(json.dumps(b, indent=1, ensure_ascii=False), encoding="utf-8")
+    return {s: b.get("branchen/" + s) for s in symbole}
+
+
+def lies_french(name: str) -> pd.DataFrame:
+    """Erste Tabelle einer Datei der Kenneth French Data Library, direkt aus dem Zip: Tagesrenditen in %, fehlende leer. Bei den Branchen-Dateien
+    ist das die nach Börsenwert gewichtete Tabelle. Danach käme dieselbe mit gleichen Gewichten, sie wird nie gelesen.
+    Enthält wie lies_forschung auch die versiegelte Zeit. Der Schnitt sitzt in branchen.py, niemand sonst liest hier."""
+    with zipfile.ZipFile(ordner() / "french" / "zip" / f"{name}_CSV.zip") as z:
+        text = z.read(z.namelist()[0]).decode("latin-1").splitlines()
+    a = next(i for i, x in enumerate(text) if x.startswith(","))
+    if "Industry" in name and "Value Weighted" not in text[a - 1]:
+        raise ValueError(f"{name}: Die erste Tabelle ist nicht nach Börsenwert gewichtet, sondern: {text[a - 1].strip()}")
+    b = next((i for i in range(a + 1, len(text)) if not text[i][:8].isdigit()), len(text))
+    d = pd.read_csv(io.StringIO("\n".join(text[a:b])), index_col=0, skipinitialspace=True)
+    d.index = pd.to_datetime(d.index.astype(str), format="%Y%m%d")
+    d.columns = [c.strip() for c in d.columns]
+    d = d.astype(float)
+    return d.where(d > -99)
 
 
 def lies_titel(symbol: str) -> pd.DataFrame | None:

@@ -5,6 +5,7 @@
   python -m sim.suche pruefen <familie>             Gates auf „Prüfen“, Kandidat wählen
   python -m sim.suche zufall <familie> [--n 500] [--zusatzprobe] [--prozesse 10]   dieselbe Suche auf Zufallsmärkten, p-Wert
                                                     F, G, H zusätzlich --verschiebung (zählt mit) und --vertauschung (nur zur Information)
+                                                    J, K zusätzlich --zufallswahl (zählt mit) und --lossuche (nur zur Information)
   python -m sim.suche siegel                        Stand aller Siegel
   python -m sim.suche siegel festschreiben <familie>
   python -m sim.suche siegel öffnen <familie>       einmal je Familie, erst nach Commit des Kandidaten
@@ -22,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sim.suche import bericht, daten, protokoll, pruefung, rechner, runde3, siegel, suche, vergleich, warner, zufall, zukunft
+from sim.suche import bericht, branchen, daten, protokoll, pruefung, rechner, runde3, runde4, siegel, suche, vergleich, warner, zufall, zukunft
 from sim.suche.bausteine import aus_json, kurz
 
 H1_SOLL = [("^NDX", "2012-01-01", "2020-12-31", 0.96, -19.1), ("^NDX", "2021-01-01", "2026-12-24", 0.98, -14.7),
@@ -109,10 +110,22 @@ def _zufall(a):
     if name in ("verschiebung", "vertauschung") and f.name not in zufall.MIT_WARNER:
         print(f"{f.titel} hat keinen Frühwarner, den man verschieben könnte.")
         return 1
+    if name in zufall.AUSWAHL_ART and f.name not in zufall.MIT_AUSWAHL:
+        print(f"{f.titel} wählt nicht unter Branchen aus, da gibt es nichts zu losen.")
+        return 1
     pr = protokoll.lade(f.name, "pruefen")
     if pr is None:
         print(f"Erst prüfen: python -m sim.suche pruefen {f.name}")
         return 1
+    if name == "zufallswahl":
+        x = f.wahl(aus_json(pr["gewaehlt"]), daten.reihen(), a.n)
+        alle = {**(protokoll.lade(f.name, "zufall") or {}), name: x}
+        protokoll.speichere(f.name, "zufall", alle)
+        for fassung, y in x["fassungen"].items():
+            print(f"{f.titel}, zufällig gewählte Branchen, {fassung}: echt {y['echt']:.2f}, Zufall Mitte {y['mitte']:.2f}, 95-%-Marke {y['p95']:.2f}, "
+                  f"höchster {y['hoechster']:.2f}, p = {100 * y['p']:.2f} % aus {x['n']} Ziehungen")
+        print(_urteil(f.name, alle))
+        return 0
     # Zwischenstand in eigener Datei: Nach einem Abbruch geht es dort weiter, ein halber Vergleich sieht aber nie fertig aus
     teil = protokoll.lade(f.name, "zufall_teil") or {}
     da = max((protokoll.lade(f.name, "zufall") or {}).get(name, {}).get("laeufe", []), teil.get(name, []), key=len)
@@ -153,6 +166,8 @@ def oeffne(f):
             d["vergleich"] = vergleich.fenster(R, taktik, von, bis)
             d["startmonate"] = vergleich.startmonate(k, taktik, "2021-01", "2024-01", bis)
             d["anderer_tag"] = {str(n + 1): pruefung.ohne_verlauf(x) for (_, n), x in vergleich.anderer_tag(R, taktik, zeiten={"neu": (k, von, bis)}).items()}
+        if f.name in zufall.MIT_AUSWAHL:            # dieselben Vergleichszeilen wie in jeder Tabelle von Suche 4
+            d["vergleich"] = runde4.versiegelt(f, taktik, R)
         return d
     return rechne
 
@@ -173,7 +188,7 @@ def _siegel(a):
         r = pr["gates"]["ergebnis"]
         beleg = dict(varianten=protokoll.zaehle(f.name), gates_bestanden=pr["bestanden"], p=p, p_grenze=regel["zufall"]["p"], zufalls_suchen=zu.get("zufall", {}).get("n", 0),
                      p_zusatzprobe=zu.get("zusatzprobe", {}).get("p"), zusatzprobe_suchen=zu.get("zusatzprobe", {}).get("n", 0),
-                     **({"p_verschiebung": zu.get("verschiebung", {}).get("p"), "verschiebung_suchen": zu.get("verschiebung", {}).get("n", 0)} if "verschiebung" in regel else {}),
+                     **{k: v for d in ("verschiebung", "zufallswahl") if d in regel for k, v in ((f"p_{d}", zu.get(d, {}).get("p")), (f"{d}_suchen", zu.get(d, {}).get("n", 0)))},
                      zufall_bestanden=all(zufall.urteil(f.name, zu).values()), zufall_regel=regel, glatt_lernen=pr["glatt_lernen"], glatt_gesamt=pr["glatt_gesamt"],
                      pruefen=dict(monat=r["monat"], dd=r["dd"], calmar=r["calmar"], massstab={n: x["calmar"] for n, x in pr["gates"]["massstab"].items()}))
         ort = siegel.festschreiben(f.name, aus_json(pr["gewaehlt"]), beleg)
@@ -181,6 +196,8 @@ def _siegel(a):
         return 0
     if f.name in zufall.MIT_WARNER:
         warner.bereit(f.name)
+    if f.name in zufall.MIT_AUSWAHL:
+        branchen.bereit()
     d = siegel.oeffnen(f.name, oeffne(f))
     v = d["ergebnis"]
     r = v["gates"]["ergebnis"]
@@ -191,13 +208,13 @@ def _siegel(a):
 
 def _bericht(a):
     if a.grenze:
-        t = bericht.alle_varianten(familien())
+        t = bericht.alle_varianten([n for n in familien() if n not in zufall.MIT_WARNER + zufall.MIT_AUSWAHL])     # die übrigen brauchen eigene Daten
         liste = bericht.grenze(daten.reihen(), t)
         protokoll.speichere("alle", "grenze", liste)
         print(bericht.grenze_text(liste))
         return 0
     for n in [a.familie] if a.familie else familien():
-        print((runde3 if n in zufall.MIT_WARNER else bericht).text(suche.lade_familie(n), platz=a.platz) + "\n")
+        print((runde3 if n in zufall.MIT_WARNER else runde4 if n in zufall.MIT_AUSWAHL else bericht).text(suche.lade_familie(n), platz=a.platz) + "\n")
     return 0
 
 
@@ -216,7 +233,9 @@ def main(argv=None) -> int:
     x.add_argument("--n", type=int, default=500)
     for art, hilfe in (("zusatzprobe", "12-Wochen-Stücke, lässt kurze Trends stehen (entscheidet mit ab Familie D)"),
                        ("verschiebung", "Kurse echt, Frühwarner um Jahre verschoben (nur F, G, H, entscheidet mit)"),
-                       ("vertauschung", "Kurse echt, Frühwarner in Zweijahres-Stücken vertauscht (nur F, G, H, nur zur Information)")):
+                       ("vertauschung", "Kurse echt, Frühwarner in Zweijahres-Stücken vertauscht (nur F, G, H, nur zur Information)"),
+                       ("zufallswahl", "dieselbe Regel mit zufällig gewählten statt der stärksten Branchen (nur J, K, entscheidet mit)"),
+                       ("lossuche", "die ganze Suche mit Los statt Stärke (nur J, K, nur zur Information)")):
         x.add_argument("--" + art, dest="art", action="store_const", const=art, default="zufall", help=hilfe)
     x.add_argument("--prozesse", type=int, default=10)
     x = u.add_parser("siegel")
