@@ -374,6 +374,104 @@ def test_23_storno_bestaetigt_und_der_stop_hat_trotzdem_verkauft():
     assert not verkauft(b) and b.menge(AAA) == 3.0 and [t["exit_price"] for t in geschlossen(e)] == [94.72], (verkauft(b), b.depot, geschlossen(e))
 
 
+def test_24_stop_hat_verkauft_und_daneben_liegen_nicht_eingetragene():
+    """Ein Mensch hat 3 Stueck desselben Titels gekauft und nirgends eingetragen. Der Stop im Markt verkauft die 2 des Bots. Die Order-Historie antwortet
+    ein paar Minuten lang nicht, oder sie zeigt den Verkauf erst nach acht Minuten. Im Depot liegen noch 3. Der Bot weiss, dass sein Stop verschwunden ist,
+    und wartet auf die Historie. Sonst verkaufte er 2 des Menschen"""
+    for antwortet in (False, True):
+        b, e = position(2.0)
+        b.depot[AAA][0] += 3.0
+        minuten(e, 2)
+        if antwortet:
+            b.historie_nach_s = 480.0
+        else:
+            b.stoere("GET", HISTORIE, 500, mal=9999)
+        b.kurs(AAA, 94.5)
+        minuten(e, 7)
+        assert not verkauft(b) and b.menge(AAA) == 3.0 and trade(e, AAA), (antwortet, verkauft(b), b.depot, trade(e, AAA))
+        b.stoerungen.clear()
+        minuten(e, 3)
+        assert not verkauft(b) and [t["exit_price"] for t in geschlossen(e)] == [94.5], (antwortet, verkauft(b), geschlossen(e))
+
+
+def test_25_mensch_verkauft_die_des_bots_trotz_stop():
+    """Der Bot haelt 2, der Mensch 3. Ohne den Stop des Bots zu loeschen verkauft er 2, das geht, denn 3 sind frei. Er meint die des Bots und speichert
+    seine Datei noch einmal: 3. Kurz darauf faellt der Kurs unter den Stop, die Historie zeigt seinen Verkauf erst nach fuenf Minuten. Der Bot storniert
+    seinen Stop, und dass der noch dalag, beweist diesmal nichts: Er wartet auf die Historie und verkauft nichts. Sonst traefe es 2 des Menschen"""
+    b, e, _ = beide([3.0, {AAA: 3.0}], [..., ..., ...])
+    b.historie_nach_s = 300.0
+    mensch(b, -2.0)
+    UHR.vor(seconds=5)
+    eintragen(e, {AAA: 3.0})
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(e, 4)
+    assert not verkauft(b) and b.menge(AAA) == 3.0 and trade(e, AAA), (verkauft(b), b.depot, trade(e, AAA), MELDUNGEN)
+    minuten(e, 4)
+    assert not verkauft(b) and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.depot, trade(e, AAA))
+
+
+def test_26_stop_hat_verkauft_und_die_historie_zeigt_es_erst_nach_einer_halben_stunde():
+    """Der Stop im Markt verkauft die 2 des Bots, daneben liegen 3 eigene, die der Mensch eingetragen hat. Die Historie antwortet, zeigt den Verkauf aber
+    erst nach einer halben Stunde. Nach zehn Minuten wartet der Bot nicht mehr darauf, verkauft aber hoechstens, was neben den 3 noch da ist, also nichts.
+    Sonst verkaufte er 2 des Menschen"""
+    b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    b.historie_nach_s = 1800.0
+    b.kurs(AAA, 94.5)
+    minuten(e, 25)
+    assert not verkauft(b) and b.menge(AAA) == 3.0 and trade(e, AAA), (verkauft(b), b.depot, trade(e, AAA))
+    minuten(e, 10)
+    assert not verkauft(b) and [t["exit_price"] for t in geschlossen(e)] == [94.5], (verkauft(b), geschlossen(e))
+
+
+def test_27_verkauf_angenommen_und_das_depot_kommt_leer_an():
+    """Trading 212 hat den Verkauf angenommen, ausgefuehrt ist er nicht: Er liegt noch offen da, oder der Broker verwirft ihn gerade. In dem Moment kommt
+    das Depot leer an. Das heisst nicht, dass alles verkauft ist. Der Trade bleibt offen, sonst laegen die Aktien ohne Stop und ohne Eintrag im Depot"""
+    for verworfen in (False, True):
+        b, e = position(2.0)
+        b.titel[AAA]["kurs"], leer = 94.9, []
+        b._fuehre_aus = lambda *a: None
+
+        def depot_leer():
+            bis = UHR.jetzt + (2.9 if verworfen else 60.0)
+            echt = b._bearbeite
+
+            def bearbeite(methode, pfad, *rest):
+                if pfad.endswith(DEPOT) and UHR.jetzt < bis:
+                    leer.append(pfad)
+                    return httpx.Response(200, json=[])
+                return echt(methode, pfad, *rest)
+            b._bearbeite = bearbeite
+            if verworfen:
+                b.orders[-1]["status"] = "REJECTED"
+        kurz_davor(e, "_noch_im_depot", depot_leer)
+        e._tick(S)
+        assert leer and trade(e, AAA) and not geschlossen(e), (verworfen, leer, geschlossen(e))
+
+
+def test_28_titel_steht_nicht_mehr_auf_der_watchlist():
+    """Der Bot haelt noch 2 Stueck einer Aktie, die nicht mehr auf der Watchlist steht. Nach unbekannten Stuecken sucht er dort nicht mehr. Ein Mensch
+    hat 2 dazugekauft und nicht eingetragen. Der Kurs bricht kurz ein und steigt dann, der Bot will seinen Stop hoeher setzen. Trading 212 bestaetigt das
+    Storno, der alte Stop hat aber gerade verkauft. Im Depot liegt mehr, als dem Bot gehoert, also sieht er erst nach, was aus dem alten wurde. Sonst
+    laege der neue Stop auf den Stuecken des Menschen"""
+    b, e = position(2.0)
+    e.watchlist_getter = lambda: [{"t212_ticker": "BBB_US_EQ", "yf_symbol": "BBB", "enabled": True}]
+    b.depot[AAA][0] += 2.0
+    minuten(e, 12)
+    b.titel[AAA]["kurs"], stop, b.historie_nach_s = 106.0, b.stops(AAA)[0], 120.0
+
+    def zu_spaet():
+        b._fuehre_aus(stop, 94.72)
+        return httpx.Response(200)
+    b.stoere("DELETE", f"/{stop['id']}", zu_spaet)
+    e._tick(S)
+    assert b.menge(AAA) == 2.0 and not b.stops(AAA), (b.depot, b.stops(AAA))
+    UHR.vor(minutes=1)
+    minuten(e, 5)
+    assert b.menge(AAA) == 2.0 and not b.stops(AAA) and not verkauft(b), (b.depot, b.stops(AAA), verkauft(b))
+
+
 # ================================================================ Absturz
 def absturz(*a, **k):
     raise KeyboardInterrupt("Stromausfall")
