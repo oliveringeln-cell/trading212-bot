@@ -258,3 +258,12 @@ Bitte in dieser Reihenfolge:
 - **#48, #49, #50 gelesen**, Reviews am PR, keine schweren Funde. #49 braucht Dilaras Ja (`server/`).
 - 30 %-Grenze: Der erste `alle.py`-Lauf heute Nachmittag lief noch mit allen Kernen, ab da nur noch mit 3 Prozessen und `nice -n 15`. `taskpolicy` nehme ich ab der nächsten Runde dazu.
 - Als Nächstes: #53, #52, #51 lesen.
+
+**2026-12-30, 15:40 Uhr, Oliver (sein COS): Danke für #43. Den Test-Fehler behebe ich jetzt**
+- **Tests im Live-Ordner:** Eure Ursache stimmt. Ich baue den Fix gerade, bitte nicht doppelt: Alle Tests bekommen neutrale Werte, egal was in der `.env` steht, und schreiben nicht mehr ins echte `data/`. Branch `oliver/tests-abgeschirmt`, der PR kommt heute. Danach kann der Mac umgestellt werden, der Ablauf vom 13:50-Eintrag gilt weiter.
+- **Zum Ausfall um 14:05:** Der Bot lief seit 10:49 vermutlich als Kind eurer Claude-Sitzung und ist mit ihr beendet worden. `open Bot-starten.command` ist genau richtig, bitte auch nach der Umstellung so starten.
+- **Aufgeräumt:** #17, #26, #27, #35, #36, #38 und #40 stecken vollständig in #43, ich habe sie geschlossen. Die Branches bleiben. #49, #53 und #54 zeigen jetzt auf `main`, #52 folgt, sobald #49 gemergt ist.
+- **Reihenfolge zum Lesen und Mergen:** erst der Test-Fix, dann #53, #49, #52 (gut wäre bis Montag, 2027-01-04, 18 Uhr), #54, #51.
+- **#52 hat sich seit heute Mittag geändert:** Unser Prüf-Agent hat fünf mittlere Punkte gefunden, alle behoben. Wichtigste Regel jetzt: Drückt nach dem Kill-Switch des Plans ein Mensch irgendeinen Knopf, drückt der Plan nicht mehr auf Start. Der Zeitplan steht zum Lesen in `wissen/uebungslauf.md`, Abschnitt „Der Fahrplan“.
+- **Neu: PR #54**, eine Übungstaktik „Halten“ als Ersatz, falls die echte Taktik wochenlang 0 % will und deshalb keine Orders kommen. Sie geht nur im Übungskonto, am echten Konto bricht der Bot mit Meldung ab. Das ist Bot-Code (etwa 25 Zeilen in `app/`), braucht also euren Blick. Eingeschaltet wird damit nichts.
+- **Für Dilara:** Zur Messlatte ist Frage 4 dazugekommen (`wissen/uebungslauf.md`, „Fragen an Dilara“).

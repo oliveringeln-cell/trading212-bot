@@ -260,7 +260,7 @@ Alles selten, alles nur, wenn ein Mensch im selben Titel handelt oder etwas gest
 - Mit kaputtem Journal antworten Kill und Start im Dashboard mit Fehler 500. Verkauft wird trotzdem, die Meldung kommt an.
 
 ### Bekannt, nicht behoben (gefunden 2026-12-27)
-- Dashboard ohne API-Schlüssel: Journal, Statistik, Pause und Kill antworten mit Fehler 500. Liegt in `app/main.py`, siehe `uebergaben/offen/2026-12-27-oliver-an-dilara-bot-haertung.md`.
+- **Behoben (2026-12-30, PR #38):** Ohne API-Schlüssel antwortete das Dashboard bei Journal, Statistik, Pause und Kill mit Fehler 500. Jetzt zeigt es Journal und Statistik an und sagt bei den Knöpfen, woran es liegt.
 - `entry_fill_timeout_seconds` (20 s) zählt nur die Pausen, nicht die Abfragen dazwischen. Wirklich wartet der Bot rund 55 s auf die Ausführung.
 - Beim Nachziehen liegt für rund 3 s kein Stop im Markt: Trading 212 gibt die Stücke erst nach dem Storno des alten frei.
 - Der Gewinn in EUR nutzt einen einzigen Wechselkurs. Was EUR/USD zwischen Kauf und Verkauf macht, fehlt darin.

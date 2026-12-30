@@ -38,7 +38,7 @@ Es gibt drei Urteile: **SAUBER** (alles erfüllt), **NOCH OFFEN** (nichts falsch
 | erledigt am 2026-12-30 | Start auf dem PC um 12:57, Umzug auf den Server um 14:00 |
 | Tag 1 (2027-01-04) | Ab hier wird gezählt. Der Einsatz steht seit 2026-12-30 auf 10 %, der Bot verkauft also gegen 9:20 Uhr den größten Teil |
 | jeden Abend nach 18 Uhr | Zeugnis ausstellen und die Zeilen mit „verletzt“ ansehen |
-| Tag 1 bis 7 | jeden Abend den Einsatz umstellen, damit der Bot am nächsten Morgen handelt (nächster Abschnitt). Das und drei der vier Störungen soll der Server selbst machen: PR #52 |
+| Tag 1 bis 7 | jeden Abend den Einsatz umstellen, damit der Bot am nächsten Morgen handelt (nächster Abschnitt). Das und drei der vier Störungen macht der Fahrplan auf dem Server, sobald er eingerichtet ist (PR #52, übernächster Abschnitt). Bis dahin ein Mensch |
 | dazwischen | die vier Störungen, höchstens eine am Tag |
 | nach Tag 20 | letztes Zeugnis hier eintragen. Dilara entscheidet |
 
@@ -52,6 +52,34 @@ Von allein handelt die Taktik nur etwa zweimal im Monat. Deshalb stellt ein Mens
 - **Jede Umstellung in `data/stoerungen.csv` notieren** (Beispiel unten). Sonst rät das Werkzeug den Einsatz aus dem Ziel des Bots und merkt nicht, wenn er nach einer Umstellung stehen bleibt.
 - **Will die Taktik 0 %, gibt es gar keine Orders,** egal bei welchem Einsatz. So war es fast den ganzen Dezember 2026. Dann dauert der Lauf länger.
 - Höchstens eine Order am Tag heißt: 8 Orders brauchen mindestens 8 Handelstage, nicht nur die erste Woche.
+
+### Der Fahrplan (PR #52, noch nicht eingerichtet)
+Ein kleines Programm auf dem Server stellt den Einsatz um und macht drei der vier Störungen, immer zu festen Zeiten. Die Zeiten stehen in `server/uebung_plan.csv`, die Regeln in `betrieb.md` (beides kommt mit PR #52).
+
+| Handelstag | Was der Bot tun soll |
+|---|---|
+| Mo 4. Januar | verkaufen (Einsatz 10 %, steht schon) |
+| Di 5. | kaufen (50 %) |
+| Mi 6. | verkaufen (10 %) |
+| Do 7. | kaufen (50 %), dabei **Neustart** |
+| Fr 8. | verkaufen (10 %) |
+| Mo 11. | kaufen (50 %), vorher bis 9:35 Uhr **kein Netz** |
+| Di 12. | verkaufen (10 %) |
+| Mi 13. | kaufen (50 %), das ist die achte Order. Danach bleibt der Einsatz bei 50 % |
+| Do 14. oder Fr 15. | **Ein Mensch verkauft** in der App die Stücke des Bots. Das kann kein Programm. Am nächsten Morgen löst der Fahrplan die Kaufsperre |
+| Mi 20., 11 Uhr | **Kill-Switch**, am Do 21. um 8:30 Uhr wieder Start |
+| bis Fr 29. | normaler Betrieb |
+
+- Die Tabelle gilt nur, wenn die Taktik genug vom Nasdaq will (siehe oben). Will sie 0 %, passiert an diesen Tagen nichts.
+- **Was der Fahrplan nicht probt:** Beim Neustart würgt er den Bot ab, sobald Trading 212 die Order bestätigt hat. „Order abgeschickt, Antwort verloren“ kommt im Übungslauf also nicht vor. Das prüfen nur die Zufallstests und die Generalprobe.
+- Ob der Bot jedes Mal richtig reagiert hat, beurteilt der Fahrplan nicht. Olivers COS sieht am selben Tag nach und trägt das Ergebnis in `data/stoerungen.csv` ein.
+
+### Wenn die Taktik wochenlang 0 % will (Vorschlag, PR #54)
+Der Nasdaq steht nur knapp über seinem 50-Tage-Schnitt (am 2026-12-30 rund 0,6 %). Fällt er darunter, will die Taktik weniger oder gar nichts. Aus alten Kursen geschätzt kommen die 8 Orders bis Ende Januar in 72 bis 84 von 100 Fällen zusammen.
+- **Ersatz für diesen Fall:** die Übungstaktik „Halten“ (`halten_nasdaq`). Sie will immer 100 % vom Nasdaq-ETF, mal Einsatz. Damit handelt der Bot bei jeder Umstellung, und geprüft wird der ganze Weg bis zur Order.
+- Sie geht nur im Übungskonto. Am echten Konto meldet der Bot „Einstellung falsch“ und handelt nicht.
+- Eingeschaltet wird sie nur, wenn das Ziel in der ersten Woche bei 0 % bleibt, und nur auf Olivers Ansage. Dafür braucht der Übungsbot vorher ein Update.
+- **Neu in der Messlatte wäre dann:** mindestens 10 der 20 Tage mit der echten Taktik. Jeder Wechsel steht als Zeile `Taktik halten_nasdaq` oder `Taktik h1_bremse` in `data/stoerungen.csv`.
 
 ### Die vier Störungen
 Was der Bot jeweils tun muss, steht in `generalprobe.md` („Neustart“ heißt dort „Programm abgewürgt“, „Netz weg“ heißt „Trading 212 antwortet gar nicht“). Ein Mensch schaut hin und schreibt das Ergebnis in die Datei `data/stoerungen.csv` beim Übungs-Bot:
@@ -107,7 +135,8 @@ sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/
 ## Fragen an Dilara
 1. Gilt die Messlatte so?
 2. Wie oft darf der Bot sein Ziel ohne Absicht verfehlen, wenn er es meldet? Vorschlag: höchstens an 2 Tagen.
-3. Zählt der Lauf nach einer Änderung am Bot-Code von vorn? Vorschlag: ja, wenn sie das Handeln betrifft.
+3. Zählt der Lauf nach einer Änderung am Bot-Code von vorn? Vorschlag: ja, wenn sie das Handeln betrifft. Das Hinzufügen der Übungstaktik (PR #54) gehört nicht dazu, denn an der echten Taktik ändert sie nichts.
+4. Reichen 10 Tage mit der echten Taktik, falls wir für die anderen die Übungstaktik brauchen? Vorschlag: ja.
 
 ## Ergebnisse
 | Zeugnis vom | Bot-Stand | gezählt ab | Urteil | Was auffiel |
