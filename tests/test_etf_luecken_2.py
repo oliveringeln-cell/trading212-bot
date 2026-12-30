@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_etf_modus import BERLIN
 from test_etf_luecken import (MELDUNGEN, TK, Absturz, Boerse, Journal, Uhr, Welt, druecken, em, ersetzt, halten, meldung, mensch, mit_eigenen,
                               nach_der_naechsten_order, nicht_erreichbar, stirbt, vergessen, vom_bot)
+from app.trading212_client import Trading212ApiError
 
 
 # ================================================================ Ein Rest vom Runden
@@ -186,6 +187,87 @@ def test_12_alles_verkaufen_und_ein_verkauf_wartet_noch():
     assert w.orders == [5.0, -2.0, -5.0] and not w.broker, (w.orders, antwort)
     print("OK 12: Alles verkaufen, ein Verkauf wartet noch -> keine zweite Order fuer dieselben Anteile")
 
+
+
+# ================================================================ Die Antwort kommt, waehrend Trading 212 ausfaellt
+def gefragt():
+    """Der Bot haelt 5 Stueck. Ein Mensch hat 2 davon verkauft, und die Order-Historie zeigt das nicht. Der Bot hat gefragt, dann faellt Trading 212 aus.
+    Rueckgabe: die Welt, und eine Funktion, die sie so viele Minuten ausfallen laesst."""
+    w = halten(); w.b.hand_sichtbar = False; mensch(w, -2.0); w.tick(12)
+    assert w.zustand["frage"] == TK and w.zustand["frage_depot"] == 3.0 and w.sperre.exists(), w.zustand
+
+    def ausfall(minuten):
+        with ersetzt(w.b, "get_account_cash", nicht_erreichbar):
+            for _ in range(minuten):
+                try:
+                    w.tick()
+                except Trading212ApiError:
+                    Uhr.weiter(60)
+                else:
+                    raise AssertionError("der Durchlauf haette scheitern muessen")
+    return w, ausfall
+
+
+def test_13_antwort_waehrend_eines_ausfalls_und_danach_noch_gehandelt():
+    """Der Mensch antwortet waehrend des Ausfalls: 3 Stueck im Depot stimmen. Danach kauft er 1 fuer sich, traegt es ein und verkauft es wieder, ohne die Datei zu
+    berichtigen. Seine Antwort galt fuer keine eigenen, in der Datei steht jetzt aber 1. Der Bot fragt also neu. Hielte er die 1 fuer einen Teil der Antwort,
+    truege er 3 statt 2 Stueck aus und kaufte ein Stueck zu viel nach"""
+    w, ausfall = gefragt()
+    ausfall(2); w.sperre.unlink(); ausfall(2)
+    mensch(w, 1.0); w.eigene(1.0); ausfall(3); mensch(w, -1.0); ausfall(2)
+    w.tick(6)
+    assert w.journal == 5.0 and w.sperre.exists() and w.zustand["frage"] == TK and w.orders[:1] == [5.0] and vom_bot(w) == 5.0, (w.journal, w.orders, MELDUNGEN)
+    assert meldung("Davon sind laut eigene_bestaende.json 1 deine"), MELDUNGEN
+    w.eigene(0.0); w.sperre.unlink(); w.tick(4)
+    assert w.verkauft() == [(2.0, 100.0)] and not w.sperre.exists(), (w.verkauft(), MELDUNGEN)
+    print("OK 13: Antwort waehrend eines Ausfalls, danach noch gehandelt -> der Bot fragt neu")
+
+
+def test_14_antwort_waehrend_eines_ausfalls():
+    """Der Mensch antwortet waehrend des Ausfalls und handelt danach nicht mehr. Sobald Trading 212 wieder da ist, uebernimmt der Bot die 3 Stueck nach drei
+    Durchlaeufen, ohne noch einmal zu fragen. Auch wenn er dazwischen neu gestartet ist, und auch neben eingetragenen Stuecken des Menschen"""
+    for neustart, eigene in ((False, 0.0), (True, 0.0), (False, 4.0)):
+        w, ausfall = gefragt()
+        if eigene:
+            w.b.pos[TK] = (3.0 + eigene, 100.0); w.eigene(eigene); w.tick(12)
+            assert w.zustand["frage_depot"] == 7.0 and w.sperre.exists(), w.zustand
+        ausfall(1); w.sperre.unlink(); ausfall(3)
+        assert w.zustand["frage_eigene"] == eigene, w.zustand
+        if neustart:
+            w.neustart()
+        w.tick(2)
+        assert w.journal == 5.0 and not w.verkauft(), (neustart, w.journal)
+        w.tick()
+        assert w.verkauft() == [(2.0, 100.0)] and not w.sperre.exists() and meldung(f"{TK} angepasst"), (neustart, eigene, w.verkauft(), MELDUNGEN)
+    print("OK 14: Antwort waehrend eines Ausfalls -> danach gilt sie, ohne neue Frage")
+
+
+def test_15_noch_keine_antwort():
+    """Solange die Sperrdatei da ist, hat niemand geantwortet: Der Bot merkt sich nichts und traegt nichts aus, auch nicht nach einem Ausfall. Ist gar nichts gefragt,
+    schreibt er seine Zustandsdatei deshalb nicht jede Minute neu"""
+    w, ausfall = gefragt()
+    ausfall(3); w.tick(6)
+    assert w.zustand["frage_eigene"] is None and w.journal == 5.0 and w.sperre.exists() and not w.verkauft(), w.zustand
+    w = halten(); w.tick(2)
+    geschrieben = []
+    with ersetzt(em.EtfModus, "_speichern", lambda self, pflicht=True: geschrieben.append(pflicht)):
+        w.e._etf_modus().freigabe_merken(w.s)
+    assert not geschrieben, geschrieben
+    print("OK 15: ohne Antwort merkt sich der Bot auch keine")
+
+
+# ================================================================ Aktiensplit 3 zu 2
+def test_16_aktiensplit_drei_zu_zwei_und_kleiner_kauf():
+    """Aus 0,55 Stueck werden bei 3 zu 2 genau 0,825. Der Rechner macht daraus den Faktor 1,4999999999999998, trotzdem ist es ein Split. Kauft dagegen ein Mensch ein
+    Fuenftel dazu, ist es keiner, auch wenn der Betrag zufaellig passt: Nach Teilverkaeufen steht im Depot ein anderer Einstand als im Journal"""
+    assert 0.825 / 0.55 < 1.5
+    w = halten(bar=110.0)
+    assert w.journal == 0.55
+    w.b.pos[TK] = (0.825, 200.0 / 3); Boerse.kurs = 200.0 / 3; w.tick(3)
+    assert w.journal == 0.825 and meldung("Aus 0.55 wurden 0.825 Stück") and w.orders == [0.55] and not w.sperre.exists(), (w.journal, w.orders, MELDUNGEN)
+    w = halten(); w.b.pos[TK] = (6.0, 83.0); w.tick(4)
+    assert w.journal == 5.0 and not meldung("Aktiensplit"), (w.journal, MELDUNGEN)
+    print("OK 16: Split 3 zu 2 mit krummer Stueckzahl erkannt, ein kleiner Kauf von Hand ist keiner")
 
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):

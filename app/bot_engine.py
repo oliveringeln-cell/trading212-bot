@@ -539,6 +539,8 @@ class BotEngine:
         return gut
 
     def _tick(self, settings: dict) -> None:
+        if str(settings.get("strategy_mode", "intraday")) == "etf":      # vor der ersten Abfrage: Der Mensch antwortet auch bei einem Ausfall
+            self._etf_modus().freigabe_merken(settings)
         try:
             cash = self.client.get_account_cash()
         except Exception:
@@ -1357,7 +1359,7 @@ class BotEngine:
             logger.warning("Order-Historie nicht abrufbar, Kauf-Order %s.", oid, exc_info=True)
             return False
         kurs = self._extract_fill_price(ausgang.eintrag) if ausgang is not None else None
-        if ausgang is None or (ausgang.menge and not 0.8 < (kurs or 0.0) / float(trade["entry_price"]) < 1.25):
+        if ausgang is None or (ausgang.menge and not 0.92 < (kurs or 0.0) / float(trade["entry_price"]) < 1.08):
             return False                      # noch nichts zu sehen, oder ein Aktiensplit dazwischen: Dann passen die Stueckzahlen nicht
         gebucht = sum(t["quantity"] for t in self.journal.get_trades(limit=50) if str(t["t212_entry_order_id"]) == str(oid))
         if gebucht - ausgang.menge <= 1e-4:
@@ -2345,10 +2347,12 @@ class BotEngine:
         for trade in open_trades:
             tk = trade["ticker"]
             vom_bot = sum(abs(t["quantity"]) for t in open_trades if t["ticker"] == tk)
-            if tk in depot and tk not in eigene and vom_bot == abs(trade["quantity"]) and self._split_buchen(trade, depot[tk], settings):
-                continue
             da = abs(depot[tk].quantity) if tk in depot else 0.0
             fehlt = vom_bot - (da - eigene.get(tk, 0.0))
+            if fehlt <= 1e-4 and self._stop_verkauf_buchen(trade, tk, settings):
+                continue
+            if tk in depot and tk not in eigene and vom_bot == abs(trade["quantity"]) and self._split_buchen(trade, depot[tk], settings):
+                continue
             verkauf_laeuft = tk in self._verkauf_unklar      # der eigene Verkauf ist noch nicht fertig, deshalb passt das Depot nicht
             if fehlt <= 1e-4:
                 self._teil_fehlt.pop(tk, None)
@@ -2400,6 +2404,26 @@ class BotEngine:
                 enabled=settings.get("desktop_notifications_enabled", True),
             )
 
+    def _stop_verkauf_buchen(self, trade: dict, tk: str, settings: dict) -> bool:
+        """Im Depot fehlt nichts, der Stop des Bots hat aber ausgeloest, oder er ist verschwunden. Zeigt die Order-Historie, dass er verkauft hat,
+        ist der Trade zu: Was noch da liegt, hat ein Mensch gekauft und nicht eingetragen, oder das Depot hinkt nach. Ohne diesen Blick setzte der
+        Bot nach zehn Minuten einen neuen Stop, und der verkaufte beim naechsten Rueckgang die Stuecke des Menschen. True = gebucht."""
+        rec = self.broker_stops.record(tk) or {}
+        nummer = rec["id"] if rec.get("ausgeloest") else self.broker_stops.verschwunden.get(tk, ("",))[0]
+        if not nummer:
+            return False
+        try:
+            gebucht = {nr for t in self.journal.get_trades(limit=50) for nr in str(t["t212_exit_order_id"] or "").split(",")}
+            ausgang = order_ausgang(self.client, order_id=str(nummer), ohne=gebucht)      # gebucht: Er gehoerte zu einem frueheren Trade
+        except Exception:
+            logger.warning("Stop %s: Order-Historie nicht abrufbar.", tk, exc_info=True)
+            return False
+        kurs = self._extract_fill_price(ausgang.eintrag) if ausgang is not None and ausgang.menge else None
+        if not kurs:
+            return False
+        with self._order_lock:                    # siehe _abgleich_mit_historie
+            return not self._stop_event.is_set() and self._verkauf_aus_historie_buchen(trade, tk, ausgang, kurs, settings)
+
     def _stop_liegt_noch(self, tk: str) -> bool:
         """Liegt unser Stop zu diesem Titel noch offen beim Broker? Dann sind die Stuecke noch da. Nicht abrufbar: im Zweifel ja."""
         rec = self.broker_stops.record(tk)
@@ -2413,10 +2437,13 @@ class BotEngine:
 
     def _split_buchen(self, trade: dict, pos, settings: dict) -> bool:
         """Aktiensplit: andere Stueckzahl, aber derselbe eingesetzte Betrag. Bei Kauf oder Verkauf von Hand aendert er sich. Das Journal
-        wird angepasst, samt Stop. Sonst laege der Kurs weit unter dem alten Stop, und der Bot verkaufte einen kleinen Teil davon."""
+        wird angepasst, samt Stop. Sonst laege der Kurs unter dem alten Stop, und der Bot verkaufte einen Teil davon.
+        Es zaehlt jeder Split ab 9 %, also auch 3 zu 2, 5 zu 4 und 11 zu 10. Je kleiner er ist, desto genauer muss der Betrag passen: Sonst ginge
+        auch ein kleiner Kauf von Hand als Split durch, und der Bot hielte die Stuecke des Menschen fuer seine."""
         menge = abs(trade["quantity"])
         faktor, einsatz = pos.quantity / menge, menge * float(trade["entry_price"])
-        if 0.67 < faktor < 1.5 or einsatz <= 0 or abs(pos.quantity * float(pos.average_price or 0.0) / einsatz - 1) > 0.05:
+        spielraum = min(0.05, abs(faktor - 1) / 4)
+        if abs(faktor - 1) < 0.09 or einsatz <= 0 or abs(pos.quantity * float(pos.average_price or 0.0) / einsatz - 1) > spielraum:
             return False
         self.journal.scale_trade(trade["id"], faktor)
         logger.warning("Aktiensplit %s: aus %g werden %g Stueck.", trade["ticker"], menge, pos.quantity)
