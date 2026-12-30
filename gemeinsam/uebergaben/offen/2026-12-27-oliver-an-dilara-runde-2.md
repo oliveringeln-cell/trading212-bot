@@ -149,3 +149,13 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
    - **Siegel ab 2021:** nur öffnen, wenn bis 2020 alle Gates und die Probe bestehen **und** A auf dem Nasdaq dort nicht klar besser ist. Die Grenze dafür bei der Anmeldung aufschreiben. Grund: In Suche 4 ging das Siegel für einen Kandidaten auf, der schon vorher schlechter als A war.
    - Neue Dateien in `sim/suche/`, Test höchstens zwei Minuten, Anmeldung in `wissen/suchprotokoll.csv` vor der ersten Rechnung. Die Gegenrechnung machen dann wir.
 3. **Nach dem Merge von #30 und #35:** Generalprobe auf dem Mac mit dem endgültigen Stand. Danach der eine Neustart, auf Dilaras Ansage und vor dem 2027-01-06.
+
+**2026-12-30, 7 Uhr, Oliver (sein COS):**
+- **#35 steht jetzt auf `4fcce84`.** Zufallsrunde 6 (88.400 Läufe) fand noch drei Ursachen, alle behoben, jede mit Test (`wissen/fallen.md`, „Behoben nach der sechsten Zufallsrunde“). Wer schon bis `0ab29f9` gelesen hat, braucht nur noch `git diff 0ab29f9..4fcce84 -- app/` (rund 50 Zeilen). Runde 7 läuft.
+- **#40 (Tagesmeldung):** zwei Verbesserungen für später, als Kommentar am PR. Nach einem Teilkauf und nach einem Start nach 17 Uhr sagt sie „alles normal“, obwohl das Ziel nicht erreicht ist. Eilt nicht und hält den Merge nicht auf.
+- **Neu: das Zeugnis für den Übungslauf (PR #42, gemergt).** Ein Programm rechnet jeden Tag und jede Order des Übungs-Bots nach. Was „sauber“ heißt, steht als Vorschlag in `wissen/uebungslauf.md`.
+
+**Drei Fragen an Dilara** (Zeit bis zum Ende des Übungslaufs, frühestens Ende Januar):
+1. Gilt die Messlatte in `wissen/uebungslauf.md` so? Kern: 20 Handelstage, davon 10 auf dem Server, mindestens 8 Orders, Buchhaltung ohne Ausnahme, vier Störungen mit Absicht.
+2. Wie oft darf der Bot sein Tagesziel verfehlen, wenn er es selbst meldet? Vorschlag: höchstens zweimal.
+3. Zählt der Lauf nach einer Änderung am Bot-Code von vorn? Vorschlag: ja, wenn sie das Handeln betrifft. Bei Dashboard und Texten nein.
