@@ -14,6 +14,8 @@
 #   entfernen               Dienst abmelden, Ordner nach /opt/tradebot/papierkorb verschieben. Löscht nichts.
 #   lesezugang < DATEI.pub  Einen eigenen SSH-Schlüssel eintragen, der nur nachsehen darf (nur_lesen.sh: status, daten).
 #   lesezugang_weg          Diesen Schlüssel wieder austragen.
+#   plan < DATEI.csv        Fahrplan für den Übungslauf: Einsatz umstellen und Störungen zu festen Zeiten (uebung_plan.py). Ersetzt den bisherigen.
+#   plan_weg                Den Fahrplan abstellen. Was er schon gemacht hat, bleibt, wie es ist.
 #
 # COMMIT muss in main stehen. Für eine Fassung, die noch nicht gemergt ist, „ungemergt“ dahinter schreiben.
 # Den vorhandenen Bot (Dienst tradebot) und die Papier-Simulation (tradebot-sim) fasst dieses Skript nicht an.
@@ -32,6 +34,8 @@ KORB=$BASIS/papierkorb
 DIENST=tradebot-uebung
 BENUTZER=tradebot
 LESEN=/usr/local/sbin/uebungsbot-lesen  # hier liegt nur_lesen.sh, wenn es einen Lesezugang gibt. Gehört root, der Bot kann es nicht ändern
+PLAN=tradebot-uebung-plan               # Dienst und Zeitgeber des Fahrplans. Er selbst liegt in /etc/$PLAN.csv
+PLANSKRIPT=/usr/local/sbin/uebungsbot-plan                # hier liegt uebung_plan.py. Gehört root, der Bot kann es nicht ändern
 WARTEN=180                              # so viele Sekunden darf der erste Durchlauf nach einem Start brauchen
 TESTS="test_engine_paths test_swing test_haertung test_kalender test_etf_modus test_etf_befunde test_not_aus"
 if [ "${GITHUB_ACTIONS:-}" = true ]; then WARTEN=${PROBE_WARTEN:-$WARTEN}; TESTS=${PROBE_TESTS:-$TESTS}; fi      # nur für probe.sh
@@ -225,6 +229,7 @@ status() {
        "läuft seit $(systemctl show -p ActiveEnterTimestamp --value "$DIENST"), Neustarts: $(systemctl show -p NRestarts --value "$DIENST")"
   echo "Fassung: $(als git -C "$ZIEL" log -1 --format='%h %cs %s')"
   bot_python server/uebung_status.py "${1:-8}" || true
+  if [ -f "/etc/$PLAN.csv" ]; then plan_python zeigen || true; fi
 }
 
 aktualisieren() {
@@ -257,6 +262,7 @@ aktualisieren() {
 
 entfernen() {
   sudo test -d "$ZIEL" || stop "Der Übungs-Bot ist nicht eingerichtet."
+  if [ -f "/etc/$PLAN.csv" ]; then plan_weg; fi
   stoppen
   sudo rm -f "/etc/systemd/system/$DIENST.service"     # nur die Kopie, das Original liegt im Ordner
   sudo systemctl daemon-reload
@@ -264,6 +270,36 @@ entfernen() {
   weg=$(in_den_korb uebungsbot)
   als git -C "$KLON" worktree move "$ZIEL" "$weg"
   sag "Verschoben nach $weg (samt Journal und Zugangsdaten)"
+}
+
+plan_python() { python3 -I -X utf8 "$PLANSKRIPT" "$@"; }
+
+plan() {
+  da
+  [ ! -t 0 ] || stop "Der Plan kommt aus der Eingabe: plan < DATEI.csv"
+  local neben inhalt zeiten
+  neben=$(dirname "$SKRIPT")
+  [ -f "$neben/uebung_plan.py" ] && [ -f "$neben/$PLAN.service" ] || stop "uebung_plan.py oder $PLAN.service fehlt neben diesem Skript. Nichts geändert."
+  inhalt=$(tr -d '\r')
+  sudo install -m 755 -o root -g root "$neben/uebung_plan.py" "$PLANSKRIPT"      # zuerst, denn der Benutzer des Bots darf vielleicht nicht in den Ordner daneben sehen
+  als python3 -I -X utf8 "$PLANSKRIPT" pruefen <<<"$inhalt" || stop "Der Plan passt nicht (Grund darüber). Es bleibt, wie es war."
+  zeiten=$(plan_python zeitgeber <<<"$inhalt")
+  sudo install -m 644 "$neben/$PLAN.service" "/etc/systemd/system/$PLAN.service"
+  sudo install -m 644 /dev/stdin "/etc/$PLAN.csv" <<<"$inhalt"
+  sudo install -m 644 /dev/stdin "/etc/systemd/system/$PLAN.timer" <<<"$zeiten"
+  sudo systemctl daemon-reload
+  sudo systemctl enable --quiet "$PLAN.timer"
+  sudo systemctl restart "$PLAN.timer"
+  sag "Der Fahrplan gilt. Der nächste Punkt ist dran am $(systemctl show -p NextElapseUSecRealtime --value "$PLAN.timer")"
+  plan_python zeigen
+}
+
+plan_weg() {
+  sudo systemctl disable --quiet --now "$PLAN.timer" 2>/dev/null || true
+  sudo systemctl stop "$PLAN.service" 2>/dev/null || true      # läuft gerade „Netz weg“, darf der Bot damit wieder ins Internet
+  sudo rm -f "/etc/systemd/system/$PLAN.timer" "/etc/systemd/system/$PLAN.service" "/etc/$PLAN.csv" "$PLANSKRIPT"      # nur Kopien, die Originale liegen im Repo
+  sudo systemctl daemon-reload
+  sag "Der Fahrplan ist aus. Was er schon gemacht hat, steht noch in /var/lib/$PLAN/erledigt.csv"
 }
 
 # authorized_keys entscheidet, wer auf den Server kommt. Deshalb: neue Fassung daneben schreiben, mit einem zweiten Werkzeug nachzählen,
@@ -317,6 +353,6 @@ lesezugang_weg() {
 befehl=${1:-hilfe}
 shift || true
 case "$befehl" in
-  pruefen|einrichten|schluessel|einspielen|starten|status|stoppen|aktualisieren|entfernen|lesezugang|lesezugang_weg) "$befehl" "$@" ;;
+  pruefen|einrichten|schluessel|einspielen|starten|status|stoppen|aktualisieren|entfernen|lesezugang|lesezugang_weg|plan|plan_weg) "$befehl" "$@" ;;
   *) sed -n '2,/^set /p' "$SKRIPT" | sed '$d; s/^# \{0,1\}//' ;;
 esac

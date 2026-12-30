@@ -1,7 +1,7 @@
 """Trading 212 zum Üben: der Nachbau aus den Tests als echter HTTPS-Server auf diesem Rechner. Nur für server/probe.sh.
 
-Aufruf: python server/probe_t212.py ZERTIFIKAT SCHLUESSEL
-Der Bot merkt keinen Unterschied, denn auf dem Probe-Rechner zeigt demo.trading212.com auf 127.0.0.1.
+Aufruf: python server/probe_t212.py ZERTIFIKAT SCHLUESSEL ADRESSE
+Der Bot merkt keinen Unterschied, denn auf dem Probe-Rechner zeigt demo.trading212.com auf ADRESSE.
 """
 import http.server
 import pathlib
@@ -52,7 +52,7 @@ class Antwort(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=uhr, daemon=True).start()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), Antwort)
+    server = http.server.ThreadingHTTPServer((sys.argv[3], 443), Antwort)
     kontext = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     kontext.load_cert_chain(sys.argv[1], sys.argv[2])
     server.socket = kontext.wrap_socket(server.socket, server_side=True)
