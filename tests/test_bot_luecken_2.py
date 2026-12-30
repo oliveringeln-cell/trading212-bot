@@ -14,10 +14,11 @@ from types import SimpleNamespace
 
 import httpx
 from bot_hilfen import MELDUNGEN, S, UHR, Broker, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufe, kaufsignal, kerzen, nah, trade
-from test_bot_luecken import AAA, DEPOT, beide, depot_hinkt, eintragen, mensch, minuten, position, verkauft, verschwindet
+from test_bot_luecken import AAA, DEPOT, ETF, beide, depot_hinkt, eintragen, mensch, minuten, position, verkauft, verschwindet
 from test_bot_stop import BRUCH, trend_position
 
 from app import state_file
+from app.strategy.etf_ziel import KENNUNG
 from app.trading212_client import Trading212ApiError, Trading212Client, order_ausgang, orders_laut_historie
 
 HISTORIE, OFFENE = "/history/orders", "/equity/orders"
@@ -128,13 +129,13 @@ def test_05_kaufsperre_laesst_sich_nicht_loeschen():
 def test_06_historie_schweigt_fuenf_minuten_nach_dem_kauf():
     """Die Limit-Order des Bots kommt nicht zum Zug, und im selben Moment kauft ein Mensch eine halbe Aktie desselben Titels. Der Bot storniert
     und haelt die halbe erst einmal fuer seine, denn die Historie antwortet nicht. Antwortet sie nach fuenf Minuten, traegt er sie wieder aus und
-    nimmt seinen Stop weg. Gaebe er vorher auf, verkaufte er sie irgendwann"""
+    nimmt seinen Stop weg. Gaebe er vorher auf, verkaufte er sie irgendwann. Als Kaufkurs gilt bis dahin der aus dem Depot, nicht der vom Signal"""
     x = kaufsignal()
-    x.b.limit_nach_s = 9999.0
+    x.b.limit_nach_s, x.b.titel[AAA]["kurs"] = 9999.0, 108.2
     x.b.stoere("GET", HISTORIE, 500, mal=9999)
     kurz_davor(x.e.client, "cancel_order", lambda: mensch(x.b, 0.5))
     x.e._tick(x.st)
-    assert trade(x.e, AAA)["quantity"] == 0.5, (trade(x.e, AAA), MELDUNGEN)
+    assert (trade(x.e, AAA)["quantity"], trade(x.e, AAA)["entry_price"]) == (0.5, 108.2), (trade(x.e, AAA), MELDUNGEN)
     UHR.vor(minutes=1)
     minuten(x.e, 5, x.st)
     assert trade(x.e, AAA)["quantity"] == 0.5 and len(x.b.stops(AAA)) == 1
@@ -1125,9 +1126,11 @@ def test_58_verkauf_abgelehnt_und_die_datei_stimmt_nicht():
     b.titel[AAA]["kurs"] = 94.9
     minuten(e, 14)
     assert b.menge(AAA) == 1.0 and trade(e, AAA) is None, (verkauft(b), b.depot, trade(e, AAA))
-    for eigene, text in ((1.0, "Im Depot liegen 0.5 Stück weniger"), (0.0, "Laut Journal gehören dem Bot 2 Stück, davon fehlen im Depot 0.5.")):
+    assert not any("waren da" in t["exit_reason"] for t in geschlossen(e)), geschlossen(e)
+    for eigene, weg, text in ((1.0, 0.5, "Im Depot liegen 0.5 Stück weniger"), (0.0, 0.5, "Laut Journal gehören dem Bot 2 Stück, davon fehlen im Depot 0.5."),
+                              (3.0, 4.5, "Laut Journal gehören dem Bot 2 Stück, davon fehlen im Depot 2.")):
         b, e = position(2.0, eigene)
-        b.depot[AAA][0] -= 0.5
+        b.depot[AAA][0] -= weg
         minuten(e, 14)
         assert gemeldet(text) == gemeldet("fehlen Stücke") == 1 and trade(e, AAA)["quantity"] == 2.0, (eigene, MELDUNGEN)
 
@@ -1593,6 +1596,7 @@ def test_80_zweimal_von_hand_verkauft():
     mensch(b, -1.0), mensch(b, -1.0)
     minuten(e, 7)
     assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 100.5)], geschlossen(e)
+    assert gemeldet("von Hand verkauft") == 1 and not gemeldet("zum Teil") + gemeldet("Die übrigen"), MELDUNGEN      # es ist nichts uebrig
     UHR.vor(days=2)
     kaufe(e, b, AAA, 2.0, 100.0, 95.0)
     minuten(e, 2)
@@ -1702,12 +1706,171 @@ def test_87_aktiensplit_drei_zu_zwei():
     assert trade(e, AAA)["quantity"] == 3.0 and nah(trade(e, AAA)["stop_loss"], 95.0 / 1.5) and not verkauft(b), (verkauft(b), geschlossen(e))
 
 
+# ================================================================ Selten: Datei gesperrt, Neustart, abgelehnter Verkauf
+def test_88_not_aus_und_die_datei_war_kurz_gesperrt():
+    """Die Datei fuer den Not-Aus laesst sich einmal nicht schreiben, zum Beispiel weil ein anderes Programm sie gerade offen hat. Danach steigt das Konto auf
+    1200 und faellt auf 1070, das sind mehr als 10 %. Der Bot muss ab da sperren und gesperrt bleiben. Hielte er am Stand von damals fest, kennte er nur das
+    alte Hoch von 1000 und kaufte weiter"""
+    e, echt = bot(Broker()), state_file.schreiben
+
+    def gesperrt(datei, *a, **k):
+        if "equity_guard" in str(datei):
+            state_file.schreiben = echt
+            raise PermissionError("Zugriff verweigert")
+        return echt(datei, *a, **k)
+    state_file.schreiben = gesperrt
+    try:
+        e._equity_kill_halt(1000.0, S)
+    finally:
+        assert state_file.schreiben is echt
+    assert [e._equity_kill_halt(konto, S) for konto in (1200.0, 1200.0, 1070.0, 1070.0, 1190.0)] == [False, False, True, True, True], MELDUNGEN
+    assert gemeldet("NOT-AUS") == 1, MELDUNGEN
+
+
+def test_89_es_fehlen_aktien_und_der_kurs_faellt_erst_spaeter():
+    """Von den 2 Aktien des Bots liegt nur noch eine halbe im Depot, daneben eine des Menschen. Niemand weiss, warum. Eine Viertelstunde spaeter faellt der Kurs
+    unter den Stop. Trading 212 lehnt den Verkauf von 2 ab, dann verkauft der Bot die halbe, die noch ihm gehoert. Wollte er weiter 2 verkaufen, kaeme in jedem
+    Durchlauf dieselbe Absage, und sein Rest laege ohne Stop da"""
+    b, e = position(2.0, 1.0)
+    UHR.vor(minutes=15)
+    b.depot[AAA][0] = 1.5
+    minuten(e, 14)
+    assert not verkauft(b) and trade(e, AAA)
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(e, 3)
+    assert verkauft(b) == [2.0, 0.5] and b.menge(AAA) == 1.0 and trade(e, AAA) is None, (verkauft(b), b.depot, trade(e, AAA))
+
+
+def test_90_neustart_gleich_nach_dem_verkauf():
+    """Der Bot verkauft seine 2 Aktien, und bevor der Verkauf im Journal steht, startet das Programm neu. Die Historie zeigt ihn erst nach fuenf Minuten, das
+    Depot erst mitten im ersten Durchlauf. Der Bot haelt den Trade also fuer offen, und der Kurs liegt unter dem Stop. Kurz nach einem Start verkauft er neben
+    eigenen Aktien eines Menschen aber nur, was ueber dessen Zahl hinausgeht. Sonst ginge die Order durch, und verkauft waeren 2 der 3 Aktien des Menschen"""
+    b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    b.titel[AAA]["kurs"] = 94.9
+    e.broker_stops.cancel(AAA)
+    UHR.vor(seconds=5)
+    e = bot(b, ordner=e.ordner)
+    neu, alt = e.client.get_portfolio, e.client.get_portfolio()
+    e.client.get_portfolio = lambda: alt
+    b.historie_nach_s = 300.0
+    b._neue_order("MARKET", {"ticker": AAA, "quantity": -2.0})
+    kurz_davor(e, "_verkaufen", lambda: setattr(e.client, "get_portfolio", neu))
+    minuten(e, 7)
+    assert not verkauft(b) and b.menge(AAA) == 3.0 and [t["exit_price"] for t in geschlossen(e)] == [94.9], (verkauft(b), b.depot, geschlossen(e))
+
+
+def test_91_verkauft_und_daneben_liegt_der_stop_einer_anderen_aktie():
+    """Der Bot verkauft am Stop. Das Depot zeigt es sofort, die Historie erst nach einer halben Minute. Dass noch der Stop einer anderen Aktie offen ist, hat damit
+    nichts zu tun: Der Verkauf steht gleich im Journal, und niemand bekommt die Meldung, er sei noch nicht ausgefuehrt"""
+    b, e = position(2.0)
+    b.neu(BBB, 100.0)
+    kaufe(e, b, BBB, 1.0, 100.0, 95.0)
+    minuten(e, 2)
+    b.historie_nach_s, b.titel[AAA]["kurs"] = 30.0, 94.9
+    minuten(e, 1)
+    assert verkauft(b) == [2.0] and trade(e, AAA) is None and b.stops(BBB) and not gemeldet("wartet"), (verkauft(b), trade(e, AAA), MELDUNGEN)
+
+
+def test_92_kill_switch_und_der_stop_war_schneller():
+    """Der Kill-Switch storniert den Stop und verkauft. Im selben Moment hat der Stop aber noch verkauft, und Trading 212 verwirft deshalb die zweite Order. Im
+    Depot liegt nichts mehr, also ist der Trade zu. Meldete der Bot „0 von 2 verkauft, der Rest liegt noch im Depot“, suchte der Mensch Aktien, die es nicht
+    mehr gibt"""
+    b, e = position(2.0)
+    minuten(e, 1)
+    stop, echt = b.stops(AAA)[0], b._fuehre_aus
+
+    def zu_spaet(o, *a):
+        echt(stop, 94.72)
+        o.update(status="REJECTED", filledQuantity=0, um=UHR.jetzt)
+    b._fuehre_aus, zeige = zu_spaet, b._bearbeite
+
+    def mit_verworfenen(methode, pfad, body, params):
+        """Eine verworfene Order steht in der Historie, ausgefuehrt sind 0 Stueck."""
+        if pfad != "/equity/history/orders":
+            return zeige(methode, pfad, body, params)
+        return httpx.Response(200, json={"items": [{"order": {**b._zeige(o), "filledQuantity": 0}} for o in b.orders if o["status"] == "REJECTED"]})
+    b._bearbeite = mit_verworfenen
+    r = e.kill()
+    assert verkauft(b) == [2.0] and not b.depot and trade(e, AAA) is None and r["closed_positions"] == [AAA] and not r["errors"], (r, trade(e, AAA))
+
+
+def etf_kauf(e, b, stueck: float, kurs: float) -> None:
+    """Ein Kauf des ETF-Modus: Anteile im Depot und ein eigener Eintrag im Journal, ohne Stop."""
+    b.neu(ETF, kurs, waehrung="EUR")
+    b.depot[ETF] = [b.menge(ETF) + stueck, kurs]
+    e.journal.log_entry(ticker=ETF, yf_symbol="SXRV.DE", quantity=stueck, entry_price=kurs, entry_reason=f"{KENNUNG}: Test", stop_loss=None, take_profit=None,
+                        t212_entry_order_id=f"etf{stueck:g}")
+    UHR.vor(minutes=1)
+
+
+def test_93_kill_switch_zwei_kaeufe_desselben_etf():
+    """Der Bot hat denselben ETF zweimal gekauft, 3 und 2 Anteile. Beim Kill-Switch stuerzt der Notverkauf des ETF-Modus ab, und der allgemeine Teil verkauft alle 5
+    mit einer Order. Danach sind beide Kaeufe im Journal zu, jeder mit seiner eigenen Zahl. Landete alles beim ersten, bliebe der zweite offen, und der Bot
+    glaubte nach dem naechsten Start, er habe noch 2"""
+    b = Broker()
+    e = bot(b, einstellungen={**S, "strategy_mode": "etf"})
+    etf_kauf(e, b, 3.0, 90.0)
+    etf_kauf(e, b, 2.0, 100.0)
+
+    def abgestuerzt(*a):
+        raise RuntimeError("Programmfehler im ETF-Modus")
+    e._etf_modus().not_aus = abgestuerzt
+    r = e.kill()
+    assert verkauft(b) == [5.0] and trade(e, ETF) is None and sorted(t["quantity"] for t in geschlossen(e)) == [2.0, 3.0], (verkauft(b), geschlossen(e), r)
+    assert r["closed_positions"] == [ETF] and not r["errors"], r
+
+
+def test_94_kontonummer_fehlt_und_nur_die_aktie_hat_keinen_stop():
+    """Trading 212 nennt die Kontonummer nicht, also ruht der Bot und sagt, welche Titel jetzt ganz ohne Schutz sind. Das ist die Aktie, deren Stop fehlt. Ein ETF
+    hat nie einen Stop, der gehoert nicht in diese Warnung"""
+    b, e = position(2.0)
+    e.broker_stops.cancel(AAA)
+    etf_kauf(e, b, 3.0, 90.0)
+    e._konto_passt = lambda *a, **k: None
+    minuten(e, 5)
+    assert gemeldet(f"Keinen Stop im Markt hat {AAA}. Bitte") == 1, MELDUNGEN
+
+
+def test_95_verkauf_ohne_antwort_und_der_zweite_wird_abgelehnt():
+    """Der Bot verkauft, die Antwort bleibt aus. Depot und Historie zeigen den Verkauf erst nach ein paar Minuten, deshalb versucht er es noch einmal, und Trading
+    212 lehnt ab. Der erste Verkauf bleibt vorgemerkt, und im Journal steht am Ende sein echter Kurs. Vergaesse der Bot ihn nach der Absage, hielte er die Aktien
+    fuer verschwunden und truege den Trade mit einem geschaetzten Kurs aus"""
+    b, e = position(2.0)
+    minuten(e, 1)
+    b.historie_nach_s, b.titel[AAA]["kurs"] = 200.0, 94.9
+    b.stoere("POST", "/equity/orders/market", "antwort_weg")
+    depot_hinkt(b, e, 150.0)
+    minuten(e, 9)
+    assert [(t["exit_price"], t["exit_price_source"]) for t in geschlossen(e)] == [(94.9, "broker")] and not b.depot, (geschlossen(e), b.depot)
+
+
+def test_96_mensch_verkauft_im_selben_moment_fast_alles():
+    """Der Bot haelt 2, der Mensch 3 und hat sie gerade eingetragen. Der Bot hat eben noch alle 5 im Depot gesehen und verkauft seine 2, im selben Moment verkauft der
+    Mensch 4 in der App. Trading 212 lehnt den Bot ab. Er wartet, bis die Historie zeigt, was der Mensch verkauft hat: eine Aktie des Bots war dabei. Die traegt
+    er aus, und fuer seine letzte liegt wieder ein Stop im Markt. Schloesse er den ganzen Trade sofort, bliebe die ohne Eintrag und ohne Stop liegen"""
+    b, e = position(2.0, 3.0)
+    b.titel[AAA]["kurs"], echt = 94.9, e.client.place_market_order
+
+    def zu_spaet(*a, **k):
+        e.client.place_market_order = echt
+        mensch(b, -4.0)
+        return echt(*a, **k)
+    e.client.place_market_order = zu_spaet
+    minuten(e, 1)
+    assert trade(e, AAA) and not geschlossen(e), geschlossen(e)
+    minuten(e, 5)
+    assert [(t["quantity"], t["exit_price_source"]) for t in geschlossen(e)] == [(1.0, "broker")], geschlossen(e)
+    assert trade(e, AAA)["quantity"] == b.menge(AAA) == 1.0 and [-o["quantity"] for o in b.stops(AAA)] == [1.0], (trade(e, AAA), b.stops(AAA))
+
+
 # ================================================================ Absturz
 def absturz(*a, **k):
     raise KeyboardInterrupt("Stromausfall")
 
 
-def test_88_absturz_nach_dem_eintrag_eines_teilverkaufs():
+def test_97_absturz_nach_dem_eintrag_eines_teilverkaufs():
     """Der Stop im Markt verkauft nur 1,2 von 2 Aktien. Der Bot traegt sie aus und stuerzt ab, bevor er den erledigten Stop vergisst. Nach dem Neustart
     liegt der Kurs unter dem Stop: Er verkauft die uebrigen 0,8. Zaehlte der alte Stop dabei noch einmal, gaelten sie als schon verkauft und laegen ohne
     Stop und ohne Eintrag im Depot"""
