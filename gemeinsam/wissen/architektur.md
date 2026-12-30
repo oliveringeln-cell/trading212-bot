@@ -25,6 +25,7 @@ tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings
   test_trading212_api.py    was Trading 212 wirklich antwortet (gemessen 2026-12-27), test_marktdaten_prozess.py: Kursabruf
   nachbau_t212.py       nachgebautes Trading 212 mit virtueller Uhr, für neue Tests von Abläufen. fake_broker.py: einfacher Ersatz
   test_befunde_pr19.py, test_etf_befunde.py   jeder Fund der Prüfungen vom 2026-12-28 als kleiner Ablauf
+  test_etf_luecken.py, test_bot_luecken.py    weitere Abläufe für ETF-Modus und Swing-Teil, gefunden mit den Mutationstests (mutationstests.md)
   test_zufall.py        Zufallstest: erfundene Abläufe mit Netzfehlern, Abstürzen, Kill-Switch, Verspätungen und einem Menschen, der im selben
                         Titel handelt. Der Nachbau führt Buch, wem jedes Stück gehört, und prüft feste Regeln. Dazu alle Startwerte, die schon
                         einmal einen Fehler gezeigt haben. Mehr davon: python tests/nachbau_swing.py --laeufe 2000 --ab 5000 --prozesse 6
@@ -36,6 +37,13 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
   intraday.py           ORB-RVOL auf 5-Minuten-Kerzen
   tactics.py            Swing-Pullback (nutzt app/strategy/swing_pullback.py), Donchian-55, IBS-Reversal, Gap-Drift
   backtest.py, metrics.py   historischer Backtest, Kennzahlen, Gates
+  suche/                Taktik-Suche mit Index-ETFs: python -m sim.suche daten | suche | pruefen | zufall | siegel | bericht. Regeln: suchregeln.md,
+                        Berichte: taktik-suche-1.md bis -6.md. Ab Suche 3 hat jede ihr eigenes Programm (runde3.py, runde4.py, runde6.py)
+  aktien/               Suche mit Einzelaktien (backtest-aktien-2026-12-27.md), gegen/: Gegenrechnungen mit eigenem Code (gegenrechnung-*.md)
+  uebung/               Zeugnis für den Übungslauf: rechnet jeden Tag und jede Order nach (uebungslauf.md)
+  etf_papier.py         Papierkonten der ETF-Taktiken (A, H1, D), zielgewichte.py: ihre Regeln, A und H1 dieselben wie im Bot. Einmal am Abend:
+                        python -m sim.etf_papier abend (betrieb.md)
+  kerzen/               Kerzen-Archiv auf Olivers PC (betrieb.md)
   lab/                  Taktik-Labor: python -m sim.lab daten | run <taktik|alle> --daten echt|zufall|beide | abgleich
     daten.py              Lader: 1-Min.-Kerzen (Alpaca IEX, Rückfall Yahoo), Tageskerzen (Datenhub oder Yahoo), EUR/USD -> data/lab/lab.db
     ausfuehrung.py/.json  Ausführungsmodell: Verzögerung, Kurs in der Minutenkerze, Spread (zur Eröffnung breiter), Schwankungsaufschlag, Broker-Stop bei Lücke zur Eröffnung
@@ -46,6 +54,7 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
   replay/               Replay: der echte, unveränderte Bot auf alten Kursen, mit nachgebautem Trading 212, Prüfer und Störungen:
                         python -m sim.replay lauf | stoerung | vergleich | zukunft | eichung (Anleitung, Ergebnis, Fehlerliste: replay.md)
   mutation/             Mutationstests: baut kleine Fehler in Kopien ein und prüft, ob die Tests sie merken. python -m sim.mutation, siehe mutationstests.md
+  generalprobe/         Generalprobe: das echte Programm in echter Zeit gegen ein nachgebautes Trading 212, mit Störungen (generalprobe.md)
 server/         Übungs-Bot auf dem Server: uebungsbot.sh (Bedienung), tradebot-uebung.service, pruefe_uebung.py (Kontrolle vor jedem
                 Start), uebung_status.py, probe.sh (Generalprobe auf einem GitHub-Rechner). Anleitung: `betrieb.md`
 run.py          Start, Dashboard auf http://127.0.0.1:8000
@@ -89,6 +98,14 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Verkäufe haben ein Minus** in `order.quantity`, `order.filledQuantity` und `fill.quantity` (23 von 23). Code, der Mengen aus der Historie liest, braucht `abs()`.
 - Status: `FILLED` 46, `CANCELLED` 3, `REJECTED` 1. Bei den 4 nicht ausgeführten fehlt `fill` ganz, `filledQuantity` ist 0.
 - Felder je Zeile: `order.{id (int), ticker, side (BUY/SELL), type (LIMIT/MARKET), status, strategy (QUANTITY), quantity, filledQuantity, limitPrice (nur Limit), currency, extendedHours, createdAt, initiatedFrom, instrument.{ticker, isin, name, currency}}` und `fill.{id (int), type (TRADE), price, quantity, filledAt, tradingMethod, walletImpact.{currency, fxRate, netValue, realisedProfitLoss (23-mal, so oft wie Verkäufe), taxes (Liste)}}`.
+
+## Trading-212-API: Erste ausgeführte Order im Übungskonto (gemessen 2026-12-30)
+Der Bot kaufte um 12:58 Uhr SXRVd_EQ zum Marktpreis:
+- **Tempo:** nach 1 Sekunde ausgeführt, nach höchstens 3 Sekunden im Depot, nach höchstens 4 in der Historie.
+- **Reihenfolge der Historie:** neueste Order zuerst (alle 11 Orders im Übungskonto).
+- **Kurs:** genau der Briefkurs von Xetra in dieser Minute (Spanne 2,6 Basispunkte). Also so, als hätte die Order wirklich an der Börse gelegen.
+- **Kosten:** `walletImpact.netValue` = Kurs × Menge, also keine Gebühr. `fxRate` = 1, `taxes` = leere Liste.
+- `fill.tradingMethod` = `OTC`. Ob das echte Konto genauso ausführt, ist offen.
 
 ## Stops
 Software-Stop (Bot prüft alle 60 s) plus Stop-Order bei Trading 212, 0,3 % darunter, gültig bis Widerruf. Zustand in `data/broker_stops.json`, Verkäufe, die noch nicht im Journal stehen, in `data/verkauf_unklar.json` (beide nicht anfassen). Schalter `swing_broker_stop_enabled`. Ablauf im Detail: `claude/umbau-stop-im-markt-risiko-teilgewinn-2026-12-07.md`.

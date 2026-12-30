@@ -18,7 +18,7 @@ SETTINGS = {"fx_fee_pct": 0.15, "fee_safety_multiplier": 3.0, "structure_stop_en
             "structure_target_rr": 2.0, "desktop_notifications_enabled": False}
 
 class FakeClient:
-    server = "demo.trading212.com"
+    server, schluessel = "demo.trading212.com", "test"
     def __init__(self): self.owned = {}; self.fx = False
     def get_account_info(self): return {"id": 1, "currencyCode": "EUR"}
     def is_fx_trade(self, t): return self.fx

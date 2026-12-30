@@ -256,7 +256,7 @@ def test_11_broker_stop_uebernimmt_statt_doppelt():
 # ================================================================ Engine
 class FakeClient:
     """Broker fuer die Engine: `limit` = was beim Senden der Limit-Order passiert, `fuellt` = Order wird ausgefuehrt."""
-    server = "demo.trading212.com"
+    server, schluessel = "demo.trading212.com", "test"
     def __init__(self, limit=None, fuellt=True):
         self.limit, self.fuellt = limit, fuellt
         self.gesendet, self.markt, self.storno = [], 0, 0

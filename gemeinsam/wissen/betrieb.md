@@ -1,6 +1,6 @@
 # Betrieb
 
-Stand: 2026-12-29 · Wo der Bot gerade läuft: `../stand.md`
+Stand: 2026-12-30 · Wo der Bot gerade läuft: `../stand.md`
 
 ## Nie zwei Live-Instanzen
 1. Vor einem Start woanders den laufenden Bot beenden und prüfen, dass kein Python-Prozess mehr läuft.
@@ -10,9 +10,9 @@ Stand: 2026-12-29 · Wo der Bot gerade läuft: `../stand.md`
 
 ## Neues Konto: `data/` umbenennen
 Journal, Stops und Zustand in `data/` gehören zu genau einem Konto. Vor dem Wechsel (z. B. Übungskonto → echtes Konto): Bot beenden, den Ordner `data/` umbenennen, z. B. in `data-uebung-2027-01`, nichts löschen. Dann die neuen Schlüssel eintragen und starten. Der Bot legt `data/` neu an.
-- Vergisst es jemand, meldet der Bot einmal am Tag „anderes Konto als bisher“ und handelt nicht. Auch der Kill-Switch verkauft dann nichts nach dem alten Journal. Woran er es merkt: `data/konto.json` enthält einen Fingerabdruck des Kontos, nie die Nummer.
-- Neue Schlüssel für **dasselbe** Konto ändern nichts. Meldet er es trotzdem: `data/konto.json` löschen.
-- Nach jedem Programmstart fragt er einmal nach der Kontonummer. Bis Trading 212 sie nennt, handelt er nicht, meist sind das Sekunden.
+- Vergisst es jemand, meldet der Bot einmal am Tag „anderes Konto als bisher“ und handelt nicht. Auch der Kill-Switch verkauft dann nichts nach dem alten Journal. Woran er es merkt: `data/konto.json` enthält je einen Fingerabdruck von Konto und Schlüssel, nie die Nummer oder den Schlüssel.
+- **Neue Schlüssel für dasselbe Konto:** Der Bot fragt einmal nach der Kontonummer. Bis Trading 212 sie nennt, handelt er nicht, und auch der Kill-Switch verkauft nichts. Meist sind das Sekunden. Mit unveränderten Schlüsseln braucht er die Nummer nicht.
+- `data/konto.json` löschen heißt: „Der Ordner gehört zu dem Konto, dessen Schlüssel gerade in der `.env` stehen.“ Nur tun, wenn das stimmt. Die Kopie daneben (`konto.json.bak`) kann liegen bleiben. Sie gilt nur, wenn die Datei da, aber unlesbar ist.
 - Beim Umzug auf einen anderen Rechner mit demselben Konto den ganzen Ordner `data/` mitnehmen, samt `konto.json`.
 
 ## Sperren, die nur ein Mensch löst
@@ -21,19 +21,19 @@ Offene Trades verwaltet der Bot in allen Fällen weiter, er kauft nur nichts Neu
 | Datei in `data/` und Meldung | Bedeutung | Was du tust |
 |---|---|---|
 | `order_unklar.json`, Meldung „Kauf … unklar“ oder „Kauf … Einstiege gesperrt“ | Der Bot weiß nicht, ob ein Kauf geklappt hat. Vielleicht liegt beim Broker eine Position ohne Stop. Er sieht jede Minute selbst nach. Erkennt er den Kauf sicher, meldet er „nachgetragen“ und die Sperre ist weg | Kommt kein „nachgetragen“: in der App nachsehen. Offene Kauf-Order stornieren, unbekannte Position verkaufen (oder als deine eintragen, siehe unten). Danach die Datei löschen |
-| `order_unklar.json`, Meldung „unbekannte Stücke …“ | In einem Titel der Watchlist liegt beim Broker mehr, als der Bot im Journal hat. Entweder hat jemand von Hand gekauft, oder dem Bot ist ein Kauf entgangen | **Es sind deine:** die Zeile aus der Meldung in `eigene_bestaende.json` speichern. **Nicht deine:** in der App verkaufen. In beiden Fällen löst sich die Sperre nach ein paar Minuten von selbst |
+| `order_unklar.json`, Meldung „unbekannte Stücke …“ | In einem Titel der Watchlist liegt beim Broker mehr, als der Bot im Journal hat. Entweder hat jemand von Hand gekauft, oder dem Bot ist ein Kauf entgangen | **Es sind deine:** die Zeile aus der Meldung in `eigene_bestaende.json` speichern. Hast du kurz vorher Stücke des Bots verkauft, gehören dir so viele mehr, also die Zahl erhöhen. **Nicht deine:** in der App verkaufen. In beiden Fällen löst sich die Sperre nach ein paar Minuten von selbst |
 | `equity_guard.json`, Meldung „NOT-AUS“ oder „Not-Aus-Datei unlesbar“ | Das Konto liegt zwei Durchläufe hintereinander 10 % unter seinem Hoch. Oder die Datei ist leer oder kaputt, dann sperrt der Bot zur Sicherheit | Nur Dilara. Datei löschen, dann zählt das Hoch ab dem heutigen Stand neu. Nur `halted` auf `false` setzen reicht nicht, solange das Konto unter der Grenze liegt. Die `.bak` daneben ist die vorige Fassung, sie sperrt nichts |
 
 Auszahlungen zählen beim Not-Aus und bei der Tagesgrenze wie ein Verlust, der Bot kann das nicht unterscheiden.
 
 ### Eigene Stücke im selben Konto: `data/eigene_bestaende.json`
-Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Trage deine Stückzahl ein, Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt). Danach verkauft der Bot deine Stücke nicht, und in diesem Titel kauft er nichts dazu. Alle anderen Titel handelt er normal.
+Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Trage deine Stückzahl ein, nur deine eigenen, nicht die Gesamtzahl aus der App. Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt). Danach verkauft der Bot deine Stücke nicht, und in diesem Titel kauft er nichts dazu. Alle anderen Titel handelt er normal.
 
 Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der Bot läuft. Sonst gilt:
-- **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
-- **Du verkaufst Stücke des Bots:** zuerst in der App seinen Stop stornieren, dann verkaufen, dann die Datei speichern, auch wenn sich darin nichts ändert. Der Bot trägt sie aus. Verkaufst du genau so viele, wie er hat, versteht er es auch ohne die Datei. Hast du gar keine eigenen, brauchst du die Datei nie.
+- **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Solange ein Titel der Watchlist dort steht, kauft der Bot ihn nicht, auch wenn du keine Stücke mehr hast. Die Datei zu löschen wirkt genauso wie `{}`. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
+- **Du verkaufst Stücke des Bots:** zuerst in der App seinen Stop stornieren, dann verkaufen, dann die Datei speichern, auch wenn sich darin nichts ändert. Der Bot trägt sie aus. Verkaufst du genau so viele, wie er hat, versteht er es auch ohne die Datei. Hast du gar keine eigenen, brauchst du die Datei nie. Bis er den Verkauf in der Order-Historie sieht, legt er keinen neuen Stop in den Markt und schützt den Rest selbst. Meist sind das ein bis zwei Minuten.
 - **Der Bot verkauft gerade** (Meldung „Verkauf … wartet“): nicht zusätzlich in der App verkaufen.
-- In den 10 Minuten nach dem Speichern ist der Bot vorsichtig. Er verkauft nur, was über deine Zahl hinausgeht, und zieht seinen Stop im Markt nicht nach. Liegt im Depot weniger, als nach deiner Zahl da sein müsste, bleibt der Stop im Markt auch danach stehen, bis die Zahl stimmt.
+- In den 10 Minuten nach dem Speichern ist der Bot vorsichtig. Er verkauft nur, was über deine Zahl hinausgeht, auch beim Kill-Switch, und zieht seinen Stop im Markt nicht nach. Danach verkauft er seine Stücke ganz, auch wenn deine Zahl zu hoch ist: Lag sein Stop bis eben über allen im Markt, hat sie niemand verkauft. Speichere deshalb nie eine alte Zahl neu, wenn du gerade eigene verkauft hast: Der Bot hielte den Verkauf für einen seiner Stücke, trüge sie aus und ließe sie ohne Stop liegen.
 - Eine unbekannte Position behalten und nur `order_unklar.json` löschen reicht nicht: Nach zwei Durchläufen sperrt der Bot wieder.
 
 ## Wo die Meldungen ankommen
@@ -55,7 +55,7 @@ Auf den Bildschirm kommen sie nur auf dem Mac. Unter Windows und auf dem Server 
 | „Kauf … berichtigt“ | Beim Kauf war die Order-Historie gestört, der Bot hat die Stückzahl aus dem Depot geschätzt. Jetzt steht die wirkliche Zahl im Journal | Nichts. Die übrigen Stücke sind deine und gehören in `eigene_bestaende.json` |
 | „Trend-Ausstieg … heute nicht geprüft“ | Yahoo liefert keine aktuellen Tageskerzen. Der Stop gilt weiter | Nichts |
 | „anderes Konto als bisher“ | Die Schlüssel in der `.env` gehören zu einem anderen Konto als `data/` | Siehe „Neues Konto“ oben |
-| „Kontonummer fehlt, der Bot ruht“ | Trading 212 nennt sie seit dem Programmstart nicht. Der Bot weiß nicht, ob `data/` zu diesem Konto gehört, und handelt nicht. Offene Trades schützt nur der Stop im Markt | Meist eine Störung, er fragt jede Minute wieder. Bleibt es länger als eine Stunde so: in der App nachsehen, ob der Schlüssel noch gilt |
+| „Kontonummer fehlt, der Bot ruht“ | In der `.env` stehen neue Schlüssel, oder `data/konto.json` ist samt Kopie kaputt, und Trading 212 nennt die Kontonummer gerade nicht. Der Bot weiß nicht, ob `data/` zu diesem Konto gehört. Er handelt nicht. Bei neuen Schlüsseln verkauft auch der Kill-Switch nichts. Offene Trades schützt nur der Stop im Markt, Trades ohne Stop nennt die Meldung | Meist eine Störung, er fragt jede Minute wieder. Bleibt es länger als eine Stunde so: in der App nachsehen, ob der Schlüssel noch gilt. Ist es sicher dasselbe Konto: `data/konto.json` löschen |
 | „Uhr des Rechners geht falsch“ | Sie weicht mehr als 100 Sekunden von der Uhr bei Trading 212 ab. Der Bot kauft dann nichts, der ETF-Modus handelt gar nicht | Uhr automatisch stellen lassen. Danach geht es von selbst weiter |
 | „Kauf nicht möglich“ | In `data/` lässt sich nichts speichern (Platte voll, keine Rechte). Dann kauft der Bot nichts | Ursache beheben |
 | „Journal nicht beschreibbar“ | Gekauft ist, aber `data/journal.db` ist gerade gesperrt (in einem anderen Programm offen, Platte voll) | Anderes Programm schließen. Der Bot trägt den Kauf nach |
@@ -63,7 +63,7 @@ Auf den Bildschirm kommen sie nur auf dem Mac. Unter Windows und auf dem Server 
 Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo liefert für den Titel (oder den Index) keine Kerze vom letzten Handelstag. Der Bot kauft dann nicht und fragt alle 15 Minuten neu. Steht das bei allen Titeln länger als einen Tag: Yahoo ist gestört, oder die Börse hatte einen außerordentlichen freien Tag.
 
 ## Kill-Switch und Pause
-- Der Kill-Switch stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt.
+- Der Kill-Switch stoppt den Bot und verkauft alles, was im Journal offen ist. Steckt der Bot gerade in einem Kauf, wartet der Knopf bis zu 90 Sekunden auf das Ergebnis. Einmal drücken genügt. Ausnahme: Hast du in den 10 Minuten davor `eigene_bestaende.json` gespeichert, kann ein zweiter Druck nötig sein. Das steht dann in der Antwort.
 - Solange im Dashboard „Kill-Switch läuft“ steht, das Programm nicht beenden. Danach steht dort das Ergebnis.
 - Nennt die Antwort Fehler („läuft noch“, „ungeklärt“, „noch nicht ausgeführt“, „schon unterwegs“, „nicht gesendet“, „keinen Stop im Markt“, „Stop ließ sich nicht stornieren“): in der App nachsehen und dort zu Ende bringen. Nach dem Kill läuft kein Bot mehr, der später noch aufräumt. Der Fehler steht bis zum nächsten Start im Dashboard.
 - Verkauft wird nur, was sicher dem Bot gehört. Liegt weniger da, als er erwartet, sendet er nichts und sagt es: Es könnten deine Stücke sein.
@@ -81,7 +81,7 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 - **Mac:** in der `.venv` `caffeinate -is python run.py`
   Live-Ordner `~/Desktop/trading212-bot`. Gestartet wird per Doppelklick auf `Bot-starten.command`. Das Skript startet den Bot nach jedem Ende nach 15 s neu. Zum Stoppen also erst das Skript beenden (Ctrl+C im Terminal-Fenster), dann prüfen, dass kein `run.py` mehr läuft.
 - **Windows:** `.\.venv\Scripts\Activate.ps1`, dann `python run.py`
-- **`auto_start`**: bei `true` startet die Engine mit dem Programm, bei `false` erst per Knopf im Dashboard. Wirksam ist der Wert aus `settings.local.json`, sonst aus `settings.json`.
+- **`auto_start`**: bei `true` startet die Engine mit dem Programm, bei `false` erst per Knopf im Dashboard. War beim Programmende noch ein Trade offen oder eine Order unterwegs, meldet das Programm es dann beim Start. Wirksam ist der Wert aus `settings.local.json`, sonst aus `settings.json`.
 - Python 3.12, `pip install -r requirements.txt`.
 
 ## Einstellungen: gemeinsam und je Rechner
@@ -94,6 +94,12 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 ## Nicht im Repo
 `settings.local.json`, `.env`, `data/` (Journal, Kerzen, Broker-Stops), `.venv/`, Backups. Jeder Rechner hat also sein eigenes Journal. Die `.env` nie über Git oder Chat weitergeben.
 
+## Bevor ein neuer Bot-Stand läuft
+Für Übungskonto und Server, vor jedem Neustart mit neuem Code:
+1. Alle Tests in `tests/` grün, mindestens `test_engine_paths.py` und `test_swing.py`.
+2. **Generalprobe:** `python -m sim.generalprobe --stand <Commit> --plan kurz`. Dauert rund 55 Minuten, braucht kein Konto und muss mit „Alles in Ordnung“ enden. Anleitung: `generalprobe.md`.
+3. Nach Änderungen am ETF-Modus dazu die Störungsläufe aus `replay.md` (rund 35 Minuten).
+
 ## Kursdaten für das Taktik-Labor (Alpaca)
 - Für 1-Minuten-Kerzen (`python -m sim.lab daten`) reicht ein **Alpaca-Paper-Schlüssel**. Ein Live- oder Brokerkonto ist nicht nötig. Der kostenlose Datenzugang liefert IEX-Kurse.
 - Variablen: `ALPACA_API_KEY_ID` und `ALPACA_API_SECRET_KEY`, nur in die lokale `.env` (Namen in `.env.example`).
@@ -101,7 +107,7 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 
 ## Kerzen-Archiv (Olivers PC, seit 2026-12-19)
 - Sammelt Kurse dauerhaft: `python -m sim.kerzen holen` (Code `sim/kerzen/archiv.py`, seit 2026-12-27 auf `main`, PR #9). Quelle Yahoo und Wikipedia, kein Schlüssel, kein Broker.
-- Inhalt: Watchlist plus Indizes, Index-ETFs (USD und EUR/UCITS), Hebel-ETFs, VIX, EUR/USD in 1m (rund 30 Tage zurück), 5m (60 Tage), 1h (2 Jahre), 1d (ab 1990). Dazu Tageskerzen aller heutigen und früheren S&P-500-Titel, die Yahoo noch liefert, Splits, Dividenden und die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976.
+- Inhalt: Watchlist plus Indizes, Index-ETFs (USD und EUR/UCITS), Hebel-ETFs, VIX, EUR/USD in 1m (rund 30 Tage zurück), 5m (60 Tage), 1h (2 Jahre), 1d (ab 1990). Dazu Tageskerzen der S&P-500-Titel von heute, Splits, Dividenden und die S&P-500-Mitgliederliste mit 418 Änderungen seit 1976. **Titel, die vor Dezember 2026 aus dem Index gefallen sind, fehlen** (nachgezählt am 2026-12-29: 526 Titel mit Tageskerzen, das sind die heutigen Mitglieder plus ETFs und Indizes). Wer nur damit eine Aktien-Taktik rechnet, rechnet mit den Überlebenden, das Ergebnis ist also zu gut. Wer ab jetzt herausfällt, wird weiter gesammelt.
 - Datenbank `C:\Users\olive\trading212-daten\kerzen.db` (außerhalb der Arbeitsordner, nicht im Repo), Protokoll `kerzen.log` daneben, Sicherungen in `sicherung\`. Der Pfad kommt aus der Umgebungsvariable `KERZEN_DB`, ohne sie nimmt der Code `data/kerzen/kerzen.db`.
 - Windows-Aufgabe `trading212-kerzen-archiv`: täglich 23:30, holt verpasste Läufe nach dem Einschalten nach. Sie läuft aus dem Arbeitsordner `oliver-kerzen-archiv`, der deshalb bleiben muss. Lücken entstehen erst, wenn der PC mehr als rund 25 Tage keinen Lauf schafft. Der erste Lauf jedes Monats holt alle Tageskerzen ab 1990 neu und schließt so alte Löcher.
 - **Immer über `lesen` lesen, nie direkt mit SQL** (gemessen 2026-12-27): Yahoo rechnet Splits in Tageskerzen ein, in Intraday-Kurse nur teilweise, in Intraday-Volumen nie. Die Umrechnung passiert erst in `lesen`.
@@ -120,6 +126,20 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
   | EURUSD=X | ohne 2008. „Close“ ist der Kurs vom Tagesbeginn |
 - Offen: Löcher mitten in einer Yahoo-Antwort werden nicht gemeldet, und es fehlt ein Prüfbefehl „Intraday-Schluss gegen Tagesschluss“ (`aufgaben.md`).
 - Stoppen: Aufgabenplanung › `trading212-kerzen-archiv` deaktivieren. Später gehört der Sammler auf den Server (dort geht `yfinance` trotz der 429-Sperre für den Datenhub, `wissen/fallen.md`).
+
+## Papierhandel am Abend (Olivers PC, seit 2026-12-30)
+- Fünf virtuelle Konten mit je 1.000 €: Kandidat A, A mit halbem Einsatz, H1, Kandidat D und „Nasdaq-ETF halten“ als Vergleich. Kein Broker, keine Schlüssel, nur Kurse von Yahoo.
+- Windows-Aufgabe `trading212-papier`: täglich 23:35, unsichtbar. War der PC aus, holt Windows den Lauf nach. Fehlen Tage, rechnet er sie nach.
+- Von Hand (schadet nie, doppelt gerechnet wird nicht):
+  ```
+  python C:\Users\olive\trading212-daten\papier-abend.py            abrechnen
+  python C:\Users\olive\trading212-daten\papier-abend.py bericht    Stand aller Konten
+  python C:\Users\olive\trading212-daten\papier-abend.py abgleich   Konten gegen eine Nachrechnung prüfen
+  ```
+- Daneben liegen `papier\` (Konten, Protokoll `abend.log`, letzte Ausgabe `ausgabe.txt`) und `papier-code\` (fester Stand des Programms, wird nur von Hand erneuert).
+- An- und abmelden: `papier-aufgabe.ps1` im selben Ordner, mit `-Weg` abmelden. Die Konten bleiben liegen.
+- **Soll ein Konto neu anfangen, muss sein ganzer Ordner weg.** Fehlt nur `konto.json`, gilt der Stand vom Vortag.
+- Auf dem Server laufen dieselben Konten im Dienst `tradebot-sim`, sobald `main` nach `sim/paper` gemergt ist (nur auf Olivers Ja). Dann hier abmelden, sonst gibt es zwei Bücher.
 
 ## Server `tradebot-1`
 - Hetzner, Nürnberg, Ubuntu 24.04. Adresse und Zugang hat Oliver, sie stehen bewusst nicht hier.

@@ -259,6 +259,21 @@ def test_p4_andere_fehler_schalten_nicht_um():
     print("OK P4: nur 404 und 410 heissen \"gibt es nicht mehr\", jeder andere Fehler bleibt ein Fehler")
 
 
+def test_p4b_kontonummer_und_waehrung_mit_einer_abfrage():
+    """/equity/account/info ist nur alle 30 Sekunden erlaubt (HTTP 429). Beim Programmstart braucht der Bot die Kontonummer und die Waehrung.
+    Vorher fragte er zweimal, und die erste Order wartete eine halbe Minute."""
+    for weg in (NEUE_PFADE, ALTE_PFADE):
+        b = broker(); b.abgeschaltet = {p: 404 for p in weg}
+        c = client(b)
+        assert c.get_account_info()["id"]
+        vorher = dict(b.zaehler)
+        assert c.get_account_currency() == "EUR" and dict(b.zaehler) == vorher, b.zaehler
+    b = broker(); c = client(b)                       # eine Antwort ohne Waehrung merkt er sich nicht als Waehrung
+    b.bei_get = lambda pfad, n: httpx.Response(200, json={"id": 1}) if n == 1 else None
+    assert c.get_account_info()["id"] == 1 and c.get_account_currency() == "EUR" and sum(b.zaehler.values()) == 2, b.zaehler
+    print("OK P4b: Kontonummer und Waehrung kommen aus einer Abfrage")
+
+
 def test_p5_unlesbares_depot_heisst_nicht_verkauft():
     """Kommt statt der Positionen eine leere oder fremde Antwort, darf der Bot den Trade nicht als "Position weg" schliessen."""
     for inhalt in (b"", b"{}", b'[{"quantity": 1.53, "currentPrice": 124.3}]', b'[{"ticker": "AAA_US_EQ", "currentPrice": 124.3}]',

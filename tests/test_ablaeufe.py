@@ -913,6 +913,17 @@ def test_p10e_mensch_verkauft_nur_eigene_stuecke():
     assert im_journal(e) == 1.0 and b.bestand(A) == 1.53, (journal(e), b.bestand(A))
     for _ in range(10):
         tick(e)
+    assert not journal(e) and b.bestand(A) == 0.53, (journal(e), b.bestand(A))
+
+    b, e, o = gekauft(1.53, settings={**SET, "swing_broker_stop_enabled": False})
+    b._bestand(A, -1.0, b.kurs[A])
+    tick(e); tick(e); tick(e)
+    unter_den_stop(b, e)
+    # Ohne Stop im Markt gilt dasselbe
+    tick(e)
+    assert im_journal(e) == 1.0 and b.bestand(A) == 1.53, (journal(e), b.bestand(A))
+    for _ in range(10):
+        tick(e)
     assert not journal(e) and b.bestand(A) == 0.53
     print("OK P10e: eigene Stuecke fehlen, der Verkauf des Bots steht nirgends -> Trade wird normal weiter verwaltet")
 

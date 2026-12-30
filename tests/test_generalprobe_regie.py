@@ -1,0 +1,389 @@
+"""Tests für die Regie der Generalprobe (sim/generalprobe/__main__.py und bot.py): Merkt sie, wenn etwas nicht stimmt, und räumt sie auf?
+Statt des Bots startet ein kleines Ersatzprogramm. Kein Netz, kein Konto, nur 127.0.0.1.
+Start:  python tests/test_generalprobe_regie.py   (aus dem Projektordner, rund eine Minute)"""
+import argparse
+import atexit
+import json
+import os
+import pathlib
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+WURZEL = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WURZEL))
+sys.stdout.reconfigure(encoding="utf-8")
+from sim.generalprobe import __main__ as gp
+from sim.generalprobe import bot, broker
+
+# HTTPServer fragt beim Start nach dem Namen des Rechners. Auf dem Mac bei GitHub kommt die Antwort erst nach 35 Sekunden, so lange wartet
+# hier kein Test. Gebraucht wird der Name nicht.
+socket.getfqdn = lambda name="": name
+
+T = gp.TITEL
+
+# Das Ersatzprogramm: ein Dashboard, das sagt, was in data/verhalten.json steht.
+ERSATZ = f"""
+import json, os, pathlib, signal, sys, time
+sys.path.insert(0, {str(WURZEL)!r})
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from sim.generalprobe.bot import ende_mit_der_regie
+import socket; socket.getfqdn = lambda name="": name
+ende_mit_der_regie(int(os.environ["PROBE_LEITUNG"]))
+v = lambda: json.loads(pathlib.Path("data/verhalten.json").read_text())
+class A(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        b = json.dumps(dict(status=v().get("status", "RUNNING"), last_loop_at="2026-01-01" if v().get("steht") else repr(time.time()),
+                            last_error=v().get("fehler"))).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+def ende(*a):
+    if v().get("raeumt_auf"): print("Bot-Engine beendet, keine Order unterwegs.", flush=True)
+    os._exit(0)
+signal.signal(signal.SIGBREAK if os.name == "nt" else signal.SIGTERM, ende)
+HTTPServer(("127.0.0.1", int(os.environ["DASHBOARD_PORT"])), A).serve_forever()
+"""
+
+
+def freier_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Regie(gp.Probe):
+    """Die echte Regie, nur ohne Yahoo und ohne den Bot aus Git."""
+    neustart_nach, port_geduld, runde_geduld = 0.5, 1.0, 5.0
+
+    def __init__(self, port: int = 0):
+        self.a = types.SimpleNamespace(port=port or freier_port(), plan="kurz", bar=1000.0)
+        self.python, self.ordner = sys.executable, pathlib.Path(tempfile.mkdtemp(prefix="regie_"))
+        atexit.register(shutil.rmtree, self.ordner, ignore_errors=True)
+        self.bot_ordner = self.ordner / "bot"
+        self.daten = self.bot_ordner / "data"
+        self.daten.mkdir(parents=True)
+        self.programm = self.ordner / "ersatz.py"
+        self.programm.write_text(ERSATZ, encoding="utf-8")
+        self.zeilen, self.fehler, self.starts, self.prozess, self.soll_laufen = [], 0, 0, None, False
+        self.versatz, self.stand, self.beginn, self.kurs = 0.0, "test", time.monotonic(), types.SimpleNamespace(wert=100.0)
+        self.konto = broker.Konto(1000.0, lambda t: 100.0)
+        self.adresse = "http://127.0.0.1:1/api/v0"
+        self.verhalten()
+        threading.Thread(target=self._aufpassen, daemon=True).start()
+
+    def verhalten(self, **v) -> None:
+        (self.daten / "verhalten.json").write_text(json.dumps(v), encoding="utf-8")
+
+    def laeuft(self) -> bool:
+        return warte(lambda: self.status() == "RUNNING")
+
+    def schluss(self) -> None:
+        self.soll_laufen = False
+        if self.prozess is not None:
+            self.prozess.kill()
+
+
+def warte(bedingung, sekunden: float = 30.0) -> bool:
+    ende = time.monotonic() + sekunden
+    while time.monotonic() < ende:
+        if bedingung():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def besetzt(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(2)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def test_fremdes_programm_auf_dem_port():
+    anfragen = []
+
+    class Fremd(BaseHTTPRequestHandler):
+        def do_GET(self):
+            anfragen.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+        do_POST = do_GET
+
+        def log_message(self, *a):
+            pass
+
+    fremd = HTTPServer(("127.0.0.1", 0), Fremd)
+    threading.Thread(target=fremd.serve_forever, daemon=True).start()
+    p = Regie(fremd.server_port)
+    try:
+        p.starten()
+        raise AssertionError("Auf dem Port antwortet ein anderes Programm, trotzdem ging es los")
+    except RuntimeError as exc:
+        assert "antwortet schon ein anderes Programm" in str(exc), exc
+    assert p.prozess is None and p.status() == "keine Antwort", "Ohne eigenes Programm fragt die Regie niemanden"
+    try:
+        p.http("/api/kill", {})
+        raise AssertionError("Kill-Switch an ein fremdes Programm")
+    except OSError:
+        pass
+    assert not anfragen, anfragen
+    fremd.shutdown()
+    for port in (8000, 8010):
+        try:
+            gp.Probe(argparse.Namespace(port=port, python=sys.executable))
+            raise AssertionError(f"Port {port} darf die Probe nie benutzen")
+        except SystemExit as exc:
+            assert str(port) in str(exc)
+    print("OK 1: Antwortet auf dem Port schon ein anderer, geht nichts los, und er bekommt keinen Knopfdruck")
+
+
+def test_neustart_genau_einmal():
+    p = Regie()
+    p.starten()
+    assert p.laeuft()
+    p.abwuergen()
+    assert warte(lambda: p.starts == 2 and p.status() == "RUNNING"), "Nach einem Absturz startet er von selbst wieder"
+    p.beenden()
+    echt = p._start
+
+    def langsam():                                            # Virenscanner oder volle Platte: Der Start dauert länger als eine Runde des Aufpassers
+        time.sleep(1.5)
+        echt()
+
+    p._start = langsam
+    p.starten()
+    time.sleep(4)
+    assert p.starts == 3 and p.status() == "RUNNING", f"{p.starts} Starts, erwartet 3"
+    p._start, p.neustart_nach = echt, 2.0
+    p.abwuergen()
+    assert warte(lambda: sum("Neustart in 2 s" in z for z in p.zeilen) == 1)
+    p.starten()                                               # Die Regie kommt dem Aufpasser zuvor
+    time.sleep(6)
+    assert p.starts == 4 and p.fehler == 0 and p.status() == "RUNNING", p.zeilen
+    p.schluss()
+    print("OK 2: Nach einem Absturz startet genau ein neues Programm, auch wenn der Start lange dauert")
+
+
+def test_zu_viele_orders():
+    p = Regie()
+    p.soll = 1
+    p.konto.aufrufe["POST /equity/orders/market"] = 1
+    assert p.stimmt("wie erwartet") and p.fehler == 0
+    p.konto.aufrufe["POST /equity/orders/market"] = 2         # zählt auch, wenn die Order nie ankam oder abgelehnt wurde
+    assert not p.stimmt("einmal zu viel bestellt") and p.fehler == 1 and "2 statt 1" in p.zeilen[-1], p.zeilen
+    assert p.stimmt("danach wieder in Ordnung") and p.fehler == 1, "Derselbe Fehler soll nur einmal zählen"
+    p.konto.bot[T] = 0.5
+    zeit, gp.time = gp.time, types.SimpleNamespace(**{n: getattr(time, n) for n in dir(time) if n[0] != "_"} | {"sleep": lambda s: None})
+    try:
+        assert not p.stimmt("Journal passt nicht") and p.fehler == 2
+    finally:
+        gp.time = zeit
+    print("OK 3: Eine Order zu viel und ein falsches Journal fallen auf, und zwar einmal")
+
+
+def test_laeuft_nur_scheinbar():
+    p = Regie()
+    p.starten()
+    assert p.laeuft()
+    p.kein_handel(1, "gesund")
+    assert p.fehler == 0, p.zeilen
+    p.verhalten(steht=True)
+    p.kein_handel(1, "der Bot-Thread hängt")
+    assert p.fehler == 1, p.zeilen
+    p.verhalten(fehler="KeyError")
+    p.kein_handel(1, "jeder Durchlauf scheitert")
+    assert p.fehler == 2 and "KeyError" in "".join(p.zeilen), p.zeilen
+    p.verhalten(status="STOPPED")
+    p.kein_handel(1, "er steht")
+    assert p.fehler == 3, p.zeilen
+    p.schluss()
+    print("OK 4: RUNNING allein genügt nicht: hängt der Bot oder scheitert jeder Durchlauf, ist das ein Fehler")
+
+
+def test_sauber_beendet():
+    p = Regie()
+    for raeumt_auf in (True, False):
+        p.verhalten(raeumt_auf=raeumt_auf)
+        p.starten()
+        assert p.laeuft()
+        p.sauber_beenden()
+        assert p.fehler == int(not raeumt_auf), p.zeilen
+    print("OK 5: „Sauber beendet“ gilt nur, wenn der Bot selbst sagt, dass keine Order mehr unterwegs ist")
+
+
+def test_schlaf_abgebrochen():
+    p = Regie()
+    p.starten()
+    assert p.laeuft()
+
+    def abbruch(s):
+        if s == 60:
+            raise KeyboardInterrupt
+        time.sleep(s)
+
+    zeit, gp.time = gp.time, types.SimpleNamespace(**{n: getattr(time, n) for n in dir(time) if n[0] != "_"} | {"sleep": abbruch})
+    try:
+        p.schlaf(60)
+        raise AssertionError("Strg+C kam nicht an")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        gp.time = zeit
+    assert p.laeuft(), "Das angehaltene Programm muss wieder laufen"
+    p.schluss()
+    print("OK 6: Strg+C während „Der Rechner schläft“ lässt kein angehaltenes Programm zurück")
+
+
+def test_regie_weg():
+    helfer = ("import sys, time; sys.path[:0] = [{0!r}, {1!r}]; from test_generalprobe_regie import Regie; p = Regie(); p.starten(); "
+              "print(p.laeuft(), p.a.port, p.ordner, flush=True); time.sleep(60)").format(str(WURZEL), str(WURZEL / "tests"))
+    regie = subprocess.Popen([sys.executable, "-W", "ignore", "-c", helfer], stdout=subprocess.PIPE, text=True)
+    lief, port, ordner = regie.stdout.readline().split(maxsplit=2)
+    assert lief == "True" and besetzt(int(port))
+    regie.kill()
+    regie.wait()
+    weg = warte(lambda: not besetzt(int(port)))
+    shutil.rmtree(ordner.strip(), ignore_errors=True)
+    assert weg, "Die Regie ist weg, der Bot läuft allein weiter und hält den Port besetzt"
+    print("OK 7: Endet die Regie hart, endet auch der Bot")
+
+
+def test_umgebung_ohne_schluessel():
+    fremd = {"T212_API_KEY": "echt", "T212_API_SECRET": "echt", "ENABLE_LIVE_TRADING": "true", "PUSH_URL": "https://x", "TWELVEDATA_API_KEY": "echt",
+             "DASHBOARD_PASSWORD": "echt", "t212_irgendwas": "echt"}
+    vorher = dict(os.environ)
+    os.environ.update(fremd)
+    try:
+        env = Regie()._umgebung()
+    finally:
+        os.environ.clear()
+        os.environ.update(vorher)
+    assert "echt" not in env.values() and "https://x" not in env.values(), "Ein Schlüssel dieses Rechners käme beim Probe-Bot an"
+    assert env["ENABLE_LIVE_TRADING"] == "false" and env["T212_ENVIRONMENT"] == "practice" and env["PROBE_BROKER"].startswith("http://127.0.0.1:")
+    print("OK 8: Der Bot bekommt keinen Schlüssel dieses Rechners, und Live-Handel ist aus")
+
+
+def test_sperre_und_popups():
+    echt = socket.getaddrinfo
+    bot.sperre_trading212()
+    try:
+        for host in ("live.trading212.com", "demo.trading212.com", b"LIVE.TRADING212.COM"):
+            try:
+                socket.getaddrinfo(host, 443)
+                raise AssertionError(f"{host} ist erreichbar")
+            except OSError as exc:
+                assert "gesperrt" in str(exc), exc
+        assert socket.getaddrinfo("127.0.0.1", 80)
+    finally:
+        socket.getaddrinfo = echt
+    import app.notifications
+    platform, app.notifications.platform = app.notifications.platform, types.SimpleNamespace(system=lambda: "Darwin")
+    bot.keine_popups()
+    try:
+        assert app.notifications.platform.system() != "Darwin"
+    finally:
+        app.notifications.platform = platform
+    print("OK 9: Trading 212 ist gesperrt, Popups auf dem Mac sind aus")
+
+
+def test_heute_nicht_spielbar():
+    p = Regie()
+    p.starten()
+    for ziel, spielbar in ((0.0, False), (0.04, False), (0.114, True)):      # bis zur Schwelle kauft der Bot nichts
+        (p.daten / "etf_modus.json").write_text(json.dumps({"ziel": {gp.YAHOO: ziel}, "schwelle": 0.05, "grund": "Test"}), encoding="utf-8")
+        assert p.will_kaufen() == spielbar, ziel
+        if not spielbar:
+            try:
+                p.erster_kauf(5)
+                raise AssertionError("Ohne Kauf gibt es nichts zu prüfen")
+            except gp.NichtSpielbar as exc:
+                p.nicht_spielbar = str(exc)
+    assert p.fehler == 0 and p.abschluss() == 2, p.zeilen
+    assert "Heute nicht spielbar" in (p.ordner / "bericht.md").read_text(encoding="utf-8")
+    p.fehler = 1
+    assert p.abschluss() == 1, "Ein Fehler geht vor"
+    print("OK 10: Will die Taktik heute nicht kaufen, sagt die Probe das, statt „Alles in Ordnung“ zu melden")
+
+
+def test_startzeit():
+    kal = types.SimpleNamespace(xetra_offen=lambda tag: tag.weekday() < 5)
+    p, jetzt = Regie(), time.time()
+    samstag, montag = 1798297200.0, 1798470000.0              # 26.12.2026 und 28.12.2026, je 16:00 Uhr in Berlin
+    for zeit, plan, ab, wort in ((samstag, "tag", "", "Börse zu"), (samstag, "tag", "17:00", "Börse zu"), (montag, "tag", "", "vor 9:10"),
+                                 (montag, "tag", "09:30", "vor 9:10"), (samstag, "kurz", "", ""), (montag, "tag", "08:50", "wartet")):
+        p.a = types.SimpleNamespace(plan=plan, ab=ab)
+        versuch = {"zeit": zeit, "schlaf": 0}
+
+        def schlafe(s):
+            versuch["zeit"] += s
+            versuch["schlaf"] += s
+
+        class Datum(gp.dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return gp_dt.datetime.fromtimestamp(versuch["zeit"], tz)
+
+        gp_time, gp_dt = gp.time, gp.dt
+        gp.time = types.SimpleNamespace(time=lambda: versuch["zeit"], sleep=schlafe)
+        gp.dt = types.SimpleNamespace(datetime=Datum, time=gp_dt.time, timedelta=gp_dt.timedelta)
+        try:
+            p._startzeit(kal)
+            text = "wartet" if versuch["schlaf"] else ""
+        except SystemExit as exc:
+            text = str(exc)
+        finally:
+            gp.time, gp.dt = gp_time, gp_dt
+        assert (wort in text) if wort else text == "", (plan, ab, text)
+        if wort == "wartet":
+            assert abs(versuch["schlaf"] - (16 * 3600 + 50 * 60)) < 2, versuch["schlaf"] / 3600
+    assert time.time() - jetzt < 5
+    print("OK 11: Der Plan „tag“ fängt nur an einem Handelstag und vor dem ersten Handel an, --ab wartet bis zum nächsten Morgen")
+
+
+def test_spieltage():
+    import pandas as pd
+    tage = [gp.dt.date(2026, 12, n) for n in (14, 15, 16, 17, 18, 21, 22, 23, 28, 29)]
+    kal = types.SimpleNamespace(letzter_handelstag_vor=lambda tag, s: max(t for t in tage if t < tag), xetra_offen=lambda tag: tag in tage)
+    taktik = types.SimpleNamespace(schwelle=0.10, ziel=lambda schluss: ({gp.YAHOO: float(schluss["X"].iloc[-1])}, ""))      # Ziel = letzter Schluss davor
+
+    def reihe(werte):
+        return pd.Series(werte, index=pd.DatetimeIndex([pd.Timestamp(t, tz="Europe/Berlin") for t in tage]))
+
+    ziel = reihe([0.3, 0.3, 0.3, 0.0, 0.3, 0.1, 0.3, 0.3, 0.3, 0.3])
+    etf = reihe([90.0, 100, 100, 100, 100, 100, 100, 100, 100, 100])
+    # Der 15. scheidet aus, weil der Kurs von heute zu weit neben dem Schluss davor liegt, der 18. und der 22., weil die Taktik nicht will
+    erwartet = [16, 17, 21, 23, 28, 29]
+    assert [t.day for t in gp.Probe._kauftage(tage[1:], kal, taktik, {"X": ziel, gp.YAHOO: etf}, 100.0)] == erwartet
+    # Fehlt bei Yahoo der Schluss vom 22., geht der 23. nicht
+    ohne = etf[[t.day != 22 for t in etf.index]]
+    assert [t.day for t in gp.Probe._kauftage(tage[1:], kal, taktik, {"X": ziel, gp.YAHOO: ohne}, 100.0)] == [n for n in erwartet if n != 23]
+    p = Regie()
+    p.spieltage, p.tag, getan = [1], 0, []                    # nur ein Handelstag taugt: Die beiden gestörten Käufe fallen aus und stehen im Bericht
+    for name in ("starten", "erster_kauf", "absturz", "einstellungen_speichern", "pause_ueberlebt_absturz", "schlaf", "ausfall", "mensch_kauft",
+                 "mensch_verkauft", "kill", "sauber_beenden_und_neu", "wieder_an", "kein_handel", "feierabend"):
+        setattr(p, name, lambda *a, _name=name, **k: getan.append((_name, k)))
+    p.plan_kurz()
+    assert len(p.ausgelassen) == 2 and [n for n, _ in getan].count("kill") == 1, getan
+    assert p.abschluss() == 0 and "Nicht geprüft: Programm mitten im Kauf" in (p.ordner / "bericht.md").read_text(encoding="utf-8")
+    p.spieltage, p.ausgelassen, getan[:] = [1, 2, 3], (), []
+
+    def neu(*a, naechster_tag=False, **k):
+        p.tag += naechster_tag
+
+    p.sauber_beenden_und_neu = neu
+    p.plan_kurz()
+    assert not p.ausgelassen and p.tag == 2 and [n for n, _ in getan].count("kill") == 3, getan
+    assert [k for n, k in getan if n == "wieder_an"] == [{"kauf": True, "absturz": True}, {"kauf": True, "antwort_weg": True}, {"kauf": False}], getan
+    print("OK 12: Der Plan „kurz“ nimmt Handelstage, an denen die Taktik kaufen will. Fehlt einer, steht im Bericht, was nicht geprüft ist")
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_") and (len(sys.argv) < 2 or name in sys.argv[1:]):
+            test()
+    print("ALLE TESTS BESTANDEN")

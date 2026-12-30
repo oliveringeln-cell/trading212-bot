@@ -118,11 +118,19 @@ def test_06_letzter_verkauf():
     UHR.vor(hours=5)
     raus(j, rein(j), 100.0)
     assert j.get_last_exit_time(AAA) == datetime(2026, 3, 10, 20, 0, tzinfo=timezone.utc) and j.get_last_exit_time(BBB) is None
-    for text, soll in (("2026-03-01T10:00:00", datetime(2026, 3, 1, 10, tzinfo=timezone.utc)), ("kaputt", None), ("", None)):
+    # Es zaehlt der spaeteste Verkauf, nicht der neueste Eintrag: Verkauft ein Mensch einen Teil, bekommt der einen eigenen Eintrag mit
+    # hoeherer Nummer, und der Rest geht erst spaeter raus (Replay, `gemischt` 132).
+    erster = datetime(2026, 3, 10, 15, 0, tzinfo=timezone.utc)
+    for text, soll in (("2026-03-01T10:00:00", erster), ("2026-03-11T10:00:00", datetime(2026, 3, 11, 10, tzinfo=timezone.utc)),
+                       ("kaputt", erster), ("", erster)):
         with j._connect() as c:
             c.execute("UPDATE trades SET exit_time=? WHERE id=2", (text,))
             c.commit()
         assert j.get_last_exit_time(AAA) == soll, text
+    with j._connect() as c:
+        c.execute("UPDATE trades SET exit_time='kaputt'")
+        c.commit()
+    assert j.get_last_exit_time(AAA) is None, "keine lesbare Zeit"
 
 
 def test_07_gewinn_von_heute():
