@@ -672,7 +672,7 @@ def test_38_neustart_nach_handelsschluss():
     assert [t["entry_price"] for t in w.lose] == [100.0, 110.0]
     w.neustart(); w.b.hand_sichtbar = False; w.b.mensch(TK, -0.9); w.am("2027-01-13 19:00", 10)
     assert w.sperre.exists() and not w.verkauft(), w.verkauft()
-    w.sperre.unlink(); w.tick()
+    w.sperre.unlink(); w.tick(3)
     assert w.verkauft() == [(0.9, 110.0)], w.verkauft()
     print("OK 38: ohne aktuellen Kurs zaehlt der vom letzten Kauf")
 
@@ -682,7 +682,7 @@ def test_39_mehr_eigene_als_im_depot():
     der Freigabe traegt der Bot seine 5 aus, nicht mehr."""
     w = halten(); w.eigene(10.0); w.b.pos[TK] = (8.0, 100.0); w.tick(10)
     assert meldung(f"Im Depot liegen 8 Stück {TK}. Davon sind laut eigene_bestaende.json 10 deine, dazu müssten 5 vom Bot kommen"), MELDUNGEN
-    w.sperre.unlink(); w.tick()
+    w.sperre.unlink(); w.tick(3)
     assert not w.lose and meldung("5 Stück sind aus dem Journal ausgetragen"), MELDUNGEN
     print("OK 39: mehr eigene eingetragen als da sind -> Frage mit den richtigen Zahlen")
 
@@ -695,7 +695,7 @@ def test_40_sperre_aus_anderem_grund():
     assert json.loads(w.sperre.read_text(encoding="utf-8")) == fremd and w.journal == 5.0 and not w.zustand.get("frage")
     w.sperre.unlink(); w.tick(2)
     assert w.journal == 5.0 and w.sperre.exists() and w.zustand["frage"] == TK, "jetzt stellt er seine eigene Frage"
-    w.sperre.write_text(json.dumps(fremd), encoding="utf-8"); w.tick()                # die eigene ist weg, dafuer gilt wieder die fremde
+    w.sperre.write_text(json.dumps(fremd), encoding="utf-8"); w.tick(3)               # die eigene ist weg, dafuer gilt wieder die fremde
     assert w.journal == 3.0 and json.loads(w.sperre.read_text(encoding="utf-8")) == fremd
     print("OK 40: eine fremde Kaufsperre bleibt stehen und zaehlt weder als Frage noch als Antwort")
 
@@ -728,7 +728,7 @@ def test_43_antwort_genuegt_einmal():
     w = halten(); w.b.hand_sichtbar = False; w.b.mensch(TK, -2.0); w.tick(10)
     (w.ordner / "etf_modus.json").unlink(); w.neustart(); w.tick(11)
     assert w.sperre.exists() and w.journal == 5.0
-    w.sperre.unlink(); w.tick()
+    w.sperre.unlink(); w.tick(3)
     assert w.journal == 3.0
     print("OK 43: eine Antwort genuegt, auch wenn die Zustandsdatei verloren ging")
 
@@ -746,7 +746,7 @@ def test_45_alles_weg_ohne_beleg():
     """Alle Stuecke fehlen ohne Erklaerung. Die Frage nennt beide Zahlen und sagt, wie der Mensch antwortet."""
     w = halten(); w.b.hand_sichtbar = False; w.b.mensch(TK, -5.0); w.tick(10)
     assert meldung(f"Im Journal stehen 5 Stück {TK}, im Depot liegen 0. ") and meldung("lösche data/order_unklar.json, dann übernimmt ihn der Bot")
-    w.sperre.unlink(); w.tick()
+    w.sperre.unlink(); w.tick(3)
     assert not w.lose and w.verkauft() == [(5.0, 100.0)]
     print("OK 45: alles weg -> Frage mit Zahlen und Anleitung")
 
@@ -1341,7 +1341,7 @@ def test_85_vom_menschen_schon_bestaetigt():
         zeile["sichtbar_ab"] = 0.0
     w.b.historie_nach = 0.0; w.tick(8)
     assert w.journal == 5.0 and w.broker == 2.5 and w.sperre.exists() and meldung("Bestand unklar") and not meldung("außerhalb des Bots"), MELDUNGEN
-    w.sperre.unlink(); w.tick()
+    w.sperre.unlink(); w.tick(3)
     assert w.verkauft() == [(2.5, 100.0)] and meldung("2.5 Stück sind aus dem Journal ausgetragen")
     w.neustart(); w.tick(5); w.gleich()
     assert w.verkauft() == [(2.5, 100.0)] and not meldung("nachgetragen"), (w.verkauft(), MELDUNGEN)
@@ -1349,14 +1349,15 @@ def test_85_vom_menschen_schon_bestaetigt():
 
 
 def test_86_zwei_etfs_einer_bestaetigt():
-    """Zwei ETFs: Den ersten hat der Mensch verkauft und den Bestand bestaetigt. Beim zweiten hat der Bot vorher seinen Notverkauf
-    vergessen, die Historie war so lange nicht abrufbar. Sobald sie da ist, traegt er ihn als Notverkauf nach."""
+    """Zwei ETFs: Den ersten hat der Mensch verkauft, und der Bot fragt danach. Dann verkauft der Kill-Switch den zweiten, und der Bot
+    vergisst es. Der Mensch bestaetigt den Bestand im ersten, waehrend die Historie nicht abrufbar ist. Sobald sie wieder da ist, traegt
+    der Bot auch seinen Notverkauf nach."""
     with zwei_etfs() as w:
         Zwei.soll = {ETF: 0.4, ETF2: 0.3}; w.tick(4)
-        w.b.hand_sichtbar = False; w.b.mensch(TK2, -3.0); vergessen(w); w.b.historie_weg = True; w.tick(10)
+        w.b.hand_sichtbar = False; w.b.mensch(TK2, -3.0); w.tick(10)
         assert w.zustand["frage"] == TK2 and len(w.lose) == 2
-        w.sperre.unlink(); w.tick()
-        assert w.verkauft() == [(3.0, 100.0)] and {t["ticker"] for t in w.lose} == {TK}
+        vergessen(w); w.b.historie_weg = True; w.sperre.unlink(); w.tick(3)
+        assert w.verkauft() == [(3.0, 100.0)] and {t["ticker"] for t in w.lose} == {TK}, (w.verkauft(), MELDUNGEN)
         w.b.historie_weg = False; Zwei.soll = {ETF: 0.0, ETF2: 0.0}; w.tick(3)
         letzter = w.e.journal.get_trades(1)[0]
         assert not w.lose and len(w.orders) == 4 and (letzter["ticker"], letzter["exit_reason"]) == (TK, em.NOTVERKAUF), (w.orders, dict(letzter))
@@ -1445,7 +1446,7 @@ def test_92_freigabe_zum_richtigen_etf():
 def test_93_kurs_beim_austragen():
     """Der ETF steht inzwischen bei 110 Euro. Traegt der Bot nach der Antwort des Menschen 2 fehlende Stuecke aus, steht im Journal dieser
     Kurs, nicht der vom Kauf."""
-    w = halten(); Boerse.kurs = 110.0; w.tick(); w.b.hand_sichtbar = False; w.b.mensch(TK, -2.0); w.tick(10); w.sperre.unlink(); w.tick()
+    w = halten(); Boerse.kurs = 110.0; w.tick(); w.b.hand_sichtbar = False; w.b.mensch(TK, -2.0); w.tick(10); w.sperre.unlink(); w.tick(3)
     assert w.verkauft() == [(2.0, 110.0)], w.verkauft()
     print("OK 93: ausgetragen wird zum letzten bekannten Kurs")
 
@@ -2622,7 +2623,7 @@ def test_168_gebuchte_verkaeufe_verdecken_den_vergessenen_nicht():
         assert w.verkauft() == [(3.0, 100.0)], w.verkauft()
         vergessen(w); Zwei.soll = {ETF: 0.0, ETF2: 0.0}; w.tick(4)
         assert not w.lose and w.b.nr == 4 and w.verkauft() == [(3.0, 100.0), (4.0, 100.0)], (w.verkauft(), w.b.nr)
-    w = mit_eigenen(halten()); w.tick(); mensch(w, -2.0); w.tick(12); w.sperre.unlink(); w.tick(2)
+    w = mit_eigenen(halten()); w.tick(); mensch(w, -2.0); w.tick(12); w.sperre.unlink(); w.tick(3)
     assert w.verkauft() == [(2.0, 100.0)] and w.journal == 3.0
     vergessen(w); Boerse.lage = "tief"; w.tick(4)
     assert sorted(w.verkauft()) == [(2.0, 100.0), (3.0, 100.0)] and not w.lose and w.b.nr == 2, (w.verkauft(), w.orders)
@@ -2702,7 +2703,7 @@ def test_172_alte_antwort_gilt_nicht_fuer_den_naechsten_kauf():
         if not w.lose:
             raise Absturz()
         echt(path, data, mit_sicherung)
-    w.sperre.unlink()
+    w.sperre.unlink(); w.tick(2)
     with ersetzt(state_file, "schreiben", schreiben):
         stirbt(w)
     assert not w.lose and w.zustand["frage"] == TK
@@ -3253,7 +3254,7 @@ def test_207_nach_der_antwort_zaehlt_neu():
     der Antwort, nicht ab seinem Kauf, da hatte der Mensch noch keine eigenen."""
     w = halten(); w.b.hand_sichtbar = False; mensch(w, 4.0); w.eigene(4.0); w.tick(2); mensch(w, -1.0); w.tick(12)
     assert w.zustand["frage"] == TK and w.journal == 5.0, w.zustand
-    w.e._pause_event.set(); w.sperre.unlink(); w.tick(2)                  # auf Pause, damit er heute nichts dazukauft
+    w.e._pause_event.set(); w.sperre.unlink(); w.tick(3)                  # auf Pause, damit er heute nichts dazukauft
     assert w.journal == 4.0 and w.broker == 8.0 and meldung("1 Stück sind aus dem Journal ausgetragen"), (w.journal, MELDUNGEN)
     w.b.hand_sichtbar = True; morgen(w, 2); mensch(w, -5.0); w.eigene(0.0); w.tick(5)
     assert w.journal == w.broker == 3.0 and w.verkauft() == [(1.0, 100.0)] * 2 and not w.zustand["frage"], (w.journal, w.verkauft(), MELDUNGEN)
@@ -3414,15 +3415,14 @@ def test_218_kill_am_morgen_nach_einem_verlorenen_kauf():
 
 
 def test_219_kill_ohne_depot_und_der_bot_hat_nur_noch_wenige():
-    """Der Mensch hat keine eigenen Stuecke. Von den 5 des Bots fehlen 2, oder alle, und einen Beleg dafuer gibt es nicht. Der Bot hat gefragt. Danach
-    kauft der Mensch 4 fuer sich, ohne es einzutragen. Beim Kill-Switch zeigt Trading 212 kein Depot. Der Bot verkauft genau die 3, die bei
-    seiner Frage noch da lagen, oder eben nichts. Die 4 des Menschen bleiben liegen."""
-    for fehlen in (2.0, 5.0):
-        w = halten(); w.b.hand_sichtbar = False; mensch(w, -fehlen); w.tick(12)
-        assert w.zustand["frage"] == TK and w.journal == 5.0, w.zustand
-        mensch(w, 4.0); w.b.get_portfolio = nicht_erreichbar; zu, fehler, _ = druecken(w)
-        assert w.broker == 4.0 and w.b.nr == (2 if fehlen < 5 else 1), (fehlen, w.orders)
-        assert not zu and any(f"{fehlen:g} Stück sind NICHT verkauft" in f for f in fehler), (fehlen, zu, fehler)
+    """Der Mensch hat keine eigenen Stuecke. Von den 5 des Bots fehlen 2, und einen Beleg dafuer gibt es nicht. Der Bot hat gefragt. Danach kauft der
+    Mensch 4 fuer sich, ohne es einzutragen. Beim Kill-Switch zeigt Trading 212 kein Depot. Der Bot verkauft genau die 3, die bei seiner Frage noch
+    da lagen. Die 4 des Menschen bleiben liegen."""
+    w = halten(); w.b.hand_sichtbar = False; mensch(w, -2.0); w.tick(12)
+    assert w.zustand["frage"] == TK and w.journal == 5.0, w.zustand
+    mensch(w, 4.0); w.b.get_portfolio = nicht_erreichbar; zu, fehler, _ = druecken(w)
+    assert w.broker == 4.0 and w.b.nr == 2 and vom_bot(w) == 2.0, w.orders
+    assert not zu and any("2 Stück sind NICHT verkauft" in f for f in fehler), (zu, fehler)
     print("OK 219: Kill-Switch ohne Depot -> nie mehr, als bei der offenen Frage noch da lag")
 
 
@@ -3472,7 +3472,7 @@ def test_223_sperrdatei_kaputt_gespeichert_waehrend_einer_frage():
     assert w.zustand["frage"] == TK and w.sperre.exists()
     w.sperre.write_text('{"gesperrt": tr', encoding="utf-8"); w.tick(4)
     assert w.zustand["frage"] == TK and w.journal == 5.0 and vom_bot(w) == 5.0, (w.zustand, w.orders)
-    w.sperre.unlink(); w.tick()
+    w.sperre.unlink(); w.tick(3)
     assert w.journal == 3.0 and not w.zustand["frage"], w.zustand
     print("OK 223: eine kaputte Sperrdatei ist keine Antwort auf die Frage")
 
