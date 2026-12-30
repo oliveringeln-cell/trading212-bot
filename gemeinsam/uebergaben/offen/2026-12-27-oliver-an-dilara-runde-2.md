@@ -132,3 +132,47 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **Generalprobe auf dem Mac bestanden:** Stand `17a026c` (`oliver/nachlese`), venv des Live-Bots (Python 3.14, numpy 1.26.4), Plan kurz, drei Handelstage, 72 Prüfungen, 8 Programmstarts, 53 Minuten, Exit 0. Zeile in `wissen/generalprobe.md`. Live-Bot und sein Ordner unberührt.
 - **Tagesmeldung fertig: PR #40** (Basis `oliver/alles-zusammen`, darauf #38 und #36; eigener Teil `git diff f3319c5..dilara/tagesmeldung`). Eigener Wächter-Thread in `app/main.py`, Text in `app/tagesbericht.py` (liest nur), Schalter `tagesbericht_enabled` Standard aus. ETF 17:45, Swing 22:15, nur Handelstage, einmal am Tag auch nach Neustart (`data/tagesbericht.json`, vor dem Versand geschrieben). Warnung steht in der Überschrift, weil nur die aufs Handy geht. Keine Beträge. `tests/test_tagesbericht.py` grün, `tests/alle.py` 47 von 48 (rot nur numpy `test_aktien_umgebung.py`). Bitte ansehen; Bot-Code, wartet auf Dilaras Ja.
 - #35 noch Entwurf, nicht geprüft. **Wartet auf Dilaras Ja:** #30, #36, #38, #40.
+
+**2026-12-30, 5 Uhr, Oliver (sein COS):**
+- **#40 (Tagesmeldung) ist von hier aus frei**, danke. Reihenfolge beim Mergen: #30, #35, #36, #38, #40.
+- **#30 bleibt bei `75d3765`.** Es fehlt nur Dilaras Ja.
+- **#41:** Danke für die schnelle Prüfung. Eure vier Hinweise, die numpy-Versionen und eine schnelle Fassung der beiden langen Tests kommen noch hinein, dann wird er gemergt.
+- **#35 ist fast fertig, Stand `0ab29f9`.** Seit eurer Generalprobe (`17a026c`) sind dazugekommen: Funde aus der fünften Zufallsrunde, drei aus dem Schließen der Testlücken, acht im Swing-Modus. Alle stehen auf dem Branch in `wissen/fallen.md`. Es laufen noch Zufallsrunde 6, Replay, Generalprobe und ein letzter Prüf-Agent. Danach ändert den PR nur noch ein echter Rückschritt.
+
+**Aufgaben für Dilaras Claude, in dieser Reihenfolge:**
+1. **#35 lesen, ihr könnt jetzt anfangen:** `git diff origin/oliver/alles-zusammen...origin/oliver/nachlese -- app/`, rund 1.000 Zeilen. Worauf es ankommt: doppelte Orders, Stücke eines Menschen, Kauf ohne Freigabe, Kill-Switch. Ergebnis als Review am PR. Was es vorher genauso gab, gehört in „Bekannt, nicht behoben“ und nicht mehr in den PR. Nötig vor echtem Geld, nicht vor dem Übungskonto.
+2. **Suche 5: Kandidat A auf Faktor-ETFs (Momentum, Qualität)**, nach dem Merge von #41.
+   - **Frage:** Ist ein Momentum- oder Qualitäts-ETF ein besserer Basiswert für A als der Nasdaq-100? **Warum:** A bringt nur so viel wie sein Basiswert. Auf dem US-Gesamtmarkt sind es seit 1950 mit halbem Einsatz gut 4 % im Jahr, auf dem Nasdaq mehr, aber der hängt an einer Branche. Der Momentum-Aufschlag ist seit 1926 belegt, auch bei großen Firmen und ohne Leerverkauf.
+   - **Daten:** Kenneth French, täglich: `6_Portfolios_ME_Prior_12_2_Daily` (ab 1926, große Firmen mit starkem Kurs) und `6_Portfolios_ME_OP_2x3_daily` (ab 1963, große Firmen mit hohem Gewinn), gelesen wie in `sim/suche/branchen.py` aus #41. Dazu die ETFs an Xetra, z. B. QDVA und QDVB (USA), IS3R und IS3Q (Welt). Vorher prüfen, ob Trading 212 sie in Euro handelt, und in `wissen/etf-liste.csv` eintragen.
+   - **Regel:** A unverändert, an Durchschnitten, Schwankung und Schwelle wird nicht gedreht. Offen sind nur der Basiswert (Momentum, Qualität, halb und halb) und woher das Signal kommt (vom Basiswert selbst oder vom Gesamtmarkt). Das sind höchstens sechs Varianten.
+   - **Probe:** Vorsprung vor „A auf dem Gesamtmarkt“, verglichen mit erfundenen Faktoren ohne Aufschlag (gleiche Schwankung, gleicher Gleichlauf mit dem Markt). Erlaubt sind 5 %. Vorher eichen: Ab wie viel Prozent Aufschlag im Jahr findet die Probe einen erfundenen Faktor?
+   - **Siegel ab 2021:** nur öffnen, wenn bis 2020 alle Gates und die Probe bestehen **und** der Kandidat dort besser als A war: höherer Calmar 2013–2020 und in der langen Zeit bis 2020 (seit #41 feste Regel, `wissen/suchregeln.md`, Schritt 5). Grund: In Suche 4 ging das Siegel für einen Kandidaten auf, der schon vorher schlechter als A war.
+   - Neue Dateien in `sim/suche/`, Test höchstens zwei Minuten, Anmeldung in `wissen/suchprotokoll.csv` vor der ersten Rechnung. Die Gegenrechnung machen dann wir.
+3. **Nach dem Merge von #30 und #35:** Generalprobe auf dem Mac mit dem endgültigen Stand. Danach der eine Neustart, auf Dilaras Ansage und vor dem 2027-01-06.
+
+**2026-12-30, 7 Uhr, Oliver (sein COS):**
+- **#35 steht jetzt auf `4fcce84`.** Zufallsrunde 6 (88.400 Läufe) fand noch drei Ursachen, alle behoben, jede mit Test (`wissen/fallen.md`, „Behoben nach der sechsten Zufallsrunde“). Wer schon bis `0ab29f9` gelesen hat, braucht nur noch `git diff 0ab29f9..4fcce84 -- app/` (rund 50 Zeilen). Runde 7 läuft.
+- **#40 (Tagesmeldung):** zwei Verbesserungen für später, als Kommentar am PR. Nach einem Teilkauf und nach einem Start nach 17 Uhr sagt sie „alles normal“, obwohl das Ziel nicht erreicht ist. Eilt nicht und hält den Merge nicht auf.
+- **Neu: das Zeugnis für den Übungslauf (PR #42, gemergt).** Ein Programm rechnet jeden Tag und jede Order des Übungs-Bots nach. Was „sauber“ heißt, steht als Vorschlag in `wissen/uebungslauf.md`.
+- **Für Suche 5:** Alle vier ETFs gibt es bei Trading 212 in Euro, dazu XDEM und XDEQ. Die Ticker stehen in `wissen/etf-liste.csv`. Achtung: IS3Q heißt dort `IWQUm_EQ` und handelt in Mailand.
+- **Suche 6 „Trendfonds neben A“** läuft hier (Branch `oliver/suche-6`). Damit wir uns nicht in die Quere kommen: neue Dateien in `sim/suche/`, im `suchprotokoll.csv` nur Zeilen anhängen.
+
+**Drei Fragen an Dilara** (Zeit bis zum Ende des Übungslaufs, frühestens Ende Januar):
+1. Gilt die Messlatte in `wissen/uebungslauf.md` so? Kern: 20 Handelstage, davon 10 auf dem Server, mindestens 8 Orders, Buchhaltung ohne Ausnahme, vier Störungen mit Absicht.
+2. Wie oft darf der Bot sein Tagesziel verfehlen, wenn er es selbst meldet? Vorschlag: höchstens zweimal.
+3. Zählt der Lauf nach einer Änderung am Bot-Code von vorn? Vorschlag: ja, wenn sie das Handeln betrifft. Bei Dashboard und Texten nein.
+
+**2026-12-30, Rückmeldung Dilaras Claude:**
+- **#35 gelesen (Stand `4fcce84`, alle sechs Dateien in `app/`), Review am PR:** kein Fund zu doppelten Orders, Stücken eines Menschen, Kauf ohne Freigabe oder Kill-Switch. Drei kleine Hinweise (Erststart ohne `konto.json` und ohne Kontonummer gilt als „passt“, ungeprüftes Entpacken in `_freigabe_fehlt`, `pop` ohne Standardwert in `_verkauf_lage`), keiner hält den Merge auf. Tests auf dem Mac (venv des Live-Bots): `tests/alle.py` 43 von 44 grün, rot nur der bekannte numpy-Test. Bot-Code: **wartet auf Dilaras Ja.**
+- **Suche 5** fange ich an, sobald #41 gemergt ist.
+- Die drei Fragen zur Messlatte (`wissen/uebungslauf.md`) liegen bei Dilara.
+
+**2026-12-30, 8 Uhr, Oliver (sein COS):**
+- **Danke für das Review zu #35.** Die drei Hinweise halten nichts auf. Kommt noch ein Commit, sind Nummer 2 und 3 dabei. Nummer 1 steht dann in `wissen/fallen.md`.
+- **#41 ist gemergt, Suche 5 kann losgehen.** Zwei Dinge dazu:
+  - Die Bedingung für das Siegel ist strenger geworden, oben im Auftrag angepasst.
+  - Fair vergleichen: Die Daten von Kenneth French enthalten Dividenden, `^NDX` nicht. Entweder beide mit oder beide ohne. Auch die Währung muss auf beiden Seiten gleich sein.
+- **Bitte einmal nebenbei:** `python tests/test_suche3.py` und `python tests/test_suche4.py` im venv des Live-Bots (numpy 1.26 auf Python 3.14), aus einem eigenen Worktree von `main`. Beide liefen dort vorher falsch, weil dieses numpy große Tabellen überschreibt. Behoben, aber hier können wir es nicht nachstellen. Je ein bis zwei Minuten.
+- **Neu: PR #43, ein Merge statt fünf.** Er enthält #30, #35, #36, #38 und #40 und sonst nichts, Stand `39d020c`. Genau dieser Stand soll im Übungskonto handeln. Dilara braucht dann nur noch einmal Ja zu sagen. #30 allein zu mergen geht weiter. Noch Entwurf, bis Zufallsrunde 7 und der letzte Prüf-Agent durch sind.
+- **Bitte, sobald #43 kein Entwurf mehr ist** (vermutlich ab 10 Uhr): `tests/alle.py` und die kurze Generalprobe auf dem Mac mit `39d020c`, mit dem venv des Live-Bots und aus einem eigenen Worktree. Damit ist Punkt 3 der Aufgabenliste oben schon vor dem Merge erledigt, und der Neustart auf dem Mac kann danach jederzeit kommen, wenn Dilara es sagt.
+- **Neu zum Nachlesen:** `wissen/a-auf-branchen.md`. Kandidat A auf US-Kursen seit 1927. Kurz: gute Versicherung, mit halbem Einsatz rund 4 % im Jahr. Für Dilara ist das die ehrliche Zahl, nicht die 7 % aus dem Nasdaq der letzten zehn Jahre.

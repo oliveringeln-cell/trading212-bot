@@ -218,7 +218,8 @@ def kennzahlen(bewegung: np.ndarray, da: np.ndarray, mitglied: np.ndarray) -> di
     out["breite50"] = gleitmittel(anteil(p > _summe(p, 50) / 50, voll(50)), 10)
     z = voll(252)
     lp = lp.astype(np.float32)
-    out["hochtief10"] = gleitmittel(anteil(lp >= _groesster(lp, 252), z) - anteil(-lp >= _groesster(-lp, 252), z), 10)
+    minus = np.negative(lp)                                                 # nicht `-lp`: Mit altem numpy unter Python 3.14 überschriebe das lp (fallen.md)
+    out["hochtief10"] = gleitmittel(anteil(lp >= _groesster(lp, 252), z) - anteil(minus >= _groesster(minus, 252), z), 10)
     return out
 
 
@@ -238,7 +239,8 @@ def abdeckung(t: Titel, zeiten: pd.DataFrame) -> pd.DataFrame:
     z &= t.mitglied
     ueber = (p > _summe(p, 200) / 200) & z
     with np.errstate(invalid="ignore", divide="ignore"):
-        d = 100 * ((ueber & bleibt).sum(1) / (z & bleibt).sum(1) - (ueber & ~bleibt).sum(1) / (z & ~bleibt).sum(1))
+        ging, und = np.invert(bleibt), np.logical_and                       # nicht `a & b` und `~a`, siehe kennzahlen: z und bleibt werden noch gebraucht
+        d = 100 * (und(ueber, bleibt).sum(1) / und(z, bleibt).sum(1) - und(ueber, ging).sum(1) / und(z, ging).sum(1))
     c = z.sum(1) / INDEX_GROESSE
     x = pd.DataFrame({"liste": alle, "mit_kursen": z.sum(1), "anteil": 100 * c, "unterschied": d, "fehler": (1 - c) * np.abs(d)}, index=kalender(t.tage))
     return x[x["mit_kursen"] >= MINDESTENS].groupby(lambda i: i.year).mean()

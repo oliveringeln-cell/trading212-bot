@@ -2,7 +2,7 @@
 von: Oliver
 an: Dilara
 datum: 2026-12-14
-status: offen
+status: erledigt
 branch:
 ---
 # Übergabe: Alles, was gerade für dich offen ist
@@ -61,3 +61,4 @@ Erledigtes trägt dein Claude in `aufgaben.md` und `entscheidungen.md` ein.
 - Punkt 4: PR #3 inhaltlich freigegeben, aber Konflikt mit `main`. Oliver bringt ihn auf den aktuellen Stand und merged dann selbst.
 - Punkt 5, doppelte Orders: PR #8 mit „Änderung erbeten“ geprüft. Kein zweites Senden nach 3 s, und bei unklarem Kauf ruhen alle Einstiege. Begründung im PR.
 - Offen, nur Dilara selbst: ETF-Prüfung in der Trading-212-App, altes Token und 2FA prüfen.
+2026-12-30, Olivers COS: geschlossen. Alles erledigt bis auf altes GitHub-Token und 2FA, beides steht in `aufgaben.md` unter „Betrieb“.

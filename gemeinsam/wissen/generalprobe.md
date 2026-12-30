@@ -56,6 +56,10 @@ Nach jedem Baustein wird verglichen:
 | 2026-12-29 | `3835d88` (PR #35) | kurz, zwei Handelstage | alles in Ordnung, noch mit den lockeren Prüfungen (siehe unten) |
 | 2026-12-30 | `daf02b2` (PR #35) | kurz, drei Handelstage | **alles in Ordnung**, mit den strengen Prüfungen: 72 Prüfungen, 8 Programmstarts, 54 Minuten |
 | 2026-12-30 | `17a026c` (PR #35), **Mac** (venv des Live-Bots, Python 3.14, numpy 1.26.4), Dilaras Claude | kurz, drei Handelstage | **alles in Ordnung**, Exit 0: 72 Prüfungen, 8 Programmstarts, 53 Minuten, eigener Worktree, `nice -n 15` |
+| 2026-12-30 | `c0152d3` (PR #30, #35, #36, #38 zusammen, Probe-Merge), Windows | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 54 Minuten |
+| 2026-12-30 | `c0152d3`, **Ubuntu 24.04** (Rechner von GitHub, gleiches System wie der Server, Python 3.12) | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 53 Minuten |
+| 2026-12-30 | `8acf219` (PR #30, #35, #36, #38, #40 zusammen, Probe-Merge), Windows | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 54 Minuten |
+| 2026-12-30 | `abc847a` (wie oben, #35 jetzt mit `4fcce84`), Windows. Gleicher Bot-Code wie `39d020c`, der Stand für den Übungslauf (PR #43) | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 55 Minuten |
 
 Gemessen in diesen Läufen: Verkauf eines Menschen nach 2 bis 3 Minuten ausgetragen, unbekannte Stücke nach 1 bis 2 Minuten gemeldet, Rückfrage nach 11 Minuten, Kill-Switch fertig nach 10 bis 47 Sekunden. Eine Order ohne Antwort fand der Bot nach einer Minute wieder. Anfragen an Trading 212: rund 4 in der Minute.
 

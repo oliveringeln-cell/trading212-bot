@@ -25,6 +25,9 @@ Strenger ab der vierten Familie (suchregeln.md, Schritt 4): p <= 1 % mit 4-Woche
 Familien mit Frühwarner (F, G, H, Suche 3) müssen zusätzlich die Verschiebe-Probe bestehen (p <= 5 %, 1.000 Suchen): Kurse echt,
 Frühwarner echt, aber um Jahre gegeneinander verschoben. `vertauschung` (Zweijahres-Stücke vertauscht) wird nur berichtet.
 Warum das nötig ist und wie die Zufallsmärkte dort entstehen: warner.py.
+Familien, die unter mehreren Branchen auswählen (J, K, Suche 4), müssen zusätzlich die Probe `zufallswahl` bestehen (p <= 5 %, 1.000 Ziehungen):
+dieselbe Regel an denselben Tagen mit demselben investierten Anteil, aber mit zufällig gewählten statt der stärksten Branchen. `lossuche` (die ganze
+Suche mit Los statt Stärke) wird nur berichtet. Beides steht in branchen.py.
 """
 from __future__ import annotations
 
@@ -35,10 +38,13 @@ import numpy as np
 from sim.suche.daten import SIEGEL_AB, Reihe, tag
 
 ART = {"zufall": dict(block=28, schub=True), "zusatzprobe": dict(block=84, schub=False),      # block = Kalendertage
-       "verschiebung": {}, "vertauschung": {}}                  # nur Familien mit Frühwarner. Neue Arten hinten anfügen: Der Platz bestimmt den Zufall
+       "verschiebung": {}, "vertauschung": {}}                  # nur Familien mit Frühwarner
+AUSWAHL_ART = ("zufallswahl", "lossuche")                       # nur Familien mit Auswahl unter Branchen (Suche 4)
+NUMMER = {a: i for i, a in enumerate((*ART, *AUSWAHL_ART))}     # bestimmt den Zufall, neue Arten deshalb immer hinten anfügen
 P_GRENZE = 0.05
 ALTE_REGEL = ("trend_schwankung", "rotation", "evolution")      # vor dem 2026-12-27, 22:00 Uhr angemeldet
 MIT_WARNER = ("marktbreite", "kreditklima", "angstkurve")       # Suche 3: zusätzlich die Verschiebe-Probe
+MIT_AUSWAHL = ("branchen_rotation", "branchen_geteilt")         # Suche 4: zusätzlich zufällig gewählte Branchen
 GEMISCHT = ("sp500", "nasdaq", "dax", "ftse", "nikkei", "hsi", "cac", "smi", "aex", "eur_je_usd", "gold", "anleihen")
 LUECKEN = {"gold": ("1998-12-31", "2000-08-30")}
 
@@ -48,7 +54,8 @@ def regel(familie: str) -> dict:
     if familie in ALTE_REGEL:
         return {"zufall": dict(p=P_GRENZE, suchen=0)}
     r = {"zufall": dict(p=0.01, suchen=1000), "zusatzprobe": dict(p=P_GRENZE, suchen=1000)}
-    return {**r, "verschiebung": dict(p=P_GRENZE, suchen=1000)} if familie in MIT_WARNER else r
+    dritte = "verschiebung" if familie in MIT_WARNER else "zufallswahl" if familie in MIT_AUSWAHL else None
+    return {**r, dritte: dict(p=P_GRENZE, suchen=1000)} if dritte else r
 
 
 def urteil(familie: str, ergebnisse: dict) -> dict:
@@ -177,8 +184,11 @@ def _ein_lauf(auftrag):
     f = suche.lade_familie(familie)
     if (familie, art) not in _Q:
         _Q[familie, art] = (f.quelle or Quelle)(daten.reihen(), art)
-    rng = np.random.default_rng([suche.SAAT, nummer, list(ART).index(art)])
-    e = suche.durchlauf(f, _Q[familie, art].mische(rng), rng)
+    rng = np.random.default_rng([suche.SAAT, nummer, NUMMER[art]])
+    X = _Q[familie, art].mische(rng)
+    if f.vorstufe:                                              # K: Auch die Branchen-Regel aus J wird in diesem Zufallsmarkt neu gesucht
+        f = f.vorstufe(f, X)
+    e = suche.durchlauf(f, X, rng)
     return dict(nummer=nummer, statistik=e["statistik"], lernen=e["bester_lernwert"], varianten=e["varianten"], bester=e["bester"])
 
 
