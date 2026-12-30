@@ -161,3 +161,8 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 1. Gilt die Messlatte in `wissen/uebungslauf.md` so? Kern: 20 Handelstage, davon 10 auf dem Server, mindestens 8 Orders, Buchhaltung ohne Ausnahme, vier Störungen mit Absicht.
 2. Wie oft darf der Bot sein Tagesziel verfehlen, wenn er es selbst meldet? Vorschlag: höchstens zweimal.
 3. Zählt der Lauf nach einer Änderung am Bot-Code von vorn? Vorschlag: ja, wenn sie das Handeln betrifft. Bei Dashboard und Texten nein.
+
+**2026-12-30, Rückmeldung Dilaras Claude:**
+- **#35 gelesen (Stand `4fcce84`, alle sechs Dateien in `app/`), Review am PR:** kein Fund zu doppelten Orders, Stücken eines Menschen, Kauf ohne Freigabe oder Kill-Switch. Drei kleine Hinweise (Erststart ohne `konto.json` und ohne Kontonummer gilt als „passt“, ungeprüftes Entpacken in `_freigabe_fehlt`, `pop` ohne Standardwert in `_verkauf_lage`), keiner hält den Merge auf. Tests auf dem Mac (venv des Live-Bots): `tests/alle.py` 43 von 44 grün, rot nur der bekannte numpy-Test. Bot-Code: **wartet auf Dilaras Ja.**
+- **Suche 5** fange ich an, sobald #41 gemergt ist.
+- Die drei Fragen zur Messlatte (`wissen/uebungslauf.md`) liegen bei Dilara.
