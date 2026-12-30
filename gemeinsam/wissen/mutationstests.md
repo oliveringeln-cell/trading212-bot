@@ -202,7 +202,7 @@ Der Test des Replays (`test_replay.py`, PR #23) rechnet allein rund 16 Sekunden 
 **Fehlalarme:** keine. Am Ende jedes Laufs laufen die beteiligten Tests noch einmal parallel ohne eingebauten Fehler.
 
 ## ETF-Modus und Nachträge im Swing-Teil
-Stand 30.12.2026. 289 weitere Abläufe: `tests/test_etf_luecken.py` (231, ETF-Modus) und `tests/test_bot_luecken.py` (58, Swing-Teil), zusammen rund 45 Sekunden.
+Stand 30.12.2026. 289 weitere Abläufe: `tests/test_etf_luecken.py` (231, ETF-Modus) und `tests/test_bot_luecken.py` (58, Swing-Teil), zusammen rund 50 Sekunden.
 
 | Stelle | Fehler vorher | erwischt | Fehler jetzt | erwischt | gleichwertig |
 |---|---:|---:|---:|---:|---:|
@@ -228,7 +228,7 @@ Stand 30.12.2026. 289 weitere Abläufe: `tests/test_etf_luecken.py` (231, ETF-Mo
 
 - **Gleichwertig:** Alle Fehler, die kein Test findet. Sie ändern am Ergebnis nichts oder nur etwas Unwichtiges, zum Beispiel `<` statt `<=` bei Kommazahlen oder eine Sekunde mehr Wartezeit. Jeder ist einzeln begründet, gegengelesen hat das noch niemand. In diesen Prozentzahlen zählen sie als nicht erwischt, in der Tabelle oben sind solche Fehler herausgerechnet. Die Liste liegt bei Oliver und muss noch nach `sim/mutation/gleichwertig.json`.
 - **Vorher:** Lauf auf GitHub vom 29.12., Bot-Stand `0a9da30` (PR #30), alle Tests von damals ohne die Zufallstests. **Jetzt:** ETF-Modus auf `0ab29f9`, Swing-Teil auf `a317c7a` (beides PR #35). Der Bot ist dazwischen gewachsen, deshalb sind es mehr Fehler.
-- **Zeilen, die sich danach bis `4fcce84` geändert haben:** 404 Fehler, 313 erwischt, 90 gleichwertig, 1 offen.
+- **Zeilen, die sich danach bis `4fcce84` geändert haben:** 404 Fehler, 313 erwischt, 90 gleichwertig, 1 offen. Die Zeilen aus Teil 15 (`9c76a93`) sind nicht gemessen, alle Tests laufen dort aber grün.
 - **Selbst nachmessen:** Den ETF-Modus kennt das Werkzeug erst mit dem Zweig `oliver/mutation-ziele`, sonst findet `--datei etf_modus.py` nichts.
 - **Neuen Ablauf schreiben:** Die Hilfen am Anfang von `test_etf_luecken.py` spielen Broker, Uhr, Kurse, einen Menschen in der App und Ausfälle nach. Ein Ablauf ist damit 3 bis 10 Zeilen lang.
 
