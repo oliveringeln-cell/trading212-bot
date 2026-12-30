@@ -11,6 +11,7 @@ import tempfile
 
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WURZEL))
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 from app.config import DEFAULT_SETTINGS
 from app.risk_manager import RiskManager
 

@@ -5,6 +5,7 @@ import json, pathlib, sys, tempfile, threading, types
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 import app.main as m
 from app.etf_modus import EtfModus
