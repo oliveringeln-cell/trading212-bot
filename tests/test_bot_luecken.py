@@ -11,9 +11,13 @@ import threading
 import httpx
 from bot_hilfen import (MELDUNGEN, S, UHR, Broker, alle, be, bot, fehler, frisch, gemeldet, geschlossen, kaufe, kaufsignal, ohne_abfragepausen,
                         trade)
+import schnelle_datenbank
 
+from app import state_file
 from app.trading212_client import Trading212ApiError
 
+schnelle_datenbank.einschalten()
+state_file.os.fsync = lambda fd: None                           # nur im Test: nicht nach jeder Datei auf die Festplatte warten
 AAA, ETF = "AAA_US_EQ", "SXRVd_EQ"
 KONTOSTAND, DEPOT = "/equity/account/cash", "/equity/portfolio"
 
@@ -240,6 +244,7 @@ def test_15_eigene_aktien_mit_nachkommastellen():
 
 # ================================================================ Kill-Switch ohne lesbares Journal
 def journal_zerstoeren(e) -> None:
+    schnelle_datenbank.schliessen()
     (e.ordner / "journal.db").write_bytes(b"kein Journal mehr " * 500)
 
 
@@ -507,10 +512,10 @@ def mensch(b, menge: float, von: str = "IOS", ohne_stop: bool = False) -> dict:
     return b.orders[-1]
 
 
-def beide(waehrend: list, danach: list, haelt: float = 2.0, alte: float = 0.0):
+def beide(waehrend: list, danach: list, haelt: float = 2.0, alte: float = 0.0, st: dict = S):
     """Der Bot kauft `haelt` Aktien. waehrend = was ein Mensch im selben Titel tut, solange dieser Kauf noch laeuft, danach = was er spaeter
     tut: Eine Zahl ist eine Order in der App, ein dict speichert eigene_bestaende.json, bei ... vergehen fuenf Minuten. alte = so viele
-    Aktien hatte er schon vorher. Rueckgabe: Broker, Bot, die Orders des Menschen."""
+    Aktien hatte er schon vorher. st = die Einstellungen. Rueckgabe: Broker, Bot, die Orders des Menschen."""
     frisch()
     b = Broker(geld=5000.0)
     b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
@@ -522,7 +527,7 @@ def beide(waehrend: list, danach: list, haelt: float = 2.0, alte: float = 0.0):
     def tut(schritte):
         for was in schritte:
             if was is ...:
-                minuten(e, 5)
+                minuten(e, 5, st)
             elif isinstance(was, dict):
                 eintragen(e, was)
             else:
@@ -534,14 +539,14 @@ def beide(waehrend: list, danach: list, haelt: float = 2.0, alte: float = 0.0):
     b.titel[AAA]["kurs"] = kurs
     b.depot[AAA][0] += eigene
     UHR.vor(minutes=1)
-    minuten(e, 1)
+    minuten(e, 1, st)
     tut(danach)
     return b, e, seine
 
 
-def minuten(e, anzahl: int) -> None:
+def minuten(e, anzahl: int, st: dict = S) -> None:
     for _ in range(anzahl):
-        e._tick(S)
+        e._tick(st)
         UHR.vor(minutes=1)
 
 
@@ -793,18 +798,18 @@ def test_44_mehr_verkauft_als_im_depot_fehlt():
 
 
 def test_45_verkauf_von_hand_und_gleich_danach_faellt_der_kurs():
-    """Der Mensch haelt 3 eigene, der Bot 2. In der App storniert er den Stop des Bots und verkauft dessen 2. In der Historie steht das erst drei
-    Minuten spaeter, und schon vorher faellt der Kurs unter den Stop. Der Bot weiss noch nicht, wessen Aktien fehlen, und verkauft nichts: Es
-    waeren die des Menschen. Dann traegt er dessen Verkauf ein"""
-    b, e, _ = beide([], [3.0, {AAA: 3.0}, ..., ..., ...])
-    order = mensch(b, -2.0, ohne_stop=True)
+    """Der Mensch haelt 3 eigene, der Bot 0,8. In der App storniert er den Stop des Bots und verkauft dessen 0,8. In der Historie steht das erst
+    drei Minuten spaeter, und schon vorher faellt der Kurs unter den Stop. Der Bot weiss noch nicht, wessen Aktien fehlen, und verkauft nichts:
+    Es waeren die des Menschen. Dann traegt er dessen Verkauf ein"""
+    b, e, _ = beide([], [3.0, {AAA: 3.0}, ..., ..., ...], haelt=0.8)
+    order = mensch(b, -0.8, ohne_stop=True)
     order["um"] += 180
     UHR.vor(seconds=5)
     minuten(e, 1)
     b.titel[AAA]["kurs"] = 94.9
     minuten(e, 8)
     assert not b.verkaeufe() and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.menge(AAA), trade(e, AAA))
-    assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, order["fillPrice"])], geschlossen(e)
+    assert [(t["quantity"], round(t["exit_price"], 6)) for t in geschlossen(e)] == [(0.8, order["fillPrice"])], geschlossen(e)
 
 
 def test_46_kill_ohne_depot_nach_dem_verkauf_von_hand():
@@ -816,6 +821,20 @@ def test_46_kill_ohne_depot_nach_dem_verkauf_von_hand():
     b.stoere("GET", DEPOT, 500, mal=99)
     r = e.kill()
     assert not b.verkaeufe() and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.menge(AAA), r)
+
+
+def test_47_verkauf_von_hand_ist_lange_her():
+    """Der Mensch hat eine halbe Aktie des Bots verkauft, danach 3 fuer sich gekauft und dann so viel anderes gehandelt, dass die Historie nichts
+    davon mehr zeigt. Stops im Markt sind abgeschaltet. Jetzt verkauft er 2 von seinen, und der Kurs faellt unter den Stop des Bots: Der
+    verkauft seine 1,5 und keine mehr"""
+    nur_software_stop = {**S, "swing_broker_stop_enabled": False}
+    b, e, _ = beide([], [-0.5, ..., 3.0, {AAA: 3.0}, ...], st=nur_software_stop)
+    handelt_viel_anderes(b)
+    b.gesendet.clear()
+    mensch(b, -2.0)
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(e, 3, nur_software_stop)
+    assert verkauft(b) == [1.5] and b.menge(AAA) == 1.0 and trade(e, AAA) is None, (b.gesendet, b.menge(AAA), trade(e, AAA))
 
 
 if __name__ == "__main__":

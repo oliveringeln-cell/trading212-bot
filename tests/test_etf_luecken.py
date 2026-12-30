@@ -4,31 +4,23 @@ Ein Werkzeug hat absichtlich kleine Fehler in den Bot eingebaut (gemeinsam/wisse
 denen sich solche Fehler zeigen, die vorher kein Test bemerkt hat. Broker, Uhr und Kurse kommen aus test_etf_modus.py.
 Kein Netzwerk, kein Konto, kein echter API-Aufruf.
 Start:  python tests/test_etf_luecken.py   (aus dem Projektordner)"""
-import contextlib, dataclasses, json, pathlib, sqlite3, sys, threading
+import contextlib, dataclasses, json, pathlib, sqlite3, sys, tempfile, threading
 from datetime import date, timedelta
-from types import SimpleNamespace
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-import pandas as pd
-
+import schnelle_datenbank
 import test_etf_modus as nachbau                      # nur die nachgebaute Welt, die Tests von dort laufen hier nicht mit
 from test_etf_modus import ETF, MELDUNGEN, NDX, TK, Absturz, Boerse, Uhr, Zwei, be, em, meldung
-from app import journal as journal_modul, state_file
+from app import state_file
 from app.journal import Journal
 from app.trading212_client import Trading212ApiError
 
 ETF2, TK2 = "SXR8.DE", "SXR8d_EQ"                     # ein zweiter ETF, nur im Test
 
 
-def _schnelle_datenbank(pfad):
-    """Echte SQLite-Datei, nur ohne Warten auf die Festplatte. Das macht diese Datei etwa dreimal so schnell."""
-    conn = sqlite3.connect(pfad)
-    conn.execute("PRAGMA synchronous=OFF")
-    conn.execute("PRAGMA journal_mode=MEMORY")
-    return conn
-
-
-journal_modul.sqlite3 = SimpleNamespace(connect=_schnelle_datenbank, Row=sqlite3.Row)
+_ORDNER = tempfile.TemporaryDirectory(prefix="etf-test-", ignore_cleanup_errors=True)      # verschwindet am Ende von selbst
+tempfile.tempdir = _ORDNER.name                       # dort legt jede Welt ihren data-Ordner an
+schnelle_datenbank.einschalten()
 
 
 # ================================================================ nachgebaute Welt
@@ -81,6 +73,7 @@ class Welt(nachbau.Welt):
     def __init__(self, bar=1000.0, dry_run=False, **settings):
         Kurse.index = Kurse.ohne_tag = Kurse.etf = None
         Kurse.ohne_zone = False
+        schnelle_datenbank.schliessen()               # die der Welt davor
         super().__init__(bar, dry_run, **settings)
 
     def neustart(self):
