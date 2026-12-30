@@ -17,6 +17,7 @@ Das Zeugnis sagt, ob der Bot richtig arbeitet. Es sagt nicht, ob die Taktik Geld
 | Ziel erreicht oder gemeldet | An jedem Handelstag besitzt der Bot so viel vom ETF, wie die Taktik will, oder er meldet den Grund. Erlaubt ist höchstens ein Zehntel des Einsatzes daneben, nach einer eigenen Order höchstens 1 Prozentpunkt. Null stille Tage, höchstens 2 gemeldete Ausfälle ohne Absicht, und nach dem Kill-Switch bleibt nichts liegen |
 | Lebenszeichen | an jedem Handelstag eine Tagesmeldung |
 | Ziel richtig gerechnet | Das Ziel des Bots stimmt jeden Tag mit einer zweiten Rechnung überein, die den Bot-Code nicht benutzt |
+| Nasdaq-Kurse | wird nur berichtet: Kommt mit den Schlusskursen von Yahoo und mit denen der US-Notenbank dasselbe Ziel heraus? Wenn nicht, lag eine der beiden Quellen falsch. 2026 war es an allen 254 Handelstagen dasselbe (gerechnet am 2026-12-30) |
 | Kosten | im Mittel höchstens 0,1 % (10 Basispunkte) für Kauf und Verkauf zusammen, verglichen mit dem Kurs im Moment der Order. Daneben steht der Abstand zum Eröffnungskurs, denn mit dem ist die Taktik gerechnet |
 | Tempo | wird nur berichtet: Sekunden von der Order bis zur Ausführung |
 | Störungen mit Absicht | je einmal Neustart, Netz weg, Handel eines Menschen in der App und Kill-Switch, jedes Mal richtig gemeldet |
@@ -128,7 +129,7 @@ sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/
 - Der Server startet den Bot auch von selbst neu: nach einem Update um 02:30 Uhr UTC (ganzer Server) oder zwischen 6 und 7 Uhr UTC (nur die betroffenen Dienste, gesehen am 2026-12-30 um 06:11). Beides liegt vor dem Handel und ist harmlos. Im Log steht es als Neustart, das ist keine der vier Störungen.
 - Ob das Übungskonto Orders genauso ausführt wie das echte Konto, weiß niemand. Kosten und Tempo dort sind ein Anhaltspunkt, kein Beweis.
 - Den Kurs im Moment der Order schätzt das Werkzeug aus 5-Minuten-Kerzen. Bei einer einzelnen Order kann das einige Basispunkte danebenliegen. Der Mittelwert zählt.
-- Der Bot und die zweite Rechnung nehmen beide die Nasdaq-Kurse von Yahoo. Ist dort ein Kurs falsch, merkt es keine von beiden.
+- Der Bot auf dem Server (`61d7541`) nimmt die Nasdaq-Kurse nur von Yahoo. Ist dort einer falsch, rechnet er falsch. Das Zeugnis merkt es: Es rechnet das Ziel auch mit den Kursen der US-Notenbank und nennt die Tage, an denen etwas anderes herauskommt (Zeile „Nasdaq-Kurse“, nur berichtet). „Ziel richtig gerechnet“ ist erfüllt, wenn der Bot zu einer der beiden Quellen passt.
 - Fällt der Bot an mehr als 2 Tagen ohne Absicht aus, ist der Punkt „Ziel“ verletzt, auch wenn er es meldet (Vorschlag, Frage 2). Was Absicht war, steht in `stoerungen.csv`.
 - Ist das Ziel klein, fällt eine etwas falsche Stückzahl nicht auf: Bei einem Ziel von 12 % sind 10 % zu wenig nur 1,2 Punkte.
 
