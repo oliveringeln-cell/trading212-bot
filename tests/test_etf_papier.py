@@ -32,8 +32,11 @@ def nahe(a, b, tol=1e-9):
     return abs(a - b) <= tol
 
 
+TEMP = tempfile.TemporaryDirectory(prefix="etf_papier_", ignore_cleanup_errors=True)     # verschwindet am Ende von selbst
+
+
 def ordner():
-    return Path(tempfile.mkdtemp(prefix="etf_papier_"))
+    return Path(tempfile.mkdtemp(dir=TEMP.name))
 
 
 # ---------------------------------------------------------------- 1 Kalender

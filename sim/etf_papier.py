@@ -771,7 +771,7 @@ def _sperre(datei: Path):
                 msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def abend(minuten: float = 240, ordner: Path | None = None, holen=None, holen_5m=None, uhr=None, warten=time.sleep) -> int:
+def abend(minuten: float, ordner: Path | None = None, holen=None, holen_5m=None, uhr=None, warten=time.sleep) -> int:
     """Alle Papierkonten bis zum letzten fertigen Handelstag abrechnen, dann aufhoeren. Fehlen noch Kurse, mit den Pausen aus
     _spaeter weiter versuchen, hoechstens `minuten` lang. Rueckgabe = Exit-Code: 0 alles abgerechnet oder nichts zu tun, 1 es fehlt etwas.
     uhr und warten sind nur fuer die Tests da (sonst muessten sie stundenlang warten)."""

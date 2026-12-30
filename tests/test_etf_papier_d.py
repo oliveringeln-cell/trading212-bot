@@ -6,6 +6,7 @@ verglichen, die den heutigen Code des Papierhandels nicht benutzen:
   - AltesKonto (Abschnitt 7): der Code vor dem Umbau vom 2026-12-30, fuer die vier Taktiken mit einem ETF.
 Liegen echte Kurse auf dem Rechner (Ordner trading212-daten), kommen die Pruefpunkte aus dem Regeltext dazu (Abschnitt 11)."""
 import contextlib
+import csv
 import io
 import json
 import os
@@ -47,8 +48,11 @@ def nahe(a, b, tol=1e-9):
     return abs(a - b) <= tol
 
 
+TEMP = tempfile.TemporaryDirectory(prefix="etf_papier_d_", ignore_cleanup_errors=True)     # verschwindet am Ende von selbst
+
+
 def ordner():
-    return Path(tempfile.mkdtemp(prefix="etf_papier_d_"))
+    return Path(tempfile.mkdtemp(dir=TEMP.name))
 
 
 def berlin(tag, stunde=23, minute=35) -> datetime:
@@ -136,30 +140,58 @@ eine_offen = lambda d: md.is_trading_day(d) or md.xetra_offen(d)
 ok("Letzter fertiger Tag: am US-Feiertag 31.5.2027 zaehlt er nur, wenn Xetra-Tage mitzaehlen, und erst 90 Minuten nach US-Schluss",
    md.last_final_day(berlin("2027-05-31"), 90) == date(2027, 5, 28) and md.last_final_day(berlin("2027-05-31"), 90, eine_offen) == date(2027, 5, 31)
    and md.last_final_day(berlin("2027-05-31", 23, 25), 90, eine_offen) == date(2027, 5, 28))
+ok("Letzter fertiger Tag: am Mittag des 4.1.2027 ist es Silvester, da war die US-Boerse offen. Fuer Xetra ist es der 30.12.",
+   [md.last_final_day(berlin("2027-01-04", 12, 0), 90, *offen) for offen in ((), (md.xetra_offen,))] == [date(2026, 12, 31), date(2026, 12, 30)])
 
 gefragt = []
 
 
 def yahoo_antwort(syms, **kw):
-    """So sieht die Antwort von yfinance aus: je Titel ein Block mit den Spalten Open, High, Low, Close, Adj Close, Volume."""
+    """So sieht die Antwort von yfinance aus: je Titel ein Block mit den Spalten Open, High, Low, Close, Adj Close, Volume.
+    Die Titel mit deutschen Namen sind gestoert, der Name sagt, wie."""
     gefragt.append(kw)
-    zu = [100.0, 98.0, 98.5]
-    x = pd.DataFrame({"Open": zu, "High": zu, "Low": zu, "Close": zu, "Adj Close": [97.9, 98.0, 98.5], "Volume": 1},
-                     index=pd.DatetimeIndex(["2026-11-18", "2026-11-19", "2026-11-20"]))
-    x.loc[T("2026-11-20"), "Close"] = float("nan") if syms[0] == "ohne" else 98.5
-    return pd.concat({s: x for s in syms}, axis=1)
+    zu, leer = [100.0, 98.0, 98.5], float("nan")
+    zeit = ["2026-11-18", "2026-11-19", "2026-11-20"] if kw["interval"] == "1d" else ["2026-11-20 08:00", "2026-11-20 08:05", "2026-11-20 08:10"]
+    x = pd.DataFrame({"Open": zu, "High": zu, "Low": zu, "Close": zu, "Adj Close": [97.9, 98.0, 98.5], "Volume": 1.0}, index=pd.DatetimeIndex(zeit))
+    gestoert = {"nur leere Zeilen": x * leer, "ohne Schluss": x.assign(Close=[100.0, 98.0, leer]), "Kurs 0": x.assign(Low=[100.0, 98.0, 0.0]),
+                "Tag doppelt": pd.concat([x.iloc[2:] + 1, x]), "ohne Adj Close": x.drop(columns="Adj Close"),
+                "mit Zeitzone": x.set_axis(x.index.tz_localize("Europe/Berlin") + pd.to_timedelta([0, 0, 5], unit="min"))}
+    bloecke = {s: gestoert.get(s, x) for s in syms if s != "unbekannt"}
+    return pd.concat(bloecke, axis=1) if bloecke else pd.DataFrame()
+
+
+def hole(*syms, intervall="1d", **kw):
+    antwort = md.download(list(syms), intervall, min_interval=0, **kw)
+    return antwort if len(syms) > 1 else antwort[syms[0]]
 
 
 echt_download = md.download
 sys.modules["yfinance"] = types.SimpleNamespace(download=yahoo_antwort)
-a = md.download([IUSM, SXR8], "1d", period="2y", min_interval=0, wert=True)
-b = md.download([IUSM], "1d", period="2y", min_interval=0)
-c = md.download(["ohne"], "1d", period="2y", min_interval=0, wert=True)
-del sys.modules["yfinance"]
+a, b = hole(IUSM, "unbekannt", "nur leere Zeilen", SXR8, wert=True), hole(IUSM)
 ok("Abruf: Spalte `wert` = Adj Close nur auf Wunsch, die Kurse selbst bleiben unbereinigt",
-   list(a[IUSM]["wert"]) == [97.9, 98.0, 98.5] and list(a[IUSM]["close"]) == [100.0, 98.0, 98.5] and set(a) == {IUSM, SXR8}
-   and list(b[IUSM]) == ["open", "high", "low", "close", "volume"] and all(x["auto_adjust"] is False for x in gefragt))
-ok("Abruf: ein Tag ohne Schlusskurs zaehlt als fehlend", len(c["ohne"]) == 2)
+   list(a[IUSM]["wert"]) == [97.9, 98.0, 98.5] and list(a[IUSM]["close"]) == [100.0, 98.0, 98.5] and list(b) == ["open", "high", "low", "close", "volume"]
+   and list(hole("ohne Adj Close", wert=True)) == list(b) and all(x["auto_adjust"] is False for x in gefragt))
+ok("Abruf: Kennt Yahoo einen Titel nicht oder liefert nur leere Zeilen, kommen die anderen trotzdem", set(a) == {IUSM, SXR8}, set(a))
+ok("Abruf: ein Tag ohne Schlusskurs oder mit dem Kurs 0 zaehlt als fehlend", len(hole("ohne Schluss")) == len(hole("Kurs 0")) == 2)
+ok("Abruf: Steht ein Tag doppelt da, gilt die letzte Zeile. Sortiert ist immer nach Datum", list(hole("Tag doppelt")["close"]) == [100.0, 98.0, 98.5])
+ok("Abruf: Tageskerzen tragen nur das Datum, 5-Minuten-Kerzen die Uhrzeit in New York", list(hole("mit Zeitzone").index) == [T("2026-11-18"), T("2026-11-19"), T("2026-11-20")]
+   and [(str(x.index.tz), x.index[0]) for x in (hole(IUSM, intervall="5m"), hole("mit Zeitzone", intervall="5m"))]
+   == [("America/New_York", T("2026-11-20 08:00", tz=zone)) for zone in ("UTC", "Europe/Berlin")])
+gefragt.clear()
+hole(IUSM), hole(IUSM, period="2y"), hole(IUSM, start="2026-01-01")
+ok("Abruf: Zeitraum oder erster Tag kommen bei Yahoo an", [(x.get("period"), x.get("start")) for x in gefragt] == [("1y", None), ("2y", None), (None, "2026-01-01")], gefragt)
+try:
+    hole("unbekannt")
+    leer_gemeldet = False
+except RuntimeError as fehler:
+    leer_gemeldet = "keine Daten" in str(fehler)
+ok("Abruf: eine leere Antwort ist ein Fehler, kein leeres Ergebnis", leer_gemeldet)
+pausen, echt_zeit = [], md.time
+md.time = types.SimpleNamespace(monotonic=echt_zeit.monotonic, sleep=pausen.append)
+md.download([IUSM]), md.download([IUSM])
+md.time = echt_zeit
+ok("Abruf: zwischen zwei Abrufen liegt eine Minute, sonst sperrt Yahoo", len(pausen) == 2 and all(55 < x <= 60 for x in pausen), pausen)
+del sys.modules["yfinance"]
 wie = []
 md.download = lambda syms, intervall, **kw: wie.append((intervall, kw)) or {}
 p = ep.EtfPapier([], ordner())
@@ -257,18 +289,21 @@ k = ein_tag(490, {"A": 3.0, "B": 2.0, "C": 0.1}, {"A": 0.351, "B": 0.249})
 ok("Regel 7: 5,1 Punkte daneben wird gehandelt, 4,9 Punkte nicht, Ziel 0 verkauft auch einen kleinen Rest",
    [(o["etf"], o["seite"]) for o in k.orders] == [("C", "VERKAUF"), ("A", "KAUF")] and k.depot.stueck["B"] == 2.0 and k.depot.stueck["C"] == 0.0
    and nahe(k.depot.stueck["A"], 3.51), k.depot.stueck)
+ok("Regel 7: genau 5 Punkte daneben wird noch nicht gehandelt", ein_tag(1000, {}, {"A": 0.05}).orders == [])
 k = ein_tag(100, {"C": 9.0}, {"A": 0.08, "B": 0.06, "C": 0.86})      # C liegt 4 Punkte ueber dem Ziel und bleibt, das Geld fehlt den anderen
 teil = 100 / 1.0005 / 140                                            # noetig waeren 80 + 60 EUR, da sind 100 (abzueglich Kosten)
 ok("Regel 8: Reicht das Geld nicht, werden alle Kaeufe im gleichen Verhaeltnis gekuerzt",
    nahe(k.depot.stueck["A"], 0.8 * teil) and nahe(k.depot.stueck["B"], 0.6 * teil) and nahe(k.depot.bargeld, 0.0) and k.depot.stueck["C"] == 9.0, k.depot.stueck)
+k = ein_tag(0, {"B": 5.0, "C": 5.0}, {"A": 0.06, "B": 0.47, "C": 0.47})      # B und C liegen nur 3 Punkte ueber dem Ziel und bleiben
+ok("Regel 8: Ist gar kein Geld frei, gibt es keine Order ueber 0 EUR", k.orders == [] and k.depot.stueck == {"B": 5.0, "C": 5.0}, k.orders)
 k = ein_tag(0, {"C": 10.0}, {"A": 0.6, "B": 0.4})
 ok("Regel 8: erst verkaufen, dann mit dem Erloes kaufen", [o["seite"] for o in k.orders] == ["VERKAUF", "KAUF", "KAUF"] and k.depot.stueck["C"] == 0.0
    and nahe(k.depot.stueck["A"] / k.depot.stueck["B"], 1.5) and 0.998 < k.depot.anteil("A") / 0.6 < 1.002 and nahe(k.depot.bargeld, 0.0))
 ok("Bewertung und Gewinn stimmen: 1.000 EUR minus zweimal 0,05 %", nahe(k.depot.wert(), 1000 * 0.9995 / 1.0005, 1e-9) and nahe(k.orders[0]["gewinn_eur"], 999.5 - 900))
-for boese in ({"A": 0.7, "B": 0.4}, {"A": -0.1}):
+for geld_, stueck, boese in ((300, {"A": 7.0}, {"A": 0.7, "B": 0.4}), (1000, {}, {"A": -0.1})):      # A liegt schon genau auf 70 %
     try:
-        ein_tag(1000, {}, boese)
-        ok("Mehr als 100 % oder weniger als 0 ist verboten", False)
+        ein_tag(geld_, stueck, boese)
+        raise AssertionError(f"FEHLER: angenommen wurde {boese}")
     except ValueError:
         pass
 ok("Mehr als 100 % oder weniger als 0 ist verboten, auch wenn nur ein ETF an der Reihe waere", True)
@@ -285,6 +320,10 @@ g = ep.alle_tage_aus_5m({SXR8: ganz, IUSM: kurz_, EXS1: kurz_})
 ok("IUSM, letzter Handel um 15:10 Uhr: gilt als ganzer Tag, weil die Antwort bei einem anderen ETF bis zum Schluss reicht",
    list(g[IUSM]["close"]) == [21.0] and list(g[SXR8]["close"]) == [11.0] and len(g[EXS1]) == 0)
 ok("IUSM: reicht kein ETF bis zum Schluss, ist die Antwort unvollstaendig und der Tag fehlt", len(ep.alle_tage_aus_5m({SXR8: kurz_, IUSM: kurz_})[IUSM]) == 0)
+voll = lambda tag, erste, letzte: len(ep.tage_aus_5m(fuenf(tag, (erste, letzte), (10, 11)))) == 1
+ok("Ein ganzer Tag: erster Kurs bis 9:30 Uhr, letzter ab 17 Uhr, am 30.12. (Schluss 14 Uhr) ab 13:30 Uhr",
+   voll("2027-01-12", "09:30", "17:00") and not voll("2027-01-12", "09:35", "17:00") and not voll("2027-01-12", "09:30", "16:55")
+   and voll("2026-12-30", "09:05", "13:30") and not voll("2026-12-30", "09:05", "13:25"))
 
 yahoo = pd.DataFrame(dict(open=[100, 101, 99, 98], high=1.0, low=1.0, close=[100, 102, 100, 99], volume=1.0, wert=[98, 99.96, 98, 99]),
                      index=pd.DatetimeIndex(["2027-02-01", "2027-02-02", "2027-02-04", "2027-02-08"]), dtype=float)       # Ausschuettung am 8.2. (2 %)
@@ -295,6 +334,8 @@ ok("Ersatz: der Wert folgt dem naechsten Tag (vor der Ausschuettung 2 % weniger)
    nahe(e["wert"].iloc[2], 103 * 0.98) and e["wert"].iloc[-1] == 97 and list(ep.ausschuettungen(e).index) == [T("2027-02-08")])
 nach_split = yahoo.assign(open=yahoo["open"] / 10, close=yahoo["close"] / 10, wert=yahoo["wert"] / 10)
 ok("Ersatz: nach einem Split passt die gemerkte Kerze nicht mehr und faellt weg", len(ep.mit_ersatz(nach_split, {"2027-02-03": [103, 104, 102, 103, 7]})) == 4)
+ok("Ersatz: faellt der Kurs danach langsam um mehr als 20 %, ist das kein Split, die Kerze bleibt",
+   len(ep.mit_ersatz(yahoo.assign(close=[100, 102, 90, 75]), {"2027-02-03": [103, 104, 102, 103, 7]})) == 5)
 ok("Ersatz: geht auch ohne die Spalte `wert`", list(ep.mit_ersatz(yahoo.drop(columns="wert"), {"2027-02-03": [103, 104, 102, 103, 7]}).columns) == ep.KERZE)
 rest = yahoo.assign(wert=yahoo["close"] * [1, 1.0000008, 1, 1])
 ok("Ausschuettung: Faktor stimmt, Rundungsreste zaehlen nicht, ohne `wert` gibt es keine",
@@ -341,13 +382,16 @@ k = abend_fuer_abend(Fest(halb), iusm(EXTAG))
 stand = dict(k.verlauf)
 ok("Ausschuettung: Der Kurs faellt um 2 %, das Konto bleibt gleich", len(k.orders) == 1 and nahe(stand["2027-02-09"], stand["2027-02-10"]) and nahe(stand["2027-02-26"], stand["2027-02-02"])
    and nahe(k.depot.stueck[IUSM], 5.0 * 1.02) and nahe(k.depot.einstand[IUSM], 100.05 / 1.02) and len(k.ausschuettungen) == 1, k.ausschuettungen)
+letzter = T("2027-02-26")
+ok("Derselbe Tag noch einmal: zaehlt nicht doppelt", k.tag_verarbeiten(letzter, iusm(EXTAG)(letzter)) == [] and len(k.verlauf) == len(stand))
 spaet = abend_fuer_abend(Fest(halb), iusm(EXTAG, gemeldet_ab="2027-02-15"))
 ok("Yahoo meldet sie erst drei Handelstage spaeter: danach stimmt das Konto auf den Cent", nahe(dict(spaet.verlauf)["2027-02-12"], stand["2027-02-12"] - 5 * (100 - 100 / 1.02))
    and nahe(spaet.depot.wert(), k.depot.wert()) and nahe(spaet.depot.stueck[IUSM], k.depot.stueck[IUSM]))
-# Am Morgen des 10.2. waren 5 Stueck da. Am 11.2. wird fast alles verkauft: Die Ausschuettung steht trotzdem allen 5 zu.
-raus = abend_fuer_abend(Fest({**halb, "2027-02-10": 0.1}), iusm(EXTAG, gemeldet_ab="2027-02-15"))
-ok("Zu spaet gemeldet und dazwischen verkauft: es zaehlen die Stuecke vom Morgen des Ausschuettungstags",
-   [o["datum"] for o in raus.orders] == ["2027-02-02", "2027-02-11"] and nahe(raus.ausschuettungen[0][3], 5.0 * 0.02), raus.ausschuettungen)
+# Am Morgen des 10.2. waren 5 Stueck da. Noch am selben Tag oder am 11.2. wird fast alles verkauft: Die Ausschuettung steht trotzdem allen 5 zu.
+for ab, verkauft_am in (("2027-02-09", "2027-02-10"), ("2027-02-10", "2027-02-11")):
+    raus = abend_fuer_abend(Fest({**halb, ab: 0.1}), iusm(EXTAG, gemeldet_ab="2027-02-15"))
+    assert [o["datum"] for o in raus.orders] == ["2027-02-02", verkauft_am] and nahe(raus.ausschuettungen[0][3], 5.0 * 0.02), (ab, raus.ausschuettungen)
+ok("Zu spaet gemeldet und dazwischen verkauft: es zaehlen die Stuecke vom Morgen des Ausschuettungstags", True)
 am_tag = abend_fuer_abend(Fest({"2027-02-01": 0.0, "2027-02-09": 0.5}), iusm(EXTAG))
 ok("Erst am Tag der Ausschuettung gekauft: es gibt nichts", [o["datum"] for o in am_tag.orders] == ["2027-02-10"] and am_tag.ausschuettungen[0][3] == 0.0
    and nahe(am_tag.depot.wert(), 1000 - 0.25))
@@ -359,6 +403,22 @@ verschoben = abend_fuer_abend(Fest(halb), lambda tag: kurse_a(tag) if tag <= T("
 ok("Yahoo verschiebt den Tag nachtraeglich um eins: Sie zaehlt trotzdem nur einmal", len(verschoben.ausschuettungen) == 1 and nahe(verschoben.depot.stueck[IUSM], 5.1))
 zwei = abend_fuer_abend(Fest(halb), iusm({"2027-02-05": 1.02, "2027-02-22": 1.01}))
 ok("Zwei Ausschuettungen im Abstand von 17 Tagen zaehlen beide", nahe(zwei.depot.stueck[IUSM], 5 * 1.02 * 1.01) and nahe(zwei.depot.wert(), 999.75))
+
+
+class Zwei(Halten):
+    """Haelt IUSM und SXR8, beide schuetten aus. Am 11.2. wird die Haelfte von SXR8 verkauft."""
+    etfs, schwelle = (IUSM, SXR8), 0.05
+
+    def ziel(self, schluss):
+        return {IUSM: 0.4, SXR8: 0.4 if schluss[NASDAQ].index[-1] < T("2027-02-10") else 0.2}, "zwei"
+
+
+kurse_i, kurse_s = iusm(EXTAG, gemeldet_ab="2027-02-15"), iusm({"2027-02-12": 1.03})      # die vom 10.2. kommt erst nach der vom 12.2. an
+paar = abend_fuer_abend(Zwei(), lambda tag: {**kurse_i(tag), SXR8: kurse_s(tag)[IUSM]})
+verkauft = [o["stueck"] for o in paar.orders if (o["datum"], o["etf"], o["seite"]) == ("2027-02-11", SXR8, "VERKAUF")]
+ok("Zwei ETFs schuetten kurz nacheinander aus: Jede zaehlt fuer ihren ETF, die Orders des anderen stoeren nicht", len(paar.orders) == 3
+   and nahe(paar.depot.stueck[IUSM], 4 * 1.02) and nahe(paar.depot.stueck[SXR8], (4 - verkauft[0]) * 1.03) and nahe(paar.depot.wert(), 1000 - sum(o["kosten_eur"] for o in paar.orders), 1e-6),
+   (paar.depot.stueck, paar.depot.wert()))
 
 
 # ---------------------------------------------------------------- 6 Kuenstliches Yahoo und der Befehl `abend`
@@ -378,7 +438,7 @@ class Welt:
         jetzt = self.jetzt.astimezone(ep.BERLIN)
         heute, out = T(jetzt.date()), {}
         for s in syms:
-            x = self.k[s][self.k[s].index <= heute]
+            x = self.k[s][(self.k[s].index <= heute) & (self.k[s].index >= T(start or 0))]
             x = mit_wert(x, {t: f for t, f in self.ex.get(s, {}).items() if t <= heute})
             if x.index[-1] == heute and jetzt.hour < (22 if s == NASDAQ else 18):
                 x.iloc[-1, x.columns.get_loc("close")] *= 1.13
@@ -413,7 +473,7 @@ class Welt:
         if tag:
             self.jetzt = berlin(tag, **uhrzeit)
         self.pausen, self.abrufe = [], 0
-        with contextlib.redirect_stdout(io.StringIO()):          # Dasselbe steht in abend.log
+        with contextlib.redirect_stdout(io.StringIO()) as self.schirm:
             return ep.abend(minuten, wohin, self.holen, self.holen_5m, self.uhr, self.warten)
 
 
@@ -422,6 +482,8 @@ def konto(wohin, key="d_geteilt"):
 
 
 protokoll = lambda wohin: (wohin / "abend.log").read_text(encoding="utf-8")
+zeilen_von = lambda tabelle: [z[2:].split(" | ")[0] for z in tabelle.splitlines() if z.startswith("| ")]      # erste Spalte: Kopf, dann je Taktik eine
+JE_TAKTIK = ["Taktik", *(t.titel for t in TAKTIKEN())]
 staende = lambda wohin: {t.key: konto(wohin, t.key)["letzter_tag"] for t in TAKTIKEN()}
 alle_bis = lambda wohin, tag: set(staende(wohin).values()) == {tag}
 
@@ -429,7 +491,9 @@ w, o = Welt(K, EX), ordner()
 ok("abend, tagsueber zum ersten Mal: nichts zu tun, kein Abruf, das Protokoll sagt, ab wann", w.abend(o, "2027-01-11", stunde=14, minute=0) == 0 and w.abrufe == 0
    and not (o / "d_geteilt").exists() and "Nichts zu tun. Noch nicht gestartet: " in protokoll(o) and "ab 23:30 Uhr" in protokoll(o), protokoll(o))
 ok("abend, erster Abend: alle fuenf Konten starten, Exit-Code 0", w.abend(o, "2027-01-11") == 0 and alle_bis(o, "2027-01-11") and w.abrufe == 1
-   and "2027-01-11 23:35:00 d_geteilt: gestartet mit 1000 EUR" in protokoll(o) and "Fertig. Alle Konten sind bis 2027-01-11 abgerechnet." in protokoll(o))
+   and "2027-01-11 23:35:00 d_geteilt: gestartet mit 1000 EUR" in protokoll(o) and "Fertig. Alle Konten sind bis 2027-01-11 abgerechnet." in protokoll(o) and w.schirm.getvalue().splitlines() == protokoll(o).splitlines()[1:])
+ok("Beim Start merkt sich das Konto den Schlusskurs jedes ETF: Daran faellt ein Split schon am ersten Handelstag auf",
+   konto(o)["depot"]["kurs"] == {s: K[s].at[T("2027-01-11"), "close"] for s in D.etfs} and set(konto(o)["depot"]["kurs_tag"].values()) == {"2027-01-11"})
 ok("abend, noch einmal am selben Abend: nichts zu tun, kein Abruf", w.abend(o) == 0 and w.abrufe == 0
    and protokoll(o).splitlines()[-1].endswith("Nichts zu tun. Alle Konten sind bis 2027-01-11 abgerechnet."), protokoll(o).splitlines()[-1])
 
@@ -440,7 +504,8 @@ ok("abend, ein Kurs fehlt noch: mit laengeren Pausen weiter, bis er da ist, dann
    rc == 0 and w.pausen == [60, 120, 240, 480, 960, 1800, 1800, 1800] and alle_bis(o, "2027-01-12"), (rc, w.pausen))
 zeilen = [z[11:19] + z[19:] for z in protokoll(o).splitlines() if "bis 2027-01-12 abgerechnet, Konto" in z]
 ok("abend: die anderen vier Konten waren sofort fertig, nur das Geteilte hat gewartet",
-   [z.split()[0] for z in zeilen] == ["23:35:00"] * 4 + ["01:36:00"] and "d_geteilt" in zeilen[-1] and "Xetra-Kerze 2027-01-12 fuer IUSM.DE noch nicht bei Yahoo" in protokoll(o), zeilen)
+   [z.split()[0] for z in zeilen] == ["23:35:00"] * 4 + ["01:36:00"] and "d_geteilt" in zeilen[-1] and "Xetra-Kerze 2027-01-12 fuer IUSM.DE noch nicht bei Yahoo" in protokoll(o)
+   and "5-Minuten-Kerzen nicht geladen (RuntimeError: Yahoo liefert keine 5-Minuten-Kerzen)" in protokoll(o), zeilen)
 
 w.fehlt = {(IUSM, "2027-01-13"): None}
 rc = w.abend(o, "2027-01-13", minuten=60)
@@ -474,38 +539,63 @@ ok("abend: die Sperre gilt auch zwischen zwei Programmen und verschwindet mit ei
 
 hinweis = [w.abend(o, tag, stunde=14, minute=0) == 0 and w.abrufe == 0 and protokoll(o).splitlines()[-1].partition("abgerechnet.")[2] for tag in ("2027-01-16", "2027-01-18")]
 ok("abend, zu frueh gestartet: am US-Feiertag 18.1. steht da, ab wann es geht, am Samstag nichts", hinweis == ["", " Der heutige Tag laesst sich ab 23:30 Uhr abrechnen."], hinweis)
+hinweis = [ep._stand_text(ep.EtfPapier([], o), berlin(tag, 14, 0)) for tag in ("2026-12-24", "2026-12-25", "2026-12-31")]
+ok("Derselbe Hinweis, wenn nur die US-Boerse offen ist: am 24.12. schliesst sie frueher, am 25.12. ist alles zu",
+   hinweis == ["Der heutige Tag laesst sich ab 20:30 Uhr abrechnen.", "", "Der heutige Tag laesst sich ab 23:30 Uhr abrechnen."], hinweis)
 ok("abend am US-Feiertag 18.1.: nur das Geteilte Konto hat einen Xetra-Tag abzurechnen", w.abend(o, "2027-01-18") == 0
    and staende(o) == {**dict.fromkeys(staende(o), "2027-01-15"), "d_geteilt": "2027-01-18"}, staende(o))
 
+ok("abend verpasst und erst am naechsten Mittag gestartet: der Vortag wird nachgeholt, der laufende Tag bleibt offen",
+   w.abend(o, "2027-01-20", stunde=12, minute=0) == 0 and alle_bis(o, "2027-01-19"), staende(o))
+
 (o / "h1_bremse" / "orders.csv").unlink()
 (o / "h1_bremse" / "orders.csv").mkdir()                         # laesst sich nicht schreiben, so wie eine Tabelle, die in Excel offen ist
-rc = w.abend(o, "2027-01-19")
-ok("Tabelle in Excel offen: das Konto wird trotzdem abgerechnet, das Protokoll sagt es", rc == 0 and alle_bis(o, "2027-01-19")
+rc = w.abend(o, "2027-01-20")
+ok("Tabelle in Excel offen: das Konto wird trotzdem abgerechnet, das Protokoll sagt es", rc == 0 and alle_bis(o, "2027-01-20")
    and "h1_bremse: Tabelle nicht geschrieben" in protokoll(o))
 (o / "h1_bremse" / "orders.csv").rmdir()
 for name in ("konto.json", "konto.alt.json"):
     (o / "h1_nasdaq" / name).write_text("kaputt", encoding="utf-8")
-rc = w.abend(o, "2027-01-20")
-ok("abend, ein Konto unlesbar: die anderen laufen weiter, Exit-Code 1 und Meldung", rc == 1 and konto(o)["letzter_tag"] == "2027-01-20" and w.pausen == []
+rc = w.abend(o, "2027-01-21")
+ok("abend, ein Konto unlesbar: die anderen laufen weiter, Exit-Code 1 und Meldung", rc == 1 and konto(o)["letzter_tag"] == "2027-01-21" and w.pausen == []
    and protokoll(o).splitlines()[-1].endswith("Es fehlt noch: H1 Nasdaq in Dritteln (konto.json und Reserve unlesbar)"), protokoll(o).splitlines()[-1])
 ok("Die Tabelle ist danach wieder da und vollstaendig", len((o / "h1_bremse" / "orders.csv").read_text(encoding="utf-8").splitlines()) == 1 + len(konto(o, "h1_bremse")["orders"]))
 
 o2 = ordner()
 (o2 / "abend.log").mkdir()                                       # Protokoll laesst sich nicht schreiben
-ok("abend: ein gesperrtes Protokoll haelt das Abrechnen nicht auf", w.abend(o2, "2027-01-11") == 0 and alle_bis(o2, "2027-01-11"))
+ok("abend: ein gesperrtes Protokoll haelt das Abrechnen nicht auf", w.abend(o2, "2027-01-11") == 0 and alle_bis(o2, "2027-01-11")
+   and "abend.log nicht geschrieben" in w.schirm.getvalue())
+echt_data, ep.DATA = ep.DATA, ordner() / "sim" / "data"
+rc, neu_da = w.abend(None, "2027-01-11"), ep.DATA
+ep.DATA = echt_data
+ok("abend ohne --ordner: Die Konten liegen in sim/data, der Ordner wird bei Bedarf angelegt", rc == 0 and alle_bis(neu_da, "2027-01-11"))
 echt_lauf, ep.EtfPapier.lauf = ep.EtfPapier.lauf, lambda self, jetzt: {}["Programmfehler"]
 o3 = ordner()
 rc = w.abend(o3, "2027-01-11")
 ep.EtfPapier.lauf = echt_lauf
 ok("abend: ein Programmfehler steht mit der Stelle im Code im Protokoll, Exit-Code 1", rc == 1 and "FEHLER, abgebrochen" in protokoll(o3) and "KeyError: 'Programmfehler'" in protokoll(o3))
+davor = datetime.now(ep.BERLIN).replace(microsecond=0)
+with contextlib.redirect_stdout(io.StringIO()):
+    ep.abend(0, o3 / "echt", lambda *a: 1 / 0, lambda *a: 1 / 0)
+ok("abend: Im Alltag gilt die echte Uhrzeit", davor <= datetime.fromisoformat(protokoll(o3 / "echt")[:19]).replace(tzinfo=ep.BERLIN) <= datetime.now(ep.BERLIN))
 
 gerufen = []
 echt_abend, ep.abend = ep.abend, lambda *a: gerufen.append(a) or 7
 rc = ep.main(["etf_papier", "abend", "--minuten", "5", "--ordner", "X"]), ep.main(["etf_papier", "abend"])
 ep.abend = echt_abend
 ok("Befehl: --minuten und --ordner kommen an, der Exit-Code geht nach aussen", rc == (7, 7) and gerufen == [(5.0, Path("X")), (240, None)], gerufen)
-r = subprocess.run([sys.executable, "-m", "sim.etf_papier", "bericht", "--ordner", str(o)], cwd=WURZEL, capture_output=True, text=True, encoding="utf-8")
-ok("Befehl `bericht` von aussen aufgerufen: Tabelle mit allen fuenf Taktiken", r.returncode == 0 and all(t.titel in r.stdout for t in TAKTIKEN()), r.stderr[-300:])
+echt = ep.backtest, ep.abgleich, ep.bericht_zeilen
+ep.backtest, ep.abgleich, ep.bericht_zeilen = lambda ab: f"backtest {ab}", lambda wo: f"abgleich {wo}", lambda wo: [f"bericht {wo}"]
+with contextlib.redirect_stdout(io.StringIO()) as schirm:
+    rc = [ep.main(["etf_papier", *x.split()]) for x in ("backtest", "backtest --ab 2020-01-01", "abgleich --ordner X", "bericht --ordner X", "")]
+ep.backtest, ep.abgleich, ep.bericht_zeilen = echt
+ok("Die anderen Befehle: richtige Funktion, richtige Angaben, ohne Befehl kommt die Hilfe", rc == [0] * 5 and schirm.getvalue().splitlines()[:4]
+   == ["backtest 2021-01-01", "backtest 2020-01-01", "abgleich X", "bericht X"] and schirm.getvalue().splitlines()[4].startswith("usage: python -m sim.etf_papier"), schirm.getvalue()[:300])
+bericht = "\n".join(ep.bericht_zeilen(o))
+ok("Bericht: eine Zeile je Taktik, auch wenn ein Konto unlesbar ist", zeilen_von(bericht) == JE_TAKTIK and bericht.count("konto.json unlesbar") == 1, bericht)
+r = subprocess.run([sys.executable, "-m", "sim.etf_papier", "bericht", "--ordner", str(o)], cwd=WURZEL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                   env={name: wert for name, wert in os.environ.items() if name != "PYTHONIOENCODING"})       # die Umlaute muessen auch ohne diese Einstellung stimmen
+ok("Befehl `bericht` von aussen aufgerufen: dieselbe Tabelle", r.returncode == 0 and r.stdout.strip() == bericht, r.stdout[-300:] + r.stderr[-300:])
 r = subprocess.run([sys.executable, "-m", "sim.etf_papier", "abends"], cwd=WURZEL, capture_output=True, text=True, encoding="utf-8")
 ok("Unbekannter Befehl: Fehler statt stiller Erfolg", r.returncode == 2)
 
@@ -654,12 +744,18 @@ ok("Papier: erster Abend am 30.12., die Rotation gilt schon fuer Januar, gekauft
 ok("Papier Abend fuer Abend = Gegenrechnung: jede Order, jeder Kontostand, auch ueber Silvester, Ostern, US-Feiertage und sieben Monatswechsel",
    wie_gegenrechnung(k, KP, "2027-01-04", "2027-07-16") and len(k.orders) > 20, len(k.orders))
 ok("Papier: keine Stoerung gemeldet, keine Order nachgeholt, eine Ausschuettung im Depot gehabt", not any("FEHLER" in m for m in meld)
-   and not any(o["nachgeholt"] for o in k.orders) and any(x[3] > 0 for x in k.ausschuettungen) and any("Ausschuettung IUSM.DE am" in m for m in meld))
+   and not any(o["nachgeholt"] for o in k.orders) and sum("Ausschuettung IUSM.DE am" in m for m in meld) == sum(x[3] > 0 for x in k.ausschuettungen) > 0)
 ok("Papier: am US-Feiertag 31.5. wird abgerechnet, sonst kaeme der Kurs vom letzten Handelstag im Mai zu spaet fuer Juni",
-   any(m.startswith("d_geteilt: bis 2027-05-31 abgerechnet") for m in meld) and [x[0] for x in k.verlauf] == [str(t.date()) for t in KP[SXR8].index if "2026-12-30" < str(t.date()) <= "2027-07-16"])
+   any(m.startswith("d_geteilt: bis 2027-05-31 abgerechnet") for m in meld) and [x[0] for x in k.verlauf] == [str(t.date()) for t in KP[SXR8].index if "2026-12-30" < str(t.date()) <= "2027-07-16"]
+   and not any("keine Xetra-Kerze" in m for m in meld))
 b = ep.rechnen(D, KP, "2026-12-31", "2027-07-16")
 ok("Papier = Backtest mit demselben Code", [(o["datum"], o["etf"], o["seite"], o["grund"]) for o in b.orders] == [(o["datum"], o["etf"], o["seite"], o["grund"]) for o in k.orders]
    and all(nahe(x["stueck"], y["stueck"]) for x, y in zip(b.orders, k.orders)) and nahe(b.depot.wert(), k.depot.wert(), 1e-6))
+with (o_papier / "d_geteilt" / "orders.csv").open(encoding="utf-8", newline="") as f1, (o_papier / "d_geteilt" / "equity.csv").open(encoding="utf-8", newline="") as f2:
+    zeilen_o, zeilen_k = list(csv.DictReader(f1, delimiter=";")), list(csv.DictReader(f2))
+ok("Tabellen fuer Excel: jede Order und jeder Kontostand steht drin", [(z["datum"], z["etf"], z["seite"], float(z["stueck"]), z["grund"]) for z in zeilen_o]
+   == [(o["datum"], o["etf"], o["seite"], o["stueck"], o["grund"]) for o in k.orders] and [(z["zeit"], float(z["konto_eur"])) for z in zeilen_k] == [(t, round(v, 4)) for t, v in k.verlauf]
+   and konto(o_papier)["konto_eur"] == round(k.depot.wert(), 2), (zeilen_o[:1], zeilen_k[:1]))
 
 
 # ---------------------------------------------------------------- 10 Stoerungen
@@ -684,9 +780,9 @@ gemerkt = json.loads((o_ersatz / "ersatz.json").read_text(encoding="utf-8"))
 ok("Die nachgebauten Kerzen stehen in ersatz.json, auch nach den 60 Tagen, die Yahoo sie liefert", {(s, tag) for s in gemerkt for tag in gemerkt[s]} == set(LUECKEN))
 ok("Abgleich: Papier und Nachrechnung stimmen ueberein", ep.abgleich(o_ersatz, w.holen, w.holen_5m).startswith("OK       d_geteilt"), ep.abgleich(o_ersatz, w.holen, w.holen_5m))
 stand = konto(o_ersatz)
-stand["depot"]["bargeld"] += 5
+stand["depot"]["bargeld"] += 3
 (o_ersatz / "d_geteilt" / "konto.json").write_text(json.dumps(stand), encoding="utf-8")
-ok("Abgleich: 5 EUR zu viel fallen auf", ep.abgleich(o_ersatz, w.holen, w.holen_5m).startswith("PRUEFEN  d_geteilt"))
+ok("Abgleich: 3 EUR zu viel fallen auf", ep.abgleich(o_ersatz, w.holen, w.holen_5m).startswith("PRUEFEN  d_geteilt"))
 for schrott in ("kaputt", "[]", '{"SXR8.DE": 5}'):
     (o_ersatz / "ersatz.json").write_text(schrott, encoding="utf-8")
     meld = []
@@ -698,6 +794,25 @@ w.fehlt = {(SXR8, "2027-01-12"): None}
 (o / "ersatz.json").mkdir()
 p, meld = abende(w, o, "2027-01-11", "2027-01-12")
 ok("ersatz.json nicht schreibbar: abgerechnet wird trotzdem", p.konten[0].letzter_tag == "2027-01-12" and any("ersatz.json nicht gespeichert" in m for m in meld), meld)
+
+w, o = Welt(KP, EXP), ordner()                                   # Beim ersten Start fehlen zwei Kerzen aus den letzten Wochen, so wie es wirklich war
+w.fehlt = {(NASDAQ_ETF, "2026-12-18"): None, (SXR8, "2026-12-21"): None}
+abende(w, ordner(), "2026-12-30", "2026-12-30", [H1Bremse()])
+abrufe_a = w.abrufe_5m
+p, meld = abende(w, o, "2026-12-30", "2027-01-05")
+ok("Luecken aus der Zeit vor dem Start: D rechnet damit und baut sie nach, Kandidat A braucht sie nicht", abrufe_a == 0
+   and {(s, tag) for s, x in p.ersatz.items() for tag in x} == set(w.fehlt) and wie_gegenrechnung(p.konten[0], KP, "2027-01-04", "2027-01-05"), (abrufe_a, p.ersatz))
+for taktik in H1Bremse(), GeteiltesKonto():                      # Beide kaufen am 25.3., am naechsten Handelstag ist der Kurs 5 % tiefer
+    w, o = Welt(KP, EXP), ordner()
+    w.fehlt = {(NASDAQ_ETF, "2027-03-25"): None}
+    abende(w, o, "2027-03-24", "2027-04-01", [taktik])
+    (o / "ersatz.json").unlink()
+    text = ep.abgleich(o, w.holen, w.holen_5m)
+    assert text.startswith(f"OK       {taktik.key}") and not (o / "ersatz.json").exists(), text
+    w.mit_5m = False
+    assert ep.abgleich(o, w.holen, w.holen_5m).startswith(f"PRUEFEN  {taktik.key}"), "Der fehlende Tag macht keinen Unterschied, also prueft das hier nichts"
+ok("Abgleich: baut fehlende Kerzen seit dem Start selbst nach, schreibt aber nichts in den Ordner", True)
+ok("Abgleich ohne ein gestartetes Konto sagt das", ep.abgleich(ordner()) == "Noch kein Papierkonto gestartet.")
 
 # Ein Kurs fehlt, und 5-Minuten-Kerzen gibt es auch nicht
 w, o = Welt(KP, EXP), ordner()
@@ -725,17 +840,35 @@ wartet = []
 p, meld = abende(w, o, "2027-01-21", "2027-03-05", [H1Bremse(), GeteiltesKonto()], morgens)
 ok("Ein ETF von D fehlt: Kandidat A ist sofort fertig, D wartet bis zum Morgen", wartet == [True, True] and sum("noch nicht bei Yahoo" in m for m in meld) == 2, (wartet, meld[-1]))
 ok("Kommt der Kurs nie, ist der Tag fuer D kein Handelstag, auch der letzte im Monat: wie in der Gegenrechnung ohne diese Kurse",
-   wie_gegenrechnung(p.konten[1], ohne(KP, *w.fehlt), "2027-01-22", "2027-03-05") and not any(o_["nachgeholt"] for o_ in p.konten[1].orders))
-w, o = Welt(KP, EXP), ordner()                                   # Rechner ueber Neujahr aus. Vom 4.1. kommt auch spaeter kein Kurs von IUSM
-w.mit_5m, w.fehlt = False, {(IUSM, "2027-01-04"): None, (XEON, "2027-01-04"): None}
-meld = [m for tag in ("2026-12-30", "2027-01-05") for m in abende(w, o, tag, tag, [H1Bremse(), GeteiltesKonto()])[1]]
-ok("Ein Tag faellt fuer D ganz aus: Das steht genau einmal im Protokoll, Feiertage und Wochenenden dagegen nicht", [x[0] for x in konto(o)["verlauf"]] == ["2027-01-05"]
-   and [m for m in meld if "nicht gehandelt" in m] == ["d_geteilt: IUSM.DE: auch spaeter keine Xetra-Kerze fuer 2027-01-04, an diesem Tag wurde nicht gehandelt"], meld)
+   wie_gegenrechnung(p.konten[1], ohne(KP, *w.fehlt), "2027-01-22", "2027-03-05") and not any(o_["nachgeholt"] for o_ in p.konten[1].orders)
+   and not any("nicht gehandelt" in m for m in meld))            # das stand schon morgens im Protokoll, abends nicht noch einmal
+for an, aus, wieder in ("2026-12-30", "2027-01-04", "2027-01-05"), ("2027-01-11", "2027-01-12", "2027-01-13"):       # Rechner aus, und auch spaeter kein Kurs
+    w, o = Welt(KP, EXP), ordner()
+    w.mit_5m, w.fehlt = False, {(IUSM, aus): None, (XEON, aus): None}
+    meld = [m for tag in (an, wieder) for m in abende(w, o, tag, tag, [H1Bremse(), GeteiltesKonto()])[1]]
+    assert [x[0] for x in konto(o)["verlauf"]] == [wieder], konto(o)["verlauf"]
+    assert [m for m in meld if "nicht gehandelt" in m] == [f"d_geteilt: IUSM.DE: auch spaeter keine Xetra-Kerze fuer {aus}, an diesem Tag wurde nicht gehandelt"], meld
+ok("Ein Tag faellt fuer D ganz aus: Das steht genau einmal im Protokoll, Feiertage und Wochenenden dagegen nicht", True)
 ganz_weg = Welt({s: x for s, x in KP.items() if s != IUSM}, EXP)
 ganz_weg.holen = lambda syms, start=None, echt=ganz_weg.holen: echt([s for s in syms if s in ganz_weg.k])
 p, meld = abende(ganz_weg, ordner(), "2027-01-11", "2027-01-12", TAKTIKEN())
 ok("Yahoo kennt einen ETF gar nicht: nur D wartet und sagt, worauf", [k_.letzter_tag for k_ in p.konten] == ["2027-01-12", "2027-01-12", "", "2027-01-12", "2027-01-12"]
    and p.gruende == {"d_geteilt": "RuntimeError: keine Kurse fuer IUSM.DE"}, p.gruende)
+
+# Freitag, 12.2. verpasst, am Montag ist US-Feiertag und nur Xetra offen
+for fehlt, fertig in ({}, ["2027-02-12", "2027-02-15"]), ({(NASDAQ, "2027-02-12"): None}, ["2027-02-11", "2027-02-11"]):
+    w, o = Welt(KP, EXP), ordner()
+    w.mit_5m, w.fehlt = False, fehlt
+    p, meld = [abende(w, o, tag, tag, [H1Bremse(), GeteiltesKonto()]) for tag in ("2027-02-11", "2027-02-15")][1]
+    assert [k_.letzter_tag for k_ in p.konten] == fertig, (fehlt, meld)
+ok("Am US-Feiertag zwei Tage nachholen: beide Konten in einem Lauf fertig, aber nicht, solange der Nasdaq-Kurs vom Freitag fehlt", True)
+w, o, bis_ = Welt(KP, EXP), ordner(), []
+w.mit_5m, w.fehlt = False, {(s, "2027-02-15"): None for s in D.etfs}
+for tag, *um in ("2027-02-12", 23, 35), ("2027-02-15", 23, 35), ("2027-02-16", 7, 55), ("2027-02-16", 8, 5):
+    p, meld = abende(w, o, tag, tag, uhrzeit=um)
+    bis_.append(p.konten[0].letzter_tag)
+ok("Vom US-Feiertag kommt gar kein Kurs: D wartet bis 8 Uhr am naechsten Morgen, dann geht es ohne diesen Tag weiter", bis_ == ["2027-02-12"] * 3 + ["2027-02-15"]
+   and sum("der Auftrag gilt am naechsten Handelstag" in m for m in meld) == 5, (bis_, meld))
 
 # Rechner zwei Wochen aus, ueber den Monatswechsel. Danach mittags an: Der laufende Tag ist noch nicht fertig
 w, o = Welt(KP, EXP), ordner()
@@ -745,6 +878,15 @@ p, meld = abende(w, o, "2027-02-09", "2027-03-05")
 nach = {bool(o_["nachgeholt"]) for o_ in p.konten[0].orders if "2027-01-28" < o_["datum"] <= "2027-02-09"}
 ok("Zwei Wochen aus, auch ueber den Monatswechsel: gleiche Orders, die spaeten sind als nachgeholt markiert", wie_gegenrechnung(p.konten[0], KP, "2027-01-22", "2027-03-05")
    and nach == {True} and not any(o_["nachgeholt"] for o_ in p.konten[0].orders if not "2027-01-28" < o_["datum"] <= "2027-02-09"))
+faellt = KP[NASDAQ_ETF].assign(**{sp: 100 * 0.97 ** np.arange(len(KP[NASDAQ_ETF])) for sp in ("open", "high", "low", "close", "wert")})
+w, o = Welt({NASDAQ: KP[NASDAQ], NASDAQ_ETF: faellt}, {}), ordner()
+p, meld = [abende(w, o, tag, tag, [Halten()]) for tag in ("2027-01-21", "2027-02-09")][1]
+ok("Zwei Wochen aus, und der Kurs faellt in der Zeit jeden Tag um 3 %: kein Fehlalarm", p.konten[0].letzter_tag == "2027-02-09" and p.gruende == {}, meld)
+p = ep.EtfPapier([H1Bremse()], ordner(), lambda m: None, lambda *a: 1 / 0)
+gestoert = p.lauf(w.jetzt), p.pause
+p.holen, w.jetzt = Welt(KP, EXP, w.jetzt).holen, w.jetzt + timedelta(minutes=2)
+ok("Dauerlauf: Nach einer Stoerung ist die naechste Pause laenger, nach einem Erfolg wieder eine Minute", gestoert == (False, 120.0)
+   and p.lauf(w.jetzt) and (p.pause, p.naechster_versuch) == (60.0, 0.0), (gestoert, p.pause))
 
 
 # Split: Yahoo teilt alle alten Kurse von SXR8 durch 10. Die nachgebaute Kerze vom 12.1. steht noch mit dem alten Kurs in ersatz.json
@@ -761,7 +903,7 @@ ok("Split bei einem ETF von D: Stueckzahl mal 10, die gemerkte Kerze stoert nich
    and sum("abgerechnet, Konto" in m for m in meld) == len([t for t in pd.bdate_range("2027-01-20", "2027-02-26") if eine_offen(t.date())]), [m for m in meld if "FEHLER" in m][:2])
 
 # Ein falscher alter Kurs wuerde die Rotation verdrehen: an diesem Abend nicht rechnen
-for s, zurueck in ((EXS1, 150), (GLD, 3), (NASDAQ, 10), (XEON, 60)):
+for s, zurueck, faellt_auf in ((EXS1, 210, 1), (EXS1, 240, 0), (GLD, 3, 1), (NASDAQ, 10, 1), (XEON, 60, 1)):
     def ein_abend_falsch(etf, x):
         if etf == s and w.jetzt == berlin("2027-01-28"):
             x.iloc[-zurueck, [x.columns.get_loc("close"), x.columns.get_loc("wert")]] *= 0.01
@@ -770,8 +912,20 @@ for s, zurueck in ((EXS1, 150), (GLD, 3), (NASDAQ, 10), (XEON, 60)):
     w = Welt(KP, EXP)
     w.umbau = ein_abend_falsch
     p, meld = abende(w, ordner(), "2027-01-25", "2027-02-03")
-    assert sum(f"{s}: Schlusskurs" in m and "passt nicht zum Vortag" in m for m in meld) == 1 and wie_gegenrechnung(p.konten[0], KP, "2027-01-26", "2027-02-03"), (s, meld[-1])
-ok("Ein falscher Schlusskurs, auch 150 Handelstage zurueck: an dem Abend nicht abgerechnet, am naechsten richtig", True)
+    assert sum(f"{s}: Schlusskurs" in m and "passt nicht zum Vortag" in m for m in meld) == faellt_auf and wie_gegenrechnung(p.konten[0], KP, "2027-01-26", "2027-02-03"), (s, meld[-1])
+ok("Ein falscher Schlusskurs, auch 210 Handelstage zurueck: an dem Abend nicht abgerechnet, am naechsten richtig. Noch aeltere braucht D nicht", True)
+for tag in "2027-01-04", "2027-01-05":                           # der erste und der zweite Handelstag nach dem Start
+    w = Welt(KP, EXP)
+    w.umbau = lambda s, x: x.assign(open=np.where(x.index == T(tag), x["open"] * 10, x["open"])) if s == EXS1 and w.jetzt == berlin(tag) else x
+    p, meld = abende(w, ordner(), "2026-12-30", "2027-01-08")
+    assert wie_gegenrechnung(p.konten[0], KP, "2027-01-04", "2027-01-08") and [m.partition(" von ")[0] for m in meld if "FEHLER" in m] \
+        == [f"FEHLER d_geteilt: RuntimeError: EXS1.DE springt am {tag}"], (tag, [m for m in meld if "FEHLER" in m])
+ok("Eine falsche Eroeffnung: an dem Abend nicht abgerechnet, am naechsten richtig", True)
+KN = {s: x.assign(open=x["open"].where(x.index != T("2027-01-04"), 0.0)) if s != NASDAQ else x for s, x in KP.items()}
+p, meld = abende(Welt(KN, EXP), ordner(), "2026-12-30", "2027-01-08", [H1Bremse(), GeteiltesKonto()])
+ok("Gar keine Eroeffnung (0) am 4.1.: D kauft nach Regel 9 zum Schluss, Kandidat A rechnet nicht mit der 0, sondern meldet sie", wie_gegenrechnung(p.konten[1], KN, "2027-01-04", "2027-01-08")
+   and p.konten[1].orders[0]["kurs"] == KN[p.konten[1].orders[0]["etf"]].at[T("2027-01-04"), "close"] and p.konten[0].orders == []
+   and "SXRV.DE springt am 2027-01-04" in p.gruende["h1_bremse"], p.gruende)
 w = Welt(KP, EXP)
 w.umbau = lambda s, x: x.assign(wert=np.where(x.index < T("2026-09-01"), x["wert"] * 0.01, x["wert"])) if s == GLD and w.jetzt == berlin("2027-01-11") else x
 p, meld = abende(w, ordner(), "2027-01-11", "2027-01-12")
@@ -780,6 +934,14 @@ w = Welt(KP, EXP)
 w.umbau = lambda s, x: x.assign(wert=np.where(x.index < T("2027-01-13"), x["wert"] * 0.85, x["wert"])) if s == IUSM and w.jetzt == berlin("2027-01-13") else x
 p, meld = abende(w, ordner(), "2027-01-11", "2027-01-13")
 ok("Eine Ausschuettung von 18 % ist unglaubwuerdig: nicht abgerechnet", p.konten[0].letzter_tag == "2027-01-12" and "Ausschuettung von 18%" in meld[-1], meld[-1])
+w = Welt(KP, EXP)
+w.umbau = lambda s, x: x.assign(wert=np.where(x.index < T("2026-06-01"), x["wert"] * 0.85, x["wert"])) if s == NASDAQ_ETF and w.jetzt > berlin("2027-01-11") else x
+p, meld = abende(w, ordner(), "2027-01-11", "2027-01-13", [H1Bremse()])
+ok("Dasselbe lange vor dem Start haelt Kandidat A nicht auf, er rechnet nicht damit", p.konten[0].letzter_tag == "2027-01-13", meld[-1])
+w = Welt(KP, EXP)                                                # Am 12.1. fehlt in der alten Historie jeder dritte Tag, bei jedem ETF ein anderer
+w.umbau = lambda s, x: x[(x.index > T("2026-11-01")) | (np.arange(len(x)) % 3 != D.etfs.index(s) % 3)] if s != NASDAQ and w.jetzt == berlin("2027-01-12") else x
+p, meld = abende(w, ordner(), "2027-01-11", "2027-01-12")
+ok("Zu wenige gemeinsame Handelstage: kein Ziel, also auch keine Order am naechsten Tag", p.konten[0].auftrag is None and "Ziel keins (zu wenig Daten)" in meld[-1], meld[-1])
 
 
 # ---------------------------------------------------------------- 11 Bericht, Backtest, Pruefpunkte
@@ -787,7 +949,8 @@ bericht = "\n".join(ep.bericht_zeilen(o_papier))
 zeile = next(z for z in bericht.splitlines() if D.titel in z and z.startswith("|"))
 letztes = konto(o_papier)
 ok("Bericht: D mit Konto, Zahl der Orders, Ziel je ETF und Rotation, die anderen noch nicht gestartet", f"| {len(letztes['orders'])} |" in zeile
-   and all(f"{s} {z:.0%}" in zeile for s, z in letztes["auftrag"]["ziel"].items()) and "Rotation 07/2027" in zeile and bericht.count("noch nicht gestartet") == 4, zeile)
+   and all(f"{s} {z:.0%}" in zeile for s, z in letztes["auftrag"]["ziel"].items()) and "Rotation 07/2027" in zeile and bericht.count("noch nicht gestartet") == 4
+   and zeilen_von(bericht) == JE_TAKTIK, bericht)
 ok("Bericht: 5 Punkte bei D und beim halben Einsatz, 10 bei den anderen", "10 Punkte bei „H1 mit Schwankungs-Bremse“, „H1 Nasdaq in Dritteln“, „Vergleich: Nasdaq-ETF halten“; 5 Punkte bei "
    "„H1 mit Schwankungs-Bremse, Einsatz 50%“, „Geteiltes Konto: 70 % H1 mit Bremse, 30 % Rotation“ (je ETF)." in bericht.splitlines()[-1], bericht.splitlines()[-1])
 ok("Messlatte im Bericht ist die letzte Zeile: einfach halten", TAKTIKEN()[-1].key == "halten_nasdaq")
@@ -800,6 +963,7 @@ con.execute("insert into dividenden values ('IUSM.DE', 0, 1.0)")
 for s in (NASDAQ, NASDAQ_ETF, IUSM):
     con.executemany("insert into kerzen values (?, '1d', ?, ?, ?, ?, ?, ?)",
                     [(s, int(t.timestamp()) + 7200, r.open, r.high, r.low, r.close, r.volume) for t, r in K[s].iterrows()])
+con.execute("insert into kerzen values (?, '1d', ?, null, null, null, null, 0)", (NASDAQ_ETF, int(T("2026-07-04").timestamp())))      # leere Zeile an einem Samstag
 con.commit()
 con.close()
 umgebung, geholt = os.environ.get("KERZEN_DB"), []
@@ -807,16 +971,17 @@ os.environ["KERZEN_DB"] = str(mini)
 md.download = lambda syms, intervall, **kw: geholt.append((sorted(syms), kw)) or {s: K[s] for s in syms}
 tabelle = ep.backtest("2026-06-01")
 md.download = lambda *a, **kw: 1 / 0
-ohne_netz = ep.backtest("2026-06-01")
+with contextlib.redirect_stdout(io.StringIO()) as schirm:
+    ohne_netz = ep.backtest("2026-06-01")
 md.download = echt_download
 os.environ.pop("KERZEN_DB") if umgebung is None else os.environ.update(KERZEN_DB=umgebung)
 ok("Backtest: Nasdaq aus dem Archiv, der Rest samt IUSM von Yahoo mit der Spalte `wert`, frueh genug fuer den Durchschnitt",
    geholt == [(sorted((SXR8, EXS1, GLD, IUSM, XEON)), dict(start="2025-04-27", wert=True))], geholt)
 b = ep.rechnen(D, K, "2026-06-01")
 ok("Backtest: D steht mit denselben Zahlen in der Tabelle", f"| {D.titel} | " in tabelle and f" | {len(b.orders)} |" in next(z for z in tabelle.splitlines() if D.titel in z)
-   and len(tabelle.splitlines()) == 4 + len(TAKTIKEN()), tabelle)
+   and zeilen_von(tabelle) == JE_TAKTIK and "nan" not in tabelle, tabelle)
 ok("Backtest ohne Netz: die vier anderen Taktiken aus dem Archiv, bei D steht, was fehlt", "keine Kurse für SXR8.DE, EXS1.DE, 4GLD.DE, IUSM.DE, XEON.DE" in ohne_netz
-   and ohne_netz.count("keine Kurse") == 1)
+   and ohne_netz.count("keine Kurse") == 1 and zeilen_von(ohne_netz) == JE_TAKTIK and "Yahoo liefert nichts (ZeroDivisionError" in schirm.getvalue(), ohne_netz)
 
 datei = lambda s: DATEN / "forschung" / f"{s.replace('^', '_')}.csv.gz"
 if all(datei(s).exists() for s in ALLE):
