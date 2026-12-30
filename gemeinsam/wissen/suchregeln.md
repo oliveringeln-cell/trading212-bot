@@ -32,6 +32,7 @@ Seit 2026-12-30 gilt das auch für **Bitcoin neben Kandidat A** (`taktik-suche-8
 ## Passt die Probe zur Idee? (für jede Familie, die nach dem 2026-12-30 angemeldet wird)
 Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil sie etwas anderes maßen (`taktik-suche-3.md`). Ein Nein sagt nur dann etwas, wenn ein guter Fund hätte bestehen können.
 1. **Vorher ausprobieren:** Eine erfundene Fassung der Idee, die mit Absicht etwas über die Zukunft weiß, läuft durch Gates und Proben. Fällt sie auch mit viel Vorwissen durch, braucht die Familie eine passendere Probe. Die wird zusammen mit den Varianten angemeldet, bevor gerechnet wird.
+   **Was dabei an Gewinn herauskommt, ist nur eine Obergrenze:** Geschenkte Zukunft kennt auch die Abstürze vorher. In Suche 9 hob ein Viertel davon den Calmar beim ETF um 25 %, ohne Februar bis April 2020 nur um 5 %. Also gleich mitfragen: Weiß die Idee gerade an den teuren Tagen mehr, wenn die Bremse schon greift und es noch unruhiger wird?
 2. **Bremse auf A oder Zusatz zu A:** Die Probe ist der Vorsprung vor A in beiden Zeiträumen, verglichen mit demselben Warner zur falschen Zeit. Erlaubt sind 5 % (`alle_verschoben` in `sim/suche/runde3.py`).
 3. **Auswahl unter mehreren Titeln:** Die Probe ist dieselbe Regel mit denselben Handelstagen, aber zufällig gewählten Titeln. Erlaubt sind 5 %. Sonst belohnt sie den Trendfilter und nicht die Auswahl.
 4. **Neben jedes Prozent** gehört, was eine Regel ohne Können in derselben Probe bekäme (A unverändert, Halten).
@@ -47,6 +48,8 @@ Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil s
 **Dazu immer in den Bericht (zählt nicht als Gate):**
 - In wie vielen Startmonaten das Calmar-Gate hält. Bei Kandidat A waren es 2013–2020 nur 24 von 85, das Ergebnis hing also am Startjahr.
 - Wie viele Nachbarn auch besser als Halten sind.
+- Bei jeder Variante von A: was beim ETF 2013–2020 übrig bleibt, wenn von Februar bis April 2020 dasselbe gilt wie bei A. Dieser eine Absturz bestimmt dort den Calmar (`taktik-suche-9.md`).
+- Ob eine andere Variante als der gewählte Kandidat alle Bedingungen erfüllt. Dann steht sie als „offene Spur“ da. Gewählt wird sie trotzdem nicht, sonst suchen wir so lange, bis der Zufall hilft (`taktik-suche-10.md`).
 - Was bei Handel zum Schluss desselben Tages und einen Tag später herauskommt.
 
 ## Kosten und Ausführung
@@ -65,5 +68,6 @@ Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil s
 - Zinsen auf nicht investiertes Geld werden nicht gerechnet (vorsichtig).
 
 ## Tests
-- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich`, `test_suche4.py --gruendlich`, `test_suche5.py`, `test_suche6.py` und `test_suche8.py`. Die beiden gründlichen brauchen auf Olivers PC je 9 bis 13 Minuten, die anderen höchstens zwei.
+- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich`, `test_suche4.py --gruendlich`, `test_suche5.py`, `test_suche6.py`, `test_suche8.py`, `test_suche9.py` und `test_suche10.py`. Die beiden gründlichen brauchen auf Olivers PC je 9 bis 13 Minuten, die anderen höchstens zwei.
 - **Ohne `--gruendlich`** läuft die schnelle Fassung, ein bis zwei Minuten. Sie hat jede Art von Prüfung, aber weniger Varianten. Neue Suchen bitte genauso: ohne Angabe höchstens zwei Minuten.
+- **Mal grün, mal rot auf GitHub?** Matrix-Rechnen mit `@` rundet je nach Prozessor und Zahl der Zeilen im letzten Bit anders. Wo Zahlen genau gleich bleiben müssen (Zukunftsblick-Test), Zeile für Zeile rechnen: `(X * b).sum(axis=1)`. Nachstellen auf dem eigenen Rechner: `OPENBLAS_CORETYPE=Nehalem` vor den Aufruf setzen.
