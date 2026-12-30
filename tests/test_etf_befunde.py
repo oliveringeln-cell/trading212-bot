@@ -3617,6 +3617,143 @@ def nach_der_freigabe_fragt_er_gleich_noch_einmal():
     return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
 
 
+def fehlt_eins(w, seine, minute, tag_, hist=0):
+    """Der Mensch hat ein Stueck des Bots verkauft, seine eigenen behaelt er. Welches weg ist, weiss nur er. Rueckgabe: Hat der Bot gefragt?"""
+    w.uhr(tag_, minute)
+    w.b.verzug.update(hist=hist)
+    w.b.mensch_handelt(-1.0)
+    w.b.mensch, w.b.bot = seine, round(w.b.menge - seine, 5)
+    w.b.genommen = 0.0                                      # was er ab jetzt kauft, gehoert ihm
+    w.tick(14)
+    return w.zustand.get("frage") == TK and w.sperre.exists()
+
+
+@fall
+def leeres_depot_gleich_nach_der_freigabe():
+    """Dem Bot fehlt ein Stueck, er hat gefragt, und der Mensch gibt frei. Genau dann kommt das Depot ein paar Minuten lang leer an. Nach drei Durchlaeufen hielt
+    der Bot das fuer neue Zahlen, fragte noch einmal („im Depot liegen 0“) und vergass dabei die richtige: Der Kill-Switch verkaufte dann ein Stueck des
+    Menschen mit, und ein faelliger Verkauf fiel an dem Tag aus. Ein leeres Depot ist meist nur ein Aussetzer, also wartet er jetzt so lange wie sonst."""
+    schlimm, runden = [], 0
+    for seine in (5.0, 0.0):
+        for leer in (3, 4, 6, 9):
+            for was in ("Kill-Switch", "Verkauf", "nichts"):
+                w, d = welt((3, 3, 0 if was == "Verkauf" else 3), bar=10000.0), folge(3)
+                if seine:
+                    mit_eigenen(w, seine, d[0])
+                tag(w, d[0])
+                gefragt = fehlt_eins(w, seine, 990, d[1], 0 if seine else 10**7)      # ohne eigene faende er den Verkauf sonst selbst
+                if was == "Verkauf":
+                    w.uhr(d[2], 560)
+                    w.b.verzug.update(hist=0)
+                bot, ab, vorher, r = w.b.bot, len(w.b.posts), len(w.meldungen), {}
+                w.sperre.unlink(missing_ok=True)            # die Freigabe
+                w.b.get_antwort = lambda pfad: httpx.Response(200, json=[]) if pfad in ("/equity/portfolio", "/equity/positions") else None
+                w.tick(leer)
+                if was == "Kill-Switch":
+                    r = w.e.kill(); Uhr.vor(60); w.b._stand()
+                w.b.get_antwort = lambda pfad: None
+                if was != "Kill-Switch":
+                    w.tick(15)
+                verkauft = -sum(min(q, 0.0) for _, q, _ in w.b.posts[ab:])      # nach der Freigabe darf er auch wieder kaufen
+                nochmal = [x for _, _, x in w.meldungen[vorher:] if "liegen 0 " in x]
+                runden += 1
+                name = f"eigene {seine:g}, {leer} Durchlaeufe leer, {was}"
+                lage(w, f"[{name}] verkauft {verkauft:g} von {bot:g}. {r}"); ablauf(w)
+                if (not gefragt or nochmal or w.b.mensch != seine or abs(verkauft - (0.0 if was == "nichts" else bot)) > 1e-4
+                        or was != "Kill-Switch" and not passt(w)):
+                    schlimm.append(f"{name}: gefragt {gefragt}, noch einmal {len(nochmal)}, verkauft {verkauft:g} von {bot:g}, Mensch {seine:g} -> {w.b.mensch:g}, "
+                                   f"Journal {w.journal:g}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm[:4]}")
+
+
+@fall
+def spaet_eingetragener_kauf_um_die_freigabe():
+    """Dem Bot fehlt ein Stueck, er hat gefragt, und im selben ETF liegen eigene des Menschen. Um die Freigabe herum kauft der Mensch noch etwas fuer sich und traegt
+    es erst Minuten spaeter ein. Auch die Order-Historie zeigt den Kauf erst dann. Der Bot fragt gleich noch einmal, hielt das Neue so lange aber fuer
+    seins, und ein faelliger Verkauf nahm es mit. Jetzt verkauft er bis dahin nicht mehr, als bei der Frage davor sicher war."""
+    schlimm, runden = [], 0
+    for danach in (False, True):                            # er kauft vor oder nach der Freigabe
+        for historie in (240, 420):
+            for kauf in (0.5, 0.25):
+                for neustart in (False, True):
+                    w, d = welt((3, 3, 0), bar=10000.0), folge(3)
+                    mit_eigenen(w, 5.0, d[0])
+                    tag(w, d[0])
+                    gefragt = fehlt_eins(w, 5.0, 990, d[1])
+                    w.uhr(d[2], 600)
+                    w.b.verzug.update(hist=historie)
+                    bot, ab = w.b.bot, len(w.b.posts)
+                    for schritt in (("frei", "kauf") if danach else ("kauf", "frei")):
+                        if schritt == "frei":
+                            w.sperre.unlink(missing_ok=True)
+                        else:
+                            w.b.mensch_handelt(kauf); Uhr.vor(3)
+                        if danach and schritt == "frei":
+                            w.tick(1)
+                    if neustart:
+                        w.neustart()
+                    w.tick(5)
+                    eigene_eintragen(w, 5.0 + kauf)
+                    w.tick(25)
+                    name = f"kauft {kauf:g} {'nach' if danach else 'vor'} der Freigabe, Historie {historie} s spaeter{', Neustart' if neustart else ''}"
+                    verkauft = -sum(q for _, q, _ in w.b.posts[ab:])
+                    lage(w, f"[{name}] verkauft {verkauft:g} von {bot:g}")
+                    w.sperre.unlink(missing_ok=True)        # die Zahlen stimmen, er gibt noch einmal frei
+                    w.tick(8); lage(w, "nach der zweiten Freigabe"); ablauf(w)
+                    runden += 1
+                    if not gefragt or abs(verkauft - bot) > 1e-4 or abs(w.b.mensch - 5.0 - kauf) > 1e-6 or not passt(w):
+                        schlimm.append(f"{name}: gefragt {gefragt}, verkauft {verkauft:g} von {bot:g}, Mensch {5.0 + kauf:g} -> {w.b.mensch:g}, Journal {w.journal:g}")
+                    w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm[:4]}")
+
+
+@fall
+def kill_neben_verkauf_bei_offener_frage():
+    """Dem Bot fehlt ein Stueck, er hat danach gefragt, und im selben ETF liegen eigene Stuecke eines Menschen. Gerade laeuft ein faelliger Verkauf, da
+    drueckt jemand den Kill-Switch. Der verkaufte alles aus dem Journal bis auf den laufenden Verkauf, also auch das Stueck, das fehlt. Damit
+    traf er eins des Menschen (Saat 823419). Jetzt verkauft er nur, was nach dem laufenden Verkauf sicher noch vom Bot da ist."""
+    schlimm = []
+    for stufe in (1, 0):                                    # am dritten Tag soll der Bot einen Teil verkaufen oder alles
+        for dauer in (20, 900):                             # Sekunden, bis der laufende Verkauf ausgefuehrt ist
+            for nachkauf in (0.0, 0.5):                     # so viele kauft der Mensch nach der Frage noch und traegt sie ein
+                for neustart in (False, True):
+                    w, d = welt((3, 3, stufe)), folge(4)
+                    mit_eigenen(w, 5.0, d[0])
+                    tag(w, d[0])
+                    hatte = w.b.bot
+                    w.uhr(d[1], 560); w.tick(4)
+                    w.b.mensch_handelt(-1.0); w.b.einzahlen(-1500.0)      # das Geld hebt er ab
+                    w.b.mensch, w.b.bot = 5.0, hatte - 1.0  # es war eins vom Bot. Das weiss nur er
+                    w.tick(14)
+                    gefragt = any("unklar" in x and "Bestand" in x for _, x, _ in w.meldungen)
+                    if nachkauf:
+                        w.b.genommen = 0.0
+                        w.b.mensch_handelt(nachkauf); w.b.einzahlen(1500.0 * nachkauf)
+                        eigene_eintragen(w, 5.0 + nachkauf)
+                        w.tick(14)
+                    if neustart:
+                        w.neustart()
+                    seine, sicher, n = w.b.mensch, w.b.bot, len(w.b.posts)
+                    w.uhr(d[2], 560)
+                    w.b.naechste = [[(dauer, 1, None)]]
+                    for _ in range(20):                     # bis der faellige Verkauf hinausgeht, dann sofort der Kill-Switch
+                        if len(w.b.posts) == n:
+                            gleich_nach_der_order(w)
+                    laufend = -sum(q for _, q, _ in w.b.posts[n:])
+                    r = w.e.kill()
+                    Uhr.vor(3600); w.b._stand()
+                    name = f"Ziel {stufe / 6:.0%}, ausgefuehrt nach {dauer} s, Nachkauf {nachkauf:g}{', Neustart' if neustart else ''}"
+                    verkauft = -sum(q for _, q, _ in w.b.posts[n:])
+                    lage(w, f"[{name}]"); sag(f"    laufend {laufend:g}, zusammen {verkauft:g} von sicheren {sicher:g}. Antwort {r}"); ablauf(w)
+                    if (not gefragt or laufend <= 0 or abs(w.b.mensch - seine) > 1e-4 or abs(verkauft - sicher) > 1e-4
+                            or not any("NICHT verkauft" in x or "unterwegs" in x for x in r["errors"])):
+                        schlimm.append(f"{name}: gefragt {gefragt}, laufend {laufend:g}, zusammen verkauft {verkauft:g} (soll {sicher:g}), Mensch {seine:g} -> "
+                                       f"{w.b.mensch:g}, gemeldet {[x[:90] for x in r['errors']]}")
+                    w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 16: {schlimm[:4]}")
+
+
 # ------------------------------------------------------------------------------------------------ kleine Konten
 @fall
 def kleine_konten():

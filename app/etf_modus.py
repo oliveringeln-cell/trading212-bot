@@ -325,6 +325,7 @@ class EtfModus:
         hinkt die Anzeige einem Kauf hinterher, oder ein Mensch hat Stuecke des Bots verkauft. Ab da kann in der Zahl auch der eigene
         Verkauf fehlen. Noch einmal gesendet wird deshalb erst, wenn sich die Zahl bewegt hat und genau zum Journal passt. Sonst gingen
         dieselben Stuecke zweimal raus, das zweite Mal auf Kosten des Menschen.
+        Laeuft ein Verkauf, waehrend der Bot auf die Antwort nach fehlenden Stuecken wartet, zaehlt nur, was danach sicher noch da ist (`uebrig`).
         knapp: {Titel: Stueck im Depot beim letzten Verkauf dieses Laufs}"""
         pos, unterwegs, bestand = {}, self.unterwegs(), self._not_bestand()
         if not bestand and not unterwegs:
@@ -340,13 +341,14 @@ class EtfModus:
             if tk in pos:
                 im_depot = float(pos[tk].quantity)
                 da = im_depot - eigene.get(tk, 0.0)
+                uebrig = da - laeuft if self.st.get("frage") == tk else da      # der laufende Verkauf steckt in `da` vielleicht noch mit drin
                 kurs = float(pos[tk].current_price or 0.0) or self._letzter_kurs(tk)
-                gleich = abs(da - soll) * kurs < MINDESTWERT if kurs > 0 else _voll(da, soll)
+                gleich = abs(uebrig - soll) * kurs < MINDESTWERT if kurs > 0 else _voll(uebrig, soll)
                 if tk in knapp:
                     menge = min(soll, da) if gleich and not laeuft and abs(im_depot - knapp[tk]) > 1e-6 else 0.0
-                elif da < soll:
-                    menge = da if gleich else da - laeuft      # im Zweifel zeigt das Depot den laufenden Verkauf noch nicht
-                if tk in knapp or not (gleich or da >= soll):
+                elif uebrig < soll:
+                    menge = uebrig if gleich else da - laeuft      # im Zweifel zeigt das Depot den laufenden Verkauf noch nicht
+                if tk in knapp or not (gleich or uebrig >= soll):
                     knapp[tk] = im_depot if menge > 0 else knapp.get(tk, im_depot)
             elif tk in knapp:
                 menge = 0.0
@@ -697,7 +699,7 @@ class EtfModus:
         Steht ein Verkauf in der Order-Historie, der nicht vom Bot ist, wird er gebucht. Findet sich keiner, wird nichts geraten:
         Der Bot fragt nach FRAGE_NACH Durchlaeufen den Menschen, bei neuen Zahlen noch einmal. Loescht der die Sperrdatei, gilt
         der Bestand im Depot, zu dem gefragt war. Hat er danach noch einmal gehandelt oder seine eigenen geaendert, fragt der Bot neu, schon
-        nach drei Durchlaeufen: Der Mensch ist ja gerade da, und so lange geht auch kein faelliger Verkauf raus.
+        nach drei Durchlaeufen: Der Mensch ist ja gerade da, und so lange geht auch kein faelliger Verkauf raus. Nur ein leeres Depot wartet er laenger ab.
         Fehlen hoechstens 0,2 %, haelt der Bot deshalb nicht an, sondern macht ohne Rueckfrage weiter."""
         fehlt = journal - max(depot - eigene, 0.0)
         n, zuletzt = self._fehlt_seit.get(tk, (0, fehlt))
@@ -723,14 +725,19 @@ class EtfModus:
                              f"freigegeben. Der Kurs dazu ist geschätzt.", settings)
             return
         beleg = None if eigene else self._handverkauf(tk, journal, depot, settings)      # mit eigenen: Wessen verkauft wurden, weiss nur der Mensch
+        sofort = frei and depot > 0                # Ein leeres Depot ist meist nur ein Aussetzer: Dann nicht schon nach drei Durchlaeufen fragen
         if beleg and beleg[2] and beleg[3]:        # evtl. mehr als fehlt (er hat danach selbst welche gekauft). Zeigt die Historie erst einen Teil: warten
             self._handverkauf_buchen(tk, *beleg[:3], settings, aktiv)
-        elif (n >= FRAGE_NACH or frei) and _voll(journal - fehlt, journal):
+        elif (n >= FRAGE_NACH or sofort) and _voll(journal - fehlt, journal):
             self._geduldet[tk] = fehlt
             logger.warning("ETF-Modus: In %s fehlen %g von %g Stueck, ein Verkauf dazu ist nicht zu finden. Es geht trotzdem weiter.",
                            tk, fehlt, journal)
-        elif n >= FRAGE_NACH or frei:
+        elif n >= FRAGE_NACH or sofort:
             sicher = self._sicher_seine(tk, depot, eigene) if aktiv else None
+            if n < FRAGE_NACH:                     # Seinen letzten Kauf zeigt die Historie vielleicht noch nicht: nicht mehr, als bei der Frage davor sicher war
+                datei = self.st.get("frage_datei")
+                damals = zahl(datei[0]) if isinstance(datei, list) and datei else None
+                sicher = None if None in (sicher, stand, damals) else min(sicher, max(stand - damals, 0.0))
             if sicher is not None:
                 self._sicher[tk] = sicher
             if eigene:
