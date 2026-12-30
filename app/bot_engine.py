@@ -1881,9 +1881,9 @@ class BotEngine:
         return [str(nr) for nr in nummern if nr]
 
     def _nur_ein_teil(self, tk: str, ausgang: OrderAusgang, menge: float) -> bool:
-        """Hat diese Order weniger verkauft als `menge`? Ein Rest, den keine Order verkaufen kann, zaehlt nicht: Nach einem Aktiensplit hat die
-        Stueckzahl oft mehr Nachkommastellen, als Trading 212 annimmt. Der Trade ist dann zu, und was liegen bleibt, meldet _bestand_pruefen."""
-        return ausgang.menge < abs(menge) * 0.999 and self.client.menge_abrunden(tk, abs(menge) - ausgang.menge) > 0
+        """Hat diese Order weniger verkauft als `menge`? Ein Rest, den keine Order verkaufen kann, zaehlt nicht (siehe unverkaeuflich): Der Trade
+        ist dann zu, und was liegen bleibt, meldet der Bot als unbekannte Stuecke."""
+        return ausgang.menge < abs(menge) * 0.999 and not self.client.unverkaeuflich(tk, abs(menge) - ausgang.menge)
 
     def _stop_stornieren(self, t212_ticker: str, settings: dict, zahlen: Optional[tuple[float, float, float]] = None) -> None:
         """Storniert vor einem Verkauf den Stop im Markt, sonst sind die Stuecke fuer ihn reserviert. Auch wenn der Stop-Schalter
@@ -2279,11 +2279,16 @@ class BotEngine:
                        enabled=settings.get("desktop_notifications_enabled", True))
                 raise
             except Trading212ApiError as exc:
-                self._notify_selten(f"verkauf-nein:{t212_ticker}", f"Trading212-Bot: Verkauf {t212_ticker} klappt nicht",
-                                    f"{exc} Der Trade bleibt offen, der Bot versucht es in jedem Durchlauf wieder. "
-                                    f"Bitte in der App nachsehen.", settings)
-                raise
-            if menge == 0:
+                if not self.client.unverkaeuflich(t212_ticker, quantity):
+                    self._notify_selten(f"verkauf-nein:{t212_ticker}", f"Trading212-Bot: Verkauf {t212_ticker} klappt nicht",
+                                        f"{exc} Der Trade bleibt offen, der Bot versucht es in jedem Durchlauf wieder. "
+                                        f"Bitte in der App nachsehen.", settings)
+                    raise
+                menge = None                                    # das klappt nie: austragen, dann meldet der Bot sie als unbekannte Stuecke
+            if menge is None:
+                logger.warning("%s: %g Stueck sind zu wenig fuer eine Order, sie bleiben im Depot.", t212_ticker, quantity)
+                reason = f"{reason} | {abs(quantity):g} Stück sind zu wenig für eine Order und liegen noch im Depot"
+            elif menge == 0:
                 logger.warning("%s beim Broker nicht (mehr) vorhanden - schliesse Journal-Eintrag ab.", t212_ticker)
                 reason = f"{reason} | Position beim Broker bereits geschlossen (abgeglichen)"
             else:
@@ -2599,6 +2604,8 @@ class BotEngine:
                 return None
         self._beleg_unsicher.pop(tk, None)
         weg = min(beleg[2], abs(trade["quantity"]))
+        if self.client.unverkaeuflich(tk, abs(trade["quantity"]) - weg):
+            weg = abs(trade["quantity"])          # der Rest ist zu klein fuer eine Order, siehe _nur_ein_teil
         with self._order_lock:                    # siehe _abgleich_mit_historie
             if self._stop_event.is_set():
                 return None
@@ -2753,6 +2760,9 @@ class BotEngine:
                         fehlt = menge - schon_weg - gesendet - rest       # war gar nicht mehr im Depot: ohne Order austragen
                         if fehlt <= menge * 0.001:
                             gesendet, fehlt = gesendet + fehlt, 0.0       # nur gerundet
+                        elif gesendet and self.client.unverkaeuflich(ticker, fehlt) and (da is None or da - eigene - gesendet > 1e-4):
+                            errors.append(f"{ticker}: {fehlt:g} Stück liegen noch im Depot. So wenige nimmt Trading 212 nicht als Order an, bitte "
+                                          f"in der App verkaufen.")
                         orders += [(nr, stueck, None) for nr, stueck in ((order_id, gesendet), (None, fehlt)) if stueck > 0]
                 price = (bestand[ticker].current_price if ticker in bestand else 0.0) or trades[-1]["entry_price"]
                 verkauft.append((trades, price, orders))

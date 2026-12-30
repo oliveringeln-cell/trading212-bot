@@ -464,7 +464,7 @@ def gemeldet(t, seit=-1e9):
 
 def geschuetzt(t):
     return any(o["ticker"] == t and o["quantity"] < 0 and not o.get("_mensch")
-               and (o["type"] == "MARKET" or abs(o["quantity"]) >= S.b.besitz[t]["bot"] * 0.99) for o in S.b.offen())
+               and (o["type"] == "MARKET" or abs(o["quantity"]) >= min(S.b.besitz[t]["bot"] * 0.99, S.b.besitz[t]["bot"] - rest(t))) for o in S.b.offen())
 
 
 def waechter():

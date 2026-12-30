@@ -744,6 +744,7 @@ class Lauf:
             saat -= 1_000_000_000
         self.klein, self.hoechst = bool(self.pr.get("klein")), 0.0   # hoechst: groesster Bestand laut Journal
         self.rest_eur = 3.0 if self.klein else 1.0          # so viel darf ohne Meldung liegen bleiben, siehe abweichung
+        self.grob = 1.0                                     # siehe rest_erlaubt
         self.liegt = 0.0                                    # so viele Stueck blieben beim letzten Verkauf liegen
         self.z = random.Random(f"{profil}-{saat}")
         self.z2 = random.Random(f"spaeter dazu-{profil}-{saat}")      # fuer neue Lagen, damit die alten Saaten ihren Ablauf behalten
@@ -1025,10 +1026,11 @@ class Lauf:
             return
         self.statistik["aktiensplits"] += b.bot > 1e-9
         b.split(faktor, zeigt)
-        self.hoechst, self.liegt = self.hoechst * faktor, self.liegt * faktor
+        self.hoechst, self.liegt, self.grob = self.hoechst * faktor, self.liegt * faktor, max(1.0, self.grob * faktor)
         if yahoo_s:
             w.m.tages_faktor = w.m.faktor / faktor
             Uhr.wecker.append((Uhr.mono + yahoo_s, lambda: setattr(w.m, "tages_faktor", None)))
+        self.tick(2)                                        # der echte Bot sieht jede Minute nach, auch vor der Eroeffnung. Danach kann alles passieren
 
     def ein_tag(self, tag, nr):
         z, w, b, pr = self.z, self.w, self.w.b, self.pr
@@ -1114,8 +1116,9 @@ class Lauf:
         return bool(z.get("absicht") or z.get("notverkauf") or self.w.b.offen())
 
     def rest_erlaubt(self):
-        """So viele Stueck duerfen ohne Meldung liegen bleiben: unter 1 Euro, oder weniger, als sich mit den erlaubten Nachkommastellen verkaufen laesst"""
-        return max(self.rest_eur / self.w.b.kurs, 10.0 ** -self.w.b.stellen)
+        """So viele Stueck duerfen ohne Meldung liegen bleiben: unter 1 Euro, oder weniger, als sich mit den erlaubten Nachkommastellen verkaufen laesst.
+        grob: Ein Rest von vor einem Aktiensplit hat danach mehr Stueck bei gleichem Wert."""
+        return max(self.rest_eur / self.w.b.kurs, 10.0 ** -self.w.b.stellen * self.grob)
 
     def abweichung(self):
         """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Weniger als 0,00001 Stueck laesst

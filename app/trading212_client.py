@@ -364,6 +364,12 @@ class Trading212Client:
         """Stueckzahl auf die erlaubten Stellen ABrunden (Richtung null, das Vorzeichen bleibt)."""
         return _abrunden(menge, self.erlaubte_stellen(ticker))
 
+    def unverkaeuflich(self, ticker: str, menge: float) -> bool:
+        """So wenig, dass Trading 212 keine Order dafuer annimmt? Das gibt es nach einem Aktiensplit: Dann hat die Stueckzahl oft mehr Stellen als
+        erlaubt. True nur, wenn die erlaubten Stellen feststehen (aus einer Ablehnung gelernt oder gemessen). Sonst lohnt ein Versuch."""
+        stellen = self.erlaubte_stellen(ticker)
+        return (ticker in (self._stellen or {}) or ticker in self.STELLEN_GEMESSEN) and not _abrunden(menge, stellen)
+
     def _stellen_lernen(self, ticker: str, gesendet: float, fehler: Trading212ApiError) -> int:
         """Liest die erlaubten Stellen aus der Ablehnung ("invalid quantity precision 5"). Steht dort keine brauchbare Zahl,
         gilt eine Stelle weniger als gesendet."""
