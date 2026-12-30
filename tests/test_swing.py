@@ -6,6 +6,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import numpy as np
 import pandas as pd
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 from app.config import DEFAULT_SETTINGS
 from app.indicators import add_swing_indicators

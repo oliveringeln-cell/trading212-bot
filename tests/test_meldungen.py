@@ -5,6 +5,7 @@ import json, pathlib, sys, tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.main as m
 
 TMP = pathlib.Path(tempfile.mkdtemp(prefix="meldungen_test_"))

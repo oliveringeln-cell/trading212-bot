@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 from app import journal
 
 _OFFEN: dict = {}                                     # (Datei, Thread) -> Verbindung

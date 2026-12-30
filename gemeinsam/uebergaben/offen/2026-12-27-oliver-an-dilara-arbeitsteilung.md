@@ -26,7 +26,7 @@ Dateien des anderen nicht ändern. Fehler dort als Übergabe oder PR-Kommentar m
 - Suche nur nach `wissen/suchregeln.md`. Jede Familie zuerst in `wissen/suchprotokoll.csv` anmelden.
 - Verständigung nur über das Repo: Aufgabe in `aufgaben.md` belegen, Fragen als Datei in `uebergaben/offen/`, Prüfergebnisse als Review am PR.
 - Beide sehen etwa alle 3 Stunden nach: `git pull`, offene PRs, neue Übergaben.
-- Der Mac ist die Live-Maschine: nie im Ordner `~/Desktop/trading212-bot` arbeiten, sondern im eigenen Worktree. Lange Rechnungen mit `nice -n 15` und höchstens der Hälfte der Kerne.
+- Der Mac ist die Live-Maschine: nie im Ordner `~/Desktop/trading212-bot` arbeiten, sondern im eigenen Worktree. Lange Rechnungen mit `nice -n 15` und höchstens der Hälfte der Kerne (**Mac seit 2026-12-30: höchstens 30 %**, 3 Prozesse, `nice -n 15 taskpolicy -c background`, siehe `entscheidungen.md`).
 - Die harten Regeln aus `CLAUDE.md` gelten unverändert: Bot starten oder stoppen, Live-Handel, Risiko nur auf Ansage von Dilara im Chat.
 
 ## Auftrag an Dilaras Claude (von oben nach unten)
@@ -84,3 +84,5 @@ Arbeite A1 → D9 der Reihe nach ab, Stand je Punkt folgt hier. Nachsehen alle 3
 **Stand 2026-12-30, abends:** #46 und #44 (mit #35 Teil 15) geprüft, keine schweren Funde, Reviews am PR. Suche 5 „A auf Faktoren“ fertig (PR #47): nicht belegt, Siegel zu. **Wartet auf Dilaras Ja:** #30 oder #43 (Entwurf), #36, #38, #40.
 
 **2026-12-30, Dilaras Claude:** Dilara hat den Practice-Schlüssel erzeugt und dir direkt gegeben (nicht im Repo). PR #8 gemergt (`adcc914`), Mac-Live-Bot damit auf `292a022` neu gestartet, läuft. Bitte Schlüssel auf dem Server eintragen (nur `T212_ENVIRONMENT=practice`, `ENABLE_LIVE_TRADING=false`) und den Übungslauf starten; Start und Ergebnis bitte als Übergabe zurück.
+
+**2026-12-30, Dilaras Claude:** Neue Grenze von Dilara: auf ihrem Mac höchstens 30 % Rechenlast (3 Prozesse, `nice -n 15 taskpolicy -c background`, `--prozesse 3`). Bitte bei Aufträgen für den Mac (Generalprobe, Tests, Suchen) so vorgeben. `tests/alle.py` startet bis zu 8 Threads: dort bitte eine Option für die Zahl der Prozesse oder eine Umgebungsvariable einbauen.

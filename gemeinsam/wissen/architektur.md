@@ -38,7 +38,7 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
   tactics.py            Swing-Pullback (nutzt app/strategy/swing_pullback.py), Donchian-55, IBS-Reversal, Gap-Drift
   backtest.py, metrics.py   historischer Backtest, Kennzahlen, Gates
   suche/                Taktik-Suche mit Index-ETFs: python -m sim.suche daten | suche | pruefen | zufall | siegel | bericht. Regeln: suchregeln.md,
-                        Berichte: taktik-suche-1.md bis -6.md. Ab Suche 3 hat jede ihr eigenes Programm (runde3.py, runde4.py, runde6.py)
+                        Berichte: taktik-suche-1.md bis -10.md. Ab Suche 3 hat jede ihr eigenes Programm (runde3.py bis runde6.py, runde8.py bis runde10.py)
   aktien/               Suche mit Einzelaktien (backtest-aktien-2026-12-27.md), gegen/: Gegenrechnungen mit eigenem Code (gegenrechnung-*.md)
   uebung/               Zeugnis für den Übungslauf: rechnet jeden Tag und jede Order nach (uebungslauf.md)
   etf_papier.py         Papierkonten der ETF-Taktiken (A, H1, D), zielgewichte.py: ihre Regeln, A und H1 dieselben wie im Bot. Einmal am Abend:
@@ -102,6 +102,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 ## Trading-212-API: Erste ausgeführte Order im Übungskonto (gemessen 2026-12-30)
 Der Bot kaufte um 12:58 Uhr SXRVd_EQ zum Marktpreis:
 - **Tempo:** nach 1 Sekunde ausgeführt, nach höchstens 3 Sekunden im Depot, nach höchstens 4 in der Historie.
+- **Reihenfolge der Historie:** neueste Order zuerst (alle 11 Orders im Übungskonto).
 - **Kurs:** genau der Briefkurs von Xetra in dieser Minute (Spanne 2,6 Basispunkte). Also so, als hätte die Order wirklich an der Börse gelegen.
 - **Kosten:** `walletImpact.netValue` = Kurs × Menge, also keine Gebühr. `fxRate` = 1, `taxes` = leere Liste.
 - `fill.tradingMethod` = `OTC`. Ob das echte Konto genauso ausführt, ist offen.

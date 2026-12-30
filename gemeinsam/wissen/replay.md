@@ -8,7 +8,7 @@ Stand: 2026-12-29 · Auftrag Oliver · Code `sim/replay/`, Test `tests/test_repl
 - **Taktik:** Der echte Bot verdient damit nichts: im Mittel −1,7 % in zehn Jahren (je nach Tagesverlauf −4,9 bis +2,3 %, PF 0,97). Der Tages-Backtest zeigt für dieselbe Zeit +18 % (PF 1,38). Knapp die Hälfte des Abstands (10 von 24 R) kommt von schlechteren Kursen: Der Backtest kauft genau am Ausbruch, der Bot wartet nach der Eröffnung 30 Minuten und zahlt dann rund 0,5 % mehr. Der Rest sind andere Trades, das ist großteils Zufall.
 - **Code ohne Störungen:** In zehn Läufen über je zehn Jahre kein schwerer Regelbruch. Nur das Journal ist zu schön: Es zeigt im Mittel 7 € Gewinn, das Konto hat 17 € verloren.
 - **Code mit Störungen** (Netz weg, Neustart, Antwort verloren …), gemessen am 2026-12-29: Der Bot auf `main` verletzt in **135 von 380** Läufen eine wichtige Regel, in 123 davon sagt er nichts. Mit PR #30 sind es **7**, alle bei einem Netzausfall mitten im Kauf, und er meldet jeden selbst. Zahlen je Störungsart unten, die Ursachen stehen in der Fehlerliste.
-- **Empfehlung (nicht entschieden):** 1. PR #30 mergen, er enthält alle Behebungen. 2. Vor jedem Neustart mit neuem Bot-Code Störungsläufe rechnen. 3. Mit der Swing-Taktik kein echtes Geld. Das entscheidet Dilara.
+- **Empfehlung (nicht entschieden):** 1. PR #30 mergen, er enthält alle Behebungen (erledigt 2026-12-30 mit PR #43). 2. Vor jedem Neustart mit neuem Bot-Code Störungsläufe rechnen. 3. Mit der Swing-Taktik kein echtes Geld. Das entscheidet Dilara.
 - **Offen:** der ETF-Modus und ein Nachtlauf mit mehreren Tausend Störungen, siehe „Offen“.
 
 ## Starten

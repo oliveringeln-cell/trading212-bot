@@ -8,6 +8,7 @@ import itertools
 import time
 from datetime import datetime, timezone
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 from app.trading212_client import AccountCash, OrderResult, Position, Trading212ApiError
 
 

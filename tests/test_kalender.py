@@ -8,6 +8,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from dateutil.easter import easter
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 from app.kalender import (handelstage, letzter_handelstag_vor, ostersonntag, us_feiertage, us_offen, us_schluss, vorheriger_handelstag, xetra_offen,
                           xetra_schluss)
 
