@@ -55,6 +55,7 @@ Nach jedem Baustein wird verglichen:
 | 2026-12-29 | `3835d88` (PR #35) | kurz, ein Handelstag | Bot in Ordnung. Vier Prüfungen schlugen an, weil die Regie etwas Falsches erwartete (Mensch mit eigenen Stücken: Da fragt der Bot, statt zu buchen). Seitdem berichtigt |
 | 2026-12-29 | `3835d88` (PR #35) | kurz, zwei Handelstage | alles in Ordnung, noch mit den lockeren Prüfungen (siehe unten) |
 | 2026-12-30 | `daf02b2` (PR #35) | kurz, drei Handelstage | **alles in Ordnung**, mit den strengen Prüfungen: 72 Prüfungen, 8 Programmstarts, 54 Minuten |
+| 2026-12-30 | `17a026c` (PR #35), **Mac** (venv des Live-Bots, Python 3.14, numpy 1.26.4), Dilaras Claude | kurz, drei Handelstage | **alles in Ordnung**, Exit 0: 72 Prüfungen, 8 Programmstarts, 53 Minuten, eigener Worktree, `nice -n 15` |
 
 Gemessen in diesen Läufen: Verkauf eines Menschen nach 2 bis 3 Minuten ausgetragen, unbekannte Stücke nach 1 bis 2 Minuten gemeldet, Rückfrage nach 11 Minuten, Kill-Switch fertig nach 10 bis 47 Sekunden. Eine Order ohne Antwort fand der Bot nach einer Minute wieder. Anfragen an Trading 212: rund 4 in der Minute.
 

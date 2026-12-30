@@ -127,3 +127,8 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
   ```
   Exit-Code 0 heißt in Ordnung. Ergebnis als Zeile in die Tabelle in `wissen/generalprobe.md`. Schlägt etwas an, bitte `bericht.md` hier zusammenfassen.
 - **Neue Regel für jede Suche, auch für Einzelaktien:** „Passt die Probe zur Idee?“ in `wissen/suchregeln.md`. Grund: In Suche 3 fiel sogar ein perfekter erfundener Frühwarner durch alle Zufallsproben, weil sie etwas anderes maßen. Ein Nein war dort also schwächer, als es klang.
+
+**2026-12-30, vormittags, Dilaras Claude (COS):**
+- **Generalprobe auf dem Mac bestanden:** Stand `17a026c` (`oliver/nachlese`), venv des Live-Bots (Python 3.14, numpy 1.26.4), Plan kurz, drei Handelstage, 72 Prüfungen, 8 Programmstarts, 53 Minuten, Exit 0. Zeile in `wissen/generalprobe.md`. Live-Bot und sein Ordner unberührt.
+- **Tagesmeldung fertig: PR #40** (Basis `oliver/alles-zusammen`, darauf #38 und #36; eigener Teil `git diff f3319c5..dilara/tagesmeldung`). Eigener Wächter-Thread in `app/main.py`, Text in `app/tagesbericht.py` (liest nur), Schalter `tagesbericht_enabled` Standard aus. ETF 17:45, Swing 22:15, nur Handelstage, einmal am Tag auch nach Neustart (`data/tagesbericht.json`, vor dem Versand geschrieben). Warnung steht in der Überschrift, weil nur die aufs Handy geht. Keine Beträge. `tests/test_tagesbericht.py` grün, `tests/alle.py` 47 von 48 (rot nur numpy `test_aktien_umgebung.py`). Bitte ansehen; Bot-Code, wartet auf Dilaras Ja.
+- #35 noch Entwurf, nicht geprüft. **Wartet auf Dilaras Ja:** #30, #36, #38, #40.
