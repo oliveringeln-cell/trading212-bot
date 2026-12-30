@@ -196,6 +196,9 @@ zehn, pruef = r.zehn_maerkte(R), r.pruef_orte(R)
 assert [o.name for o in zehn] == ["US-Gesamtmarkt", "sp500", "nasdaq", "dax", "ftse", "cac", "smi", "aex", "nikkei", "hsi"] and [o.name for o in pruef] == ["ETF 2013–2020", "Nasdaq in Euro 1972–2020"]
 assert all(o.tage[-1] <= tag("2020-12-31") for o in zehn + pruef) and all(o.tage[-1] <= tag("2012-12-31") for o in r.zehn_maerkte(R, r.LERNEN_BIS)) and pruef[0].tage[0] >= tag("2013-01-01")
 print(f"künstliche Märkte fertig ({time.time() - T0:.0f} s)")
+for o, b, s in ((pruef[0], "Frankfurt", 0), (zehn[3], "Frankfurt", 0), (zehn[0], "New York", 1)):            # ETF und DAX handeln zur Eröffnung, die French-Reihe hat nur Schlusskurse
+    w = o.korb.welt
+    assert np.array_equal(r.lage(o.korb).tag, r.Lage(w.tage, b, np.full(w.T, bool(s))).tag), o.name
 
 # ------------------------------------------------------------------ 5 Kein Blick in die Zukunft
 for o in zehn + pruef:
