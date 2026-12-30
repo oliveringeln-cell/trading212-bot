@@ -1691,12 +1691,23 @@ def test_86_unvollstaendige_watchlist_und_fehlende_zeitzonen():
         MELDUNGEN.clear()
 
 
+def test_87_aktiensplit_drei_zu_zwei():
+    """Aus 2 Aktien zu 100 werden 3 zu 66,67. Auch das ist ein Aktiensplit: Journal und Stop ziehen mit. Sonst laege der Kurs unter dem alten Stop von 95, und
+    der Bot verkaufte 2 von 3 ohne Grund"""
+    b, e = position(2.0)
+    for o in b.stops(AAA):
+        o.update(status="CANCELLED", um=UHR.jetzt)
+    b.depot[AAA], b.titel[AAA]["kurs"] = [3.0, 66.67], 66.67
+    minuten(e, 3)
+    assert trade(e, AAA)["quantity"] == 3.0 and nah(trade(e, AAA)["stop_loss"], 95.0 / 1.5) and not verkauft(b), (verkauft(b), geschlossen(e))
+
+
 # ================================================================ Absturz
 def absturz(*a, **k):
     raise KeyboardInterrupt("Stromausfall")
 
 
-def test_87_absturz_nach_dem_eintrag_eines_teilverkaufs():
+def test_88_absturz_nach_dem_eintrag_eines_teilverkaufs():
     """Der Stop im Markt verkauft nur 1,2 von 2 Aktien. Der Bot traegt sie aus und stuerzt ab, bevor er den erledigten Stop vergisst. Nach dem Neustart
     liegt der Kurs unter dem Stop: Er verkauft die uebrigen 0,8. Zaehlte der alte Stop dabei noch einmal, gaelten sie als schon verkauft und laegen ohne
     Stop und ohne Eintrag im Depot"""
