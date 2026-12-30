@@ -13,6 +13,7 @@ Stand: 2026-12-30 · Auftrag Oliver · Gilt für beide Claudes. Aufteilung der A
 
 Schon verbraucht ist „Versiegelt“ für Index-Trend (H1, H1b), Dip-Kauf (H2), Turn-of-the-Month (H3), Swing, Donchian, IBS, Gap-Drift. Dort zählt als neuer Beleg nur noch der Papierhandel ab 2026-12-28.
 Seit 2026-12-30 gilt das auch für die **US-Branchen**: Familie J hat ihr Siegel geöffnet (`taktik-suche-4.md`). Eine spätere Branchen-Familie hat ab 2021 keinen unberührten Zeitraum mehr, dort zählt nur noch der Papierhandel ab ihrer Anmeldung.
+Seit 2026-12-30 gilt das auch für **Bitcoin neben Kandidat A** (`taktik-suche-8.md`). Im selben Lauf standen Gold, S&P 500 und Geldmarkt in diesem Platz daneben. Auch sie sind neben A ab 2021 nicht mehr unberührt.
 
 ## Ablauf je Familie
 1. **Anmelden:** Zeile in `suchprotokoll.csv`, bevor gerechnet wird: Idee, warum sie funktionieren sollte, Kosten.
@@ -22,6 +23,9 @@ Seit 2026-12-30 gilt das auch für die **US-Branchen**: Familie J hat ihr Siegel
    **Strenger für jede Familie, die nach dem 2026-12-27, 22:00 Uhr angemeldet wird:** besser als 99 % bei 4-Wochen-Stücken **und** besser als 95 % bei 12-Wochen-Stücken, je mindestens 1.000 Zufalls-Suchen. Gemeint sind die zwei Fassungen in `sim/suche/zufall.py`: 4 Wochen „mit Streckung“ (`zufall`), 12 Wochen „ohne Streckung“ (`zusatzprobe`, die strengere: Kandidat A kommt dort auf 20 statt 7 %). Grund: Mit jeder weiteren Familie steigt die Chance auf einen Zufallstreffer. Nach den ersten drei lag sie schon bei rund 14 %.
 5. **Siegel öffnen:** ein Lauf. Ergebnis ins Protokoll, auch wenn es schlecht ist. Danach wird an dieser Familie nichts mehr gedreht.
    **Strenger für jede Familie, die nach dem 2026-12-30 angemeldet wird:** Das Siegel geht nur auf, wenn der Kandidat bis 2020 auch **besser als Kandidat A** war. Das heißt: höherer Calmar als A 2013–2020 **und** in der langen Zeit bis 2020 (so weit die Daten reichen, A über dieselben Tage). Grund: Bei Familie J ging es auf, obwohl sie schon hinter A lag. Der Blick konnte an der Empfehlung nichts mehr ändern und hat die US-Branchen ab 2021 verbraucht. Das Programm prüft diese Bedingung noch nicht selbst, also vor dem Festschreiben im Bericht nachsehen („Vorab-Regel“).
+   **Zwei Regeln mehr für jede Familie, die nach dem 2026-12-30, 18:00 Uhr angemeldet wird** (Lehren aus Suche 8, `taktik-suche-8.md`):
+   - **Erst GitHub, dann öffnen.** Ein Siegel geht erst auf, wenn der Commit mit der festgeschriebenen Datei nach `git fetch` im Zweig auf GitHub liegt. Ist GitHub nicht erreichbar, bleibt es zu.
+   - **Bekannte Gewinner.** Stieg ein Markt 2013–2020 stärker als der Nasdaq-100 in Euro, haben wir ihn auch deshalb ausgesucht. Dann bleibt sein Siegel zu, außer der Kandidat liegt auch in neu gewürfelten Wochen mit nur 10 % Anstieg im Jahr im Mittel mindestens 0,1 Punkte im Monat vor A, und zwar in allen vier Rechnungen: Stücke von 4 und von 12 Wochen, je mit voller und mit halber Schwankung, Gleichlauf mit dem Nasdaq 0,4, je 1.000 Märkte (Vorbild: `sim/suche/runde8.py`). Die Hürde ist streng, denn das Würfeln zerstört auch echte lange Trends. „Zu“ heißt deshalb „nicht belegt“, dann zählt nur noch Papierhandel. Bitcoin wäre so zu geblieben.
 6. **Gegenrechnung** durch den anderen Claude, nur nach dem Regeltext, ohne den Code anzusehen.
 7. **Papierhandel.** Echtes Geld entscheidet Dilara.
 
@@ -61,5 +65,5 @@ Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil s
 - Zinsen auf nicht investiertes Geld werden nicht gerechnet (vorsichtig).
 
 ## Tests
-- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich`, `test_suche4.py --gruendlich` und `test_suche6.py`. Die beiden gründlichen brauchen auf Olivers PC je 9 bis 13 Minuten, der letzte gut eine.
+- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich`, `test_suche4.py --gruendlich`, `test_suche5.py`, `test_suche6.py` und `test_suche8.py`. Die beiden gründlichen brauchen auf Olivers PC je 9 bis 13 Minuten, die anderen höchstens zwei.
 - **Ohne `--gruendlich`** läuft die schnelle Fassung, ein bis zwei Minuten. Sie hat jede Art von Prüfung, aber weniger Varianten. Neue Suchen bitte genauso: ohne Angabe höchstens zwei Minuten.
