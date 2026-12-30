@@ -1,8 +1,13 @@
 """Tests für die dritte Runde der Taktik-Suche: Frühwarner aus anderen Quellen als dem Kurs (Marktbreite, Kreditklima, Angst-Kurve).
 Mitglieder zum Stichtag, Kennzahlen gegen einfache Nachrechnung, wann ist ein Wert bekannt, veränderte Zukunft ändert keine frühere
 Entscheidung, Zufallsproben ziehen Kurse und Warner gemeinsam, Verschiebe-Probe, Siegel.
-Künstliche Daten, kein Netzwerk, kein Broker.   Start:  python tests/test_suche3.py"""
+Künstliche Daten, kein Netzwerk, kein Broker.
+Start:  python tests/test_suche3.py                 schnelle Fassung, gut eine Minute: jede Art von Prüfung, aber mit weniger Stichtagen und Ziehungen
+        python tests/test_suche3.py --gruendlich    volle Fassung, 13 Minuten: alles, dazu Ablauf und Bericht für alle drei Familien. Nötig nach Änderungen in sim/suche
+Gemessen am 2026-12-30 auf Olivers PC. Muss mit numpy 1.26 und mit numpy 2 grün sein, Mac und PC haben verschiedene Versionen (fallen.md)."""
 import contextlib, io, os, pathlib, sys, tempfile, time, types
+GRUENDLICH = sys.argv[1:] == ["--gruendlich"]
+assert GRUENDLICH or not sys.argv[1:], "Erlaubt ist nur --gruendlich"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 T0 = time.time()
 TMP = pathlib.Path(tempfile.mkdtemp())
@@ -156,7 +161,7 @@ def von_hand(i):
     return z[-1][0], np.mean([y[1] for y in z]), np.mean([y[2] for y in z]), z[-1][3]
 
 
-for i in (1300, 1702, 1753, 2704, 5000):
+for i in (1300, 1702, 1753, 2704, 5000) if GRUENDLICH else (1300, 2704):     # Tag 2704: Vier Tage davor wechselt ein Mitglied
     x = von_hand(i)
     assert abs(K["breite200"][i] - x[0]) < 1e-9 and abs(K["breite50"][i] - x[1]) < 1e-9 and abs(K["hochtief10"][i] - x[2]) < 1e-9, (i, x, [K[n][i] for n in K])
 j1, j2 = (T.symbole.index(s) for s in ("T001", "T002"))
@@ -168,7 +173,19 @@ assert np.array_equal(breite._groesster(x, 252)[251:], np.lib.stride_tricks.slid
 breite._CACHE["titel"], breite.mitgliederliste = T, lambda db=None: (wechsel, HEUTE)
 ab = breite.abdeckung(T, ZEITEN)
 assert ab.loc[2005, "liste"] == N - 4 and abs(ab.loc[2015, "anteil"] - 100 * (N - 4) / 500) < 0.01
-print("OK 2: Marktbreite gleich der Nachrechnung Titel für Titel, kurze Lücken überbrückt, lange nicht, Ausschüttungen zählen mit")
+C, D = (pd.DataFrame({s: KURSE[s][x] for s in T.symbole}).reindex(k) for x in ("close", "dividende"))
+C, drin, geht = C.ffill(limit=5), pd.DataFrame(True, index=k, columns=T.symbole), [f"T{j:03d}" for j in (11, 21, 31, 41)]
+for i, s, raus in zip((900, 1800, 2700, 3600), ("T010", "T020", "T030", "T040"), geht):
+    drin.loc[drin.index[:i], s], drin.loc[drin.index[i:], raus] = False, False
+tr = C * ((C + D.fillna(0.0)) / C).cumprod()
+mitte = tr.rolling(200).mean()
+zaehlt = mitte.notna() & drin
+ueber, zahl = (tr > mitte) & zaehlt, zaehlt.sum(axis=1)
+quote = lambda x: ueber[x].sum(axis=1) / zaehlt[x].sum(axis=1)
+d = 100 * (quote([s for s in T.symbole if s not in geht]) - quote(geht))                         # wer bis heute dabei ist, gegen die später Ausgeschiedenen
+y = pd.DataFrame(dict(mit_kursen=zahl, anteil=zahl / 5, unterschied=d, fehler=(1 - zahl / 500) * d.abs()))[zahl >= 100].groupby(lambda q: q.year).mean()
+assert list(ab.index) == list(y.index) and np.allclose(ab[list(y)], y, rtol=1e-9, equal_nan=True) and y["fehler"].max() > 5, (ab, y)
+print("OK 2: Marktbreite und geschätzter Fehler durch fehlende Firmen gleich der Nachrechnung, kurze Lücken überbrückt, lange nicht, Ausschüttungen zählen mit")
 
 # ------------------------------------------------------------------ 3 Kreditklima und Angst-Kurve gegen pandas, und wann ein Wert bekannt ist
 mk, gk = warner.maerkte("kreditklima", R), warner.maerkte("angstkurve", R)
@@ -265,7 +282,7 @@ def unterschiede(stichtag):
     return vorher, nachher
 
 
-for stichtag in ("2002-07-24", "2008-10-13", "2016-02-11"):
+for stichtag in ("2002-07-24", "2008-10-13", "2016-02-11") if GRUENDLICH else ("2008-10-13",):
     vorher, nachher = unterschiede(stichtag)
     assert vorher == 0 and nachher > 1000, (stichtag, vorher, nachher)      # vorher nichts, danach fast alles: Der Test ist nicht blind
 # Gegenprobe: Wer den Warner heimlich vom selben Tag nimmt oder den Verzug von FRED vergisst, fällt auf
@@ -395,7 +412,7 @@ p = {}
 for wissen in (True, False):
     X = eingebaut(wissen)
     Q = V.quelle(X, "verschiebung")
-    p[wissen] = zufall.p_wert(suche.durchlauf(V, X, None)["statistik"], [suche.durchlauf(V, Q.mische(np.random.default_rng([2, i])), None)["statistik"] for i in range(39)])
+    p[wissen] = zufall.p_wert(suche.durchlauf(V, X, None)["statistik"], [suche.durchlauf(V, Q.mische(np.random.default_rng([2, i])), None)["statistik"] for i in range(39 if GRUENDLICH else 19)])
 assert p[True] <= 0.05 < p[False], p
 print(f"OK 7: Verschiebe-Probe lässt Kurse und Verlauf der Warnungen ganz. Hellseher p = {p[True]:.3f}, Warner ohne Wissen p = {p[False]:.2f}")
 
@@ -442,6 +459,20 @@ from sim.suche import __main__ as befehle
 
 def ohne_prozesse(familie, n, art, prozesse, ab=0, melde=None, sichern=None):
     return [zufall._ein_lauf((familie, i, art)) for i in range(ab, ab + n)]
+
+
+def konto_von_hand(ziele, nacht, tagsueber):
+    """Ein Konto mit einem ETF, Tag für Tag. Jeder Kauf und jeder Verkauf kostet 0,05 %, unter 10 Punkten Abstand zum Ziel wird nicht gehandelt."""
+    bar, drin, out = 1.0, 0.0, []
+    for z, vorher, nachher in zip(ziele, nacht, tagsueber):
+        drin *= vorher                                                                                               # Wert zum Handelskurs dieses Tages
+        weg = z * (bar + drin) - drin
+        if abs(weg) > 0.1 * (bar + drin) or z == 0 < drin:
+            weg = min(weg, bar / 1.0005)
+            bar, drin = bar - weg - 0.0005 * abs(weg), drin + weg
+        drin *= nachher
+        out.append(bar + drin)
+    return out
 
 
 def vorwarnung_von_hand(f, t):
@@ -494,23 +525,24 @@ def warntage_von_hand(f, t):
 
 
 zufall.laeufe = ohne_prozesse
-for f in (F, H, V):
+for f in (F, H, V) if GRUENDLICH else (V,):
     assert befehle.main(["suche", f.name]) == 0 and befehle.main(["pruefen", f.name]) == 0 and protokoll.zaehle(f.name) == len(ALLE[f.name])
     for schalter in ([], ["--zusatzprobe"], ["--verschiebung"], ["--vertauschung"]):
         assert befehle.main(["zufall", f.name, "--n", "3", *schalter]) == 0
     zu = protokoll.lade(f.name, "zufall")
     assert set(zu) == set(zufall.ART) and len({x["laeufe"][0]["statistik"] for x in zu.values()}) == 4 and not all(zufall.urteil(f.name, zu).values())
-    text = runde3.text(f, R)
-    assert not any(x in text for x in ("nan", "2021", "2022", "2023")) and text.count("| breite" if f is F else "| angst" if f is V else "| aufschlag") >= 12
+    text = runde3.text(f, R) if GRUENDLICH else None                                                                  # der Bericht rechnet Minuten. Seine Zahlen prüft auch die schnelle Fassung
+    assert text is None or not any(x in text for x in ("nan", "2021", "2022", "2023")) and text.count("| breite" if f is F else "| angst" if f is V else "| aufschlag") >= 12
     pr = protokoll.lade(f.name, "pruefen")
     t, korb = bs.aus_json(pr["gewaehlt"]), f.handel(R)
-    x = pruefung.konto(bs.gewichte(t, korb), korb, *pruefung.PRUEFEN, 0.10)
+    x, s = pruefung.konto(bs.gewichte(t, korb), korb, *pruefung.PRUEFEN, 0.10), rechner.zeitraum(korb.welt.tage, *pruefung.PRUEFEN)
+    assert np.allclose(x["_konto"], konto_von_hand(*(y[s, korb.kern] for y in (bs.gewichte(t, korb), korb.welt.on, korb.welt.idt))), rtol=1e-9) and x["verkaeufe"] > 0
     ba = runde3.besser_als_a(f.name, t, R)
-    assert abs(ba[runde3.ECHT][0] - x["calmar"]) < 1e-12 and f"| gewählte Regel | {runde3._k(x)}" in text
+    assert abs(ba[runde3.ECHT][0] - x["calmar"]) < 1e-12 and (text is None or f"| gewählte Regel | {runde3._k(x)}" in text)
     y = runde3.verschobene_regel(f.name, t, R, n=20)
     lang = list(ba.values())[1]
     assert abs(y["echt"] - lang[0]) < 1e-9 and abs(y["a"] - lang[1]) < 1e-12 and 0 <= y["so_gut"] <= 1            # gleiche Zahl auf zwei Wegen
-    assert (f"Vorab-Regel: {'JA' if ba[runde3.ECHT][2] and lang[2] else 'NEIN'}") in text
+    assert text is None or f"Vorab-Regel: {'JA' if ba[runde3.ECHT][2] and lang[2] else 'NEIN'}" in text
     q, a13 = np.array([x["calmar"] for x in runde3.alle_varianten(f, R)]), np.array([ba[runde3.ECHT][1], lang[1]])    # alle Varianten gegen A, einzeln gerechnet
     q = 1 + (q - a13) / abs(a13)
     y = runde3.alle_verschoben(f, R, n=9)
@@ -534,7 +566,7 @@ puffer = io.StringIO()
 with contextlib.redirect_stdout(puffer):
     assert befehle.main(["zufall", "trend_schwankung", "--n", "3", "--verschiebung"]) == 1
 assert "keinen Frühwarner" in puffer.getvalue()                                                                    # ohne Warner nichts zu verschieben
-print("OK 9: Suche, Gates, alle vier Zufallsproben, Bericht und Siegel laufen über die Befehle, Vergleich mit A stimmt mit dem Rechner überein")
+print(f"OK 9: Suche, Gates, alle vier Zufallsproben{', Bericht' if GRUENDLICH else ''} und Siegel laufen über die Befehle, das Konto stimmt samt Kosten mit der Rechnung von Hand überein")
 
 # ------------------------------------------------------------------ 10 Kurse früherer Mitglieder: nur bis Ende 2020, nichts zweimal holen
 abrufe = []
@@ -559,12 +591,13 @@ y = pd.Series(np.log(SP.close), index=kalender(SP.tage))
 kommt = (y.shift(-40) - y).fillna(0.0).reindex(null.index, method="ffill").fillna(0.0)
 assert np.allclose(np.log(eins / null), -kommt, atol=1e-12) and null.equals(anders) and not np.allclose(null, fremd) and null.index[-1] <= pd.Timestamp("2020-12-31")
 assert eichung.erfunden(R, 3, 1.0, roh)("^VIX").equals(roh("^VIX"))
-x = eichung.ein_fall((0, 4.0, 2))
-assert quellen.lies_forschung is roh and set(x["p"]) == set(eichung.GRENZE) and all(1 / 3 <= y <= 1 for y in x["p"].values()) and len(x["besser"]) == 2
+if GRUENDLICH:
+    x = eichung.ein_fall((0, 4.0, 2))
+    assert quellen.lies_forschung is roh and set(x["p"]) == set(eichung.GRENZE) and all(1 / 3 <= y <= 1 for y in x["p"].values()) and len(x["besser"]) == 2
 x = dict(stufe=2.0, gates=1, p=dict(zufall=1 / 60, zusatzprobe=0.05, verschiebung=0.06), besser=[True, True], p_zusatz=0.04, calmar=[1.2, 1.4])
 x = eichung.tabelle([x, {**x, "p": {**x["p"], "verschiebung": 0.05}}, {**x, "stufe": 0.0, "gates": 0, "besser": [True, False]}]).split("\n")
 assert x[2].startswith("| 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 1 |") and x[3].startswith("| 2 | 2 | 2 | 2 | 2 | 1 | 1 | 2 | 1 | 2 | 1.20 / 1.40 |")
 print("OK 11: Erfundene Warner für die Eichung: Stufe 0 weiß nichts von der Zukunft, Stufe 1 genau den Verlust der nächsten 40 Tage")
 
 assert "app.trading212_client" not in sys.modules
-print(f"\nALLE TESTS DER DRITTEN RUNDE BESTANDEN ({time.time() - T0:.0f} s)")
+print(f"\nALLE TESTS DER DRITTEN RUNDE BESTANDEN ({'volle' if GRUENDLICH else 'schnelle'} Fassung, {time.time() - T0:.0f} s)")

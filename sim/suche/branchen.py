@@ -215,17 +215,17 @@ def auswahl(p: dict, korb: Korb, i: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     gestern = np.maximum(i - 1, 0)
     da = np.array([c == "branche" for c in w.klassen]) & korb.aktiv & w.da[i] & w.da[gestern] & (i > 0)[:, None]
     M = staerke(w, p["monate"])[i]
-    gut = da & np.isfinite(M)
+    gut = np.logical_and(da, np.isfinite(M))                                    # nicht `da & …`: Mit altem numpy unter Python 3.14 überschriebe das da (fallen.md)
     if p["filter"] == "branche":
         gut &= _spalten(w, "trend200", lambda k: trend(w, k, 200))[i] > 0
     plaetze = np.minimum(p["anzahl"], np.maximum(da.sum(1), 1))[:, None]
     rang = np.argsort(np.argsort(-np.where(gut, M, -np.inf), axis=1, kind="stable"), axis=1, kind="stable")
-    nimm = gut & (rang < plaetze)
+    nimm = np.logical_and(gut, rang < plaetze)                                  # ebenso: gut wird mit zurückgegeben
     W = nimm / plaetze
     with np.errstate(invalid="ignore", divide="ignore"):
         if p["gewichtung"] == "risiko":
             s = _spalten(w, "schwankung63", lambda k: schwankung(w, k, 63))[i]
-            kehr = np.where(nimm & (s > 0), 1 / s, 0.0)
+            kehr = np.where(np.logical_and(nimm, s > 0), 1 / s, 0.0)            # ebenso: nimm kommt gleich noch einmal
             W = np.where(nimm, kehr / np.maximum(kehr.sum(1, keepdims=True), 1e-300), 0.0) * W.sum(1, keepdims=True)
         if p["bremse"] == "an":
             s = _spalten(w, "schwankung20", lambda k: schwankung(w, k, 20))[i]

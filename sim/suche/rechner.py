@@ -125,7 +125,8 @@ def lauf_selten(on, idt, tage, ziele, schwelle, kosten: float = KOSTEN, gehandel
     c2 = kosten / 200.0
     h = np.broadcast_to(np.asarray(schwelle, float), (V,))[:, None]
     schluss = np.cumprod(on * idt, axis=0)
-    handel = schluss / idt                                                  # Kurs, zu dem an diesem Tag gehandelt wird
+    handel = np.divide(schluss, idt)                                        # Kurs, zu dem an diesem Tag gehandelt wird. Nicht `schluss / idt`: Mit altem
+    #                                                                         numpy unter Python 3.14 stünden danach auch in schluss Handelskurse (fallen.md)
     stueck, bar = np.zeros((V, K)), np.ones(V)
     E, umsatz, verk = np.ones((T, V)), np.zeros(V), np.zeros(V, int)
     for j, t in enumerate(tage):
