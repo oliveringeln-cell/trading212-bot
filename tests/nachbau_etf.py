@@ -240,7 +240,7 @@ class Yahoo:
                 del tage[k], werte[k]
         if z.random() < p.get("nan", 0):
             werte[-1 - z.randrange(3)] = float("nan")
-            if symbol == NDX and wahr.hour >= 12:
+            if symbol == NDX and berlin(time.time() + 60).hour >= 12:       # nach der Uhr des PCs, die kann vorgehen
                 self.luecke = wahr.date()
         if z.random() < p.get("unsinn", 0):
             werte[-2 - z.randrange(10)] *= z.choice([0.01, 0.1, 10, 100, 0, -1])
@@ -1085,7 +1085,9 @@ class Lauf:
         spielraum = max(1e-5, 0.002 * max(self.w.journal, 0), rest if self.rest_eur > 1 or not self.w.journal else 0.0)
         # der Kurs beim Austragen war evtl. etwas anders. Nicht self.pr fragen: Das ist im Ausklang leer, der Rest von vorher liegt dann noch da
         ohne_frage = 1.05 / self.w.b.kurs if PROFILE[self.profil].get("mensch") else 0.0
-        return diff if not -spielraum <= diff <= max(spielraum, self.liegt + 1e-5, ohne_frage) else 0.0
+        # bis 0,2 % duldet der Bot, ohne zu fragen. Verkauft er danach einen Teil, ist derselbe Rest im Verhaeltnis groesser
+        geduldet = 0.002 * self.hoechst if self.klein and self.w.journal else 0.0
+        return diff if not -max(spielraum, geduldet) <= diff <= max(spielraum, self.liegt + 1e-5, ohne_frage) else 0.0
 
     def nachgekauft_umbuchen(self, diff):
         """Ein Mensch hat Stuecke des Bots verkauft und danach gekauft. Der Bot traegt den Verkauf aus und haelt die neuen fuer die des

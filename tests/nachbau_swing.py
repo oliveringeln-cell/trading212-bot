@@ -846,6 +846,9 @@ def lebendig():
         b.kurs_setzen(x, (n.KURS[x] + n.SETUP[SYM[x]].stop) / 2)
     b.kurs_setzen(t, n.KURS[t])
     WELT.schlafen(420)
+    if b.besitz[t]["bot"] <= 1e-4 and "steht noch in data/eigene_bestaende.json" in str((S.e.state.last_signals.get(t) or {}).get("reason")):
+        eigene_schreiben()                                      # er hat seine Stuecke laengst verkauft und liest jetzt im Dashboard, woran es liegt
+        WELT.schlafen(420)
     if b.besitz[t]["bot"] <= 1e-4 and S.e.state.status.name == "DAILY_LIMIT":
         S.zaehler["not_aus"] += 1
         return
