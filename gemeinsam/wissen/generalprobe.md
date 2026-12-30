@@ -16,7 +16,7 @@ Auf dem Mac nicht aus dem Ordner starten, in dem der echte Bot läuft, sondern a
 
 | Angabe | Bedeutung |
 |---|---|
-| `--stand` | der Commit oder Branch, der geprüft wird. Er kommt in einen eigenen Ordner, der eigene Arbeitsordner bleibt, wie er ist. Er muss den ETF-Modus kennen: `main` erst nach dem Merge von PR #30, bis dahin `origin/oliver/nachlese` |
+| `--stand` | der Commit oder Branch, der geprüft wird. Er kommt in einen eigenen Ordner, der eigene Arbeitsordner bleibt, wie er ist. Er muss den ETF-Modus kennen: `main` erst nach dem Merge von PR #43, bis dahin `origin/oliver/uebungsbot-stand` |
 | `--plan kurz` | bis zu drei Handelstage. Die Uhr des Bots wird verstellt: Er glaubt, es sei 10:02 Uhr an einem der letzten 15 Handelstage. Die Regie nimmt die letzten drei, an denen die Taktik kaufen wollte. Die Kurse sind die heutigen |
 | `--plan tag` | ein Handelstag in echter Zeit. Geht nur an einem Handelstag und nur vor 9:10 Uhr los. Mit `--bis-abend` läuft er bis 17:40 statt bis 14:10 Uhr |
 | `--ab 08:50` | wartet bis zu dieser Uhrzeit, heute oder morgen |
@@ -61,6 +61,9 @@ Nach jedem Baustein wird verglichen:
 | 2026-12-30 | `c0152d3`, **Ubuntu 24.04** (Rechner von GitHub, gleiches System wie der Server, Python 3.12) | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 53 Minuten |
 | 2026-12-30 | `8acf219` (PR #30, #35, #36, #38, #40 zusammen, Probe-Merge), Windows | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 54 Minuten |
 | 2026-12-30 | `abc847a` (wie oben, #35 jetzt mit `4fcce84`), Windows. Gleicher Bot-Code wie `39d020c`, der Stand für den Übungslauf (PR #43) | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 55 Minuten |
+| 2026-12-30 | `1cadc76`, `bdaa004` und `d5d6ed8` (wie oben, #35 mit Teil 15, 17 und 18), Windows | kurz, drei Handelstage | dreimal **alles in Ordnung**: je 72 Prüfungen, 8 Programmstarts, 56 Minuten |
+| 2026-12-30 | `f5f655a` (wie oben, #35 mit Teil 19), Windows. Gleicher Bot-Code wie `61d7541`, **der fertige Stand von PR #43** | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 56 Minuten |
+| 2026-12-30 | `39d020c` (PR #43, Stand vom Morgen), Windows | **ein Handelstag in echter Zeit**, 8:50 bis 14:12 Uhr | **alles in Ordnung**: 54 Prüfungen, 5 Programmstarts. Vor 9:15 kein Handel, Kauf um 9:20 Uhr, danach in fünf Stunden keine einzige unerwünschte Order |
 
 Gemessen in diesen Läufen: Verkauf eines Menschen nach 2 bis 3 Minuten ausgetragen, unbekannte Stücke nach 1 bis 2 Minuten gemeldet, Rückfrage nach 11 Minuten, Kill-Switch fertig nach 10 bis 47 Sekunden. Eine Order ohne Antwort fand der Bot nach einer Minute wieder. Anfragen an Trading 212: rund 4 in der Minute.
 
@@ -74,10 +77,25 @@ Ein Prüf-Agent hat ihr am 2026-12-29 absichtlich kaputte Bots vorgesetzt. Mehre
 | nach dem Kauf scheitert jeder Durchlauf | nach dem ersten Neustart kein Durchlauf ohne Fehler |
 | vergisst die Pause beim Neustart, sendet eine Order ohne Antwort blind noch einmal, der Kill-Switch lässt ein Drittel liegen | alle drei gefunden: nicht mehr pausiert, zwei Orders statt einer, Rest im Depot |
 
+## Umstieg vom alten auf den neuen Stand (Swing-Modus)
+Am 2026-12-30 einmal geprobt, weil der Live-Bot auf dem Mac genau diesen Weg geht. Der alte Stand (`292a022`) lief gegen das nachgebaute Trading 212, wurde beendet, bekam den neuen Code (`f5f655a`) in denselben Ordner und startete wieder. Danach ein zweiter Neustart, zurück auf den alten Stand und wieder vor.
+
+| Fall | Ergebnis |
+|---|---|
+| Kein offener Trade, so steht das Konto auf dem Mac zurzeit | **alles in Ordnung**, 36 Prüfungen, keine einzige Order |
+| Ein offener Trade mit Stop-Order bei Trading 212, die US-Börse ist gerade offen | **alles in Ordnung**, 36 Prüfungen: Der Stop bleibt liegen, kein zweiter kommt dazu |
+
+Nach jedem der fünf Starts wurde verglichen: Programm läuft, Status „läuft“, keine Sperre, alle Seiten des Dashboards antworten, keine neue und keine stornierte Order, gleicher Bestand, gleiches Journal, gleiche Einstellungen. Neu sind nur die Werte für ETF-Modus und Tagesmeldung, die im Swing-Modus nichts tun.
+
+Im Ordner `data/` legt der neue Code `konto.json` (mit Kopie `.bak`), `tagesstart.json` und `equity_guard.json.bak` an. Nicht löschen. Der alte Code stört sich nicht daran, der Rückweg geht also jederzeit.
+
+Grenzen: Windows statt Mac, je Start nur zweieinhalb Minuten, nachgebautes Trading 212.
+
 ## Grenzen
 - Das nachgebaute Trading 212 antwortet so, wie wir die Schnittstelle gemessen haben (`architektur.md`). Verhält sich die echte anders, merkt es die Probe nicht. Das zeigt erst das Übungskonto.
 - Sie spielt nur, wenn die Taktik kaufen will. Liegt der Nasdaq längere Zeit unter allen Durchschnitten, meldet sie „nicht spielbar“. Findet sie weniger als drei passende Tage, steht im Bericht, was nicht geprüft ist.
 - Die Sperre von Trading 212 gilt für das Programm selbst, nicht für die kleinen Prozesse, die Kurse abrufen. Die fragen nur Yahoo und bekommen weder die Adresse noch einen Schlüssel.
 - Depot und Historie zeigen eine Ausführung hier nach 2 und 4 Sekunden. Im Übungskonto waren es bei der ersten Order höchstens 3 und 4 Sekunden (2026-12-30).
 - Nur der ETF-Modus. Der Swing-Modus hat dafür den Replay (`replay.md`).
+- Zwischen 9:00 und 9:20 Uhr nicht mit `--plan kurz` starten: Yahoo zeigt dann noch keinen Kurs von heute, und die Probe bricht ab.
 - Bei `--plan kurz` ist nur die Uhr des Bots verstellt. Pausen und Zeitgrenzen sind echt.

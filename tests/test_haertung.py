@@ -9,6 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import pandas as pd
 from datetime import date, datetime, timezone
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 import app.risk_manager as rm
 from app.config import load_shared_settings

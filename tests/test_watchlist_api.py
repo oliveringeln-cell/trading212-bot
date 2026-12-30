@@ -8,6 +8,7 @@ sys.path.insert(0, str(ROOT))
 
 from fastapi.testclient import TestClient
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.config as cfg
 import app.main as main
 

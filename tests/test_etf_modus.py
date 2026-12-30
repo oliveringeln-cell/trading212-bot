@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import pandas as pd
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 import app.bot_engine as be
 from app import etf_modus as em, journal, risk_manager
 from app.config import DEFAULT_SETTINGS
