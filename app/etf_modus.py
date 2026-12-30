@@ -242,11 +242,12 @@ class EtfModus:
         frei = False: Der Bot-Thread haengt noch in einer Order. Dann wird nichts geklaert, nur verkauft. Er holt den Rest spaeter nach."""
         betroffen, grund, runden, bis = {a["ticker"] for a in self._offene() if a["art"] == "VERKAUF"}, {}, 0, be.time.monotonic() + KILL_GEDULD_S
         self._aufgegeben = {}
-        knapp: dict[str, float] = {}               # siehe _not_mengen
         if frei:
             if not self._offene():
                 self._vergessene_suchen({}, settings, not_aus=True)
             self._abwarten(settings)
+        # siehe _not_mengen. Laeuft ein Verkauf vom letzten Druck noch und war der Titel dabei knapp, ist er es auch jetzt
+        knapp = {a["ticker"]: zahl(a["knapp"]) for a in self._offene() if zahl(a.get("knapp")) is not None}
         while runden < KILL_RUNDEN:
             mengen, pos, fehlt = self._not_mengen(settings, knapp)
             betroffen |= {tk for tk, q in self._not_bestand().items() if q > 0}
@@ -319,14 +320,15 @@ class EtfModus:
         """({Titel: Stueck, die der Kill-Switch jetzt verkaufen soll}, Depot, fehlt dort noch etwas?). Das ist der Bestand des Bots ohne
         Verkaeufe, die schon unterwegs sind, nie mehr. Fehlt der Titel im Depot ganz, wird trotzdem gesendet: Das koennte ein Aussetzer
         sein, und was nicht da ist, lehnt der Broker ab. Hat der Bot schon vorher nach fehlenden Stuecken gefragt, gilt dann das Depot von
-        damals. Eine Order ueber mehr traefe Stuecke eines Menschen, oder der Broker lehnte sie ganz ab. War es damals ganz leer, zaehlt das nur,
-        wenn der Mensch danach eigene_bestaende.json gespeichert hat: Dann stimmte es wohl, und was seitdem da liegt, gehoert ihm.
+        damals. Eine Order ueber mehr traefe Stuecke eines Menschen, oder der Broker lehnte sie ganz ab. War es damals ganz leer oder kommt es seit drei
+        Durchlaeufen leer an, zaehlt das nur, wenn der Mensch nach der Frage eigene_bestaende.json gespeichert hat: Dann stimmt es wohl, und was
+        da liegt, gehoert ihm.
         Zeigt das Depot ohne die eigenen Stuecke des Menschen weniger, wird erst nur das verkauft. Der Titel ist dann `knapp`: Entweder
         hinkt die Anzeige einem Kauf hinterher, oder ein Mensch hat Stuecke des Bots verkauft. Ab da kann in der Zahl auch der eigene
         Verkauf fehlen. Noch einmal gesendet wird deshalb erst, wenn sich die Zahl bewegt hat und genau zum Journal passt. Sonst gingen
         dieselben Stuecke zweimal raus, das zweite Mal auf Kosten des Menschen.
         Laeuft ein Verkauf, waehrend der Bot auf die Antwort nach fehlenden Stuecken wartet, zaehlt nur, was danach sicher noch da ist (`uebrig`).
-        knapp: {Titel: Stueck im Depot beim letzten Verkauf dieses Laufs}"""
+        knapp: {Titel: Stueck im Depot beim letzten Verkauf dieses Laufs, oder des letzten, solange dessen Verkauf noch laeuft}"""
         pos, unterwegs, bestand = {}, self.unterwegs(), self._not_bestand()
         if not bestand and not unterwegs:
             return {}, pos, False                  # nichts zu tun, dann auch keine Anfrage
@@ -352,12 +354,15 @@ class EtfModus:
                     knapp[tk] = im_depot if menge > 0 else knapp.get(tk, im_depot)
             elif tk in knapp:
                 menge = 0.0
-            elif self.st.get("frage") == tk and ((zahl(self.st.get("frage_depot")) or 0.0) > 0      # 0: Das Depot kommt schon laenger leer an
-                                                 or self.st.get("frage_datei") != [eigene.get(tk, 0.0), self.e._eigene_gespeichert()]):
-                damals = zahl(self.st.get("frage_depot")) or 0.0
-                menge = min(soll, damals - eigene.get(tk, 0.0) - laeuft)
-                if menge > 0:
-                    knapp[tk] = damals
+            elif self.st.get("frage") == tk:
+                damals, (mal, weg) = zahl(self.st.get("frage_depot")) or 0.0, self._fehlt_seit.get(tk, (0, 0.0))
+                gespeichert = self.st.get("frage_datei") != [eigene.get(tk, 0.0), self.e._eigene_gespeichert()]      # nach der Frage
+                if gespeichert and mal >= 3 and weg > stueck - GENAU:
+                    damals = 0.0
+                if damals > 0 or gespeichert:
+                    menge = min(soll, damals - eigene.get(tk, 0.0) - laeuft)
+                    if menge > 0:
+                        knapp[tk] = damals
             mengen[tk] = max(menge, 0.0)
             fehlt = fehlt or (tk in knapp and (soll - mengen[tk]) * self._letzter_kurs(tk) >= MINDESTWERT)
         return mengen, pos, fehlt
@@ -366,6 +371,7 @@ class EtfModus:
         """Sendet einen Verkauf des Kill-Switch. Rueckgabe: Grund, wenn sicher nichts rausging, sonst leer. knapp: siehe _not_mengen"""
         kurs = float(getattr(p, "current_price", 0.0) or 0.0) or self._letzter_kurs(tk)
         a = self._neue_absicht("VERKAUF", None, tk, stueck, kurs, p, None, NOTVERKAUF, 0.0)
+        a["knapp"] = knapp.get(tk)
         self.st["notverkauf"] = [*(self.st.get("notverkauf") or []), a]
         self._speichern(pflicht=False)
         grund = ""
@@ -736,8 +742,8 @@ class EtfModus:
             sicher = self._sicher_seine(tk, depot, eigene) if aktiv else None
             if n < FRAGE_NACH:                     # Seinen letzten Kauf zeigt die Historie vielleicht noch nicht: nicht mehr, als bei der Frage davor sicher war
                 datei = self.st.get("frage_datei")
-                damals = zahl(datei[0]) if isinstance(datei, list) and datei else None
-                sicher = None if None in (sicher, stand, damals) else min(sicher, max(stand - damals, 0.0))
+                damals = zahl(datei[0]) if isinstance(datei, list) and datei else None      # War das nichts, kam wohl das Depot leer an: noch abwarten
+                sicher = None if None in (sicher, stand, damals) or stand <= damals else min(sicher, stand - damals)
             if sicher is not None:
                 self._sicher[tk] = sicher
             if eigene:
@@ -1477,6 +1483,9 @@ class EtfModus:
         self._gebucht = [*self._gebucht[-9:], (be.time.monotonic(), tk, stueck if kauf else -stueck)]
         if not a["order_id"] and not self.e.dry_run:
             self.st["ohne_id"] = [*(self.st.get("ohne_id") or [])[-9:], a]      # siehe _bekannte_ids. Gespeichert wird gleich danach
+        damals = zahl(self.st.get("frage_depot")) or 0.0
+        if not kauf and self.st.get("frage") == tk and damals > 0:      # was der Bot seit der Frage selbst verkauft hat, liegt nicht mehr da
+            self.st["frage_depot"] = max(damals - stueck, 0.0)
         for x in self._offene():               # laufen noch andere Orders in diesem Titel, faengt deren Rechnung beim neuen Stand an
             if x is not a and x["ticker"] == tk:
                 x["journal_vorher"] += stueck if kauf else -stueck
