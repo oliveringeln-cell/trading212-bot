@@ -1865,12 +1865,67 @@ def test_96_mensch_verkauft_im_selben_moment_fast_alles():
     assert trade(e, AAA)["quantity"] == b.menge(AAA) == 1.0 and [-o["quantity"] for o in b.stops(AAA)] == [1.0], (trade(e, AAA), b.stops(AAA))
 
 
+def test_97_von_hand_verkauft_und_gleich_danach_der_kill_switch():
+    """Der Mensch verkauft eine der 2 Aktien des Bots in zwei Orders zu 100 und 101 und drueckt gleich danach den Kill-Switch. Der verkauft die andere. Im Journal
+    steht die erste mit dem echten mittleren Kurs von 100,50 und nicht mit dem, der beim Kill-Switch galt"""
+    b, e = position(2.0)
+    minuten(e, 1)
+    mensch(b, -0.5), mensch(b, -0.5)
+    UHR.vor(seconds=5)
+    b.titel[AAA]["kurs"] = 90.0
+    r = e.kill()
+    zeilen = sorted((t["exit_price"], t["quantity"], t["exit_price_source"]) for t in geschlossen(e))
+    assert zeilen == [(90.0, 1.0, "broker"), (100.5, 1.0, "broker")] and not b.depot and not r["errors"], (zeilen, r)
+
+
+def test_98_schluessel_fehlt_und_verbindung_hakt():
+    """Fehlt einer der beiden Schluessel, sagt der Client das sofort. Sonst liefe der Bot los, und jede Anfrage scheiterte. Kommt bei einer Abfrage einmal keine
+    Verbindung zustande, fragt er gleich noch einmal, statt den ganzen Durchlauf ausfallen zu lassen"""
+    for schluessel in (("", "geheim"), ("schluessel", ""), ("", "")):
+        fehler(ValueError, Trading212Client, *schluessel, "https://demo.invalid/api/v0/")
+    b, e = position(2.0)
+
+    def keine_verbindung():
+        raise httpx.ConnectTimeout("timed out")
+    b.stoere("GET", "/equity/portfolio", keine_verbindung)
+    b.titel[AAA]["kurs"] = 94.9
+    minuten(e, 1)
+    assert verkauft(b) == [2.0] and trade(e, AAA) is None, (verkauft(b), MELDUNGEN)
+
+
+def test_99_start_gleich_nach_dem_kill_switch_und_der_stop_hatte_verkauft():
+    """Der Stop im Markt verkauft die 2 des Bots, die Historie zeigt es erst nach fuenf Minuten. In dieser Zeit drueckt jemand den Kill-Switch und startet den Bot
+    gleich wieder. Daneben liegen 3 Aktien eines Menschen, eingetragen (dann hinkt auch das Depot nach) oder nicht. Der Bot wartet auch nach dem Start noch auf
+    die Historie. Sonst verkaufte er 2 Aktien des Menschen oder legte einen Stop auf sie"""
+    for eingetragen in (True, False):
+        b, e = position(2.0, 3.0 if eingetragen else 0.0)
+        UHR.vor(minutes=15)
+        minuten(e, 1)
+        if eingetragen:
+            depot_hinkt(b, e, 120.0)
+        else:
+            b.depot[AAA][0] += 3.0
+            minuten(e, 12)
+        b.historie_nach_s = 300.0
+        b.kurs(AAA, 94.5)
+        e.kill()
+        depot = e.client.get_portfolio
+        e = bot(b, ordner=e.ordner)
+        e.client.get_portfolio = depot
+        for kurs in (94.5, 96.0, 94.6):
+            b.kurs(AAA, kurs)
+            minuten(e, 1)
+        minuten(e, 11)
+        assert not verkauft(b) and b.menge(AAA) == 3.0, (eingetragen, verkauft(b), b.depot, b.stops(AAA))
+        assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 94.5)], (eingetragen, geschlossen(e))
+
+
 # ================================================================ Absturz
 def absturz(*a, **k):
     raise KeyboardInterrupt("Stromausfall")
 
 
-def test_97_absturz_nach_dem_eintrag_eines_teilverkaufs():
+def test_100_absturz_nach_dem_eintrag_eines_teilverkaufs():
     """Der Stop im Markt verkauft nur 1,2 von 2 Aktien. Der Bot traegt sie aus und stuerzt ab, bevor er den erledigten Stop vergisst. Nach dem Neustart
     liegt der Kurs unter dem Stop: Er verkauft die uebrigen 0,8. Zaehlte der alte Stop dabei noch einmal, gaelten sie als schon verkauft und laegen ohne
     Stop und ohne Eintrag im Depot"""
