@@ -11,7 +11,7 @@ import time
 from types import SimpleNamespace
 
 import httpx
-from bot_hilfen import MELDUNGEN, S, UHR, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufe, kaufsignal, nah, trade
+from bot_hilfen import MELDUNGEN, S, UHR, Broker, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufe, kaufsignal, nah, trade
 from test_bot_luecken import AAA, DEPOT, beide, depot_hinkt, eintragen, mensch, minuten, position, verkauft, verschwindet
 from test_bot_stop import BRUCH, trend_position
 
@@ -1141,10 +1141,143 @@ def test_61_keine_alten_fassungen():
     an einen Stand von frueher: „Start“ statt „Kill-Switch“ oder einen Stop, den es nicht mehr gibt"""
     x = kaufsignal()
     minuten(x.e, 2, x.st)
+    x.e._thread = SimpleNamespace(is_alive=lambda: True, join=lambda timeout: UHR.vor(seconds=timeout))
     x.e.pause()
+    x.e.resume()
     x.e.kill()
-    kopien = {p.name for p in x.e.ordner.glob("*.bak*")} - {"konto.json.bak"}
+    kopien = {p.name for p in x.e.ordner.glob("*.bak*")} - {"konto.json.bak", "equity_guard.json.bak"}
     assert trade(x.e, AAA) is None and len(x.b.kaeufe()) == 1 and not kopien, [p.name for p in x.e.ordner.iterdir()]
+
+
+def test_62_stop_nachziehen_mit_hindernissen():
+    """Der Kurs steigt, und der Bot ersetzt seinen Stop im Markt durch einen hoeheren. Der neue liegt danach sofort da, auch wenn die Historie gerade nicht
+    antwortet (niemand sonst haelt den Titel, also muss er nicht nachsehen) oder Trading 212 die Aktien erst nach fuenf Sekunden freigibt und den ersten Versuch
+    ablehnt. Auch der zweite Versuch ist ein Verkauf, kein Kauf. Laesst sich der alte nicht stornieren, bleibt er liegen, und das wird gemeldet"""
+    for hindernis in ("historie", "freigabe", "storno"):
+        b, e = position(2.0)
+        minuten(e, 2)
+        if hindernis == "historie":
+            b.stoere("GET", HISTORIE, 500, mal=99)
+        elif hindernis == "freigabe":
+            b.freigabe_s = 5.0
+        else:
+            b.stoere("DELETE", f"/{b.stops(AAA)[0]['id']}", 500, mal=99)
+        b.titel[AAA]["kurs"], e._bs_err_notified = 106.0, 0.0
+        minuten(e, 1)
+        assert bool(gemeldet("Stop im Markt fehlgeschlagen")) == (hindernis == "storno"), (hindernis, MELDUNGEN)
+        if hindernis == "storno":
+            assert len(b.stops(AAA)) == 1
+            continue
+        offen = [(o["type"], o["quantity"]) for o in b.orders if o["status"] not in ("FILLED", "CANCELLED", "REJECTED")]
+        assert offen == [("STOP", -2.0)] and b.stops(AAA)[0]["stopPrice"] > 95.0, (hindernis, offen, b.stops(AAA))
+
+
+def test_63_stop_hat_verkauft_und_der_kurs_steigt_wieder():
+    """Der Bot haelt 2, ein Mensch ebenfalls 2, hat aber nichts eingetragen. Der Stop im Markt verkauft die 2 des Bots, gleich danach steht der Kurs wieder
+    darueber. Im Depot liegen noch genauso viele, wie im Journal stehen, aber es sind die des Menschen. Der Bot weiss aus der Historie oder von Trading 212, dass
+    sein Stop verkauft hat, und setzt keinen neuen. Der verkaufte beim naechsten Rueckgang die 2 des Menschen. In den offenen Orders fehlte der Stop vorher schon
+    einmal kurz, das zaehlt nicht mehr"""
+    for wie in ("abfrage", "storno", "fehlte schon einmal"):
+        b, e = position(2.0)
+        b.depot[AAA][0] += 2.0
+        minuten(e, 1)
+        if wie == "fehlte schon einmal":
+            b.stoere("GET", OFFENE, lambda: httpx.Response(200, json=[]), mal=1)
+        minuten(e, 11)
+        assert len(b.stops(AAA)) == 1
+        b.historie_nach_s, e._bs_err_notified = {"abfrage": 0.0, "storno": 200.0}.get(wie, 400.0), 0.0
+        b.kurs(AAA, 94.5)
+        if wie == "storno":
+            minuten(e, 1)
+        b.titel[AAA]["kurs"] = 96.0
+        minuten(e, 8)
+        if wie == "abfrage":                      # der Kurs steigt weiter, sonst zoege der Bot den Stop jetzt nach
+            b.titel[AAA]["kurs"] = 106.0
+            minuten(e, 20)
+        assert not b.stops(AAA) and not verkauft(b) and b.menge(AAA) == 2.0, (wie, b.stops(AAA), verkauft(b), b.depot)
+        assert not gemeldet("Stop im Markt fehlgeschlagen"), (wie, MELDUNGEN)
+
+
+def test_64_zwei_titel_und_ein_stop_ist_geloescht():
+    """Der Bot haelt AAA und BBB. Ein Mensch loescht in der App den Stop von BBB. Nach fuenf Minuten sieht der Bot nach seinen Stops und setzt ihn neu, egal, wie es
+    um den von AAA steht: Er liegt noch, er hat gerade verkauft, er ist spurlos verschwunden, oder die Historie antwortet beim ersten Mal nicht"""
+    for aaa in ("liegt", "verkauft", "verschwunden", "keine Antwort"):
+        b, e = zwei_titel()
+        b.stops(BBB)[0].update(status="CANCELLED", um=UHR.jetzt)
+        if aaa == "verkauft":
+            depot_hinkt(b, e, 900.0)
+            b.kurs(AAA, 94.5)
+            b.titel[AAA]["kurs"] = 96.0
+        elif aaa != "liegt":
+            b.stops(AAA)[0]["status"] = "WEG"
+            if aaa == "keine Antwort":
+                b.stoere("GET", HISTORIE, 500, mal=1)
+        minuten(e, 7)
+        assert len(b.stops(BBB)) == 1, (aaa, b.stops(BBB), e.broker_stops.orders)
+
+
+def test_65_uhr_des_rechners_geht_falsch():
+    """Die Uhr geht zehn Minuten nach. Der Bot kauft dann nichts und meldet es, denn das Handelsfenster stimmt nicht, und eine Order ohne Antwort waere nicht
+    wiederzufinden. Offene Trades verkauft er trotzdem am Stop. Geht sie wieder richtig, kauft er. Gemeldet wird alle sechs Stunden"""
+    x = kaufsignal()
+    x.e.client.uhr_abstand = 600.0
+    minuten(x.e, 5, x.st)
+    assert not x.b.gesendet and gemeldet("Uhr des Rechners geht falsch") == 1 and "Uhr" in x.e.ruhe_grund, (x.b.gesendet, MELDUNGEN)
+    x.e.client.uhr_abstand = 3.0
+    minuten(x.e, 1, x.st)
+    assert len(x.b.kaeufe()) == 1, x.b.gesendet
+    b, e = position(2.0)
+    e.client.uhr_abstand, b.titel[AAA]["kurs"] = -600.0, 94.9
+    minuten(e, 1)
+    assert verkauft(b) == [2.0] and trade(e, AAA) is None, (verkauft(b), MELDUNGEN)
+
+
+def test_66_not_aus_gilt_weiter():
+    """Das Konto liegt mehr als 10 % unter seinem Hoch, der Bot kauft nichts mehr. Das sagt er auch nach einem Neustart, einmal am Tag und mit Grund. Ist die
+    Datei dazu kaputt, sperrt er zur Sicherheit, schreibt sie neu und sagt warum. Sonst wuesste niemand, warum er nie wieder kauft"""
+    def neu(ordner=None):
+        return bot(Broker(), **({"ordner": ordner} if ordner else {}))
+
+    def stand(e) -> dict:
+        return json.loads((e.ordner / "equity_guard.json").read_text(encoding="utf-8"))
+    e = neu()
+    e._equity_kill_halt(1000.0, S)
+    e = neu(e.ordner)
+    assert e._equity_kill_halt(800.0, S) and not stand(e)["halted"] and not MELDUNGEN, "ein einzelner Wert sperrt nur diesen Durchlauf"
+    assert e._equity_kill_halt(800.0, S) and stand(e)["grund"] == "Konto mehr als 10 % unter dem Hoch" and gemeldet("NOT-AUS") == 1, (stand(e), MELDUNGEN)
+    e = neu(e.ordner)
+    MELDUNGEN.clear()
+    for _ in range(3):
+        assert e._equity_kill_halt(1500.0, S)
+        UHR.vor(minutes=1)
+    assert gemeldet("Not-Aus gilt weiter") == gemeldet("Konto mehr als 10 % unter dem Hoch. Keine neuen") == len(MELDUNGEN) == 1, MELDUNGEN
+    UHR.vor(hours=24)
+    assert e._equity_kill_halt(1500.0, S) and len(MELDUNGEN) == 2, MELDUNGEN
+    e = neu()
+    MELDUNGEN.clear()
+    for konto in (1000.0, 1001.0):                # die Sicherung hat danach den ersten Stand
+        e._equity_kill_halt(konto, S)
+    for inhalt in ("{kaputt", '{"peak": [1]}'):
+        (e.ordner / "equity_guard.json").write_text(inhalt, encoding="utf-8")
+        assert e._equity_kill_halt(1000.0, S) and stand(e)["halted"] and "unlesbar" in stand(e)["grund"], (inhalt, stand(e))
+    assert gemeldet("Not-Aus-Datei unlesbar") == len(MELDUNGEN) == 2, MELDUNGEN
+
+
+def test_67_tagesstart_von_heute_ist_kaputt():
+    """Der Startwert von heute frueh ist nicht lesbar: Heute kauft der Bot nichts mehr, denn er weiss nicht, wie viel er schon verloren hat. Der Durchlauf geht
+    trotzdem weiter, sonst waeren die offenen Trades ohne Schutz. Morgen gilt wieder ein neuer Startwert"""
+    for kaputt in ({"start": 1000.0}, {"start": None, "grenze_erreicht": False}, {"start": "viel", "grenze_erreicht": False}, None):
+        b, e = position(2.0)
+        datei = e.ordner / "tagesstart.json"
+        heute = json.loads(datei.read_text(encoding="utf-8"))["tag"]
+        datei.write_text("{" if kaputt is None else json.dumps(kaputt if "grenze_erreicht" not in kaputt else {"tag": heute, **kaputt}), encoding="utf-8")
+        e = bot(b, ordner=e.ordner)
+        b.titel[AAA]["kurs"] = 94.9
+        minuten(e, 1)
+        assert verkauft(b) == [2.0] and e.risk_manager.daily_limit_hit and "Tagesverlust" in e.ruhe_grund, (kaputt, verkauft(b), e.ruhe_grund)
+        UHR.vor(days=1)
+        minuten(e, 1)
+        assert not e.risk_manager.daily_limit_hit and "Tagesverlust" not in e.ruhe_grund, (kaputt, e.ruhe_grund)
 
 
 # ================================================================ Absturz
