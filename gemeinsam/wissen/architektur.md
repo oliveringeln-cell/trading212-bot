@@ -1,23 +1,35 @@
 # Architektur
 
-Stand: 2026-12-27 (Trading-212-API im Übungskonto gemessen), sonst aus Dilaras Übergabe 2026-12-12 · **Lies auch:** `fallen.md` (bekannte Bugs)
+Stand: 2026-12-28 (Trading-212-API im Übungskonto gemessen), sonst aus Dilaras Übergabe 2026-12-12 · **Lies auch:** `fallen.md` (bekannte Bugs)
 
 ```
 app/            FastAPI-App
   main.py               Server, Endpunkte (/api/start, /api/stats, /api/stats/detail), auto_start, Log data/bot.log
   bot_engine.py         Engine/Loop (_tick, _tick_swing), Order-Pfade, Journal-Abgleich, Kill-Switch
+  etf_modus.py          ETF-Modus (strategy_mode = "etf"): einmal am Tag den ETF-Anteil auf das Ziel der Taktik stellen (`etf-modus.md`)
   broker_stop.py        BrokerStopGuard: Stop-Orders im Markt (seit 2026-12-07)
   risk_manager.py       Positionsgröße, Trailing/Breakeven, Cash-Deckel
   indicators.py         Indikatoren, Swing-Lows, Marktstruktur
   journal.py            SQLite-Journal (data/journal.db), Kennzahlen
+  kalender.py           Handelstage: Xetra und US-Börsen
   market_data.py        Yahoo (yfinance), Twelve Data, Earnings-Termine
   notifications.py      Meldungen (macOS), zusätzlich data/notifications.jsonl
-  trading212_client.py  Trading-212-API (Orders, Positionen, Metadaten, Stop-Order)
+  trading212_client.py  Trading-212-API (Orders, Positionen, Metadaten, Stop-Order), kennt alte und neue Pfade
+  state_file.py         Merk-Dateien in data/ unteilbar schreiben, „fehlt“ und „kaputt“ unterscheiden
   config.py, schemas.py Standardwerte und Einstellungs-Schema
-  strategy/             swing_pullback.py (aktiv), ema_rsi_macd.py (verworfen)
+  strategy/             swing_pullback.py (aktiv), etf_ziel.py (Taktiken für den ETF-Modus), ema_rsi_macd.py (verworfen)
   static/index.html     Dashboard
 datahub/        Eigener Daten-Prozess: data/datahub.db, 10 Jahre Tageskerzen, Marktkalender (Yahoo, Rückfall Stooq)
 tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings_split.py, test_sim.py, test_lab.py
+  test_ablaeufe.py      ganze Abläufe: Absturz, Neustart, Netzausfall, Kill-Switch. Dazu test_haertung.py, test_doppelte_orders.py
+  test_trading212_api.py    was Trading 212 wirklich antwortet (gemessen 2026-12-27), test_marktdaten_prozess.py: Kursabruf
+  nachbau_t212.py       nachgebautes Trading 212 mit virtueller Uhr, für neue Tests von Abläufen. fake_broker.py: einfacher Ersatz
+  test_befunde_pr19.py, test_etf_befunde.py   jeder Fund der Prüfungen vom 2026-12-28 als kleiner Ablauf
+  test_etf_luecken.py, test_bot_luecken.py    weitere Abläufe für ETF-Modus und Swing-Teil, gefunden mit den Mutationstests (mutationstests.md)
+  test_zufall.py        Zufallstest: erfundene Abläufe mit Netzfehlern, Abstürzen, Kill-Switch, Verspätungen und einem Menschen, der im selben
+                        Titel handelt. Der Nachbau führt Buch, wem jedes Stück gehört, und prüft feste Regeln. Dazu alle Startwerte, die schon
+                        einmal einen Fehler gezeigt haben. Mehr davon: python tests/nachbau_swing.py --laeufe 2000 --ab 5000 --prozesse 6
+                        (--ab 1000000: alles im selben Titel, dort liegen die meisten Fehler) und python tests/nachbau_etf.py --laeufe 60
 backtest.py, rotation.py     älteres Backtest-Labor (nur Swing)
 sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver/sim-lab, kein Zugriff auf Broker oder .env-Schlüssel des Bots)
   paper.py              Dauerlauf auf dem Server (Dienst tradebot-sim): 5 Taktiken mit je 1.000 € virtuell, Bericht
@@ -43,6 +55,8 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
                         python -m sim.replay lauf | stoerung | vergleich | zukunft | eichung (Anleitung, Ergebnis, Fehlerliste: replay.md)
   mutation/             Mutationstests: baut kleine Fehler in Kopien ein und prüft, ob die Tests sie merken. python -m sim.mutation, siehe mutationstests.md
   generalprobe/         Generalprobe: das echte Programm in echter Zeit gegen ein nachgebautes Trading 212, mit Störungen (generalprobe.md)
+server/         Übungs-Bot auf dem Server: uebungsbot.sh (Bedienung), tradebot-uebung.service, pruefe_uebung.py (Kontrolle vor jedem
+                Start), uebung_status.py, probe.sh (Generalprobe auf einem GitHub-Rechner). Anleitung: `betrieb.md`
 run.py          Start, Dashboard auf http://127.0.0.1:8000
 settings.json (gemeinsam), settings.local.json (je Rechner, nicht im Repo), watchlist.json ("market": "EU"/"US"), datahub.json
 settings_trennen.py  einmaliger Umstieg auf settings.local.json, zeigt sonst die wirksamen Werte
@@ -60,7 +74,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - Order-Anfragen sind nicht idempotent (siehe `fallen.md`). Kein Einstieg mit angehängtem Stop oder Ziel.
 
 ## Trading-212-API: Felder und Pfade (geprüft 2026-12-27, Live-Konto, nur GET)
-- `GET /equity/metadata/instruments`: 200, 17 332 Instrumente. Felder: `ticker`, `isin`, `name`, `shortName`, `type`, `currencyCode`, `maxOpenQuantity`, `workingScheduleId`, `addedOn`, `extendedHours`. **`minTradeQuantity` fehlt bei allen.** Folge heute: `get_min_trade_quantity()` fällt auf 1,0 zurück, der Bot kauft nur ganze Stück. Bruchteile sind aber erlaubt, siehe nächster Abschnitt. Der Fix kommt mit der Bot-Härtung (Branch `oliver/bot-haertung`).
+- `GET /equity/metadata/instruments`: 200, 17 332 Instrumente. Felder: `ticker`, `isin`, `name`, `shortName`, `type`, `currencyCode`, `maxOpenQuantity`, `workingScheduleId`, `addedOn`, `extendedHours`. **`minTradeQuantity` fehlt bei allen.** Bruchteile sind trotzdem erlaubt, siehe nächster Abschnitt. Seit der Bot-Härtung beginnt der Bot je Titel mit 2 Nachkommastellen und lernt die richtige Zahl aus der Ablehnung (`data/stueckelung.json`). Davor kaufte er nur ganze Stück.
 - Alte Pfade antworten noch: `/equity/portfolio` 200, `/equity/account/cash` 200 (`blocked`, `free`, `invested`, `pieCash`, `ppl`, `result`, `total`), `/equity/account/info` 200 (`currencyCode`, `id`).
 - Neue Pfade antworten: `/equity/positions` 200, `/equity/account/summary` 200 (`cash.availableToTrade`, `cash.inPies`, `cash.reservedForOrders`, `currency`, `id`, `investments.currentValue`, `.realizedProfitLoss`, `.totalCost`, `.unrealizedProfitLoss`, `totalValue`). Feldnamen der Positionen nicht ablesbar (keine Daten zum Zeitpunkt).
 - EUR-ETFs auf Nasdaq-100 und S&P 500: `etf-liste.csv`. Endung `d_EQ` mit Zeitplan 166 ist Xetra (geprüft 2026-12-27 über `/equity/metadata/exchanges`), Zeitplan 75 die Borsa Italiana.
@@ -74,7 +88,8 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Storno:** Erfolg = HTTP 200 mit leerer Antwort. Ein zweites Storno und das Lesen einer nicht mehr offenen Order geben beide 404 (`entity-not-found`). Ein 404 heißt also nur „nicht mehr offen“, nicht „storniert“: Die Order kann auch ausgeführt sein.
 - **Verlauf:** Jede Zeile steckt in `{"order": {...}}`. `createdAt` ist dort auf volle Sekunden gekürzt und in UTC, in der Order-Antwort stehen Millisekunden und eine Zeitzone. Stornierte Orders erscheinen sofort als `CANCELLED`.
 - **Grenzen für Aufrufe:** Limit- und Stop-Order 1 je 2 s, Liste offener Orders 1 je 5 s, Börsenzeiten 1 je 30 s, Verlauf 20 je Minute.
-- Offen: Antwort einer ausgeführten Order (Kurs, Gebühr). Wird an einem Handelstag im Übungskonto gemessen.
+- **Herkunft:** Jede Order trägt `initiatedFrom`, auch im Verlauf. Bei Orders über die Schnittstelle steht dort `API` (gemessen 2026-12-28 im Übungskonto, 10 von 10), laut Doku sonst `IOS`, `ANDROID`, `WEB`, `SYSTEM` oder `AUTOINVEST`. Der Bot hält deshalb nie eine Order aus der App für seine eigene, auch nicht bei gleicher Stückzahl.
+- Offen: Wie sieht eine Order im Verlauf aus, die in mehreren Teilen ausgeführt wurde, und stehen Orders, die noch laufen, schon darin? Der Bot rechnet mit beidem. Messen: `sim/lab/historie_format.py` (PR #29, liest nur).
 
 ## Trading-212-API: Order-Historie (gemessen 2026-12-28, Live-Konto, ein GET mit `sim/lab/historie_format.py` aus PR #29)
 `GET /equity/history/orders?limit=50`, die letzten 50 Orders, alle vom Bot (`initiatedFrom` API), Kauf und Verkauf, Limit und Markt:
@@ -87,9 +102,10 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 ## Trading-212-API: Erste ausgeführte Order im Übungskonto (gemessen 2026-12-30)
 Der Bot kaufte um 12:58 Uhr SXRVd_EQ zum Marktpreis:
 - **Tempo:** nach 1 Sekunde ausgeführt, nach höchstens 3 Sekunden im Depot, nach höchstens 4 in der Historie.
+- **Reihenfolge der Historie:** neueste Order zuerst (alle 11 Orders im Übungskonto).
 - **Kurs:** genau der Briefkurs von Xetra in dieser Minute (Spanne 2,6 Basispunkte). Also so, als hätte die Order wirklich an der Börse gelegen.
 - **Kosten:** `walletImpact.netValue` = Kurs × Menge, also keine Gebühr. `fxRate` = 1, `taxes` = leere Liste.
 - `fill.tradingMethod` = `OTC`. Ob das echte Konto genauso ausführt, ist offen.
 
 ## Stops
-Software-Stop (Bot prüft alle 60 s) plus Stop-Order bei Trading 212, 0,3 % darunter, gültig bis Widerruf. Zustand in `data/broker_stops.json`, Schalter `swing_broker_stop_enabled`. Ablauf im Detail: `claude/umbau-stop-im-markt-risiko-teilgewinn-2026-12-07.md`.
+Software-Stop (Bot prüft alle 60 s) plus Stop-Order bei Trading 212, 0,3 % darunter, gültig bis Widerruf. Zustand in `data/broker_stops.json`, Verkäufe, die noch nicht im Journal stehen, in `data/verkauf_unklar.json` (beide nicht anfassen). Schalter `swing_broker_stop_enabled`. Ablauf im Detail: `claude/umbau-stop-im-markt-risiko-teilgewinn-2026-12-07.md`.

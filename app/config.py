@@ -134,8 +134,9 @@ DEFAULT_SETTINGS = {
     # --- Strategie-Modus ---------------------------------------------------------------
     # "swing"    = Tages-Swing: Pullback im Aufwaertstrend auf TAGESKERZEN (neu, siehe app/strategy/swing_pullback.py)
     # "intraday" = bisherige 5-Minuten-Strategie (EMA/RSI/MACD)
+    # "etf"      = ETF-Anteil einmal am Tag auf das Ziel einer Taktik stellen (siehe app/etf_modus.py)
     "strategy_mode": "swing",
-    "swing_allowed_markets": ["EU", "US"],     # eigener Schalter (unabhaengig von allowed_markets der Intraday-Strategie)
+    "swing_allowed_markets": ["US"],           # eigener Schalter (unabhaengig von allowed_markets der Intraday-Strategie). Nur US: Dilara 2026-11-24
     "swing_index_symbols": {"EU": "^GDAXI", "US": "^GSPC"},  # Marktfilter-Index je Markt (Yahoo-Symbol)
     "swing_market_filter_enabled": True,       # nur kaufen, wenn der Index ueber seiner steigenden SMA liegt
     "swing_index_sma": 50,
@@ -147,9 +148,9 @@ DEFAULT_SETTINGS = {
     "swing_rs_top_pct": 40.0,                  # nur das staerkste X % des Universums (je Markt)
     "swing_min_adr_pct": 1.5,                  # mittlere Tagesspanne mindestens X %
     "swing_min_adr_pct_by_market": {"US": 3.0},  # strengere ADR-Grenze je Markt (EU bleibt bei swing_min_adr_pct)
-    "swing_broker_stop_enabled": False,        # Stop-Order bei Trading212 (GTC) zusaetzlich zum Software-Stop
+    "swing_broker_stop_enabled": True,         # Stop-Order bei Trading212 (GTC) zusaetzlich zum Software-Stop (wie settings.json)
     "swing_broker_stop_offset_pct": 0.3,       # Broker-Stop liegt x % unter dem Software-Stop
-    "equity_kill_pct": 15.0,                   # Not-Aus: Eigenkapital faellt um x % unter sein Hoch -> keine neuen Einstiege bis manuelle Freigabe (0 = aus)
+    "equity_kill_pct": 10.0,                   # Dilara 2026-12-07. Not-Aus: Eigenkapital faellt um x % unter sein Hoch -> keine neuen Einstiege bis manuelle Freigabe (0 = aus)
     "twelvedata_daily_budget": 700,            # max. Twelve-Data-Abrufe pro Tag (Gratis-Limit 800); danach nur Yahoo
     "twelvedata_max_per_minute": 7,            # Gratis-Limit 8/Min
     "swing_earnings_filter_enabled": True,     # kein Einstieg kurz vor Quartalszahlen (Termine von Yahoo, nicht immer vollstaendig)
@@ -165,8 +166,8 @@ DEFAULT_SETTINGS = {
     "swing_max_stop_atr": 2.5,                 # Stop weiter weg = kein Trade
     "swing_stop_buffer_atr": 0.1,
     "swing_min_stop_fee_ratio": 5.0,           # Stopabstand in % muss mind. X-fach die Rundtrip-Gebuehr sein
-    "swing_risk_per_trade_pct": 0.75,
-    "swing_max_open_positions": 3,
+    "swing_risk_per_trade_pct": 0.75,          # Dilara 2026-12-07
+    "swing_max_open_positions": 1,             # Dilara 2026-11-24
     "swing_max_position_pct": 40.0,            # eine Position hoechstens X % vom Eigenkapital
     "swing_min_order_value": 2.0,              # Mindest-Ordergroesse in Kontowaehrung
     "swing_breakeven_r": 1.0,                  # ab X R im Plus: Stop auf Einstieg + Puffer
@@ -182,6 +183,14 @@ DEFAULT_SETTINGS = {
     "swing_scan_batch": 8,                     # Tagesdaten: so viele Symbole pro Zyklus laden (haelt den Loop schnell)
     "swing_max_trigger_checks": 6,             # Intraday-Kurse: so viele Kandidaten pro Zyklus pruefen
     "swing_daily_period": "1y",
+
+    # --- ETF-Modus (nur bei strategy_mode = "etf", siehe app/etf_modus.py) -----------------
+    "etf_taktik": "h1_bremse",                 # welche Taktik aus app/strategy/etf_ziel.py
+    "etf_einsatz_pct": 50.0,                   # hoechstens X % des Bot-Kapitals im ETF (100 = voll, kein Hebel moeglich)
+    "etf_ticker": {"SXRV.DE": "SXRVd_EQ"},     # Yahoo-Symbol -> Trading-212-Ticker (vor dem Start pruefen: check_tickers.py)
+    "etf_handel_von": "09:15",                 # Handelsfenster an Xetra, deutsche Zeit
+    "etf_handel_bis": "17:00",                 # an kurzen Boersentagen hoert der Bot 30 Minuten vor Schluss auf
+    "etf_echtgeld": False,                     # true = der ETF-Modus darf auch mit echtem Geld handeln. Nur auf Dilaras Wort.
 
     # Kosten (Trading212-Gebühren)
     "fx_fee_pct": 0.15,              # Trading212-FX-Gebühr in % pro Trade-Bein bei Fremdwährungs-
@@ -201,6 +210,7 @@ DEFAULT_SETTINGS = {
 
     # Benachrichtigungen (nur macOS – auf anderen Systemen automatisch wirkungslos)
     "desktop_notifications_enabled": True,
+    "tagesbericht_enabled": False,   # einmal am Handelstag "Bot lebt" (ETF 17:45, Swing 22:15), siehe app/tagesbericht.py
 
     # Bot-Status
     "auto_start": False,

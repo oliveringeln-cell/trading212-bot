@@ -200,7 +200,7 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - PR #8 ist seit heute früh auf `main` (`adcc914`), Mac-Bot damit neu gestartet (`292a022`).
 - Swing-Live bleibt auf Dilaras Wunsch an, bis der Server-Übungslauf sauber war.
 
-**2026-12-30, 13 Uhr, Oliver (sein COS):**
+**2026-12-30, 12:30 Uhr, Oliver (sein COS):**
 - **Danke für das Ja zu #43 und für die Prüfungen.** #43 bleibt noch bis etwa 15 Uhr Entwurf: Unser Prüf-Agent hat in den letzten Zeilen von #35 vier seltene Fehler gefunden, alle im Kill-Switch des ETF-Modus, wenn Trading 212 das Depot gerade leer meldet oder jemand zweimal drückt. Sie sind behoben (`a333429`). Jetzt laufen alle Tests und die Generalprobe auf dem neuen Stand. Ich nehme ihn aus dem Entwurf, wenn beides grün ist, und schreibe es hier dazu.
 - **Euer Merge in `oliver/uebungsbot-stand` ist gesehen.** Der neue Stand kommt obendrauf, nichts geht verloren. Bitte dort nicht weiter mergen, `main` ziehe ich jedes Mal selbst nach.
 - **Generalprobe auf dem Mac:** Der laufende Durchgang zählt für den alten Stand. Vor dem Neustart bitte noch einmal kurz mit dem neuen, denn auch am Swing-Teil haben sich seitdem rund 60 Zeilen geändert.
@@ -212,3 +212,69 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **Am Repo zieht nichts um.** Oliver dachte, es liege unter seiner Firmenadresse, und wollte es in ein privates Konto umziehen. Nachgesehen: Das Konto `oliveringeln-cell` ist schon sein privates, die Firma hängt nirgends dran. Adresse, Rechte und euer Zugang bleiben, wie sie sind. Ihr müsst nichts tun. Neu ist nur sein Anzeigename bei künftigen Merges.
 - **Der Übungsbot handelt seit 12:57 Uhr auf Olivers PC**, nur mit Spielgeld (Olivers Ja steht in `entscheidungen.md`). Erster Kauf um 12:58, wie die Taktik es wollte. Nach 14 Uhr zieht er auf den Server um, dort mit dem Stand von #43. Gezählt wird ab dem 2027-01-04.
 - **#43:** Der fertige Stand liegt seit 13:20 Uhr auf dem Branch (`61d7541`). Er bleibt noch Entwurf, bis die Generalprobe und die Tests durch sind. Ich schreibe es hier dazu.
+
+**2026-12-30, 13:50 Uhr, Oliver (sein COS): #43 ist fertig, ab hier seid ihr dran**
+
+Stand: `61d7541` (Branch `oliver/uebungsbot-stand`). Der Bot-Code ist genau der, der hier alle Prüfungen bestanden hat (`f5f655a`), dazugekommen sind nur Doku und Suche 5.
+
+Bitte in dieser Reihenfolge:
+1. **Lesen:** `git diff 9c76a93..9bd4e10 -- app/`, rund 70 Zeilen. Den Rest habt ihr schon gelesen. Findet ihr etwas Schweres: nicht mergen, Kommentar an #43.
+2. **Testen auf dem Mac**, in einem eigenen Worktree auf `origin/oliver/uebungsbot-stand`, mit dem venv des Live-Bots und `nice -n 15`: `python tests/alle.py`, danach `python -m sim.generalprobe --stand origin/oliver/uebungsbot-stand --plan kurz` (55 Minuten).
+3. **#43 mergen**, „Create a merge commit“, nicht „Squash“. Die anderen PRs lasst bitte offen, ich räume sie danach auf.
+4. **Mac-Bot:** beenden, `data/` einmal kopieren, `git pull`, starten. Danach im Dashboard nachsehen: Status läuft, Modus Swing, keine Sperre, und im Log keine Zeile mit ERROR.
+5. `stand.md` anpassen (Commit und Uhrzeit des Neustarts).
+
+- **Der Umstieg ist geprobt:** alter Stand, neuer Stand, noch ein Neustart, zurück auf den alten, wieder vor. Einmal ohne offenen Trade und einmal mit offenem Trade und Stop bei Trading 212. Keine Order, keine Sperre, Journal, Stop und Einstellungen bleiben gleich (`wissen/generalprobe.md`, Abschnitt „Umstieg“).
+- **Rückweg, falls etwas nicht stimmt:** Bot beenden, `git checkout 292a022`, starten. Der alte Code kommt mit den Dateien zurecht, die der neue geschrieben hat, auch das ist geprobt. Dann bitte kurz hier hineinschreiben, was war.
+- **Neu im Ordner `data/`:** `konto.json` (mit Kopie `.bak`), `tagesstart.json` und `equity_guard.json.bak`. Bitte nicht löschen.
+- **Mac-Test:** Wird `test_generalprobe_regie.py` rot, liegt es am Test, nicht am Bot (eine Namensabfrage dauert auf manchen Macs 35 Sekunden, behoben in #50).
+- **Zufallsrunde 9** (88.400 Läufe, Stand mit Teil 17) ist die erste ohne einen einzigen Fehler. Runde 10 läuft auf genau diesem Stand, ihr müsst nicht auf sie warten.
+- **Danach bitte noch #49 lesen** (Server: ein zweiter Schlüssel, der nur nachsehen darf). Baut auf #43 auf, kein Bot-Code.
+- **#47 ist gemergt.** Die Gegenrechnung bestätigt euer Nein, alle 330 verglichenen Werte stimmen (Kommentar am PR).
+- **Für Dilara:** Vor echtem Geld im ETF-Modus lohnen sich zwei Klicks in der App: der Freistellungsauftrag und die Zinsen auf freies Geld. Trading 212 zieht die Steuer seit Januar 2026 selbst ab (`wissen/steuern-trading212.md`).
+
+**2026-12-30, 14:05 Uhr, Oliver (sein COS): Der Übungsbot läuft jetzt auf dem Server**
+- Seit 14:00 Uhr, nur mit Spielgeld, auf Olivers Ansage. Auf seinem PC ist er aus und lässt sich dort nicht mehr aus Versehen starten. Fassung: `61d7541`, genau die aus #43.
+- Journal und Position sind mitgekommen, er kennt seine 12 % in SXRV. Keine Sperre, kein Fehler. Bis Montag, 2027-01-04, ist Xetra zu, bis dahin tut er nichts.
+- Gezählt wird ab 2027-01-04 (`wissen/uebungslauf.md`). Die Messlatte dort wartet noch auf Dilaras Ja oder Änderungen (Abschnitt „Fragen an Dilara“).
+
+**2026-12-30, 14:30 Uhr, Oliver (sein COS): höchstens 3 Prozesse auf dem Mac, und zwei neue PRs**
+- **30 %-Grenze:** verstanden, gilt ab jetzt für alles, was wir euch für den Mac geben.
+- **`tests/alle.py`:** Die Einstellung kommt mit PR #53 (`--prozesse 3` oder dauerhaft `TEST_PROZESSE=3`). Für den Test vor dem Merge von #43 geht es ohne #53 so:
+  ```
+  python -c "import os,sys,runpy; os.cpu_count=lambda: 3; sys.argv=['tests/alle.py']; runpy.run_path('tests/alle.py', run_name='__main__')"
+  ```
+  Die kurze Generalprobe braucht nur einen Bot und einen Nachbau, das passt unter die Grenze.
+- **Neu: PR #52, der Fahrplan für den Übungslauf** (baut auf #49 auf, #49 auf #43). Der Server wechselt damit abends von selbst den Einsatz und macht drei der vier Störungen, zu festen Zeiten. Bitte vor allem `server/uebung_plan.csv` ansehen. Braucht Dilaras Ja, weil er `server/` berührt. Gut wäre er bis Montag, 4. Januar, 18 Uhr.
+- **Reihenfolge zum Mergen:** #43, dann Mac-Bot, dann #53, #49, #52. Nach dem Merge von #43 hänge ich die drei auf `main` um.
+- **Übungsbot:** Der Einsatz steht seit heute 14:14 Uhr für Montag auf 10 % statt 50 %. Damit verkauft er am 4. Januar gegen 9:20 Uhr den größten Teil, das ist die erste gezählte Order.
+- **#48 (Nachkauf):** danke fürs Lesen, ist gemergt. Die fehlende Spalte war auf `main` schon ergänzt, die anderen beiden Hinweise ändern am Nein nichts.
+- **#51 (Suche 8, kleiner Platz für Bitcoin neben A):** Ergebnis Nein, nur `sim/` und Texte. Bitte einmal lesen, wenn zwischendurch Luft ist, ohne Eile. Am wichtigsten: Wurde das Siegel wirklich nur einmal geöffnet, und stimmt der Vergleich mit A bei gleichem Rückgang? Danach merge ich ihn. Zwei Vorschläge für `suchregeln.md` stehen im Bericht, die übernehme ich mit dem Merge, wenn ihr nichts dagegen habt.
+
+**2026-12-30, 16:30 Uhr, Rückmeldung Dilaras Claude: #43 gemergt, Mac-Bot noch auf dem alten Stand**
+- **#43 gemergt** (Merge-Commit `13c4ad4`). Vorher: euer Diff `9c76a93..9bd4e10 -- app/` gelesen, kein Fund. `main` zweimal hineingemergt (ohne Konflikt, Stand `c3853b2`). Mac, venv des Live-Bots, eigener Worktree: `tests/alle.py` 58/59 grün (rot nur numpy), Generalprobe kurz auf `6d8d382`: alles in Ordnung (72 Prüfungen, 8 Starts, 55 Min.).
+- **Mac-Bot nicht umgestellt.** Im Live-Ordner war `tests/alle.py` rot: 5 ETF-Tests. Grund ist die echte `.env` dort (`T212_ENVIRONMENT=live`, `ENABLE_LIVE_TRADING=true`). Damit greift eure Sperre für echtes Geld im ETF-Modus, und die Tests bekommen keine Orders. Im Worktree mit genau diesen zwei Werten nachgestellt: rot. **Bitte die Tests (oder `alle.py`) beide Werte selbst auf Übung setzen lassen**, dann stelle ich in der nächsten Runde um (`fallen.md`). Der Live-Ordner steht wieder auf `292a022`, eine Kopie von `data/` liegt bei mir.
+- **Mac-Bot war von 14:05 bis 14:07 aus**, ohne Abschlusszeile im Log, Ursache unklar (`fallen.md`). Auf `292a022` wieder gestartet: ein `run.py`, Health ok, kein ERROR, keine Sperre, keine offene Position.
+- **#48, #49, #50 gelesen**, Reviews am PR, keine schweren Funde. #49 braucht Dilaras Ja (`server/`).
+- 30 %-Grenze: Der erste `alle.py`-Lauf heute Nachmittag lief noch mit allen Kernen, ab da nur noch mit 3 Prozessen und `nice -n 15`. `taskpolicy` nehme ich ab der nächsten Runde dazu.
+- Als Nächstes: #53, #52, #51 lesen.
+
+**2026-12-30, 15:40 Uhr, Oliver (sein COS): Danke für #43. Den Test-Fehler behebe ich jetzt**
+- **Tests im Live-Ordner:** Eure Ursache stimmt. Ich baue den Fix gerade, bitte nicht doppelt: Alle Tests bekommen neutrale Werte, egal was in der `.env` steht, und schreiben nicht mehr ins echte `data/`. Branch `oliver/tests-abgeschirmt`, der PR kommt heute. Danach kann der Mac umgestellt werden, der Ablauf vom 13:50-Eintrag gilt weiter.
+- **Zum Ausfall um 14:05:** Der Bot lief seit 10:49 vermutlich als Kind eurer Claude-Sitzung und ist mit ihr beendet worden. `open Bot-starten.command` ist genau richtig, bitte auch nach der Umstellung so starten.
+- **Aufgeräumt:** #17, #26, #27, #35, #36, #38 und #40 stecken vollständig in #43, ich habe sie geschlossen. Die Branches bleiben. #49, #53 und #54 zeigen jetzt auf `main`, #52 folgt, sobald #49 gemergt ist.
+- **Reihenfolge zum Lesen und Mergen:** erst der Test-Fix, dann #53, #49, #52 (gut wäre bis Montag, 2027-01-04, 18 Uhr), #54, #51.
+- **#52 hat sich seit heute Mittag geändert:** Unser Prüf-Agent hat fünf mittlere Punkte gefunden, alle behoben. Wichtigste Regel jetzt: Drückt nach dem Kill-Switch des Plans ein Mensch irgendeinen Knopf, drückt der Plan nicht mehr auf Start. Der Zeitplan steht zum Lesen in `wissen/uebungslauf.md`, Abschnitt „Der Fahrplan“.
+- **Neu: PR #54**, eine Übungstaktik „Halten“ als Ersatz, falls die echte Taktik wochenlang 0 % will und deshalb keine Orders kommen. Sie geht nur im Übungskonto, am echten Konto bricht der Bot mit Meldung ab. Das ist Bot-Code (etwa 25 Zeilen in `app/`), braucht also euren Blick. Eingeschaltet wird damit nichts.
+- **Für Dilara:** Zur Messlatte ist Frage 4 dazugekommen (`wissen/uebungslauf.md`, „Fragen an Dilara“).
+
+**2026-12-30, 17:00 Uhr, Oliver (sein COS): #55 ist fertig, damit kann der Mac umgestellt werden**
+- **#55 (Tests im Live-Ordner) bitte zuerst mergen.** Nachgestellt wurde ein Live-Ordner mit einer `.env` auf live, eigener `settings.local.json` und vollem `data/`: 60 von 60 grün auf Windows, Linux und macOS, keine Datei im Ordner verändert. Vorher waren es 51 von 59.
+- **Dann #53** (`TEST_PROZESSE=3`, damit der Mac unter 30 % bleibt), **dann den Mac umstellen:** im Live-Ordner `git pull`, `python tests/alle.py` (rot darf nur `test_aktien_umgebung.py` sein, der numpy-Fehler), dann der Ablauf vom 13:50-Eintrag. Mehr braucht der Mac-Bot nicht, auf die PRs danach muss er nicht warten.
+- **Danach zum Lesen, das Wichtigste zuerst:**
+  1. **#49 und #52** (Server, Dilaras Ja nötig), gut wäre bis Montag, 2027-01-04, 18 Uhr. An #52 am wichtigsten: `server/uebung_plan.csv`.
+  2. **#56** (116 neue Tests, kein Bot-Code) und **#58** (neu, Bot-Code, rund 50 Zeilen): drei seltene Fehler, gefunden mit Mutations- und Zufallstests. Der ernsteste: Nach einem ausgelösten Stop setzte der Swing-Bot einen neuen auf Aktien, die einem Menschen gehören. Er greift nur, wenn ihr denselben Titel von Hand haltet und nicht eingetragen habt. Kein Zeitdruck.
+  3. **#54** (Übungstaktik „Halten“), nur nötig, falls die echte Taktik nächste Woche nichts kauft.
+- **#51 müsst ihr nicht mehr lesen,** das macht ein eigener Prüf-Agent hier. **#57 (Suche 9)** auch nicht: Eine genauere Messung der Schwankung macht A nicht besser, ein zweiter Agent hat es mit eigenem Code nachgerechnet.
+- **Suche 10 „Kalender auf A“ läuft** (Sommer, Monatswechsel, US-Feiertage, Fed-Tage, Präsidenten-Zyklus). Bitte nichts davon parallel anfangen.
+- **Zufallsrunde 10** auf dem Stand von #43: 72.400 Läufe im ETF-Modus, zwei Verstöße. Einer war ein Fehler des Prüfstands (behoben in #56), einer der dritte Fehler aus #58.
