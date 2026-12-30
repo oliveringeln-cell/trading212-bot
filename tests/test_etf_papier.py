@@ -1,4 +1,5 @@
-"""Tests fuer den ETF-Papierhandel (sim/etf_papier.py, sim/zielgewichte.py). Ohne Netz.   python tests/test_etf_papier.py"""
+"""Tests fuer den ETF-Papierhandel (sim/etf_papier.py, sim/zielgewichte.py). Ohne Netz.   python tests/test_etf_papier.py
+Hier geht es um die Taktiken mit einem ETF. Das Geteilte Konto (sechs ETFs) und der Befehl `abend` stehen in test_etf_papier_d.py."""
 import json
 import math
 import random
@@ -16,6 +17,7 @@ from sim import etf_papier as ep
 from sim import marketdata as md
 from sim.zielgewichte import NASDAQ, NASDAQ_ETF, TAKTIKEN, H1Bremse, H1Drittel, Halten, ZuWenigDaten
 
+EINZEL = lambda: [t for t in TAKTIKEN() if len(t.etfs) == 1]
 n_ok = 0
 
 
@@ -75,7 +77,7 @@ luecke = reihe(w).copy()
 luecke.iloc[-5] = float("nan")                                   # Tag ohne Schlusskurs: zaehlt nicht mit, die Bremse bleibt an
 ok("Bremse: ein Tag ohne Kurs wird uebersprungen", H1Bremse().ziel({NASDAQ: luecke})[0] == H1Bremse().ziel({NASDAQ: luecke.dropna()})[0])
 ok("Bremse: Text nennt die Schwankung", H1Bremse().ziel({NASDAQ: reihe(w)})[1].endswith(f"Schwankung {s:.0f} %"), H1Bremse().ziel({NASDAQ: reihe(w)})[1])
-ok("Jede Taktik hat einen eigenen Namen und eigenen Schluessel", len({x.titel for x in TAKTIKEN()}) == len({x.key for x in TAKTIKEN()}) == 4)
+ok("Jede Taktik hat einen eigenen Namen und eigenen Schluessel", len({x.titel for x in TAKTIKEN()}) == len({x.key for x in TAKTIKEN()}) == 5)
 ok("Bremse: halber Einsatz halbiert Ziel und Schwelle", H1Bremse("x", 0.5).schwelle == 0.05 and H1Bremse().schwelle == 0.10
    and nahe(H1Bremse("x", 0.5).ziel({NASDAQ: reihe(w)})[0][NASDAQ_ETF], H1Bremse().ziel({NASDAQ: reihe(w)})[0][NASDAQ_ETF] / 2))
 ok("H1: Einsatz 50 % halbiert", nahe(H1Drittel("x", 0.5).ziel({NASDAQ: reihe(range(100, 350))})[0][NASDAQ_ETF], 0.5))
@@ -266,7 +268,7 @@ def papier(taktiken_, ord_, welt_, meld_):
 tmp = ordner()
 welt, meld = Welt(K), []
 start, ende = date(2026, 12, 21), date(2027, 3, 12)
-p = papier(TAKTIKEN(), tmp, welt, meld)
+p = papier(EINZEL(), tmp, welt, meld)
 t = start
 while t <= ende:
     welt.jetzt = abend(t) - timedelta(minutes=30)         # 75 Minuten nach US-Schluss: noch zu frueh
@@ -278,7 +280,7 @@ while t <= ende:
     vorher = welt.abrufe
     p.lauf(welt.jetzt + timedelta(minutes=1))
     assert welt.abrufe == vorher, "zweiter Aufruf am selben Abend darf nichts mehr holen"
-    p = papier(TAKTIKEN(), tmp, welt, meld)               # Neustart jeden Abend: Alles Noetige muss auf der Platte stehen
+    p = papier(EINZEL(), tmp, welt, meld)               # Neustart jeden Abend: Alles Noetige muss auf der Platte stehen
     t += timedelta(days=1)
 je = {k.t.key: k for k in p.konten}
 for k in p.konten:
@@ -322,13 +324,13 @@ def wild(saat):
     return K_
 
 
-assert set(WAS) == set(je) == {t_.key for t_ in TAKTIKEN()}
+assert set(WAS) == set(je) == {t_.key for t_ in EINZEL()}
 for k in p.konten:
     o_h, w_h = von_hand(K, *WAS[k.t.key], k.start, k.letzter_tag)
     assert [o["datum"] for o in k.orders] == o_h and nahe(k.depot.wert(), w_h, 1e-6), (k.t.key, k.depot.wert(), w_h)
 for saat in range(1, 6):
     KW = wild(saat)
-    for t_ in TAKTIKEN():
+    for t_ in EINZEL():
         b = ep.rechnen(t_, KW, "2026-07-01", "2027-03-31")
         o_h, w_h = von_hand(KW, *WAS[t_.key], "2026-06-30", "2027-03-31")
         assert [o["datum"] for o in b.orders] == o_h and nahe(b.depot.wert(), w_h, 1e-6), (saat, t_.key, len(b.orders), len(o_h))
@@ -344,7 +346,7 @@ ok("Papier: keine Order gilt als nachgeholt", len(k1.orders) > 3 and not any(o["
 ok("Papier: Halten kauft genau einmal", len(je["halten_nasdaq"].orders) == 1)
 ok("Abgleich meldet OK", ep.abgleich(tmp, welt.holen, welt.holen_5m).count("OK") == 4, ep.abgleich(tmp, welt.holen, welt.holen_5m))
 bericht = "\n".join(ep.bericht_zeilen(tmp))
-ok("Bericht enthaelt alle Taktiken", all(x.titel in bericht for x in TAKTIKEN()) and "noch nicht gestartet" not in bericht)
+ok("Bericht enthaelt alle Taktiken, nur das Geteilte Konto ist hier nicht gestartet", all(x.titel in bericht for x in TAKTIKEN()) and bericht.count("noch nicht gestartet") == 1)
 
 
 # ---------------------------------------------------------------- 8 Erststart, Ausfall, fehlende und kaputte Kurse

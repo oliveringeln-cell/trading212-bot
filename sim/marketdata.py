@@ -3,7 +3,7 @@
 - Ein Abruf holt alle Ticker auf einmal (`yf.download` mit Liste).
 - Zwischen zwei Abrufen liegen mindestens MIN_INTERVAL Sekunden (Yahoo drosselt Server).
 - Fehler werden als Exception weitergereicht, der Aufrufer macht den Rueckoff.
-- US-Handelskalender (NYSE) mit Feiertagen und verkuerzten Tagen 2026/2027.
+- US-Handelskalender (NYSE) mit Feiertagen und verkuerzten Tagen 2026/2027, Xetra-Kalender fuer jedes Jahr.
 """
 from __future__ import annotations
 
@@ -66,17 +66,48 @@ def market_state(now_utc: datetime | None = None) -> str:
     return "post"
 
 
-def last_final_day(now_utc: datetime | None = None, grace_min: int = 20) -> date:
-    """Letzter Handelstag, dessen Tageskerze abgeschlossen ist (Schluss + grace_min vorbei)."""
+def last_final_day(now_utc: datetime | None = None, grace_min: int = 20, offen=is_trading_day) -> date:
+    """Letzter Handelstag, dessen Tageskerze abgeschlossen ist (Schluss + grace_min vorbei).
+    offen: Funktion, die sagt, welche Tage zaehlen. Normal sind das die Handelstage der US-Boerse."""
     n = now_et(now_utc)
     d = n.date()
-    if is_trading_day(d):
+    if offen(d):
         _, c = session_times(d)
         if n >= c + timedelta(minutes=grace_min):
             return d
     d -= timedelta(days=1)
-    while not is_trading_day(d):
+    while not offen(d):
         d -= timedelta(days=1)
+    return d
+
+
+# Xetra-Kalender: noetig, um 'Boerse zu' von 'Yahoo liefert noch nicht' zu unterscheiden
+def _ostern(jahr: int) -> date:
+    """Ostersonntag (Formel nach Gauss/Lichtenberg)."""
+    a, b, c = jahr % 19, jahr // 100, jahr % 100
+    d, e = divmod(b, 4)
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    n = (a + 11 * h + 22 * m) // 451
+    monat, tag = divmod(h + m - 7 * n + 114, 31)
+    return date(jahr, monat, tag + 1)
+
+
+def xetra_offen(d: date) -> bool:
+    """Handelstag an Xetra? Zu: Wochenende, Neujahr, Karfreitag, Ostermontag, 1. Mai, 24.-26. und 31. Dezember."""
+    if d.weekday() >= 5 or (d.month, d.day) in ((1, 1), (5, 1), (12, 24), (12, 25), (12, 26), (12, 31)):
+        return False
+    o = _ostern(d.year)
+    return d not in (o - timedelta(days=2), o + timedelta(days=1))
+
+
+def naechster_xetra_tag(d: date) -> date:
+    """Der erste Handelstag an Xetra nach dem Tag d."""
+    d += timedelta(days=1)
+    while not xetra_offen(d):
+        d += timedelta(days=1)
     return d
 
 
@@ -92,7 +123,8 @@ def _throttle(min_interval: float) -> None:
     _last_call[0] = time.monotonic()
 
 
-def _split(raw: pd.DataFrame, tickers: list[str]) -> dict[str, pd.DataFrame]:
+def _split(raw: pd.DataFrame, tickers: list[str], wert: bool = False) -> dict[str, pd.DataFrame]:
+    """Antwort von Yahoo in eine Tabelle je Titel zerlegen. wert: siehe download."""
     out: dict[str, pd.DataFrame] = {}
     if raw is None or raw.empty:
         return out
@@ -106,6 +138,8 @@ def _split(raw: pd.DataFrame, tickers: list[str]) -> dict[str, pd.DataFrame]:
         cols = [c for c in ("open", "high", "low", "close", "volume") if c in g.columns]
         if len(cols) < 5:
             continue
+        if wert and "adj close" in g.columns:
+            g, cols = g.rename(columns={"adj close": "wert"}), cols + ["wert"]
         g = g[cols].dropna(subset=["open", "high", "low", "close"])
         g = g[(g["high"] > 0) & (g["low"] > 0)]
         if not g.empty:
@@ -114,8 +148,9 @@ def _split(raw: pd.DataFrame, tickers: list[str]) -> dict[str, pd.DataFrame]:
 
 
 def download(tickers: list[str], interval: str = "1d", period: str | None = None, start: str | None = None,
-             min_interval: float = MIN_INTERVAL) -> dict[str, pd.DataFrame]:
-    """Ein gebuendelter Abruf. Tageskerzen: Index = Datum (naiv). Intraday: Index = Startzeit in ET."""
+             min_interval: float = MIN_INTERVAL, wert: bool = False) -> dict[str, pd.DataFrame]:
+    """Ein gebuendelter Abruf. Tageskerzen: Index = Datum (naiv). Intraday: Index = Startzeit in ET.
+    wert=True: zusaetzliche Spalte `wert` mit dem Schlusskurs, in den Yahoo die Ausschuettungen eingerechnet hat ('Adj Close')."""
     import yfinance as yf  # erst hier, damit Tests ohne Netz laufen
 
     _throttle(min_interval)
@@ -126,7 +161,7 @@ def download(tickers: list[str], interval: str = "1d", period: str | None = None
     else:
         kw["period"] = period or "1y"
     raw = yf.download(tickers, **kw)
-    data = _split(raw, tickers)
+    data = _split(raw, tickers, wert)
     if not data:
         raise RuntimeError(f"Yahoo lieferte keine Daten ({interval}, {len(tickers)} Ticker)")
     for t, g in data.items():
