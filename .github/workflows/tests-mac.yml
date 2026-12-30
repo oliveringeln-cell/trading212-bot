@@ -1,0 +1,46 @@
+# Laesst alle Tests ein zweites Mal laufen, in der Umgebung des Live-Bots auf dem Mac: Python 3.14 mit numpy 1.26.4 und pandas 2.2.3
+# (nach requirements.txt). numpy rechnet in dieser Kombination bei grossen Feldern falsch, siehe "numpy 1.26 auf Python 3.14" in
+# gemeinsam/wissen/fallen.md. tests.yml mit Python 3.12 bemerkt das nicht, und auf dem Mac dauert jeder Versuch Stunden.
+# Linux zeigt den Fehler genauso wie der Mac, Windows nicht. Fuer Python 3.14 gibt es beide Pakete nicht fertig, sie werden hier gebaut
+# (rund 5 Minuten) und dann aufgehoben, bis sich requirements.txt aendert.
+# Rot sein darf nur test_aktien_umgebung.py: Er meldet genau diesen Fehler. Bekommt der Mac eine gesunde Umgebung, fliegt diese Datei raus.
+name: Tests wie auf dem Mac
+
+on:
+  pull_request:
+    paths: ["app/**", "sim/**", "tests/**", "requirements.txt", ".github/workflows/tests-mac.yml"]
+  push:
+    branches: [main]
+    paths: ["app/**", "sim/**", "tests/**", "requirements.txt", ".github/workflows/tests-mac.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Kommt ein neuer Commit, bricht der alte Lauf ab.
+concurrency:
+  group: tests-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: actions/cache@v6
+        id: pakete
+        with:
+          path: pakete
+          key: pakete-python-3.14-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+      - name: numpy und pandas bauen
+        if: steps.pakete.outputs.cache-hit != 'true'
+        run: pip wheel -q -r requirements.txt -w pakete
+      - run: pip install --no-index --find-links pakete -r requirements.txt
+      - name: Alle Tests, rot sein darf nur test_aktien_umgebung.py
+        run: |
+          python tests/alle.py | tee ergebnis.txt || true
+          grep -qE 'Dateien gruen, rot: test_aktien_umgebung\.py$' ergebnis.txt
