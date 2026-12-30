@@ -53,7 +53,9 @@ Am 2026-12-27 vom COS aufgeräumt: Erledigtes steht gekürzt unten, die Einzelhe
 - [ ] 2FA bei Hetzner und GitHub bestätigen.
 - [ ] Broker-Stop beim ersten echten Trade kontrollieren. Bisher nur mit nachgebautem Broker getestet.
 - [ ] **Vor echtem Geld einmal messen** (Fund von Dilaras Claude): Steht `initiatedFrom` auch in der Liste der **offenen** Orders? Laut Doku von Trading 212 ja (nachgelesen 2026-12-29), gemessen ist es nur in der Historie. Dazu in der App im Übungskonto eine Limit-Order weit weg vom Kurs anlegen, dann einmal `GET /equity/orders`. Fehlt das Feld, könnte der Bot den Stop eines Menschen für seinen halten.
-- [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf in `wissen/betrieb.md`).
+- [ ] **Skript für den echten Bot auf dem Server** bauen und auf einem GitHub-Rechner proben, nach dem Merge von #43, #49 und #52. Das heutige nimmt mit Absicht nur das Übungskonto an. Was sonst noch fehlt und wie der Umschalttag abläuft: `entwuerfe/echtgeld-auf-dem-server.md` (Entwurf). (Oliver, COS-Thread)
+- [ ] **Notfall üben:** am letzten Tag des Übungslaufs in der App den Schlüssel des Übungskontos löschen und nachsehen, ob der Bot wirklich nichts mehr tun kann (`wissen/notfall.md`). (Dilara oder Oliver, eine Minute)
+- [ ] Umschaltung Mac → Server, erst auf Dilaras Entscheidung (Ablauf: `entwuerfe/echtgeld-auf-dem-server.md`).
 
 ## Erledigt
 - 2026-12-30 **Spread von SXRV gemessen** (Xetra, 9:00 bis 14:00 Uhr, 116 Abrufe bei Yahoo): im Mittel 0,026 % für Kauf und Verkauf zusammen, um 9:15 Uhr genauso viel wie mittags. Gerechnet wird mit 0,1 %, das ist also vorsichtig. Andere: XNAS und EQQQ 0,03 bis 0,05 %, SXR8 0,02 %, EXS1 0,03 bis 0,05 %, 4GLD 0,04 %. Der erste Kauf im Übungskonto kam genau zum Kaufkurs der Börse. Grenze: ein einziger, ruhiger Tag. Ob Trading 212 später etwas aufschlägt, zeigt der Punkt „Kosten“ im Zeugnis.
