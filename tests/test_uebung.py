@@ -374,6 +374,14 @@ def test_uebungstaktik():
     _, punkte, alles = zeugnis(mit(lauf(halten=halten), zettel[0]))      # zurück zur echten Taktik, aber der Zettel sagt es nicht
     assert punkte[richtig] == "verletzt" and "richtig 50,0 %" in alles and "und 2 mit der echten Taktik" in alles, alles
     nur(mit(copy.deepcopy(GUT), *zettel), richtig, "verletzt", "laut Zettel „Halten“, aber der Bot rechnet nach der echten Taktik")
+    # Dasselbe in einem unruhigen Nasdaq, in dem die echte Taktik an allen sieben Tagen bremst. Der Einsatz steht auf dem Zettel, das Zeugnis muss ihn also
+    # nicht raten. Mit den Kursen der US-Notenbank kommt dasselbe Urteil heraus: „Halten“ braucht keine
+    wild = pd.Series(15000 * np.exp(np.cumsum(np.random.default_rng(2).normal(0.003, 0.019, len(NDX)))), index=NDX.index)
+    zettel += [f"{TAGE[0]};Einsatz 50;ja", f"{TAGE[2]};Einsatz 40;ja", f"{TAGE[4]};Einsatz 50;ja"]
+    for notenbank in (None, wild):
+        with mock.patch.dict(globals(), NDX=wild, kurse=lambda ab: dict(ndx=wild, ndx_notenbank=notenbank, tage=KERZEN, minuten=MINUTEN)):
+            assert zeugnis(mit(lauf(wechsel=(2, 3), halten=halten), *zettel))[1][richtig] == "erfüllt"
+            assert zeugnis(mit(lauf(wechsel=(2, 3)), *zettel))[1][richtig] == "verletzt", "laut Zettel „Halten“, aber der Bot bremst"
     nur(mit(lauf(halten=range(2, 15)), zettel[0], f"{TAGE[15]};Taktik h1_bremse;ja"), "Dauer", "noch offen", "nur 9 Tage mit der echten Taktik")
     print("OK 6: Tage mit der Übungstaktik rechnet das Zeugnis nach deren Regel, und mindestens 10 Tage gehören der echten")
 

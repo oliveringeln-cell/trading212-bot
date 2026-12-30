@@ -140,7 +140,8 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
         elif ziel and voll > 0:                                      # geraten: Ist der Bot nach einer Umstellung stehen geblieben, fällt es so nicht auf
             einsatz = min(einsaetze, key=lambda e: abs(ziel - e * voll / 100))
         richtig, gruende = einsatz * voll / 100, [m for m in heute if erklaert(m)]
-        anders, nasdaq = einsatz * notenbank.get(d, voll) / 100, "gleich" if d in notenbank else "nur Yahoo"
+        anders = einsatz * (voll if taktik == HALTEN else notenbank.get(d, voll)) / 100              # „Halten“ braucht keine Kurse
+        nasdaq = "gleich" if d in notenbank else "nur Yahoo"
         if d in notenbank and abs(anders - richtig) > 0.15:           # Die beiden Quellen widersprechen sich. Richtig ist, was zum Bot passt
             wie_notenbank = ziel is not None and abs(ziel - anders) < abs(ziel - richtig)
             nasdaq, richtig = ("verschieden: Bot wie US-Notenbank", anders) if wie_notenbank else ("verschieden: Bot wie Yahoo", richtig)
