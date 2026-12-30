@@ -588,11 +588,116 @@ def hand_datei_berichtigt():
                   f"(Bot besitzt minus Journal, nach dem ersten und zweiten Verkauf): {erg}, doppelt gezaehlte Orders: {doppelt}")
 
 
+@fall
+def antwort_gilt_fuer_das_depot_von_da():
+    """Dem Bot fehlen Stuecke, er hat gefragt, und der Mensch antwortet. Bevor der Bot die Antwort liest (Programm aus, Trading 212 nicht
+    erreichbar), handelt der Mensch noch einmal. Die Antwort gilt nur fuer das Depot, zu dem gefragt war. Vorher trug der Bot auch die neue
+    Fehlmenge aus, „wie freigegeben“: Er vergass eigene Stuecke, oder er hielt ein neues des Menschen fuer seins."""
+    schlimm = []
+    for name, vorher, eigene, danach, am_ende in (      # verkauft (eigene, vom Bot), so viele traegt er ein, handelt er danach, hat er am Ende
+            ("verkauft noch einmal eigene", (2.0, 0.0), 3.0, -1.0, 2.0),
+            ("verkauft noch einmal genauso viele", (2.0, 0.0), 3.0, -2.0, 1.0),
+            ("kauft danach fuer sich", (0.0, 1.0), 5.0, 0.4, 5.4),
+            ("handelt nicht mehr", (5.0, 1.0), 0.0, 0.0, 0.0)):
+        for aus in (False, True):                           # aus: Das Programm wird dazwischen neu gestartet
+            w, d = welt((3,)), folge(3)
+            w.b.mensch, w.b.einstand = 5.0, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, 5.0)
+            tag(w, d[0])
+            w.uhr(d[1], 700)
+            w.b.mensch_handelt(-sum(vorher)); w.b.einzahlen(-1500.0 * sum(vorher))      # das Geld hebt er ab, sonst kaufte der Bot davon nach
+            if vorher[0] < 5.0 and vorher[1]:               # welche es waren, weiss nur er: Diese gehoerten dem Bot
+                w.b.mensch, w.b.bot = 5.0 - vorher[0], w.b.bot - vorher[1]
+            w.tick(14)
+            gefragt = w.sperre.exists()
+            eigene_eintragen(w, eigene); w.sperre.unlink(missing_ok=True)      # seine Antwort
+            w.b.genommen = 0.0                              # was er ab jetzt kauft, gehoert ihm
+            if danach:
+                w.b.mensch_handelt(danach); w.b.einzahlen(1500.0 * danach)
+            if aus:
+                w.neustart()
+            w.tick(5); lage(w, f"[{name}] 5 Minuten nach der Antwort")
+            falsch = abs(w.b.bot - w.journal) > 1e-6 and not (vorher[1] and danach)      # dort steht der Verkauf noch aus, bis er wieder antwortet
+            w.tick(12)
+            noch_einmal = w.sperre.exists()
+            if noch_einmal:                                 # zweite Frage: Er traegt ein, was ihm jetzt gehoert, und loescht die Datei
+                eigene_eintragen(w, am_ende); w.sperre.unlink()
+                w.tick(5)
+            tag(w, d[2]); lage(w, "am naechsten Tag"); ablauf(w)
+            if not gefragt or falsch or noch_einmal != bool(danach) or abs(w.b.mensch - am_ende) > 1e-6 or not passt(w):
+                schlimm.append(f"{name}{', Neustart' if aus else ''}: gefragt {gefragt}, noch einmal {noch_einmal}, Bot {w.b.bot:g}, "
+                               f"Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll {am_ende:g}){', zwischendurch falsch' if falsch else ''}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 8: {schlimm}")
+
+
 # ------------------------------------------------------------------------------------------------ Antwort auf eine Order verloren
 def eigene_eintragen(w, stueck):
     datei = w.ordner / "eigene_bestaende.json"
     datei.write_text(json.dumps({TK: stueck}), encoding="utf-8")
     os.utime(datei, (time.time(), time.time()))             # gespeichert nach der virtuellen Uhr
+
+
+@fall
+def eigene_datei_geloescht():
+    """Ein Mensch haelt 2 eigene Stuecke im selben ETF (eingetragen). Er verkauft sie und loescht data/eigene_bestaende.json, statt {} zu
+    speichern. Am naechsten Tag verkauft er ein halbes Stueck des Bots. Vorher hielt der Bot auch den ersten Verkauf fuer einen seiner Stuecke:
+    Er trug 2,5 aus statt 0,5, und der Kill-Switch liess 2 Stueck liegen, ohne es zu sagen."""
+    erg = {}
+    for wie in ("geloescht", "leer"):
+        for aus in (False, True):                           # aus: Das Programm laeuft gerade nicht, waehrend er das tut
+            w, d = welt((3,)), folge(3)
+            w.b.mensch, w.b.einstand = 2.0, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, 2.0)
+            tag(w, d[0])
+            w.uhr(d[1], 700)
+            w.b.mensch_handelt(-2.0); w.b.einzahlen(-3000.0)      # das Geld hebt er ab, sonst kaufte der Bot davon nach
+            if wie == "geloescht":
+                (w.ordner / "eigene_bestaende.json").unlink()
+            else:
+                eigene_eintragen(w, 0.0)
+            if aus:
+                w.neustart()
+            w.tick(4)
+            w.uhr(d[2], 700); w.tick(2)
+            w.b.mensch_handelt(-0.5); w.b.einzahlen(-750.0)
+            w.tick(14); lage(w, f"[Datei {wie}, Programm aus: {aus}] ein halbes Stueck des Bots verkauft")
+            vergessen = round(w.b.bot - w.journal, 5)
+            r = w.e.kill(); sag("   ", r)
+            erg[f"{wie}{', Programm aus' if aus else ''}"] = (vergessen, round(w.b.bot, 5), len(r["errors"]))
+            w.zu()
+    return urteil(any(x != (0.0, 0.0, 0) for x in erg.values()), f"(im Journal vergessen, nach dem Kill-Switch noch da, Fehler): {erg}")
+
+
+@fall
+def antwort_gilt_nur_fuer_die_gefragte_menge():
+    """Ein Mensch hat seine Stuecke und einen Teil der des Bots verkauft und gibt das frei. Gleich danach kauft er wieder welche, traegt sie ein und
+    verkauft sie noch einmal. Jetzt liegt im Depot dieselbe Zahl wie bei der Frage, in der Datei stehen aber noch seine neuen. Austragen darf der
+    Bot hoechstens, was zur Frage fehlte. Sonst muss er noch einmal fragen."""
+    schlimm = []
+    for neu in (0.3, 1.0, 2.5):                             # so viele kauft und verkauft er nach der Freigabe. Vorher hatte er zwei
+        for wieder in (1, 2, 6):                            # so viele Durchlaeufe spaeter verkauft er sie wieder
+            w, d = welt((3,), bar=20000.0), folge(4)
+            w.b.mensch, w.b.einstand = 2.0, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, 2.0)
+            tag(w, d[0])
+            w.uhr(d[1], 560)
+            w.b.mensch_handelt(-2.5)                        # seine zwei und ein halbes des Bots
+            w.tick(14); lage(w, "Tag 2")
+            gefragt = w.sperre.exists()
+            w.uhr(d[1], 1030); eigene_eintragen(w, 0.0); w.sperre.unlink(missing_ok=True)
+            w.uhr(d[2], 540); w.tick(1)
+            w.b.mensch_handelt(neu); eigene_eintragen(w, neu)
+            w.tick(wieder)
+            w.b.mensch_handelt(-neu)
+            w.tick(16); lage(w, f"Tag 3, {neu:g} Stueck, wieder verkauft nach {wieder}")
+            w.uhr(d[2], 1030); eigene_eintragen(w, 0.0); w.sperre.unlink(missing_ok=True)
+            tag(w, d[3], n=14); lage(w, "Tag 4"); ablauf(w)
+            if not gefragt or not passt(w) or w.b.bot < 1 or w.b.mensch > 1e-6:
+                schlimm.append(f"{neu:g} Stueck, wieder verkauft nach {wieder} Durchlaeufen: Bot {w.b.bot:g}, Journal {w.journal:g}, "
+                               f"Mensch {w.b.mensch:g}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 9: {schlimm}")
 
 
 @fall
@@ -680,6 +785,71 @@ def uhr_geht_falsch():
         schlimm[versatz] = (vorher, len(meldung), len(w.b.posts))
         w.zu()
     return urteil(any(x != (0, 1, 1) for x in schlimm.values()), f"(Orders mit falscher Uhr, Meldungen, Orders danach): {schlimm}")
+
+
+@fall
+def kill_bei_falscher_uhr():
+    """Die Uhr des Rechners geht eine Stunde falsch. Der Bot handelt dann nicht, der Kill-Switch verkauft aber. a) Seine Order wird ausgefuehrt,
+    nur die Antwort fehlt: Er muss sie in der Historie wiederfinden. b) Sie kommt nie an, und ein Mensch hat eine Viertelstunde davor denselben
+    ETF gekauft, ohne es einzutragen: Das darf nicht als Verkauf des Bots zaehlen, auch wenn die Uhr inzwischen richtig geht."""
+    schlimm = []
+    for versatz in (-3600, 3600):
+        for angekommen in (True, False):
+            w, d = welt((3, 3, 3)), folge(3)
+            tag(w, d[0])
+            hatte = w.b.bot
+            w.uhr(d[1], 600)
+            Rechner.verstellen(versatz)
+            w.tick(2)
+            if not angekommen:
+                w.b.mensch_handelt(0.4)
+            Uhr.vor(900)
+            w.b.antwort = ["post_504_da" if angekommen else "post_504_weg"]
+            r = w.e.kill()
+            Rechner.verstellen(-versatz)
+            w.neustart()
+            w.e._pause_event.set()
+            tag(w, d[2], n=12)
+            lage(w, f"[Uhr {versatz:+d} s, Order {'angekommen' if angekommen else 'verloren'}]"); sag("   ", r)
+            gut = (w.b.bot <= 1e-6 and not r["errors"]) if angekommen else (w.b.bot == hatte and r["errors"])
+            if not gut or abs(w.b.bot - w.journal) > 1e-6:
+                schlimm.append(f"Uhr {versatz:+d} s, Order {'angekommen' if angekommen else 'verloren'}: Bot {w.b.bot:g} (vorher {hatte:g}), Journal {w.journal:g}, {r}")
+            w.zu()
+    return urteil(schlimm, f"{schlimm}")
+
+
+@fall
+def kill_bei_verstellter_uhr():
+    """Die Uhr des Rechners geht Tage falsch, der Kill-Switch verkauft, und seine Order kommt nie an. Danach wird die Uhr gestellt. Ob die Order
+    noch auftauchen kann, zaehlt nach der Zeit bei Trading 212: am selben Tag ja, am naechsten Handelstag nicht mehr. Vorher zaehlte die Uhr des
+    Rechners. Ging sie fuenf Tage vor, ruhte der Bot fuenf Tage laenger, ohne etwas zu sagen. Ging sie nach, entschied er noch am selben Tag."""
+    schlimm = []
+    for tage in (-5, -2, 2, 5):
+        for neustart in (True, False):
+            w, d = welt((3, 3, 3, 3)), folge(3)
+            tag(w, d[0])
+            hatte = w.b.bot
+            w.uhr(d[1], 600)
+            Rechner.verstellen(tage * 86400)
+            w.tick(2)
+            w.b.antwort = ["post_504_weg"]
+            r = w.e.kill()
+            Rechner.verstellen(-tage * 86400)
+            if neustart:
+                w.neustart()
+            else:
+                w.e._stop_event.clear()
+            w.e._pause_event.set()                          # nur klaeren, nichts Neues kaufen
+            w.tick(30)
+            am_tag = bool(w.zustand.get("notverkauf"))
+            tag(w, d[2], n=14)
+            danach = bool(w.zustand.get("notverkauf"))
+            name = f"Uhr {tage:+d} Tage, {'Neustart' if neustart else 'ohne Neustart'}"
+            lage(w, name); sag("   ", r)
+            if not hatte or w.b.bot != hatte or w.journal != hatte or not r["errors"] or not am_tag or danach:
+                schlimm.append(f"{name}: Bot {w.b.bot:g} (vorher {hatte:g}), Journal {w.journal:g}, am selben Tag noch offen {am_tag}, am naechsten Handelstag {danach}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 8: {schlimm}")
 
 
 @fall
@@ -1105,6 +1275,7 @@ def anderes_konto():
         tag(w, d[0])
         alt = w.journal
         w.b = p.T212(w.m, w.z, bar)                         # neue Schluessel, derselbe Ordner
+        w.b.schluessel = "neu"
         w.b.get_antwort = lambda pfad: httpx.Response(200, json={"currencyCode": "EUR", "id": 2}) if pfad == "/equity/account/info" else None
         w.b.mensch, w.b.einstand = mensch, 1400.0
         w.b._stand()
@@ -1121,6 +1292,109 @@ def anderes_konto():
             schlimm.append(f"einmal am Tag eine Meldung, der Kill-Switch sagt es auch: {gesagt} Meldungen, {r}")
         w.zu()
     return urteil(schlimm, f"handelt im anderen Konto nach dem alten Journal: {schlimm}")
+
+
+@fall
+def kill_ohne_kontonummer():
+    """Neuer Schluessel im alten Ordner data/, Trading 212 nennt die Kontonummer nicht, jemand drueckt den Kill-Switch. Im neuen Konto haelt ein
+    Mensch denselben ETF. Vorher verkaufte der Bot dessen Stuecke und antwortete ohne Fehler. Jetzt verkauft er nichts und sagt es. Mit dem
+    alten Schluessel verkauft er auch ohne die Nummer."""
+    schlimm = []
+
+    for fremd in (True, False):
+        for n in (0, 6):
+            w, d = welt((3,)), folge(2)
+            tag(w, d[0])
+            alt = w.journal
+            if fremd:
+                w.b = p.T212(w.m, w.z, 10000.0)
+                w.b.schluessel, w.b.mensch, w.b.einstand = "neu", 5.0, 1400.0
+                w.b._stand()
+            w.b.get_antwort = lambda pfad: httpx.Response(502, text="Bad Gateway") if pfad == "/equity/account/info" else None
+            w.neustart()
+            w.uhr(d[1], 600); w.tick(n)
+            r = w.e.kill()
+            lage(w, f"{'fremdes' if fremd else 'eigenes'} Konto, {n} Durchlaeufe davor"); sag("   ", r)
+            if fremd and (w.b.posts or w.b.mensch != 5.0 or w.journal != alt or r["closed_positions"] or "nichts verkauft" not in str(r["errors"])):
+                schlimm.append(f"fremdes Konto, {n} Durchlaeufe: Mensch 5 -> {w.b.mensch:g}, {r}")
+            if not fremd and (w.b.bot > 1e-6 or r["errors"]):
+                schlimm.append(f"eigenes Konto, {n} Durchlaeufe: Bot haelt noch {w.b.bot:g}, {r}")
+            w.zu()
+    return urteil(schlimm, f"Kill-Switch ohne Kontonummer: {schlimm}")
+
+
+@fall
+def kill_verkauf_nie_angekommen():
+    """Der Verkauf des Kill-Switch kommt nie beim Broker an, die Antwort fehlt, und das Depot kommt eine halbe Minute lang leer an. Vorher galt
+    das als Beleg: Der Kill-Switch meldete „verkauft“ und schloss das Journal, dabei lag noch alles da. Jetzt sagt er, dass der Ausgang offen
+    ist, und nach dem naechsten Start weiss der Bot noch von seinen Stuecken."""
+    schlimm = []
+    for art in ("post_504_weg", "post_timeout_weg"):
+        for von, bis in ((0, 30), (5, 35), (10, 40), (15, 45)):
+            w, d = welt((3,)), folge(3)
+            tag(w, d[0])
+            w.uhr(d[1], 600)
+            w.b.antwort, t0 = [art], Uhr.mono
+            w.b.get_antwort = lambda pfad: httpx.Response(200, json=[]) if pfad == "/equity/portfolio" and von <= Uhr.mono - t0 < bis else None
+            r = w.e.kill()
+            w.b.get_antwort = lambda pfad: None
+            lage(w, f"{art}, Depot leer von Sekunde {von} bis {bis}"); sag("   ", r)
+            if w.b.bot > 1e-6 and (not r["errors"] or r["closed_positions"]):
+                schlimm.append(f"{art} {von}-{bis}: {w.b.bot:g} Stueck liegen noch da, Antwort {r}")
+            w.neustart()
+            w.uhr(d[2], 700); w.tick(20)
+            if abs(w.b.bot - w.journal) > 1e-5:
+                schlimm.append(f"{art} {von}-{bis}: am naechsten Tag Bot {w.b.bot:g}, Journal {w.journal:g}")
+            w.zu()
+    return urteil(schlimm, f"Verkauf nie angekommen, Kill-Switch meldet verkauft: {schlimm}")
+
+
+@fall
+def kill_zweimal_bei_leerem_depot():
+    """Der Verkauf des Kill-Switch kommt nie an, die Antwort fehlt, und das Depot kommt lange leer an. Nach elf Minuten drueckt der Mensch noch
+    einmal. Vorher galt das leere Depot dann als Beleg: „verkauft“, dabei lag noch alles da. Jetzt sendet er neu. a) Das Depot war nur ein
+    Aussetzer: Diesmal wird verkauft. b) Der erste Verkauf kam doch an, nur die Historie zeigt ihn erst Stunden spaeter: Trading 212 lehnt den
+    zweiten ab, und der Bot traegt den ersten nach. c) Ein Mensch haelt eigene Stuecke, dann ist ein leeres Depot sicher falsch: Seine bleiben."""
+    schlimm = []
+    for kam_an in (False, True):
+        for eigene in (0.0, 2.0):
+            for neustart in (False, True):
+                w, d = welt((3, 3, 3)), folge(3)
+                if eigene:
+                    w.b.mensch_handelt(eigene); w.uhr(d[0], 550); eigene_eintragen(w, eigene)
+                tag(w, d[0])
+                hatte = w.b.bot
+                w.uhr(d[1], 600)
+                w.b.antwort, seit = ["post_504_da" if kam_an else "post_504_weg"], []
+                w.b.verzug.update(hist=4 * 3600)
+
+                def stoer(pfad):                            # ab dem ersten Verkauf kommt das Depot eine Stunde lang leer an
+                    if pfad in ("/equity/portfolio", "/equity/positions") and w.b.posts[-1][1] < 0:
+                        seit.append(Uhr.mono)
+                        return httpx.Response(200, json=[]) if Uhr.mono - seit[0] < 3600 else None
+                w.b.get_antwort = stoer
+                erst = w.e.kill()
+                Uhr.vor(660)
+                if neustart:
+                    w.neustart()
+                r = w.e.kill()
+                rest = w.b.bot
+                name = f"{'angekommen' if kam_an else 'verloren'}, Mensch {eigene:g}{', Neustart dazwischen' if neustart else ''}"
+                sag(f"   {name}: erst {erst}, dann {r}, Bot besitzt {rest:g}, Mensch {w.b.mensch:g}, Journal {w.journal:g}")
+                falsch = bool(rest * w.b.kurs > 1 and (not r["errors"] or r["closed_positions"]))      # „verkauft“, obwohl noch alles da liegt
+                nichts_getan = not eigene and not kam_an and rest > 1e-6
+                w.b.verzug.update(hist=0)
+                if neustart:
+                    w.neustart()
+                else:
+                    w.e._stop_event.clear()                 # im Dashboard wieder auf Start gedrueckt
+                w.e._pause_event.set()
+                tag(w, d[2], n=14); lage(w, "am naechsten Tag")
+                if not hatte or not erst["errors"] or falsch or nichts_getan or w.b.mensch != eigene or abs(w.b.bot - w.journal) > 1e-6 or w.sperre.exists():
+                    schlimm.append(f"{name}: gemeldet {r['closed_positions']} {[x[:90] for x in r['errors']]}, Bot {rest:g} -> {w.b.bot:g}, Journal {w.journal:g}, "
+                                   f"Mensch {w.b.mensch:g} (soll {eigene:g}), Sperre {w.sperre.exists()}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 8: {schlimm}")
 
 
 @fall
@@ -1156,8 +1430,9 @@ def formen_der_historie():
 
 @fall
 def verlorener_verkauf_und_leeres_depot():
-    """Ein Teilverkauf kommt nie beim Broker an, die Antwort fehlt. Nach zehn Minuten entscheidet der Bestand, und genau dann kommt das
-    Depot einmal leer an. Das belegt keinen Verkauf: Der Bot muss ihn neu senden, der Kill-Switch darf nichts vergessen."""
+    """Ein Teilverkauf kommt nie beim Broker an, die Antwort fehlt. Am naechsten Tag entscheidet der Bestand, beim Kill-Switch schon nach zehn
+    Minuten, und genau dann kommt das Depot einmal leer an. Das belegt keinen Verkauf: Der Bot muss ihn neu senden, der Kill-Switch darf
+    nichts vergessen."""
     schlimm = []
     for wie, blicke in (("Bot", range(6)), ("Kill-Switch", range(1))):
         for blick in blicke:                                # der wievielte Abruf nach Ablauf der Frist kommt leer an
@@ -1167,10 +1442,10 @@ def verlorener_verkauf_und_leeres_depot():
             w.b.p = {"post_timeout_weg": 1.0}
             w.tick(1)
             w.b.p = {}
-            a, noch = w.zustand["absicht"], [blick + 1]
+            a, noch, scharf = w.zustand["absicht"], [blick + 1], [wie == "Kill-Switch"]
 
             def stoer(pfad):
-                if pfad in ("/equity/portfolio", "/equity/positions") and noch and time.time() - a["zeit"] >= HISTORIE_FRIST_S:
+                if pfad in ("/equity/portfolio", "/equity/positions") and noch and scharf[0] and time.time() - a["zeit"] >= HISTORIE_FRIST_S:
                     noch[0] -= 1
                     if not noch[0]:
                         noch.clear()
@@ -1178,15 +1453,20 @@ def verlorener_verkauf_und_leeres_depot():
             w.b.get_antwort = stoer
             if wie == "Bot":
                 w.tick(30)
+                zu_frueh = len(w.b.posts)                   # Kauf und ein Verkauf: am selben Tag nicht noch einer
+                scharf[0] = True
+                tag(w, d[2], n=12)
             else:
+                zu_frueh = 2
                 Uhr.vor(700)
                 r = w.e.kill()
                 sag("   Kill-Switch meldet:", r)
             name = f"{wie}, Abruf {blick + 1} leer"
             lage(w, name)
             verkauft = [o for o in w.b.orders if o["wer"] == "bot" and o["quantity"] < 0 and o["filled"] > 0]
-            if noch or a["art"] != "VERKAUF" or not passt(w) or not verkauft or (wie == "Kill-Switch" and w.b.bot > 1e-6 and not r["errors"]):
-                schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, {len(verkauft)} Verkaeufe, leerer Abruf benutzt {not noch}")
+            if (noch or zu_frueh != 2 or a["art"] != "VERKAUF" or not passt(w) or not verkauft
+                    or (wie == "Kill-Switch" and w.b.bot > 1e-6 and not r["errors"])):
+                schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, {len(verkauft)} Verkaeufe, {zu_frueh} Orders am ersten Tag, leerer Abruf benutzt {not noch}")
             w.zu()
     return urteil(schlimm, f"{len(schlimm)} Faelle: {schlimm}")
 
@@ -1421,11 +1701,11 @@ def kill_verkauft_nichts_zweimal():
 
 @fall
 def depot_mehrmals_leer():
-    """Ein Verkauf kommt nie beim Broker an, die Antwort fehlt. Danach zeigt Trading 212 das Depot ein paar Minuten lang leer, nicht nur einmal.
-    Auch das belegt keinen Verkauf: Der Bot muss ihn neu senden."""
+    """Ein Verkauf kommt nie beim Broker an, die Antwort fehlt. Danach zeigt Trading 212 das Depot ein paar Minuten lang leer, nicht nur einmal,
+    gleich danach oder am naechsten Morgen, wenn der Bestand entscheidet. Das belegt keinen Verkauf: Der Bot muss ihn neu senden."""
     schlimm = []
     for art, stufen in (("alles", (3, 0, 0)), ("einen Teil", (3, 1, 1))):
-        for ab in (60, 420, 610):                           # so viele Sekunden nach der Order beginnt die Stoerung
+        for ab in (60, 610, 86400):                         # so viele Sekunden nach der Order beginnt die Stoerung. 86400 = beim ersten Blick morgen
             for minuten in (2, 3, 4):
                 w, d = welt(stufen), folge(3)
                 tag(w, d[0])
@@ -1440,6 +1720,7 @@ def depot_mehrmals_leer():
                         return httpx.Response(200, json=[])
                 w.b.get_antwort = stoer
                 w.tick(30)
+                tag(w, d[2], n=14)
                 name = f"verkauft {art}, Depot ab {ab} s fuer {minuten} min leer"
                 lage(w, name)
                 verkauft = [o["filled"] for o in w.b.orders if o["quantity"] < 0]
@@ -1494,7 +1775,7 @@ def mensch_kauft_kurz_vor_verlorener_order():
                 w.b.mensch_handelt(seine)
                 Uhr.vor(davor)
                 if wie == "Verkauf":
-                    w.tick(1)
+                    w.tick(3 if seine > 0 and not spaet else 1)      # liegt mehr da, sieht der Bot erst dreimal hin
                 else:
                     r = w.e.kill()
                     sag("   Kill-Switch meldet:", r)
@@ -1514,11 +1795,94 @@ def mensch_kauft_kurz_vor_verlorener_order():
 
 
 @fall
+def mensch_handelt_genauso_viel_wie_eine_verlorene_order():
+    """Die Antwort auf eine Order fehlt, und sie kam nie an. Kurz danach kauft oder verkauft ein Mensch genau dieselbe Menge, etwa weil er in der
+    Meldung gelesen hat, dass die Order unklar ist. Im Depot sieht das aus wie die Order des Bots. In der Historie steht, von wem es war, aber
+    vielleicht erst ein, zwei Minuten spaeter. So lange darf der Bot nicht buchen."""
+    schlimm, laeufe = [], 0
+    for art, stufen in (("Kauf", (1, 3, 3)), ("Verkauf", (3, 1, 1))):
+        for spaet, hinkt in ((30, 0), (400, 0), (20, 5), (35, 30), (50, 60), (95, 60), (95, 120), (125, 30), (400, 120)):
+            laeufe += 1                                     # spaet: so viele Sekunden nach der Order handelt er, hinkt: so spaet zeigt es die Historie
+            w, d = welt(stufen), folge(3)
+            w.b.mensch, w.b.einstand = 5.0, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, 5.0)
+            tag(w, d[0])
+            hatte = w.journal
+            w.uhr(d[1], 560)
+            w.b.antwort = ["post_504_weg"]
+            w.b.verzug.update(hist=hinkt)
+            w.tick(1)
+            a = w.zustand.get("absicht") or {}
+            Uhr.vor(spaet)
+            menge = a.get("stueck", 0.0) * (1 if art == "Kauf" else -1)
+            w.b.mensch_handelt(menge)
+            w.tick(25); lage(w, f"[{art}] Tag 2, Mensch handelte {spaet} s danach, die Historie hinkt {hinkt} s")
+            zwischen = w.journal
+            eigene_eintragen(w, round(5.0 + menge, 5))      # am Abend traegt er es ein
+            w.sperre.unlink(missing_ok=True)
+            tag(w, d[2], n=14); lage(w, "Tag 3"); ablauf(w)
+            if not menge or abs(zwischen - hatte) > 1e-6 or abs(w.b.mensch - 5.0 - menge) > 1e-5 or not passt(w):
+                schlimm.append(f"{art}, {spaet} s danach, Historie {hinkt} s spaeter: am Tag selbst Journal {hatte:g} -> {zwischen:g}, danach Bot "
+                               f"{w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll {5.0 + menge:g})")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {laeufe}: {schlimm}")
+
+
+@fall
+def mensch_handelt_genauso_viel_wenn_der_bestand_entscheidet():
+    """Wie eben, aber die Order ist schon so lange verschollen, dass das Depot entscheidet: am naechsten Handelstag, beim Kill-Switch schon nach zehn
+    Minuten. Handelt der Mensch genau dann dieselbe Menge, darf der Bot auch da nicht beim ersten Blick buchen, denn die Historie zeigt gleich, von
+    wem es war."""
+    schlimm, laeufe = [], 0
+    for art, stufen in (("Kauf", (1, 3, 3, 3)), ("Verkauf", (3, 1, 1, 1))):
+        for wann, hinkt in (("morgens", 20), ("morgens", 100), ("nach Neustart", 20), ("nach Neustart", 100), ("Kill", 1), ("Kill", 4)):
+            laeufe += 1                                     # hinkt: so viele Sekunden spaeter zeigt die Historie eine Order
+            w, d = welt(stufen), folge(4)
+            w.b.mensch, w.b.einstand = 5.0, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, 5.0)
+            tag(w, d[0])
+            hatte = w.journal
+            w.uhr(d[1], 560)
+            w.b.antwort = ["post_504_weg"]
+            w.b.verzug.update(hist=hinkt)
+            w.tick(9)
+            menge = (w.zustand.get("absicht") or {}).get("stueck", 0.0) * (1 if art == "Kauf" else -1)
+            if wann == "Kill":
+                Uhr.vor(300)
+                w.b.mensch_handelt(menge)
+                r = w.e.kill()
+                eigene_eintragen(w, round(5.0 + menge, 5))
+                gut = w.b.bot < 1e-3 or r["errors"]
+                sag(f"    Antwort {r}")
+                Uhr.vor(900)
+                w.e._stop_event.clear(); w.e._pause_event.set()
+                w.tick(14)
+            else:
+                w.tick(12)
+                w.uhr(d[2], 560)
+                if wann == "nach Neustart":
+                    w.neustart(); w.tick(3)
+                w.b.mensch_handelt(menge)
+                w.tick(14)
+                eigene_eintragen(w, round(5.0 + menge, 5))      # am Abend traegt er es ein
+                gut = True
+            w.sperre.unlink(missing_ok=True)
+            tag(w, d[3], n=14)
+            name = f"{art}, {wann}, Historie {hinkt} s spaeter"
+            lage(w, f"[{name}]"); ablauf(w)
+            if not menge or not gut or abs(w.b.mensch - 5.0 - menge) > 1e-5 or not passt(w):
+                schlimm.append(f"{name}: Bot {w.b.bot:g} (hatte {hatte:g}), Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll {5.0 + menge:g})")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {laeufe}: {schlimm}")
+
+
+@fall
 def kill_neben_halbem_kauf():
     """Ein Kauf ist erst zum Teil ausgefuehrt, das Depot zeigt den Teil schon, die Historie noch nicht. Der Kill-Switch storniert den Rest und
-    verkauft, seine Order kommt nie an. Am naechsten Tag ist geklaert, was gekauft wurde: Verkauft ist deshalb noch nichts."""
+    verkauft, seine Order kommt nie an. Am naechsten Tag ist geklaert, was gekauft wurde: Verkauft ist deshalb noch nichts. Auch dann nicht,
+    wenn ein Mensch in derselben Minute denselben ETF gekauft und es noch nicht eingetragen hat."""
     schlimm = []
-    for spaet in (0, 60):                                   # zeigt das Depot den Teilkauf vor oder nach der Order des Kill-Switch?
+    for spaet, mensch in ((0, 0), (60, 0), (0, 0.4), (60, 0.4)):      # spaet: zeigt das Depot den Teilkauf erst nach der Order des Kill-Switch?
         w, d = welt((1, 3, 3)), folge(3)
         tag(w, d[0])
         hatte = w.b.bot
@@ -1526,6 +1890,8 @@ def kill_neben_halbem_kauf():
         w.b.verzug.update(pos=spaet, hist=600)
         w.b.naechste = [[(0.6, 0.3, None)]]
         gleich_nach_der_order(w)
+        if mensch:
+            w.b.mensch_handelt(mensch)
         Uhr.vor(5)
         w.b.antwort = ["post_504_weg"]
         r = w.e.kill()
@@ -1535,9 +1901,10 @@ def kill_neben_halbem_kauf():
         w.neustart()
         w.e._pause_event.set()
         tag(w, d[2], n=12)
-        lage(w, f"Depot {spaet} s spaeter")
+        lage(w, f"Depot {spaet} s spaeter, Mensch kauft {mensch:g}")
         if hatte < 1 or w.b.bot <= hatte or len(verkaeufe) != 1 or not r["errors"] or not passt(w):
-            schlimm.append(f"Depot {spaet} s spaeter: Bot {w.b.bot:g} (vorher {hatte:g}), Journal {w.journal:g}, Verkaeufe {verkaeufe}, {r}")
+            schlimm.append(f"Depot {spaet} s spaeter, Mensch kauft {mensch:g}: Bot {w.b.bot:g} (vorher {hatte:g}), Journal {w.journal:g}, "
+                           f"Verkaeufe {verkaeufe}, {r}")
         w.zu()
     return urteil(schlimm, f"{schlimm}")
 
@@ -1564,6 +1931,43 @@ def kleiner_handverkauf():
             schlimm.append(f"{menge:g} Stueck, eigene {'eingetragen' if eingetragen else 'nicht eingetragen'}: gemerkt {gemerkt}, Bot {w.b.bot:g}, "
                            f"Mensch {w.b.mensch:g} (soll 2), Journal {w.journal:g}")
         w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 4: {schlimm}")
+
+
+@fall
+def handverkauf_nach_altem_verkauf():
+    """Ein Mensch hatte zwei eigene Stuecke im selben ETF (eingetragen), verkaufte sie im Februar und loeschte die Datei. Im Juni verkauft er ein
+    halbes Stueck des Bots. Ins Journal gehoeren Kurs und Nummer dieses Verkaufs, nicht der Schnitt aus beiden."""
+    schlimm = []
+    for wie in ("geloescht", "leer"):
+        for teile in (1, 2):                                # im Juni ein Verkauf, oder zwei kurz nacheinander
+            w, d = welt((3,), tage=170), folge(130)
+            w.b.mensch, w.b.einstand = 2.0, 1400.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, 2.0)
+            tag(w, d[0])
+            tag(w, d[20], 700, 3)
+            w.b.mensch_handelt(-2.0); w.b.einzahlen(-3000.0)
+            if wie == "geloescht":
+                (w.ordner / "eigene_bestaende.json").unlink()
+            else:
+                eigene_eintragen(w, 0.0)
+            w.tick(4)
+            tag(w, d[110], 700, 3)
+            hatte = w.b.bot
+            for kurs in (1700.0, 1720.0)[:teile]:
+                w.m.preis = kurs
+                w.b.mensch_handelt(-0.5 / teile); w.b.einzahlen(-0.5 / teile * kurs)
+            nummern = {str(o["id"]) for o in w.b.orders if o["wer"] == "mensch"}
+            w.tick(14); lage(w, f"Datei {wie}, {teile} Verkauf/Verkaeufe im Juni")
+            zu = [dict(x) for x in w.e.journal.get_trades(limit=20) if x["exit_time"]]
+            gebucht = sum(x["quantity"] for x in zu)
+            kurs = sum(x["quantity"] * x["exit_price"] for x in zu) / gebucht if gebucht else 0.0
+            soll = 1700.0 if teile == 1 else 1710.0
+            ids = {i for x in zu for i in str(x["t212_exit_order_id"] or "").split(",")}
+            if abs(gebucht - 0.5) > 1e-6 or abs(kurs - soll) > 0.01 or abs(w.b.bot - (hatte - 0.5)) > 1e-6 or not passt(w) or len(ids) != teile:
+                schlimm.append(f"Datei {wie}, {teile}: gebucht {gebucht:g} zu {kurs:.2f} (soll 0.5 zu {soll:.2f}), Nummern {sorted(ids)} von {sorted(nummern)}, "
+                               f"Bot {w.b.bot:g}, Journal {w.journal:g}")
+            w.zu()
     return urteil(schlimm, f"{len(schlimm)} von 4: {schlimm}")
 
 
@@ -1685,7 +2089,7 @@ def kill_neben_gleich_grossem_teilverkauf():
         Uhr.vor(3600)
         w.e._stop_event.clear()
         w.s["strategy_mode"] = "swing"
-        w.tick(12); lage(w, f"Depot aktuell ab Blick {blick}")
+        w.tick(12); tag(w, d[2], n=12); lage(w, f"Depot aktuell ab Blick {blick}")
         if abs(w.b.bot - w.journal) > 1e-5 or not w.b.bot:
             schlimm.append(f"Depot aktuell ab Blick {blick}: Bot {w.b.bot:g}, Journal {w.journal:g}")
         w.zu()
@@ -1752,6 +2156,138 @@ def kill_bei_voller_platte_vergessen():
 
 
 @fall
+def vergessener_verkauf_und_kleiner_rest():
+    """Trading 212 nimmt nur drei Nachkommastellen an, vom Bestand des Bots bleibt beim Verkauf ein Rest von gut einem Euro liegen. Den Verkauf
+    macht der Kill-Switch bei voller Platte, nach dem Neustart findet ihn der Bot in der Historie. Dabei darf er den Rest nicht mit austragen."""
+    schlimm = []
+    for eigene in (0.0, 2.0):
+        w, d = welt((3,)), folge(2)
+        w.b.stellen = 3
+        if eigene:
+            w.b.mensch, w.b.einstand = eigene, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, eigene)
+        tag(w, d[0])
+        w.uhr(d[1], 540); w.tick(1)
+        w.b.bot = round(w.b.bot - 0.500156, 9); w.b._stand()      # Verkauf von Hand, schon gebucht: Es bleiben 0.000844 hinter der dritten Stelle
+        for t in w.e.journal.get_all_open_trades():
+            w.e.journal.scale_trade(t["id"], w.b.bot / float(t["quantity"]))
+        w.uhr(d[1], 560)
+        echt = p.state_file.schreiben, p.jm.Journal.log_exit
+
+        def voll(*a, **k):
+            raise OSError(28, "No space left on device")
+        p.state_file.schreiben = p.jm.Journal.log_exit = voll
+        try:
+            r = w.e.kill()
+        finally:
+            p.state_file.schreiben, p.jm.Journal.log_exit = echt
+        sag("   Kill-Switch meldet:", r)
+        rest = w.b.bot
+        w.neustart(); w.e._pause_event.set()                # der Bot laeuft wieder an, kauft aber nichts
+        w.tick(14); lage(w, f"[eigene {eigene:g}] nach dem Neustart"); ablauf(w)
+        unbekannt = [x for _, t, x in w.meldungen if "unbekannte" in t]
+        if not 1.0 < rest * w.b.kurs < 2.0 or abs(w.journal - rest) > 1e-6 or unbekannt:
+            schlimm.append(f"eigene {eigene:g}: Rest {rest:g} Stueck ({rest * w.b.kurs:.2f} €), Journal {w.journal:g}, Meldungen {unbekannt}")
+        w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 2: {schlimm}")
+
+
+@fall
+def grund_warum_er_wartet():
+    """Bei Trading 212 liegt ein Verkauf ueber die API, den der Bot nach einem Neustart nicht kennt. Nennt die Liste der offenen Orders keine Herkunft
+    (initiatedFrom), wartet er zu Recht. Vorher stand als Grund da, die Order-Historie sei nicht abrufbar. Das gilt nur, wenn sie es ist."""
+    schlimm = []
+    for fehlt, soll in (("Herkunft", "Herkunft"), ("Historie", "Order-Historie ist nicht abrufbar")):
+        w, d = welt((3, 1)), folge(2)
+        tag(w, d[0])
+        w.uhr(d[1], 560)
+        w.b.naechste = [[(7200, 1, None)]]                  # wird erst zwei Stunden spaeter ausgefuehrt
+        w.e.client.place_market_order(TK, -1.0)
+        w.neustart()
+        w.b.get_antwort = lambda pfad, b=w.b: (
+            httpx.Response(200, json=[{k: v for k, v in b._json(o).items() if k != "initiatedFrom"} for o in b.offen()])
+            if fehlt == "Herkunft" and pfad == "/equity/orders" else
+            httpx.Response(502, text="Bad Gateway") if fehlt == "Historie" and pfad == "/equity/history/orders" else None)
+        n = len(w.b.posts)
+        w.tick(3)
+        grund = w.e._etf_modus()._hindernis
+        lage(w, f"{fehlt} fehlt"); sag("   ", grund)
+        if soll not in grund or (fehlt == "Herkunft") == ("nicht abrufbar" in grund) or len(w.b.posts) != n:
+            schlimm.append(f"{fehlt} fehlt: „{grund}“, neue Orders {len(w.b.posts) - n}")
+        w.zu()
+    return urteil(schlimm, f"falscher Grund: {schlimm}")
+
+
+@fall
+def absturz_beim_buchen_eines_handverkaufs():
+    """Ein Mensch verkauft alle Stuecke des Bots, und waehrend der den Verkauf bucht, endet das Programm. Danach darf der Bot sie nicht ohne Freigabe
+    zurueckkaufen. Hatte er vorher nach dem Bestand gefragt, ist die Frage damit vom Tisch: Sonst galt sie beim naechsten Kauf als laengst
+    beantwortet, und er trug Stuecke aus, nach denen er nie gefragt hatte (Zufallsrunde vom 2026-12-29, Saat 222456)."""
+    schlimm, laeufe, echt, bis_absturz = [], 0, (p.state_file.schreiben, p.jm.Journal.log_exit), [None]
+
+    def schritt(wo):
+        if bis_absturz[0] is not None:
+            bis_absturz[0] -= 1
+            if bis_absturz[0] == 0:
+                raise Absturz(wo)
+
+    def mit_schritt(fn, name):
+        def f(*a, **k):
+            schritt(f"vor {name}")
+            r = fn(*a, **k)
+            schritt(f"nach {name}")
+            return r
+        return f
+    p.state_file.schreiben, p.jm.Journal.log_exit = mit_schritt(echt[0], "Datei"), mit_schritt(echt[1], "Journal")
+    try:
+        for gefragt in (False, True):
+            for nr in range(1, 40):
+                w, d, abgestuerzt = welt((3,)), folge(4), ""
+                if gefragt:
+                    w.b.mensch, w.b.einstand = 2.0, 1500.0; w.b._stand()
+                    w.uhr(d[0], 550); eigene_eintragen(w, 2.0)
+                tag(w, d[0])
+                w.uhr(d[1], 560); w.tick(2)
+                w.b.mensch_handelt(-(w.b.bot + w.b.mensch))
+                if gefragt:                                 # Die 2 eigenen stehen noch in der Datei, also kann der Bot nicht wissen, wessen weg sind
+                    w.tick(12)
+                    assert w.sperre.exists() and w.zustand["frage"] == TK
+                    (w.ordner / "eigene_bestaende.json").unlink()
+                bis_absturz[0] = nr
+                try:
+                    w.tick(6)
+                except Absturz as exc:
+                    abgestuerzt = str(exc)
+                bis_absturz[0] = None
+                if not abgestuerzt:
+                    w.zu()
+                    break
+                laeufe += 1
+                fall_text = f"{'gefragt' if gefragt else 'nicht gefragt'}, Absturz {nr} ({abgestuerzt})"
+                Uhr.vor(60)
+                w.neustart()
+                w.tick(8)
+                tag(w, d[2]); lage(w, f"[{fall_text}] am naechsten Tag")
+                if w.b.bot or w.journal or not w.sperre.exists():
+                    schlimm.append(f"{fall_text}: ohne Freigabe Bot {w.b.bot:g}, Journal {w.journal:g}, Sperre {w.sperre.exists()}")
+                    w.zu()
+                    continue
+                w.uhr(d[3], 550)
+                eigene_eintragen(w, 1.0)                    # ein Irrtum: Er hat gar keine eigenen. Nach dem Kauf sieht es so aus, als fehlte ein Stueck
+                w.sperre.unlink()
+                tag(w, d[3], n=9); lage(w, "falsche Zahl in eigene_bestaende.json")
+                if not w.b.bot or w.journal != w.b.bot:
+                    schlimm.append(f"{fall_text}: gekauft {w.b.bot:g}, dann ohne Frage ausgetragen bis auf {w.journal:g}")
+                w.tick(6)
+                if not w.sperre.exists() or w.zustand["frage"] != TK:
+                    schlimm.append(f"{fall_text}: fragt nicht nach dem fehlenden Stueck")
+                w.zu()
+    finally:
+        p.state_file.schreiben, p.jm.Journal.log_exit = echt
+    return urteil(schlimm or laeufe < 8, f"{len(schlimm)} von {laeufe}: {schlimm[:6]}")
+
+
+@fall
 def verkauf_ohne_nummer_nicht_nachgetragen():
     """Die Antwort auf einen Teilverkauf fehlte, der Bot buchte ihn nach dem Bestand und kennt seine Nummer nicht. Tage spaeter startet er neu und
     sucht nach vergessenen Verkaeufen. Diesen darf er nicht ein zweites Mal buchen."""
@@ -1777,6 +2313,119 @@ def verkauf_ohne_nummer_nicht_nachgetragen():
                                    f"Journal {hatte[1]:g} -> {w.journal:g}")
                 w.zu()
     return urteil(schlimm, f"{len(schlimm)} von 8: {schlimm[:4]}")
+
+
+@fall
+def platte_voll_vor_dem_senden():
+    """Die Platte ist voll, als der Bot eine Order speichern will: Er sendet sie nicht. Drueckt danach jemand den Kill-Switch, muss alles verkauft
+    werden. Haelt der Bot den Teil fuer schon unterwegs, bleibt er liegen. Ist wieder Platz, handelt er noch am selben Tag."""
+    schlimm, voll, echt = [], [False], p.state_file.schreiben
+
+    def schreiben(*a, **k):
+        if voll[0]:
+            raise OSError(28, "No space left on device")
+        return echt(*a, **k)
+    p.state_file.schreiben = schreiben
+    try:
+        for stufen in ((3, 2), (1, 3)):                     # ein Teilverkauf, ein Kauf
+            for danach in ("Kill-Switch", "wieder Platz"):
+                w, d = welt(stufen), folge(2)
+                tag(w, d[0])
+                hatte = w.b.bot
+                w.uhr(d[1], 560); voll[0] = True
+                w.tick(5)                                   # Plan, Schritte, Absicht: jedes Speichern scheitert
+                gesendet = len(w.b.posts)
+                r = {"errors": []}
+                if danach == "Kill-Switch":
+                    r = w.e.kill()
+                    gut = w.b.bot < 1e-5 and not r["errors"]
+                voll[0] = False
+                if danach == "wieder Platz":
+                    w.tick(4)
+                    gut = len(w.b.posts) == gesendet + 1 and (w.b.bot - hatte) * (stufen[1] - stufen[0]) > 0 and passt(w)
+                lage(w, f"{stufen}, {danach}"); ablauf(w)
+                if gesendet != 1 or not gut:
+                    schlimm.append(f"Stufe {stufen[0]} -> {stufen[1]}, {danach}: Bot {hatte:g} -> {w.b.bot:g}, Journal {w.journal:g}, Orders "
+                                   f"{[q for _, q, _ in w.b.posts]}, {r['errors']}")
+                w.zu()
+    finally:
+        p.state_file.schreiben = echt
+    return urteil(schlimm, f"{len(schlimm)} von 4: {schlimm}")
+
+
+@fall
+def vergessener_verkauf_nach_spaet_gebuchtem():
+    """Der Kill-Switch verkauft vor Boersenbeginn. Um neun wird die Order ausgefuehrt, nach dem Neustart bucht der Bot sie, und gleich danach kauft er
+    wieder. Vergisst er spaeter einen Verkauf (Kill-Switch bei voller Platte), muss er ihn trotzdem finden: Der von vor dem Kauf zaehlt nicht mit."""
+    schlimm, voll, echt = [], [False], (p.state_file.schreiben, p.jm.Journal.log_exit)
+
+    def mit(fn):
+        def ersatz(*a, **k):
+            if voll[0]:
+                raise OSError(28, "No space left on device")
+            return fn(*a, **k)
+        return ersatz
+    p.state_file.schreiben, p.jm.Journal.log_exit = mit(echt[0]), mit(echt[1])
+    try:
+        for teil in (False, True):                          # verkauft der zweite Kill-Switch alles oder nur einen Teil?
+            w, d = welt((3, 3, 3, 0)), folge(4)
+            tag(w, d[0])
+            w.uhr(d[1], 525)
+            w.e.kill()                                      # wird um 09:00:05 ausgefuehrt
+            w.uhr(d[1], 590); w.neustart(); w.tick(6); lage(w, "wieder gekauft")
+            hatte = w.b.bot
+            w.uhr(d[2], 560)
+            w.b.naechste, voll[0] = [[(0.7, 0.4, None), (90, 0, "CANCELLED")] if teil else [(0.6, 1, None)]] * 3, True
+            w.e.kill()
+            voll[0], w.b.naechste = False, []
+            Uhr.vor(1800)
+            blieb = w.b.bot
+            w.b.mensch_handelt(5.0)
+            w.neustart(); w.tick(12); lage(w, "nach dem zweiten Neustart")
+            zwischen = w.b.bot, w.journal
+            tag(w, d[3], n=12); lage(w, "am naechsten Tag, Ziel 0"); ablauf(w)
+            if (hatte < 1 or blieb > hatte * 0.7 or abs(zwischen[0] - zwischen[1]) > 1e-5 or abs(w.b.mensch - 5.0) > 1e-6 or w.b.bot > 1e-5
+                    or w.journal > 1e-5):
+                schlimm.append(f"{'ein Teil' if teil else 'alles'} verkauft: Bot {hatte:g} -> {blieb:g}, nach dem Neustart Bot {zwischen[0]:g}, Journal "
+                               f"{zwischen[1]:g}, am Ende Bot {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll 5)")
+            w.zu()
+    finally:
+        p.state_file.schreiben, p.jm.Journal.log_exit = echt
+    return urteil(schlimm, f"{len(schlimm)} von 2: {schlimm}")
+
+
+@fall
+def mensch_handelt_waehrend_der_bestand_entscheidet():
+    """Die Antwort auf eine Order fehlte, und sie kam nie an. Am naechsten Morgen entscheidet der Bestand. Kauft oder verkauft ein Mensch genau dann
+    mehr als die gesuchte Menge, zeigt das Depot es eher als die Historie. Der Bot darf sich davon nichts gutschreiben, sondern wartet ein paar Minuten."""
+    schlimm, laeufe = [], 0
+    for art, stufen in (("Kauf", (1, 3)), ("Verkauf", (3, 1))):
+        for nach in range(7):                               # so viele Durchlaeufe nach dem Neustart handelt er
+            laeufe += 1
+            w, d = welt(stufen), folge(4)
+            w.b.mensch, w.b.einstand = 9.0, 1500.0; w.b._stand()
+            w.uhr(d[0], 550); eigene_eintragen(w, 9.0)
+            tag(w, d[0])
+            hatte = w.journal
+            w.uhr(d[1], 560)
+            w.b.antwort = ["post_504_weg"]
+            w.tick(2)
+            menge = (w.zustand.get("absicht") or {}).get("stueck", 0.0) * (1.3 if art == "Kauf" else -1.3)
+            w.b.verzug.update(hist=100)                     # die Historie zeigt alles erst nach 100 Sekunden
+            w.uhr(d[2], 560); w.neustart(); w.tick(nach)
+            w.b.mensch_handelt(menge)
+            w.tick(14); lage(w, f"[{art}] Mensch handelte nach {nach} Durchlaeufen")
+            am_tag = w.b.bot, w.journal
+            w.uhr(d[2], 1030)                               # am Abend traegt er es ein
+            eigene_eintragen(w, round(9.0 + menge, 5)); w.sperre.unlink(missing_ok=True)
+            tag(w, d[3], n=12); lage(w, "am Tag danach"); ablauf(w)
+            soll = 1 if art == "Kauf" else -1               # danach sendet der Bot seine Order noch einmal
+            if (not menge or abs(am_tag[0] - am_tag[1]) > 1e-5 or abs(w.b.mensch - 9.0 - menge) > 1e-5 or not passt(w)
+                    or (w.journal - hatte) * soll <= 0):
+                schlimm.append(f"{art}, nach {nach} Durchlaeufen: am Tag selbst Bot {am_tag[0]:g}, Journal {am_tag[1]:g}, danach Bot {hatte:g} -> "
+                               f"{w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll {9.0 + menge:g})")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {laeufe}: {schlimm}")
 
 
 @fall
@@ -1816,6 +2465,738 @@ def programm_endet_im_kill_switch():
             w.e._stop_event.set()
             w.zu()
     return urteil(schlimm, f"{len(schlimm)} von 6: {schlimm}")
+
+
+# ------------------------------------------------------------------------------------------------ Nachpruefung vom 30.12.2026
+def mit_eigenen(w, stueck, d):
+    """Der Mensch hat schon vor dem ersten Kauf des Bots eigene Stuecke im selben ETF, und sie sind eingetragen."""
+    w.b.mensch, w.b.einstand = stueck, 1500.0; w.b._stand()
+    w.uhr(d, 550); eigene_eintragen(w, stueck)
+
+
+def fremde_aktie(w):
+    """Im Depot liegen auch drei Aktien der Watchlist, die niemand eingetragen hat. Deshalb sperrt der Bot Kaeufe. Rueckgabe: die Liste davon,
+    geleert sind sie verkauft. Die Watchlist gehoert zum laufenden Bot, nach einem Neustart also noch einmal aufrufen."""
+    da, echt = [{"ticker": "AAPL_US_EQ", "quantity": 3.0, "averagePrice": 200.0, "currentPrice": 210.0, "ppl": 30.0}], type(w.b)._get
+
+    def get(req, pfad):
+        r = echt(w.b, req, pfad)
+        return httpx.Response(200, json=[*r.json(), *da]) if pfad == "/equity/portfolio" and r.status_code == 200 else r
+    w.b._get = get
+    w.e.watchlist_getter = lambda: [{"t212_ticker": "AAPL_US_EQ", "yf_symbol": "AAPL"}]
+    return da
+
+
+def gekauft(w, ab):
+    return [round(q, 5) for _, q, _ in w.b.posts[ab:] if q > 0]
+
+
+@fall
+def kauf_erst_nach_freigabe():
+    """Ein Mensch verkauft ein Stueck des Bots, und der meldet: „Der Bot kauft erst nach Freigabe wieder.“ Das gilt auch, wenn vorher schon etwas
+    anderes gesperrt war oder danach eine Frage dazukommt, die sich von selbst erledigt. Vorher ging die Sperre dabei verloren, und er kaufte
+    das Stueck ohne Freigabe zurueck. Nach der Freigabe kauft er wieder."""
+    schlimm = []
+    for name in ("nur verkauft", "eigene nicht eingetragen", "andere Aktie nicht eingetragen", "Zustandsdatei war unlesbar", "anderer Kauf unklar",
+                 "Depot danach leer", "Datei danach berichtigt"):
+        for neustart in (False, True):                      # nach dem Verkauf startet das Programm neu
+            w, d = welt((3,)), folge(8)
+            tag(w, d[0])
+            aktie = []
+            w.uhr(d[1], 560)
+            if name == "andere Aktie nicht eingetragen":
+                aktie = fremde_aktie(w)
+            if name == "Zustandsdatei war unlesbar":
+                (w.ordner / "etf_modus.json").write_text("{kaputt", encoding="utf-8"); w.neustart()
+            if name == "anderer Kauf unklar":               # noch vom Swing-Modus
+                w.sperre.write_text(json.dumps({"gesperrt": True, "art": "kauf_unklar", "ticker": "AAPL_US_EQ", "grund": "Antwort fehlte",
+                                                "zeit": "2027-01-12T10:00:00+00:00"}), encoding="utf-8")
+            w.tick(4)
+            w.uhr(d[1], 600)
+            if name == "eigene nicht eingetragen":
+                w.b.mensch_handelt(2.0)
+                w.tick(4)
+            war_gesperrt = w.sperre.exists()
+            w.b.mensch_handelt(-1.0 - w.b.mensch)           # alle seine und ein Stueck des Bots
+            w.tick(6)
+            versprochen = any("kauft erst nach Freigabe wieder" in x for _, _, x in w.meldungen)
+            n = len(w.b.posts)
+            if neustart:
+                w.neustart()
+                if aktie:
+                    aktie = fremde_aktie(w)
+            if name == "Depot danach leer":                 # zwoelf Minuten lang: Der Bot fragt und zieht die Frage wieder zurueck
+                bis = Uhr.mono + 720
+                w.b.get_antwort = lambda pfad: httpx.Response(200, json=[]) if pfad == "/equity/portfolio" and Uhr.mono < bis else None
+                w.tick(25)
+            if name == "Datei danach berichtigt":           # kauft eigene, verkauft davon eins, wird gefragt und berichtigt die Datei
+                w.b.mensch_handelt(2.0); eigene_eintragen(w, 2.0)
+                w.tick(4)
+                w.b.mensch_handelt(-1.0)
+                w.tick(14)
+                eigene_eintragen(w, 1.0)
+            aktie.clear()                                   # verkauft: Seine Sperre dazu loest der Bot nach fuenf Durchlaeufen selbst
+            for x in d[2:4]:
+                tag(w, x, n=12)
+            ohne = gekauft(w, n)
+            w.uhr(d[4], 550)
+            freigaben = 0
+            while w.sperre.exists() and freigaben < 5:      # der Mensch loescht die Sperrdatei, wie es in der Meldung steht
+                w.sperre.unlink(); freigaben += 1
+                w.tick(2)
+            tag(w, d[4], n=12); lage(w, f"[{name}{', Neustart' if neustart else ''}] nach der Freigabe"); ablauf(w)
+            danach = gekauft(w, n)
+            # Galt vorher schon eine Sperre aus einem anderen Grund, die der Bot auch selbst loesen koennte, braucht es zwei Freigaben
+            erwartet = 2 if name == "anderer Kauf unklar" else 1
+            if not versprochen or ohne or not danach or freigaben != erwartet or not passt(w) or war_gesperrt != (name not in (
+                    "nur verkauft", "Depot danach leer", "Datei danach berichtigt")):
+                schlimm.append(f"{name}{', Neustart' if neustart else ''}: ohne Freigabe gekauft {ohne}, danach {danach}, Freigaben {freigaben}, vorher gesperrt "
+                               f"{war_gesperrt}, Bot {w.b.bot:g}, Journal {w.journal:g}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 14: {schlimm}")
+
+
+@fall
+def verkauf_trotz_offener_frage():
+    """Dem Bot fehlen Stuecke, er hat gefragt, und der Mensch antwortet tagelang nicht. Kaeufe ruhen so lange. Ein faelliger Verkauf darf aber nicht
+    warten: Der Bot verkauft, was sicher seins ist, und nie Stuecke des Menschen. Nach der Antwort kommt der Rest dran. Vorher stand er bis zur
+    Antwort ganz still, auch bei Ziel 0. Galt schon eine andere Sperre, erfuhr der Mensch nicht einmal von der Frage."""
+    schlimm = []
+    for name in ("eigene verkauft", "vom Bot verkauft", "andere Aktie gesperrt", "danach selbst gekauft", "ohne Beleg"):
+        for stufe in (0, 1):                                # ab dem vierten Tag ist das Ziel 0 oder 16,7 % statt 50 %
+            for neustart in (False, True):
+                w, d = welt((3, 3, 3, stufe)), folge(8)
+                if name != "ohne Beleg":
+                    mit_eigenen(w, 5.0, d[0])
+                tag(w, d[0])
+                w.uhr(d[1], 560)
+                if name == "andere Aktie gesperrt":
+                    fremde_aktie(w)
+                w.tick(4)
+                hatte, weg = w.b.bot, 2.0 if name == "danach selbst gekauft" else 1.0
+                if name == "ohne Beleg":                    # die Historie zeigt den Verkauf nie
+                    echt = type(w.b)._get
+
+                    def get(req, pfad):
+                        r = echt(w.b, req, pfad)
+                        if pfad != "/equity/history/orders" or r.status_code != 200:
+                            return r
+                        return httpx.Response(200, json={"items": [z for z in r.json()["items"] if "IOS" not in json.dumps(z)], "nextPagePath": None})
+                    w.b._get = get
+                w.b.mensch_handelt(-weg); w.b.einzahlen(-1500.0 * weg)      # das Geld hebt er ab
+                if name in ("vom Bot verkauft", "danach selbst gekauft"):      # welche es waren, weiss nur er
+                    w.b.mensch, w.b.bot = 5.0, w.b.bot - weg
+                if name == "danach selbst gekauft":         # und traegt sie nicht ein
+                    w.tick(3); w.b.genommen = 0.0
+                    w.b.mensch_handelt(1.5); w.b.einzahlen(2250.0)
+                seine, sicher = w.b.mensch, hatte - weg     # so viele sind auf jeden Fall vom Bot
+                w.tick(14)
+                gefragt = any("unklar" in x and "Bestand" in x for _, x, _ in w.meldungen)
+                if neustart:
+                    w.neustart()
+                    if name == "andere Aktie gesperrt":
+                        fremde_aktie(w)
+                n = len(w.b.posts)
+                tag(w, d[2], n=14)
+                vorher_gehandelt = len(w.b.posts) - n
+                tag(w, d[3], n=16); tag(w, d[3], 1032, 3)
+                tag(w, d[4], n=14)
+                kapital = w.b.bar + sicher * 1500.0         # damit rechnet der Bot: Bargeld und seine sicheren Stuecke
+                verkauft = -sum(q for _, q, _ in w.b.posts[n:])
+                soll = sicher if stufe == 0 else sicher - kapital_ziel(w, sicher, verkauft)
+                lage(w, f"[{name}, Stufe {stufe}{', Neustart' if neustart else ''}] fuenfter Tag, noch keine Antwort")
+                mensch_ok = abs(w.b.mensch - seine) < 1e-6
+                eigene_eintragen(w, round(seine, 6)); w.sperre.unlink(missing_ok=True)      # seine Antwort: So viele sind meine
+                w.b.genommen = 0.0
+                tag(w, d[5], n=16); tag(w, d[6], n=8); lage(w, "nach der Antwort"); ablauf(w)
+                anteil = w.b.bot * 1500.0 / (w.b.bar + w.b.bot * 1500.0)
+                if (not gefragt or vorher_gehandelt or abs(verkauft - soll) > 0.01 or gekauft(w, n) and stufe == 0 or not mensch_ok
+                        or abs(w.b.mensch - seine) > 1e-6 or not passt(w) or abs(anteil - stufe / 6) > 0.055):
+                    schlimm.append(f"{name}, Ziel {stufe / 6:.0%}{', Neustart' if neustart else ''}: gefragt {gefragt}, ohne Antwort verkauft {verkauft:g} "
+                                   f"(soll {soll:g}), am Ende Bot {w.b.bot:g} ({anteil:.0%}), Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll {seine:g})")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 20: {schlimm}")
+
+
+def kapital_ziel(w, sicher, verkauft):
+    """So viele Stuecke behaelt der Bot bei Ziel 16,7 %, gerechnet mit dem Bargeld vor dem Verkauf und seinen sicheren Stuecken."""
+    bar = w.b.bar - verkauft * 1500.0
+    return (bar + sicher * 1500.0) / 6 / 1500.0
+
+
+@fall
+def falsch_berichtigt():
+    """Der Mensch hat zwei eigene Stuecke verkauft und wird gefragt. Er berichtigt die Datei, vertut sich aber (3,5 statt 3). Der Bot muss ihm das
+    gleich sagen, nicht erst am naechsten Tag."""
+    w, d = welt((3,)), folge(3)
+    mit_eigenen(w, 5.0, d[0])
+    tag(w, d[0])
+    w.uhr(d[1], 600)
+    w.b.mensch_handelt(-2.0); w.b.einzahlen(-3000.0)
+    w.tick(14)
+    gefragt, n = w.sperre.exists(), len(w.meldungen)
+    eigene_eintragen(w, 3.5)
+    w.tick(14)
+    texte = [x for _, t, x in w.meldungen[n:] if "unklar" in t]
+    eigene_eintragen(w, 3.0)
+    w.tick(4); lage(w, "richtig berichtigt"); ablauf(w)
+    fehler = not gefragt or len(texte) != 1 or "3.5 deine" not in texte[0] or w.sperre.exists() or not passt(w)
+    w.zu()
+    return urteil(fehler, f"gefragt {gefragt}, Meldungen nach der falschen Zahl: {texte}, Sperre am Ende {w.sperre.exists()}")
+
+
+@fall
+def kill_zweimal_neben_uneingetragenen():
+    """Im selben ETF liegen fuenf Stuecke eines Menschen, die er noch nicht eingetragen hat. Die Antwort auf den Verkauf des Kill-Switch fehlt, und die
+    Historie hinkt Stunden hinterher. Nach elf Minuten drueckt er noch einmal. Kommt das Depot leer an, ging derselbe Verkauf vorher ein zweites Mal
+    raus, auf Kosten des Menschen. Zeigt das Depot noch alles, kam der erste wohl nie an: Dann geht er neu raus, und der Bot sagt es dazu."""
+    schlimm = []
+    for kam_an in (True, False):
+        for leer in (True, False):
+            for neustart in (False, True):
+                w, d = welt((3,)), folge(4)
+                tag(w, d[0])
+                w.b.mensch, w.b.einstand = 5.0, 1500.0; w.b._stand()      # geschenkt, damit das Bargeld gleich bleibt
+                w.uhr(d[1], 560); w.tick(4)
+                hatte, n, seit = w.b.bot, len(w.b.posts), Uhr.mono
+                w.b.antwort = ["post_504_da" if kam_an else "post_504_weg"]
+                w.b.verzug.update(hist=4 * 3600)
+                if leer:
+                    w.b.get_antwort = lambda pfad: httpx.Response(200, json=[]) if (pfad in ("/equity/portfolio", "/equity/positions") and len(w.b.posts) > n
+                                                                                    and Uhr.mono - seit < 3600) else None
+                erst = w.e.kill()
+                Uhr.vor(660)
+                if neustart:
+                    w.neustart()
+                r = w.e.kill()
+                rest, orders = w.b.bot, [round(q, 5) for _, q, _ in w.b.posts[n:]]
+                name = f"{'angekommen' if kam_an else 'nie angekommen'}, Depot {'leer' if leer else 'richtig'}{', Neustart' if neustart else ''}"
+                sag(f"   {name}: erst {erst}, dann {r}, Bot {rest:g}, Mensch {w.b.mensch:g}")
+                Uhr.vor(3700); w.b.verzug.update(hist=0)
+                w.neustart(); w.e._stop_event.clear(); w.e._pause_event.set()      # danach laeuft er wieder, kauft aber nichts
+                for x in d[2:]:
+                    tag(w, x, n=14)
+                lage(w, "zwei Tage spaeter"); ablauf(w)
+                zweimal = not kam_an and not leer           # nur dann ist klar, dass der erste nicht ankam
+                gesagt = any("noch einmal" in x for x in r["errors"])
+                falsch = bool(rest * 1500 > 1 and not r["errors"])      # „verkauft“, obwohl noch etwas da liegt
+                if (w.b.mensch != 5.0 or not hatte or len(orders) != (2 if zweimal else 1) or gesagt != zweimal or falsch or (zweimal and rest > 1e-6)
+                        or abs(w.b.bot - w.journal) > 1e-4):
+                    schlimm.append(f"{name}: Orders {orders}, gemeldet {r['closed_positions']} {[x[:120] for x in r['errors']]}, Bot {rest:g} -> {w.b.bot:g}, "
+                                   f"Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll 5)")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 8: {schlimm}")
+
+
+@fall
+def kill_nach_verlorenem_teilverkauf():
+    """Der Bot verkauft einen Teil, die Antwort fehlt. Die Order kam an, Trading 212 zeigt sie aber 25 Minuten lang nirgends. Nach zwoelf Minuten
+    drueckt jemand den Kill-Switch: Der haelt sie fuer verloren und verkauft alles. Liegen im selben ETF Stuecke eines Menschen, trifft es die. Das
+    laesst sich nicht verhindern, aber vorher stand in der Antwort „Es wird kein zweiter gesendet“. Und taucht der Teilverkauf danach auf, traegt der
+    Bot ihn jetzt auch ohne Neustart nach."""
+    schlimm = []
+    for mensch, eingetragen in ((0.0, False), (5.0, True), (5.0, False)):
+        for neustart in (False, True):
+            w, d = welt((3, 1)), folge(4)
+            if eingetragen:
+                mit_eigenen(w, mensch, d[0])
+            tag(w, d[0])
+            if mensch and not eingetragen:
+                w.b.mensch, w.b.einstand = mensch, 1500.0; w.b._stand()      # geschenkt, damit das Bargeld gleich bleibt
+            w.uhr(d[1], 560)
+            w.b.antwort, n = ["post_504_da"], len(w.b.posts)
+            w.b.verzug.update(pos=1500, hist=1500)
+            w.tick(3)
+            Uhr.vor(720)
+            r = w.e.kill()
+            w.b.verzug.update(pos=0, hist=0)
+            Uhr.vor(1800)
+            if neustart:
+                w.neustart()
+            w.e._stop_event.clear(); w.e._pause_event.set()
+            w.tick(16)
+            for x in d[2:]:
+                tag(w, x, n=14)
+            name = f"Mensch {mensch:g}{' eingetragen' if eingetragen else ''}{', Neustart' if neustart else ''}"
+            lage(w, f"[{name}]"); sag(f"    Antwort {r}"); ablauf(w)
+            orders = [round(q, 5) for _, q, _ in w.b.posts[n:]]
+            gesagt = any("noch einmal" in x for x in r["errors"]) and not any("kein zweiter" in x for x in r["errors"])
+            if len(orders) < 2 or not r["errors"] or gesagt != bool(mensch) or not passt(w) or (not mensch and w.sperre.exists()):
+                schlimm.append(f"{name}: Orders {orders}, gemeldet {[x[:90] for x in r['errors']]}, Bot {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g}, "
+                               f"Sperre {w.sperre.exists()}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 6: {schlimm}")
+
+
+@fall
+def kill_ohne_depot_bei_offener_frage():
+    """Es fehlt ein Stueck des Bots, und er hat schon danach gefragt. Dann zeigt Trading 212 das Depot nicht, und jemand drueckt den Kill-Switch. Der
+    verkaufte laut Journal, also mehr, als dem Bot gehoert. Liegen dort auch Stuecke eines Menschen, traf es die (Saat 511650). Liegt sonst nichts
+    dort, lehnte Trading 212 die Order ganz ab, und alles blieb liegen. Jetzt gilt, was beim Fragen noch da war."""
+    schlimm = []
+    for mensch, danach in ((0.0, None), (2.0, None), (2.0, {})):      # danach: so hat er seine Datei nach der Frage berichtigt
+        for stumm in ("nicht abrufbar", "leer"):
+            for neustart in (False, True):
+                w, d = welt((3,)), folge(4)
+                if mensch:
+                    mit_eigenen(w, mensch, d[0])
+                tag(w, d[0])
+                hatte = w.b.bot
+                w.uhr(d[1], 560)
+                w.b.verzug.update(hist=4 * 3600)
+                w.b.mensch_handelt(-mensch - 1.0)           # seine eigenen und eines vom Bot
+                w.tick(16)
+                gefragt = any("unklar" in t for _, t, _ in w.meldungen)
+                if danach is not None:
+                    (w.ordner / "eigene_bestaende.json").write_text(json.dumps(danach), encoding="utf-8")
+                    w.b.mensch, w.b.einstand = 1.5, 1500.0; w.b._stand()      # und noch einmal gekauft, das weiss der Bot nicht
+                kaputt = httpx.Response(502, text="Bad Gateway") if stumm == "nicht abrufbar" else httpx.Response(200, json=[])
+                w.b.get_antwort = lambda pfad: kaputt if pfad in ("/equity/portfolio", "/equity/positions") else None
+                if neustart:
+                    w.neustart()
+                seine, n = w.b.mensch, len(w.b.posts)
+                r = w.e.kill()
+                name = f"Mensch hatte {mensch:g}{', Datei berichtigt, neu gekauft' if danach is not None else ''}, Depot {stumm}{', Neustart' if neustart else ''}"
+                lage(w, f"[{name}]"); sag(f"    Antwort {r}"); ablauf(w)
+                orders, soll = [round(q, 5) for _, q, _ in w.b.posts[n:]], round(hatte - 1 - (mensch if danach is None else 0.0), 5)
+                if (not gefragt or orders != [-soll] or w.b.mensch != seine or abs(w.b.bot - (hatte - 1 - soll)) > 1e-4
+                        or not any("NICHT verkauft" in x for x in r["errors"])):
+                    schlimm.append(f"{name}: gefragt {gefragt}, Orders {orders} (soll {-soll}), gemeldet {[x[:80] for x in r['errors']]}, Bot {hatte:g} -> "
+                                   f"{w.b.bot:g}, Mensch {seine:g} -> {w.b.mensch:g}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 12: {schlimm}")
+
+
+@fall
+def kill_kurz_vor_boersenschluss():
+    """Kill-Switch um 17:28, die Antwort fehlt. Trading 212 fuehrt den Verkauf erst am naechsten Morgen aus und zeigt ihn dann noch eine Weile nirgends.
+    Vorher galt er da schon als nie angekommen, weil er von vor Boersenschluss war: Der Bot verkaufte ein zweites Mal, auch Stuecke des Menschen."""
+    schlimm = []
+    for eigene in (0.0, 5.0):
+        for spaeter in (0, 480, 720, 1500):                 # so viele Sekunden nach der Ausfuehrung zeigen es Depot und Historie
+            w, d = welt((3, 3, 0)), folge(5)
+            if eigene:
+                mit_eigenen(w, eigene, d[0])
+            tag(w, d[0]); tag(w, d[1], n=4)
+            w.uhr(d[1], 1048)
+            morgens = p.datetime(d[2].year, d[2].month, d[2].day, 9, 0, 5, tzinfo=p.BERLIN).timestamp() - Rechner.wahr()
+            w.b.naechste, w.b.antwort, n = [[(morgens, 1, None)]], ["post_504_da"], len(w.b.posts)
+            r = w.e.kill()
+            w.b.verzug.update(pos=spaeter, hist=spaeter)
+            w.uhr(d[2], 545)
+            w.neustart(); w.e._stop_event.clear(); w.e._pause_event.clear()
+            w.tick(60)
+            for x in d[3:]:
+                tag(w, x, n=14)
+            lage(w, f"[Mensch {eigene:g}, {spaeter} s spaeter zu sehen]"); ablauf(w)
+            orders = [round(q, 5) for _, q, _ in w.b.posts[n:]]
+            if not r["errors"] or len(orders) != 1 or w.b.mensch != eigene or w.b.bot > 1e-6 or not passt(w) or w.sperre.exists():
+                schlimm.append(f"Mensch {eigene:g}, {spaeter} s spaeter zu sehen: Orders {orders}, Bot {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g}, "
+                               f"Sperre {w.sperre.exists()}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 8: {schlimm}")
+
+
+@fall
+def kurs_beim_ersten_kauf_weit_daneben():
+    """Der Kurs von Yahoo liegt beim ersten Kauf mehrere Prozent neben dem echten, und die Order-Historie zeigt die Ausfuehrung erst spaeter. Was wirklich
+    bezahlt wurde, steht als Durchschnittskurs im Depot. Vorher hielt der Bot den ab 5 % Abstand fuer falsch, trug seinen eigenen ein und sagte
+    nichts. Wartete eine Order lange, hiess es, Yahoo sei schuld. Dabei war nur der Kurs weitergelaufen."""
+    schlimm, echt = [], be.fetch_candles
+    for spaeter in (0, 30, 300):                            # so viele Sekunden nach dem Depot zeigt es die Historie
+        for daneben in (-6.5, -5.5, -3.0, -1.5, 1.5, 3.0, 5.5, 6.5):
+            w = welt((3,))
+            w.uhr(START, 560)
+            yahoo = w.y
+            be.fetch_candles = lambda s, tf, *a, **k: yahoo(s, tf, *a, **k) * (1 + daneben / 100 if tf == "5m" and s == ETF else 1)
+            w.b.verzug.update(hist=spaeter)
+            w.tick(8)
+            preise = [round(t["entry_price"], 2) for t in w.lose]
+            bezahlt = [o["kurs"] for o in w.b.orders if o["filled"]]
+            gemeldet = any("zu anderem Kurs gekauft" in t for _, t, _ in w.meldungen)
+            lage(w, f"[Yahoo {daneben:+g} %, Historie {spaeter} s spaeter]")
+            if preise != bezahlt or not bezahlt or gemeldet != (abs(1 / (1 + daneben / 100) - 1) > 0.02):
+                schlimm.append(f"Yahoo {daneben:+g} %, Historie {spaeter} s spaeter: im Journal {preise}, bezahlt {bezahlt}, gemeldet {gemeldet}")
+            w.zu()
+    be.fetch_candles = echt
+    w, d = welt((1, 3)), folge(2)                           # haelt schon Stuecke, der Kurs kommt also von Trading 212
+    tag(w, d[0])
+    w.uhr(d[1], 560)
+    w.b.naechste = [[(2700, 1, None)]]
+    w.tick(10)
+    w.m.preis = 1545.0
+    w.tick(45); lage(w, "Order wartete 45 Minuten"); ablauf(w)
+    texte = [x for _, t, x in w.meldungen if "zu anderem Kurs gekauft" in t]
+    if len(texte) != 1 or "gewartet" not in texte[0]:
+        schlimm.append(f"Order wartete 45 Minuten, der Kurs stieg um 3 %: {texte}")
+    w.zu()
+    return urteil(schlimm, f"{len(schlimm)}: {schlimm}")
+
+
+@fall
+def kill_neben_verlorenem_teilverkauf():
+    """Der Bot verkauft einen Teil, die Antwort fehlt, die Order kam nie an. Kurz bevor er sie nach zehn Minuten aufgibt, drueckt jemand den
+    Kill-Switch: Der verkauft den Rest, und Trading 212 fuehrt ihn erst nur zum Teil aus. Diese Bewegung im Depot hielt der Bot fuer den verlorenen
+    Teilverkauf und buchte ihn. Am Ende lagen Stuecke im Depot, die nicht mehr im Journal standen (Saat 501754)."""
+    schlimm, runden = [], 0
+    for anteil, danach in ((0.6, 1), (0.6, "CANCELLED"), (0.3, 1), (0.5, 1), (0.9, 1)):      # so viel sofort, dann der Rest oder das Ende
+        for zuvor in (565, 580, 588, 594, 598):             # so viele Sekunden vor dem Druck ging der Teilverkauf raus
+            for verzug in (0, 300):                         # so lange zeigt die Historie Orders noch nicht
+                w, d = welt((3, 2)), folge(4)
+                tag(w, d[0])
+                w.uhr(d[1], 560)
+                w.b.verzug.update(hist=verzug)
+                w.b.antwort, n = ["post_504_weg"], len(w.b.posts)
+                while len(w.b.posts) == n:
+                    w.tick(1)
+                Uhr.vor(max(0.0, w.b.posts[n][0] + zuvor - Rechner.wahr()))
+                w.b.naechste = [[(0.7, anteil, None), (400, 1, None) if danach == 1 else (60, 0, danach)]]
+                r = w.e.kill()
+                nach_kill = w.b.bot
+                w.b.naechste = []
+                Uhr.vor(1800)
+                w.e._stop_event.clear(); w.e._pause_event.set()
+                w.tick(16)
+                for x in d[2:]:
+                    tag(w, x, n=14)
+                name = f"{anteil:.0%} sofort, dann {'der Rest' if danach == 1 else danach}, Druck nach {zuvor} s, Historie {verzug} s spaeter"
+                lage(w, f"[{name}]"); sag(f"    Antwort {r}"); ablauf(w)
+                runden += 1
+                if not passt(w) or w.sperre.exists() or (nach_kill > 1e-3 and not r["errors"]):
+                    schlimm.append(f"{name}: Bot {w.b.bot:g}, Journal {w.journal:g}, Sperre {w.sperre.exists()}, nach dem Druck noch {nach_kill:g} da, "
+                                   f"gemeldet {[x[:90] for x in r['errors']]}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
+@fall
+def erst_verkauft_dann_mehr_gekauft():
+    """Ein Mensch verkauft in der App Stuecke des Bots und kauft gleich danach selbst welche, mehr als er verkauft hat. Im Depot fehlt dann nichts, es
+    liegt mehr da. Der Bot fragte nur, wem das Mehr gehoert, und verkaufte am naechsten Tag laut Journal, also auch Stuecke des Menschen (Saat 500433).
+    Oder er rechnete mit Stuecken, die er nicht mehr hatte (Saat 501849)."""
+    schlimm, runden = [], 0
+    for eingetragen, verkauft, gekauft, weg in ((0.0, 0.3, 2.0, 0.3), (2.0, 2.3, 5.0, 0.3), (2.0, 1.0, 5.0, 0.0), (0.0, 0.0, 2.0, 0.0)):      # weg: davon des Bots
+        for dazwischen in (0, 2):                           # so viele Durchlaeufe zwischen Verkauf und Kauf
+            for spaeter in (0, 1800):                       # so lange zeigt die Historie Orders noch nicht
+                for danach in ("laeuft weiter", "Neustart", "erst am naechsten Tag"):
+                    w, d = welt((3, 0)), folge(3)
+                    if eingetragen:
+                        mit_eigenen(w, eingetragen, d[0])
+                    tag(w, d[0])
+                    hatte = w.b.bot
+                    w.b.verzug.update(hist=spaeter)
+                    w.uhr(d[0], 720)
+                    if verkauft:
+                        w.b.mensch_handelt(-verkauft)
+                    w.tick(dazwischen); Uhr.vor(20)
+                    w.b.mensch_handelt(gekauft)
+                    if danach == "Neustart":
+                        w.neustart()
+                    if danach != "erst am naechsten Tag":
+                        w.tick(50)
+                    name = f"{eingetragen:g} eingetragen, verkauft {verkauft:g}, {dazwischen} Durchlaeufe spaeter {gekauft:g} gekauft, Historie {spaeter} s, {danach}"
+                    lage(w, f"[{name}]")
+                    gemerkt = danach == "erst am naechsten Tag" or abs(w.journal - (hatte - weg)) < 1e-4
+                    seine, n = w.b.mensch, len(w.b.posts)
+                    w.b.verzug.update(hist=0)
+                    tag(w, d[1], n=14)
+                    lage(w, "naechster Tag"); ablauf(w)
+                    orders = [round(q, 5) for _, q, _ in w.b.posts[n:]]
+                    gesagt = sum("außerhalb des Bots verkauft" in x for _, _, x in w.meldungen)
+                    runden += 1
+                    if (not gemerkt or orders != [-round(hatte - weg, 5)] or w.b.mensch != seine or abs(w.b.bot) > 1e-4 or w.lose or gesagt != (weg > 0)):
+                        schlimm.append(f"{name}: gemerkt {gemerkt}, Orders {orders} (soll {-round(hatte - weg, 5)}), Mensch {seine:g} -> {w.b.mensch:g}, "
+                                       f"Bot {w.b.bot:g}, Journal {w.journal:g}, {gesagt} Mal gemeldet")
+                    w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
+@fall
+def zweiter_handverkauf():
+    """Ein Mensch verkauft in einer Order alle eigenen Stuecke und einige des Bots, und spaeter noch einmal welche des Bots. Beim zweiten Mal zaehlte die
+    erste Order nicht mit, der Bot hielt die eigenen Stuecke von damals fuer noch vorhanden. Hatte der Mensch seine Datei in der Zwischenzeit
+    berichtigt, trug der Bot alles aus, was er noch hatte, und niemand verwaltete es mehr (Saat 522696)."""
+    schlimm, runden = [], 0
+    for datei in ("nie eine", "berichtigt", "geloescht"):
+        for spaeter in (0, 1800):
+            for neustart in (False, True):
+                w, d = welt((3, 3, 3)), folge(4)
+                if datei != "nie eine":
+                    mit_eigenen(w, 2.0, d[0])
+                tag(w, d[0])
+                hatte = w.b.bot
+                w.b.verzug.update(hist=spaeter)
+                if datei != "nie eine":                      # er verkauft seine und berichtigt die Datei
+                    w.uhr(d[0], 700)
+                    w.b.mensch_handelt(-2.0)
+                    pfad = w.ordner / "eigene_bestaende.json"
+                    pfad.write_text("{}", encoding="utf-8")
+                    os.utime(pfad, (time.time(), time.time()))      # gespeichert nach der virtuellen Uhr
+                    if datei == "geloescht":
+                        pfad.unlink()
+                    w.tick(40)
+                w.uhr(d[0], 800)
+                w.b.mensch_handelt(1.0)                      # kauft neue, traegt sie nicht ein
+                w.tick(40)
+                w.b.mensch_handelt(-1.4)                     # die und 0,4 des Bots
+                w.tick(50)
+                erst = w.journal
+                w.sperre.unlink(missing_ok=True)             # gibt frei
+                if neustart:
+                    w.neustart()
+                w.uhr(d[1], 1000)
+                w.b.mensch_handelt(-0.3)                     # noch einmal 0,3 des Bots
+                w.tick(50)
+                name = f"Datei {datei}, Historie {spaeter} s spaeter{', Neustart' if neustart else ''}"
+                lage(w, f"[{name}]"); ablauf(w)
+                runden += 1
+                texte = [x for _, _, x in w.meldungen if "außerhalb des Bots verkauft" in x]
+                if abs(erst - (hatte - 0.4)) > 1e-4 or abs(w.b.bot - (hatte - 0.7)) > 1e-4 or not passt(w) or len(texte) != 2 or "0.3 " not in texte[1]:
+                    schlimm.append(f"{name}: Bot hatte {hatte:g}, nach dem ersten Mal im Journal {erst:g}, jetzt Bot {w.b.bot:g}, Journal {w.journal:g}, "
+                                   f"gemeldet {[x[:60] for x in texte]}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
+# ------------------------------------------------------------------------------------------------ gefunden beim Schliessen der Testluecken, 30.12.2026
+class Vergeben:
+    """Statt der Order-Sperre des Bots: Sein Thread haengt in einer Anfrage und gibt sie nicht her."""
+    def acquire(self, *a, **k):
+        return False
+
+    def __enter__(self):
+        raise AssertionError("Der Kill-Switch wartet auf eine Sperre, die der haengende Bot-Thread haelt")
+
+    def __exit__(self, *a):
+        pass
+
+
+@fall
+def kill_neben_halb_eingetragener_order():
+    """Eine Order steht schon im Journal, ist in etf_modus.json aber noch nicht abgehakt: Das Journal faellt genau dazwischen aus, oder das Programm
+    endet dort. Dann drueckt jemand den Kill-Switch, und der kann sie nicht vorher klaeren: Trading 212 zeigt das Depot gerade nicht, oder der
+    Bot-Thread haengt. Spaeter zaehlte der Bot sie noch einmal, hielt verkaufte Stuecke fuer seine und verkaufte Stuecke eines Menschen."""
+    schlimm, runden, stand, J = [], 0, [""], p.jm.Journal
+    echt = {name: getattr(J, name) for name in ("log_entry", "log_exit", "_connect")}
+
+    def eintragen(name):
+        def f(self, *a, **k):
+            nr = echt[name](self, *a, **k)
+            if stand[0] == "Programm endet":
+                stand[0] = ""
+                raise Absturz("gleich nach dem Eintrag ins Journal")
+            if stand[0] == "Journal faellt aus":
+                stand[0] = "weg"
+            return nr
+        return f
+
+    def verbinden(self):
+        if stand[0] == "weg":
+            raise sqlite3.OperationalError("unable to open database file")
+        return echt["_connect"](self)
+    J.log_entry, J.log_exit, J._connect = eintragen("log_entry"), eintragen("log_exit"), verbinden
+    try:
+        for stufen in ((1, 3, 0), (3, 1, 0)):               # Zukauf oder Teilverkauf, am naechsten Tag soll alles weg
+            for wie in ("Journal faellt aus", "Programm endet"):
+                for warum, sekunden in (("Bot haengt", 0), ("Depot weg", 8), ("Depot weg", 14), ("Depot weg", 25), ("Depot weg", 90)):
+                    w, d = welt(stufen), folge(3)
+                    tag(w, d[0])
+                    w.uhr(d[1], 560)
+                    stand[0], abgestuerzt = wie, False
+                    try:
+                        for _ in range(5):
+                            w.tick(1)
+                            if stand[0] != wie:
+                                break
+                    except Absturz:
+                        abgestuerzt = True
+                    stand[0] = ""
+                    if abgestuerzt:
+                        Uhr.vor(60); w.neustart()
+                    hatte, offen = w.b.bot, w.zustand["absicht"]
+                    assert offen and abs(w.journal - hatte) < 1e-6 and abgestuerzt == (wie == "Programm endet"), (offen, w.journal, hatte)
+                    w.b.mensch_handelt(4.0)                 # eigene Stuecke, nicht eingetragen
+                    if warum == "Bot haengt":
+                        sperre, w.e._order_lock = w.e._order_lock, Vergeben()
+                        r = w.e.kill()
+                        w.e._order_lock = sperre
+                    else:
+                        ende = Uhr.mono + sekunden
+                        w.b.get_antwort = lambda pfad: httpx.Response(503, text="") if pfad == "/equity/portfolio" and Uhr.mono < ende else None
+                        r = w.e.kill()
+                        w.b.get_antwort = lambda pfad: None
+                    falsch = bool(r["closed_positions"]) and w.b.bot > 1e-6      # „geschlossen“, obwohl noch Stuecke des Bots da sind
+                    Uhr.vor(60)
+                    w.neustart()
+                    w.tick(4)
+                    tag(w, d[2], n=10)
+                    zu = sum(t["quantity"] for t in w.e.journal.get_trades(limit=50) if t["status"] == "closed")
+                    verkauft = -sum(q for _, q, _ in w.b.posts if q < 0)
+                    name = f"{'Zukauf' if stufen[0] == 1 else 'Teilverkauf'}, {wie}, {warum}{f' {sekunden} s' if sekunden else ''}"
+                    lage(w, f"[{name}]"); sag(f"    Antwort {r}"); ablauf(w)
+                    runden += 1
+                    if w.b.mensch != 4.0 or w.b.bot > 1e-6 or w.journal > 1e-6 or abs(zu - verkauft) > 1e-5 or w.e._etf_modus()._offene() or falsch:
+                        schlimm.append(f"{name}: Mensch {w.b.mensch:g} (soll 4), Bot {w.b.bot:g}, Journal {w.journal:g}, verkauft {verkauft:g}, eingetragen {zu:g}, Antwort {r}")
+                    w.zu()
+    finally:
+        for name, fn in echt.items():
+            setattr(J, name, fn)
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
+@fall
+def rest_vom_runden_neben_eigenen():
+    """Im Depot liegt ein Hauch weniger als im Journal (vom Runden), und ein Mensch hat eigene Stuecke im selben ETF eingetragen. Verkaufte der Bot
+    alles, blieb der Hauch im Journal stehen. Nach zehn Durchlaeufen fragte er danach und kaufte bis zur Antwort nichts mehr."""
+    schlimm = []
+    for eigene in (0.0, 2.0):
+        for wie in ("Verkaufssignal", "Kill-Switch"):
+            w, d = welt((3, 0, 3)), folge(3)
+            if eigene:
+                mit_eigenen(w, eigene, d[0])
+            tag(w, d[0])
+            w.b._buche(-0.0005, 1500.0, "bot"); w.b._stand()      # 75 Cent
+            if wie == "Kill-Switch":
+                w.uhr(d[0], 700)
+                r = w.e.kill()
+                Uhr.vor(60)
+                w.neustart()
+            tag(w, d[1], n=16)
+            leer, gefragt = w.b.bot, w.sperre.exists() or w.journal > 0
+            tag(w, d[2], n=16)
+            name = f"{wie}, eigene {eigene:g}"
+            lage(w, f"[{name}]"); ablauf(w)
+            if leer > 1e-6 or gefragt or w.b.bot < 3 or not passt(w) or w.sperre.exists() or w.b.mensch != eigene or w.zustand.get("frage"):
+                schlimm.append(f"{name}: nach dem Verkauf noch {leer:g}, gefragt {gefragt}, am naechsten Tag Bot {w.b.bot:g}, Journal {w.journal:g}, "
+                               f"Mensch {w.b.mensch:g}, Sperre {w.sperre.exists()}")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 4: {schlimm}")
+
+
+@fall
+def kill_verkauft_nichts_und_sagt_es():
+    """journal.db ist unlesbar, und in etf_modus.json steht statt der gemerkten Stueckzahl keine Zahl. Der Kill-Switch verkauft nichts, meldete den ETF
+    aber als geschlossen. Oder ein Kauf wartet noch bei Trading 212: Er wird storniert, verkauft ist damit nichts."""
+    schlimm = []
+    w, d = welt((3, 3)), folge(2)
+    tag(w, d[0])
+    pfad = w.ordner / "etf_modus.json"
+    pfad.write_text(json.dumps({**json.loads(pfad.read_text(encoding="utf-8")), "bestand": {TK: "viele"}}), encoding="utf-8")
+    w.neustart()
+    (w.ordner / "journal.db").write_bytes(b"kein Journal mehr " * 500)
+    r = w.e.kill()
+    sag(f"   nichts mehr zu lesen: {r}, Bot {w.b.bot:g}")
+    if w.b.bot < 3 or r["closed_positions"] or f"Im Depot liegen noch {w.b.bot:g} Stück {TK}" not in str(r["errors"]):
+        schlimm.append(f"nichts mehr zu lesen: Bot {w.b.bot:g}, {r}")
+    w.zu()
+    w, d = welt((3, 3)), folge(2)
+    w.b.naechste = [[(9000, 1, None)]]                      # der Kauf bleibt liegen
+    w.uhr(d[0], 560); w.tick(2)
+    r = w.e.kill()
+    sag(f"   Kauf wartet: {r}, Bot {w.b.bot:g}, offen {[o['status'] for o in w.b.orders]}")
+    if w.b.bot or r["closed_positions"] or w.b.offen():
+        schlimm.append(f"Kauf wartet: Bot {w.b.bot:g}, {r}, noch offen {len(w.b.offen())}")
+    w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von 2: {schlimm}")
+
+
+# ------------------------------------------------------------------------------------------------ Zufallsrunde 6, 30.12.2026
+@fall
+def orders_rund_um_das_speichern():
+    """Zaehlt eine Order des Menschen schon zu der Zahl in data/eigene_bestaende.json, oder kam sie danach? Der Bot vergleicht die Zeiten. Die der Datei
+    kommt von diesem Rechner, die der Order von Trading 212. Ging die Uhr hier nach, zaehlte ein eben eingetragener Kauf noch einmal. Beim naechsten
+    Kauf trug der Bot dafuer eigene Stuecke aus, als haette der Mensch sie verkauft (Saat 613101). Ging sie vor, uebersah er einen Verkauf
+    gleich nach dem Speichern. Genauso falsch war es, wenn der Mensch die Zahl schon vor dem Kauf eintrug oder etwas verkaufte und gleich zurueckkaufte."""
+    erst = [2.0, "2", -2.0, "warten"]                       # Er hat zwei Stueck, traegt sie ein und verkauft sie eine halbe Stunde spaeter
+    ablaeufe = [
+        ("Uhr richtig", 0, 0.0, 4.0, [*erst, 1.5, "1.5", 2.5]),
+        ("Uhr richtig, 0,5 des Bots verkauft", 0, 0.5, 2.5, [*erst, 1.5, "1.5", -2.0, 2.5]),
+        ("Uhr geht nach", -660, 0.0, 4.0, [*erst, 1.5, "1.5", 2.5]),
+        ("Uhr geht nach, 0,5 des Bots verkauft", -660, 0.5, 2.5, [*erst, 1.5, "1.5", -2.0, 2.5]),
+        ("Uhr geht vor", 660, 0.0, 4.0, [*erst, 1.5, "1.5", 2.5]),
+        ("Uhr geht vor, 0,5 des Bots verkauft", 660, 0.5, 2.5, [*erst, 1.5, "1.5", -2.0, 2.5]),
+        ("Uhr ging nach und ist wieder gestellt", -660, 0.0, 4.0, [*erst, 1.5, "1.5", "stellen", 2.5]),
+        ("Uhr ging vor und ist wieder gestellt", 660, 0.0, 4.0, [*erst, 1.5, "1.5", "stellen", 2.5]),
+        ("Zahl vor dem Kauf eingetragen", 0, 0.0, 4.0, [*erst, "1.5", 1.5, 2.5]),
+        ("alle und 0,5 des Bots verkauft, gleich zurueckgekauft", 0, 0.0, 3.0, [2.0, "2", -2.5, 2.5, 1.0]),
+        ("alle und 0,5 des Bots verkauft, weniger zurueckgekauft", 0, 0.5, 3.2, [2.0, "2", -2.5, 2.2, 1.0]),
+    ]
+    schlimm, runden = [], 0
+    for name, versatz, weg, seine, schritte in ablaeufe:    # weg: so viele Stuecke des Bots fehlen am Ende, seine: so viele eigene hat der Mensch dann
+        for neustart in (False, True):
+            w, d = welt((3, 0)), folge(2)
+            tag(w, d[0])
+            hatte = w.b.bot
+            w.uhr(d[0], 600)
+            Rechner.verstellen(versatz)
+            for was in schritte:                            # eine Zahl = so viele handelt er, ein Text = diese Zahl traegt er ein
+                Uhr.vor(120)
+                if was == "warten":
+                    Uhr.vor(1800)
+                elif was == "stellen":
+                    Rechner.verstellen(-Rechner.versatz)
+                elif isinstance(was, str):
+                    eigene_eintragen(w, float(was))
+                else:
+                    w.b.mensch_handelt(was)
+            if neustart:
+                w.neustart()
+            w.tick(20)
+            name += ", Neustart" if neustart else ""
+            lage(w, f"[{name}]")
+            gemerkt = w.journal
+            Rechner.verstellen(-Rechner.versatz)
+            eigene_eintragen(w, seine)                      # die Uhr stimmt wieder, die Datei auch
+            tag(w, d[1], n=14)
+            lage(w, "naechster Tag"); ablauf(w)
+            gesagt = sum("außerhalb des Bots verkauft" in x for _, _, x in w.meldungen)
+            runden += 1
+            if abs(gemerkt - (hatte - weg)) > 1e-4 or abs(w.b.mensch - seine) > 1e-4 or abs(w.b.bot) > 1e-4 or w.lose or gesagt != (weg > 0):
+                schlimm.append(f"{name}: Bot hatte {hatte:g}, im Journal danach {gemerkt:g} (soll {hatte - weg:g}), am naechsten Tag Bot {w.b.bot:g}, "
+                               f"Journal {w.journal:g}, Mensch {w.b.mensch:g} (soll {seine:g}), {gesagt} Mal gemeldet")
+            w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
+
+
+@fall
+def kill_gleich_nach_teilverkauf_neben_uneingetragenen():
+    """Kill-Switch in der Sekunde, in der der Bot einen Teil verkauft hat. Das Depot zeigt diesen Verkauf noch nicht, und die Order des Kill-Switch kommt nie
+    an. Am naechsten Tag entscheidet der Bestand. Haelt ein Mensch eigene Stuecke, die er nicht eingetragen hat, hielt der Bot den ersten Verkauf
+    fuer einen Teil des zweiten und trug dieselben Stuecke noch einmal aus. Sie blieben fuer immer liegen (Saat 610354)."""
+    schlimm, runden = [], 0
+    for mensch in (0.0, 0.7):
+        for spaet in (0, 20, 60):                           # so viele Sekunden hinkt das Depot nach
+            for neustart in (False, True):
+                w, d = welt((3, 2, 2)), folge(3)
+                tag(w, d[0])
+                hatte = w.b.bot
+                w.uhr(d[0], 700)
+                if mensch:
+                    w.b.mensch_handelt(mensch)
+                w.tick(6)
+                w.b.verzug.update(pos=spaet)
+                w.b.antwort = ["normal", "post_timeout_weg"]
+                w.uhr(d[1], 560)
+                gleich_nach_der_order(w)
+                rest = w.b.bot
+                r = w.e.kill()
+                name = f"Mensch {mensch:g}, Depot {spaet} s spaeter{', Neustart' if neustart else ''}"
+                sag(f"   [{name}] {r}")
+                w.b.verzug.update(pos=0)
+                if neustart:
+                    w.neustart()
+                else:
+                    w.e._stop_event.clear()
+                w.e._pause_event.set()                      # nur klaeren, nichts Neues kaufen
+                w.tick(20)
+                tag(w, d[2], n=14)
+                lage(w, "naechster Tag"); ablauf(w)
+                runden += 1
+                orders = [round(q, 5) for _, q, _ in w.b.posts]
+                if not 0 < rest < hatte or w.b.bot > rest or abs(w.journal - w.b.bot) > 1e-4 or w.zustand["notverkauf"] or w.b.mensch != mensch:
+                    schlimm.append(f"{name}: Bot {hatte:g} -> {rest:g} -> {w.b.bot:g}, Journal {w.journal:g}, Mensch {w.b.mensch:g}, Orders {orders}, {r}")
+                w.zu()
+    return urteil(schlimm, f"{len(schlimm)} von {runden}: {schlimm}")
 
 
 # ------------------------------------------------------------------------------------------------ kleine Konten

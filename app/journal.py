@@ -296,18 +296,18 @@ class Journal:
             ).fetchone()
 
     def get_last_exit_time(self, ticker: str) -> Optional[datetime]:
-        """Zeitpunkt (UTC) des letzten geschlossenen Trades dieses Tickers (fuer die Wiedereinstiegs-Sperre)."""
+        """Zeitpunkt (UTC) des letzten Verkaufs dieses Tickers (fuer die Wiedereinstiegs-Sperre). Das ist nicht immer der Eintrag mit der
+        hoechsten Nummer: Verkauft ein Mensch einen Teil, bekommt der einen neuen Eintrag, und der Rest geht erst spaeter raus."""
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT exit_time FROM trades WHERE ticker = ? AND status = 'closed' AND exit_time IS NOT NULL "
-                "ORDER BY id DESC LIMIT 1", (ticker,)).fetchone()
-        if not row or not row["exit_time"]:
-            return None
-        try:
-            dt = datetime.fromisoformat(row["exit_time"])
-            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-        except ValueError:
-            return None
+            rows = conn.execute("SELECT exit_time FROM trades WHERE ticker = ? AND status = 'closed'", (ticker,)).fetchall()
+        zeiten = []
+        for row in rows:
+            try:
+                dt = datetime.fromisoformat(row["exit_time"])
+            except (TypeError, ValueError):      # leer oder unlesbar
+                continue
+            zeiten.append(dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+        return max(zeiten, default=None)
 
     def get_all_open_trades(self) -> list[sqlite3.Row]:
         with self._connect() as conn:
