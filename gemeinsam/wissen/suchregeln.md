@@ -13,6 +13,7 @@ Stand: 2026-12-30 · Auftrag Oliver · Gilt für beide Claudes. Aufteilung der A
 
 Schon verbraucht ist „Versiegelt“ für Index-Trend (H1, H1b), Dip-Kauf (H2), Turn-of-the-Month (H3), Swing, Donchian, IBS, Gap-Drift. Dort zählt als neuer Beleg nur noch der Papierhandel ab 2026-12-28.
 Seit 2026-12-30 gilt das auch für die **US-Branchen**: Familie J hat ihr Siegel geöffnet (`taktik-suche-4.md`). Eine spätere Branchen-Familie hat ab 2021 keinen unberührten Zeitraum mehr, dort zählt nur noch der Papierhandel ab ihrer Anmeldung.
+Seit 2026-12-30 gilt das auch für **Bitcoin neben Kandidat A** (`taktik-suche-8.md`). Im selben Lauf standen Gold, S&P 500 und Geldmarkt in diesem Platz daneben. Auch sie sind neben A ab 2021 nicht mehr unberührt.
 
 ## Ablauf je Familie
 1. **Anmelden:** Zeile in `suchprotokoll.csv`, bevor gerechnet wird: Idee, warum sie funktionieren sollte, Kosten.
@@ -61,5 +62,5 @@ Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil s
 - Zinsen auf nicht investiertes Geld werden nicht gerechnet (vorsichtig).
 
 ## Tests
-- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich`, `test_suche4.py --gruendlich` und `test_suche6.py`. Die beiden gründlichen brauchen auf Olivers PC je 9 bis 13 Minuten, der letzte gut eine.
+- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich`, `test_suche4.py --gruendlich`, `test_suche5.py`, `test_suche6.py` und `test_suche8.py`. Die beiden gründlichen brauchen auf Olivers PC je 9 bis 13 Minuten, die anderen höchstens zwei.
 - **Ohne `--gruendlich`** läuft die schnelle Fassung, ein bis zwei Minuten. Sie hat jede Art von Prüfung, aber weniger Varianten. Neue Suchen bitte genauso: ohne Angabe höchstens zwei Minuten.
