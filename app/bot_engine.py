@@ -1508,14 +1508,15 @@ class BotEngine:
 
     def _depot_frei(self, t212_ticker: str, settings: dict) -> bool:
         """Letzter Blick ins Depot direkt vor dem Kauf (der Stand vom Beginn des Durchlaufs ist bis zu einer Minute alt).
-        Liegt im Titel schon etwas, wird nicht gekauft: Sonst hielte der Bot fremde Stuecke fuer seinen Kauf."""
+        Liegt im Titel schon etwas, wird nicht gekauft: Sonst hielte der Bot fremde Stuecke fuer seinen Kauf. Kruemel bis 0,0001 Stueck zaehlen
+        nicht: Nach einem Aktiensplit bleiben sie liegen, weil Trading 212 Orders nur mit wenigen Nachkommastellen annimmt."""
         try:
             positions = self.client.get_portfolio()
             fremd = self._unbekannter_bestand(positions, settings)
         except Exception as exc:
             logger.warning("Kauf %s: Depot nicht abrufbar (%s) - jetzt kein Kauf.", t212_ticker, exc)
             return False
-        if any(p.ticker == t212_ticker and p.quantity > 0 for p in positions):
+        if any(p.ticker == t212_ticker and p.quantity > 1e-4 for p in positions):
             self.state.set_signal(t212_ticker, "HOLD", "Setup ok, aber in diesem Titel liegen schon Stuecke im Depot - kein Kauf", 0.0, {})
             return False
         if t212_ticker in self._eigene_bestaende(settings):      # ein alter Eintrag: Danach passte keine Zahl mehr
@@ -1879,9 +1880,10 @@ class BotEngine:
                    (self._verkauf_unklar.get(t212_ticker) or {}).get("order_id"))
         return [str(nr) for nr in nummern if nr]
 
-    @staticmethod
-    def _nur_ein_teil(ausgang: OrderAusgang, menge: float) -> bool:
-        return ausgang.menge < abs(menge) * 0.999
+    def _nur_ein_teil(self, tk: str, ausgang: OrderAusgang, menge: float) -> bool:
+        """Hat diese Order weniger verkauft als `menge`? Ein Rest, den keine Order verkaufen kann, zaehlt nicht: Nach einem Aktiensplit hat die
+        Stueckzahl oft mehr Nachkommastellen, als Trading 212 annimmt. Der Trade ist dann zu, und was liegen bleibt, meldet _bestand_pruefen."""
+        return ausgang.menge < abs(menge) * 0.999 and self.client.menge_abrunden(tk, abs(menge) - ausgang.menge) > 0
 
     def _stop_stornieren(self, t212_ticker: str, settings: dict, zahlen: Optional[tuple[float, float, float]] = None) -> None:
         """Storniert vor einem Verkauf den Stop im Markt, sonst sind die Stuecke fuer ihn reserviert. Auch wenn der Stop-Schalter
@@ -2245,7 +2247,7 @@ class BotEngine:
                 if rest_trade["quantity"] >= quantity:
                     return False                               # Journal nicht beschreibbar: naechster Durchlauf
                 open_trade, quantity = rest_trade, rest_trade["quantity"]
-        if lage == "verkauft" and self._nur_ein_teil(ausgang, quantity):
+        if lage == "verkauft" and self._nur_ein_teil(t212_ticker, ausgang, quantity):
             # Ein frueherer Verkauf ging nur zum Teil durch: erst diesen Teil buchen, dann den Rest wie gewohnt verkaufen.
             kurs = self._extract_fill_price(ausgang.eintrag)
             open_trade = self._teil_buchen(open_trade, t212_ticker, ausgang.menge, kurs or price, reason, ausgang.order_id, settings,
@@ -2651,7 +2653,7 @@ class BotEngine:
             reason = self._verkauf_unklar[tk]["grund"]
         else:
             reason = "Abgleich: beim Broker verkauft, echter Kurs von Trading 212"
-        if self._nur_ein_teil(ausgang, trade["quantity"]):
+        if self._nur_ein_teil(tk, ausgang, trade["quantity"]):
             return self._teil_buchen(trade, tk, ausgang.menge, kurs, reason, ausgang.order_id, settings, None, "broker") is not None
         pnl = self._close_in_journal(trade, tk, kurs, reason, ausgang.order_id, settings, price_source="broker")
         if pnl is None:

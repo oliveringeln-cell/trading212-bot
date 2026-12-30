@@ -2250,5 +2250,40 @@ def test_119_firma_uebernommen():
     assert trade(e, AAA) is None and [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 130.0)] and not verkauft(b), (geschlossen(e), MELDUNGEN)
 
 
+def test_120_kruemel_nach_einem_aktiensplit():
+    """Der Bot hatte 16,929 Aktien, nach einem Split 5 zu 4 sind es 21,16125. Orders nimmt Trading 212 bei vielen Titeln nur mit vier Stellen an, also bleiben nach dem
+    Verkauf 0,00005 liegen. So ein Kruemel sperrt den Titel nicht: Beim naechsten Signal kauft der Bot wieder und setzt seinen Stop. Liegt mehr da, fragt er weiter,
+    wem es gehoert"""
+    for liegt in (0.00005, 0.01):
+        frisch()
+        x = kaufsignal()
+        x.b.titel[AAA]["schritt"], x.b.depot[AAA] = 0.0001, [liegt, 100.0]
+        x.e._tick(x.st)
+        gekauft = [b["quantity"] for art, b in x.b.gesendet if art != "stop" and b["quantity"] > 0]
+        assert len(gekauft) == (1 if liegt < 1e-4 else 0), (liegt, x.b.gesendet, MELDUNGEN)
+        if gekauft:
+            assert nah(trade(x.e, AAA)["quantity"], gekauft[0], 1e-4) and [-o["quantity"] for o in x.b.stops(AAA)] == gekauft, (trade(x.e, AAA), x.b.stops(AAA))
+
+
+def test_121_rest_den_keine_order_verkaufen_kann():
+    """Aus 0,55 Aktien werden bei einem Split 3 zu 2 genau 0,825. Trading 212 nimmt hier nur zwei Nachkommastellen an, der Stop im Markt verkauft also 0,82. Damit ist
+    der Trade zu, ob der Bot es im naechsten Durchlauf merkt oder gerade selbst verkaufen will. Frueher blieb er mit 0,005 offen: Der Bot versuchte jede Minute, sie zu
+    verkaufen, Trading 212 lehnte ab, und der Platz blieb belegt. Jetzt meldet er die 0,005 als unbekannte Stuecke, und ein Mensch verkauft sie in der App"""
+    for danach in (60.0, 66.0):                                  # der Kurs steht unter dem Stop, oder schon wieder darueber
+        frisch()
+        b, e = position(0.55, watchlist=[{"yf_symbol": "AAA", "t212_ticker": AAA, "name": "AAA", "market": "US"}])
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        b.depot[AAA], b.titel[AAA]["kurs"] = [0.825, 66.67], 66.67
+        minuten(e, 3)
+        assert nah(trade(e, AAA)["quantity"], 0.825) and [-o["quantity"] for o in b.stops(AAA)] == [0.82], (danach, dict(trade(e, AAA)), b.stops(AAA))
+        b.kurs(AAA, 60.0)
+        b.titel[AAA]["kurs"] = danach
+        minuten(e, 8)
+        assert trade(e, AAA) is None and [(round(t["quantity"], 6), t["exit_price"]) for t in geschlossen(e)] == [(0.825, 60.0)], (danach, geschlossen(e))
+        assert nah(b.menge(AAA), 0.005) and not b.verkaeufe() and not gemeldet("klappt nicht"), (danach, b.depot, b.verkaeufe(), MELDUNGEN)
+        assert gemeldet("unbekannte Stücke") == 1, (danach, MELDUNGEN)
+
+
 if __name__ == "__main__":
     alle(globals(), "noch mehr Ablaeufe im Swing-Teil")

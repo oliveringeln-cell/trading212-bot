@@ -96,25 +96,26 @@ ALTE_PFADE = ("/equity/portfolio", "/equity/account/cash", "/equity/account/info
 NEUE_PFADE = ("/equity/positions", "/equity/account/summary")
 
 
-def historie_zeilen(order, teile, art):
+def historie_zeilen(order, teile, art, was="TRADE"):
     """Eine ausgefuehrte Order in der Order-Historie. Neueste Zeile zuerst, teile = [(Menge, Kurs), ...].
     Gemessen am 2026-12-28 an 50 Orders des echten Kontos: eine Zeile je Order, die ganze Menge steht unter `order` und unter `fill`,
     bei Verkaeufen mit Minuszeichen (art ""). Eine Teilausfuehrung war nicht dabei. Kaeme sie in mehreren Zeilen an, muesste der Bot
     auch damit zurechtkommen:
       "je Teil"      eine Zeile je Teilausfuehrung, unter `order` steht jedes Mal die ganze ausgefuehrte Menge
       "Teil allein"  eine Zeile je Teilausfuehrung, auch unter `order` steht nur die Menge dieser Zeile
-      "ohne Summe"   eine Zeile je Teilausfuehrung, unter `order` fehlt die ausgefuehrte Menge"""
+      "ohne Summe"   eine Zeile je Teilausfuehrung, unter `order` fehlt die ausgefuehrte Menge
+    was: steht als `fill.type` dabei, bei einem Aktiensplit STOCK_SPLIT (laut Doku, nicht gemessen)"""
     richtung = 1 if order["quantity"] > 0 else -1
     if not teile:
         return [{"order": order}]
     ganz = richtung * abs(order["filledQuantity"])
     if not art:
-        return [{"order": {**order, "filledQuantity": ganz}, "fill": {"id": order["id"] * 100, "type": "TRADE", "price": teile[-1][1], "quantity": ganz}}]
+        return [{"order": {**order, "filledQuantity": ganz}, "fill": {"id": order["id"] * 100, "type": was, "price": teile[-1][1], "quantity": ganz}}]
     zeilen = []
     for nr, (menge, kurs) in reversed(list(enumerate(teile))):
         summe = {"je Teil": ganz, "Teil allein": richtung * menge, "ohne Summe": None}[art]
         zeilen.append({"order": {**order, "filledQuantity": summe},
-                       "fill": {"id": order["id"] * 100 + nr, "type": "TRADE", "price": kurs, "quantity": richtung * menge}})
+                       "fill": {"id": order["id"] * 100 + nr, "type": was, "price": kurs, "quantity": richtung * menge}})
     return zeilen
 
 
@@ -340,8 +341,9 @@ class T212:
         zeit = datetime.fromisoformat(o["createdAt"].replace("Z", "+00:00"))
         zeit = (zeit.strftime("%Y-%m-%dT%H:%M:%S.000Z") if historie
                 else zeit.astimezone(timezone(timedelta(hours=2))).isoformat(timespec="milliseconds"))
+        von = o.get("_herkunft", "IOS" if o.get("_mensch") else "API")            # None: Das Feld fehlt
         return {**{k: v for k, v in o.items() if v is not None and not k.startswith("_")}, "createdAt": zeit, "strategy": "QUANTITY",
-                "currency": "USD", "extendedHours": False, "initiatedFrom": "IOS" if o.get("_mensch") else "API",
+                "currency": "USD", "extendedHours": False, **({"initiatedFrom": von} if von else {}),
                 "instrument": {"ticker": o["ticker"], "name": o["ticker"], "isin": "US0000000000", "currency": "USD"}}
 
     def _historie(self, o):
@@ -425,6 +427,31 @@ class T212MitBuch(T212):
             if o["ticker"] == t and kurs <= o["stopPrice"]:
                 self.fuelle(o, abs(o["quantity"]) - o["filledQuantity"])
 
+    def split(self, t, faktor, zeigt=""):
+        """Aktiensplit: Aus 1 Stueck werden `faktor` Stueck zum entsprechend kleineren Kurs, bei 0.1 aus 10 eines. Offene Orders in dem Titel
+        storniert Trading 212, und Bruchteile rechnet es genauso um wie ganze Stuecke (Hilfe-Seite „What is stock split“, gelesen 2026-12-30).
+        zeigt: So steht er in der Order-Historie. Laut Doku gibt es dafuer die Art STOCK_SPLIT. Im Juni 2026 schrieb ein Nutzer im Forum, dass
+        Zusammenlegungen dort fehlen. Gemessen haben wir es nicht:
+          ""             gar nicht
+          "tausch"       Verkauf der alten und Kauf der neuen Stuecke, von SYSTEM
+          "ohne Absender" dasselbe, aber ohne initiatedFrom
+          "differenz"    nur die Stuecke, die dazukamen oder wegfielen"""
+        for o in self.offen():
+            if o["ticker"] == t:
+                o["status"], o["_fertig"] = "CANCELLED", Uhr.mono
+        alt, ek = self.pos.get(t, [0.0, 0.0])
+        neu, kurs = round(alt * faktor, 6), self.kurs[t]
+        self.kurs[t] = round(kurs / faktor, 2)
+        for depot in (self.pos, self.sichtbar):
+            if t in depot:
+                depot[t] = [round(depot[t][0] * faktor, 6), depot[t][1] / faktor]
+        for menge, zu in {"": (), "differenz": ((neu - alt, self.kurs[t]),)}.get(zeigt, ((-alt, kurs), (neu, self.kurs[t]))) if alt else ():
+            self.nid += 1
+            self.orders.append({"id": self.nid, "ticker": t, "quantity": round(menge, 6), "type": "MARKET", "status": "FILLED", "filledQuantity": round(abs(menge), 6),
+                                "side": "BUY" if menge > 0 else "SELL", "createdAt": iso(), "limitPrice": None, "stopPrice": None, "_system": True, "_kurs": zu,
+                                "_fertig": Uhr.mono, "_teile": [(round(abs(menge), 6), zu)], "_herkunft": None if zeigt == "ohne Absender" else "SYSTEM",
+                                "_art": "STOCK_SPLIT"})
+
     # -- HTTP
     def _get(self, req, pfad, n):
         was = self.bei_get(pfad, n)
@@ -435,7 +462,7 @@ class T212MitBuch(T212):
             if o in offen and not (self.historie_laufend and o["filledQuantity"]):
                 continue
             if Uhr.mono - o.get("_fertig", float("-inf")) >= self.hist_verzug:      # ein Storno steht sofort drin
-                zeilen += historie_zeilen(self._json(o, historie=True), o.get("_teile"), self.historie_art)
+                zeilen += historie_zeilen(self._json(o, historie=True), o.get("_teile"), self.historie_art, o.get("_art", "TRADE"))
         return httpx.Response(200, json={"items": zeilen[:int(req.url.params.get("limit", 20))], "nextPagePath": None})
 
     # -- Auswertung

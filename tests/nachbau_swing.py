@@ -12,6 +12,7 @@ mitten im Durchlauf, verspaetetes Depot, teilweise ausgefuehrte Orders, Kaeufe u
     python tests/nachbau_swing.py --ab 1000000                   ab diesem Startwert: Gedraenge in einem Titel (siehe gedraenge)
     python tests/nachbau_swing.py --ab 2000000                   dieselben Ablaeufe wie ab 0, aber Orders gehen oft in Teilen durch und die
                                                                  Order-Historie hat andere Formen (siehe erzeugen). Ab 3000000: Gedraenge
+    python tests/nachbau_swing.py --ab 1000000000                noch einmal dieselben Ablaeufe, dazu ein oder zwei Aktiensplits (siehe split)
 
 Der Nachbau fuehrt Buch, wem jedes Stueck gehoert. Daraus folgen Regeln, die IMMER gelten muessen:
   I1  nie mehr als 1 Titel mit Bot-Stuecken oder offener Kauf-Order
@@ -164,6 +165,15 @@ def naechste_zeit(stunde, minute, morgen=False):
 _KERZEN, _INDIK = {}, {}
 
 
+def kauf_ab(t):
+    """Der Kurs, zu dem der Bot kauft. Nach einem Aktiensplit entsprechend kleiner."""
+    return n.KURS[t] / S.faktor[t]
+
+
+def erster_stop(t):
+    return n.SETUP[SYM[t]].stop / S.faktor[t]
+
+
 def kerzen(sym, tf, period=None, timeout_seconds=20):
     if S.yahoo_bis > Uhr.mono:
         WELT.schlafen(20)
@@ -176,9 +186,10 @@ def kerzen(sym, tf, period=None, timeout_seconds=20):
         fertig = jetzt.hour * 60 + jetzt.minute >= _schluss(jetzt.date()) + 20
         alt = S.kerzen_alt if S.kerzen_alt_bis > Uhr.mono else 0
         bruch = S.bruch.get(sym, 0) > Uhr.mono
-        key = (sym, str(jetzt.date()), fertig, alt, bruch)
+        faktor = S.yahoo_faktor.get(f"{sym}_US_EQ", 1.0)           # rechnet Yahoo den Split erst spaeter ein, gelten so lange die alten Kurse
+        key = (sym, str(jetzt.date()), fertig, alt, bruch, faktor)
         if key not in _KERZEN:
-            c = list(n.TAGE[sym])
+            c = [x / faktor for x in n.TAGE[sym]]
             if bruch:
                 c[-1] = c[-1] * 0.95
             tage, d = [], jetzt.date() if fertig else jetzt.date() - timedelta(days=1)
@@ -311,6 +322,7 @@ class ZBroker(n.T212MitBuch):
             return super()._post(req, pfad)
         finally:
             for o in self.orders[vorher:]:
+                o["_faktor"] = S.faktor[o["ticker"]]
                 if o["quantity"] > 0:
                     if S.gekillt and Uhr.mono > S.gekillt + 0.5:
                         verstoss("I6", f"Kauf-Order {o['ticker']} nach dem Ende des Kill-Switch angenommen")
@@ -607,7 +619,7 @@ def hand_verkauf(t, menge, vom_bot=False):
 # ---------------------------------------------------------------- Ereignisse
 def stop_von(t):
     s = [o for o in S.b.orders if o["type"] == "STOP" and o["ticker"] == t]
-    return s[-1]["stopPrice"] if s else n.SETUP[SYM[t]].stop * 0.997
+    return s[-1]["stopPrice"] * s[-1].get("_faktor", 1.0) / S.faktor[t] if s else erster_stop(t) * 0.997
 
 
 def ereignis(ev):
@@ -620,14 +632,15 @@ def ereignis(ev):
     spur(f"-- EREIGNIS {name} {a}")
     if name == "kurs":
         t, art = a
-        k, stop0, sp = n.KURS[t], n.SETUP[SYM[t]].stop, stop_von(t)
+        k, stop0, sp = kauf_ab(t), erster_stop(t), stop_von(t)
         b.kurs_setzen(t, {"trigger": k, "neutral": (k + stop0) / 2, "soft": sp * 1.001, "stop": sp * 0.9985, "gap": sp * 0.94,
                           "hoch1": k + 1.3 * (k - stop0), "hoch3": k + 3.5 * (k - stop0), "ziel": k + 9 * (k - stop0)}[art])
     elif name == "stopp_und_zurueck":                           # Stop loest aus, der Kurs springt sofort zurueck
         t = a[0]
         alt = b.kurs[t]
+        f = S.faktor[t]
         b.kurs_setzen(t, stop_von(t) * 0.999)
-        Uhr.wecker.append((Uhr.mono + 2, lambda: b.kurs_setzen(t, alt)))
+        Uhr.wecker.append((Uhr.mono + 2, lambda: b.kurs_setzen(t, alt * f / S.faktor[t])))
     elif name == "fehler":
         b.einzel += [tuple(a[:3])] * a[3]
     elif name == "netz":
@@ -686,6 +699,8 @@ def ereignis(ev):
             S.e._swing_exit_checked.clear()
     elif name == "nacht":
         nacht()
+    elif name == "split":
+        split(*a)
     elif name == "freigabe":
         freigabe()
 
@@ -697,6 +712,37 @@ def nacht():
     WELT.schlafen(warten - 2500)
     S.settings["poll_interval_seconds"] = 60
     WELT.schlafen(2500)
+
+
+def split(t, faktor, zeigt, minuten, yahoo_s):
+    """Aktiensplit vor dem naechsten Handelstag: so viele Minuten vor der Eroeffnung, bei -1 eine Minute danach. zeigt: siehe T212MitBuch.split.
+    yahoo_s: So lange zeigt Yahoo noch die alten Tageskerzen. Haelt ein Mensch in dem Titel Stuecke, faellt der Split aus: Welche Stuecke
+    danach wem gehoeren, kann der Bot aus einer Zahl nicht ablesen (bekannte Grenze, steht in fallen.md)."""
+    b, eroeffnung = S.b, Uhr.mono + naechste_zeit(9, 30, morgen=True)
+
+    def warten_bis(sekunden):
+        WELT.schlafen(max(eroeffnung + sekunden - Uhr.mono, 0))
+    b.einzel = []                                               # sonst verteilten sich ein paar Fehler hintereinander ueber die ganze Nacht
+    S.settings["poll_interval_seconds"] = 2400
+    warten_bis(min(-2500, -minuten * 60))
+    if minuten * 60 < 2500:                                     # siehe nacht: Spaetestens zur Eroeffnung sieht er wieder jede Minute nach
+        S.settings["poll_interval_seconds"] = 60
+    warten_bis(-minuten * 60)
+    if b.besitz[t]["mensch"] > 1e-4 or S.bestaetigt.get(t):
+        spur(f"kein Split in {t}: Dort haelt ein Mensch Stuecke")
+    elif not 5 < b.kurs[t] / faktor < 5000:                     # ganze Cent waeren sonst zu grob
+        spur(f"kein Split in {t}: Der Kurs waere danach {b.kurs[t] / faktor:g}")
+    else:
+        S.zaehler["split"] += b.besitz[t]["bot"] > 1e-4
+        S.faktor[t] *= faktor
+        b.split(t, faktor, zeigt)
+        b.besitz[t]["bot"] = round(b.besitz[t]["bot"] * faktor, 6)
+        b.groesste[t] *= faktor
+        spur(f"SPLIT {t}: aus 1 werden {faktor:g}, Kurs jetzt {b.kurs[t]:g}, Bot haelt {b.besitz[t]['bot']:g}, in der Historie: {zeigt or 'nichts'}")
+        Uhr.wecker.append((Uhr.mono + yahoo_s, lambda: S.yahoo_faktor.update({t: S.faktor[t]})))      # kam inzwischen noch ein Split, gleich beide
+    warten_bis(-2500)
+    S.settings["poll_interval_seconds"] = 60
+    warten_bis(2100)
 
 
 GET_WEGE = ("/portfolio", "/equity/orders", "/history/orders", "/account/cash")
@@ -738,6 +784,13 @@ def gedraenge(seed):
 
 
 def erzeugen(seed):
+    if seed >= 1_000_000_000:                                   # derselbe Ablauf, dazu Aktiensplits
+        r, sz = random.Random(f"Split {seed}"), erzeugen(seed - 1_000_000_000)
+        for _ in range(r.choice([1, 1, 1, 2])):
+            sz["ev"].insert(r.randint(0, len(sz["ev"])), [r.choice([0, 3, 30, 75]), "split", r.choice([A, A, A, B]), r.choice([2, 2, 3, 4, 10, 1.5, 1.25, 1.2, 1.1, 0.5, 0.2, 0.1]),
+                                                          r.choice(["", "", "tausch", "tausch", "ohne Absender", "differenz"]), r.choice([390, 390, 60, 1, -1]),
+                                                          r.choice([0, 0, 0, 3600, 30000, 90000])])
+        return {**sz, "seed": seed, "stellen": r.choice([4, 4, 3, 2])}
     if seed >= 2_000_000:                                       # derselbe Ablauf, aber Orders gehen oft in Teilen durch, und die Historie sieht anders aus
         r = random.Random(f"Historie {seed}")
         return {**erzeugen(seed - 2_000_000), "seed": seed, "historie": r.choice(["je Teil", "Teil allein", "ohne Summe"]), "laufend": r.random() < 0.6}
@@ -785,7 +838,7 @@ def ruhe(minuten=14):
     b = S.b
     b.einzel, b.netz, b.plaene, b.verzug, b.hist_verzug = [], [], [], 0.0, 1.0
     S.journal_bis = S.yahoo_bis = S.kerzen_alt_bis = min(Uhr.mono, S.journal_bis)
-    S.bruch = {}
+    S.bruch, S.yahoo_faktor = {}, dict(S.faktor)
     WELT.haken.clear()
     if S.e is not None:
         S.e._swing_attempt.clear()
@@ -799,11 +852,17 @@ def ruhe(minuten=14):
     WELT.schlafen(minuten * 60)
 
 
+def rest(t):
+    """So viele Stuecke des Bots duerfen nach einem Verkauf noch daliegen. Nach einem Aktiensplit hat die Stueckzahl oft mehr Nachkommastellen, als eine
+    Order haben darf. Der Bot meldet den Rest als unbekannte Stuecke, und der Mensch verkauft ihn in der App."""
+    return 1e-4 if S.faktor[t] == 1.0 else 10.0 ** -S.b.stellen[t]
+
+
 def pruefen_nach_kill():
     b = S.b
     fehler = " ".join(" ".join(r["errors"]) for _, r in S.kills)
     for t in TITEL:
-        if b.besitz[t]["bot"] > 1e-4 and t not in fehler and "läuft noch" not in fehler:
+        if b.besitz[t]["bot"] > rest(t) and t not in fehler and "läuft noch" not in fehler:
             verstoss("I6r", f"nach dem Kill-Switch liegen noch {b.besitz[t]['bot']:g} Stueck {t}, die Antwort nennt sie nicht: {fehler[:150]}")
 
 
@@ -836,13 +895,16 @@ def lebendig():
         return
     S.settings["swing_reentry_cooldown_days"] = 0
     for t in TITEL:                                             # alte Positionen durch einen Kursfall beenden, sonst kein Kaufsignal
-        ruhig = (n.KURS[t] + n.SETUP[SYM[t]].stop) / 2           # unter der Einstiegsmarke, sonst kauft er gleich wieder
+        ruhig = (kauf_ab(t) + erster_stop(t)) / 2                # unter der Einstiegsmarke, sonst kauft er gleich wieder
         b.kurs_setzen(t, min(stop_von(t) * 0.99, ruhig) if b.besitz[t]["bot"] > 1e-4 else ruhig)
     WELT.schlafen(400)
     nacht()
     if json.loads((S.ordner / "equity_guard.json").read_text()).get("halted") or S.e.state.status.name == "DAILY_LIMIT":
         S.zaehler["not_aus"] += 1                               # der Kursfall selbst hat das Kapital gedrueckt (auch durch Stuecke des Menschen)
         return
+    if any(1e-4 < b.besitz[t]["bot"] <= rest(t) for t in TITEL):
+        freigabe()                                              # siehe rest
+        WELT.schlafen(200)
     frei = [t for t in TITEL if b.besitz[t]["mensch"] <= 1e-4 and b.besitz[t]["bot"] <= 1e-4]
     if any(b.besitz[t]["bot"] > 1e-4 for t in TITEL):
         verstoss("I9", f"Bot verkauft nach dem Kursfall nicht: {b.besitz}")
@@ -852,8 +914,8 @@ def lebendig():
         return
     t = frei[0]
     for x in TITEL:
-        b.kurs_setzen(x, (n.KURS[x] + n.SETUP[SYM[x]].stop) / 2)
-    b.kurs_setzen(t, n.KURS[t])
+        b.kurs_setzen(x, (kauf_ab(x) + erster_stop(x)) / 2)
+    b.kurs_setzen(t, kauf_ab(t))
     WELT.schlafen(420)
     for _ in range(14):                                         # mitten im Durchlauf steht im Dashboard kurz nur das Kaufsignal: noch einmal hinsehen
         if b.besitz[t]["bot"] > 1e-4 or "steht noch in data/eigene_bestaende.json" in str((S.e.state.last_signals.get(t) or {}).get("reason")):
@@ -874,7 +936,7 @@ def lebendig():
         verstoss("I9", f"neuer Kauf {t} ohne Stop")
     b.kurs_setzen(t, stop_von(t) * 1.001)
     WELT.schlafen(400)
-    if b.besitz[t]["bot"] > 1e-4 or any(x["ticker"] == t for x in S.e.journal.get_all_open_trades()):
+    if b.besitz[t]["bot"] > rest(t) or any(x["ticker"] == t for x in S.e.journal.get_all_open_trades()):
         verstoss("I9", f"Bot verkauft {t} unter dem Stop nicht: {b.besitz[t]}")
         return
     S.zaehler["lebendig"] += 1
@@ -892,14 +954,15 @@ def lauf(sz, mit_spur=False):
                         nackt={t: None for t in TITEL}, nackt_max=0.0, ende=False, start_fehler=0, kills=[], gekillt=None, alles_erlaubt=False,
                         bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL}, zu_viel=set(), historie_weg=-1e9,
                         hand_gekauft={t: -1e9 for t in TITEL}, mehrdeutig={}, teile=random.Random(sz["seed"]) if sz.get("historie") else None,
-                        loeschen=random.Random(f"Datei loeschen {sz['seed']}"),
-                        zaehler={"absturz": 0, "kill": 0, "freigabe": 0, "not_aus": 0, "lebendig": 0, "kein_titel_frei": 0},
+                        loeschen=random.Random(f"Datei loeschen {sz['seed']}"), faktor={t: 1.0 for t in TITEL}, yahoo_faktor={},
+                        zaehler={"absturz": 0, "kill": 0, "freigabe": 0, "not_aus": 0, "lebendig": 0, "kein_titel_frei": 0, "split": 0},
                         settings={**n.SET, "swing_reentry_cooldown_days": sz["sperrfrist"], "entry_order_type": sz["order"], "poll_interval_seconds": 60})
     be.notify, be.fetch_candles, be.fetch_next_earnings = melden, kerzen, lambda s, timeout_seconds=20: None
     be.JOURNAL_DB_FILE = S.ordner / "journal.db"
     b = S.b = ZBroker()
     b.hist_verzug = 1.0
     b.historie_art, b.historie_laufend = sz.get("historie", ""), sz.get("laufend", False)
+    b.stellen = dict.fromkeys(TITEL, sz.get("stellen", 4))
     if sz["b_kurs"] == "neutral":
         b.kurs[B] = round((n.KURS[B] + n.SETUP["BBB"].stop) / 2, 2)
     try:
@@ -957,7 +1020,7 @@ def lauf(sz, mit_spur=False):
 
 
 def kurz(sz, s):
-    return {"seed": sz["seed"], "verstoesse": s.verstoesse, "kaeufe": sum(1 for o in s.b.kaeufe() if not o.get("_mensch")), "zaehler": s.zaehler,
+    return {"seed": sz["seed"], "verstoesse": s.verstoesse, "kaeufe": sum(1 for o in s.b.kaeufe() if not o.get("_mensch") and not o.get("_system")), "zaehler": s.zaehler,
             "max_pos": s.max_pos, "nackt_max": round(s.nackt_max), "gedrosselt": s.b.gedrosselt, "start_fehler": s.start_fehler}
 
 
