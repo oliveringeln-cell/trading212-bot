@@ -1,0 +1,114 @@
+# Übungslauf: Wann ist er „sauber“?
+
+Stand: 2026-12-30 · Oliver · Werkzeug: `sim/uebung/` · Test: `tests/test_uebung.py` · **Es gab noch keinen Lauf.**
+
+**Kurz:** Bevor der Bot echtes Geld bekommt, handelt er ein paar Wochen mit Spielgeld im Übungskonto von Trading 212. Dilara gibt echtes Geld erst nach einem sauberen Übungslauf frei (`entscheidungen.md`, 2026-12-27). Hier steht, was „sauber“ heißen soll. Ein Programm rechnet jeden Tag und jede Order nach und schreibt ein **Zeugnis**. Von Hand rechnet niemand.
+
+**Die Messlatte ist ein Vorschlag von Olivers COS (2026-12-30). Entscheiden wird Dilara.**
+
+Das Zeugnis sagt, ob der Bot richtig arbeitet. Es sagt nicht, ob die Taktik Geld verdient.
+
+## Die Messlatte (Vorschlag)
+| Punkt | Sauber heißt |
+|---|---|
+| Dauer | mindestens 20 Handelstage, davon mindestens 10 auf dem Server. Bei einem Start am 2027-01-04 ist der Lauf also frühestens am 2027-01-29 fertig |
+| Genug Orders | mindestens 8 ausgeführte, davon mindestens 3 Käufe und 3 Verkäufe |
+| Buchhaltung | Jede Order des Bots steht genau einmal im Journal, Menge und Kurs wie bei Trading 212. Im Depot liegt genau, was im Journal steht, plus die eigenen Stücke des Menschen. Null Ausnahmen |
+| Ziel erreicht oder gemeldet | An jedem Handelstag besitzt der Bot so viel vom ETF, wie die Taktik will, oder er meldet den Grund. Erlaubt ist höchstens ein Zehntel des Einsatzes daneben, nach einer eigenen Order höchstens 1 Prozentpunkt. Null stille Tage, höchstens 2 gemeldete Ausfälle ohne Absicht, und nach dem Kill-Switch bleibt nichts liegen |
+| Lebenszeichen | an jedem Handelstag eine Tagesmeldung |
+| Ziel richtig gerechnet | Das Ziel des Bots stimmt jeden Tag mit einer zweiten Rechnung überein, die den Bot-Code nicht benutzt |
+| Kosten | im Mittel höchstens 0,1 % (10 Basispunkte) für Kauf und Verkauf zusammen, verglichen mit dem Kurs im Moment der Order. Daneben steht der Abstand zum Eröffnungskurs, denn mit dem ist die Taktik gerechnet |
+| Tempo | wird nur berichtet: Sekunden von der Order bis zur Ausführung |
+| Störungen mit Absicht | je einmal Neustart, Netz weg, Handel eines Menschen in der App und Kill-Switch, jedes Mal richtig gemeldet |
+| Höchstens eine Order am Tag (ergänzt) | So ist die Taktik gebaut. Eine zweite Order am selben Tag ist ein Fehler, auch wenn sie richtig gebucht ist. Nicht mitgezählt werden der Kill-Switch und der Rest eines Verkaufs, der nur zum Teil ausgeführt wurde |
+| Nichts hängt (ergänzt) | keine Kaufsperre, kein Not-Aus, keine ungeklärte und keine offene Order, wenn das Zeugnis ausgestellt wird |
+
+Es gibt drei Urteile: **SAUBER** (alles erfüllt), **NOCH OFFEN** (nichts falsch, aber zu kurz oder zu wenig geprobt) und **NICHT SAUBER** (mindestens ein Punkt verletzt).
+
+## Vor dem Start
+- **Tagesmeldung einschalten:** `"tagesbericht_enabled": true` in `settings.local.json` des Übungs-Bots. Sie ist sonst aus, auch nach `server/uebungsbot.sh einrichten`. Ohne sie ist „Lebenszeichen“ jeden Tag verletzt.
+- **Nur an einer Stelle:** Der Übungs-Bot läuft entweder auf dem PC oder auf dem Server, nie auf beiden.
+- **Übungskonto leer**, oder die eigenen Stücke stehen in `data/eigene_bestaende.json`. Sonst passt das Depot nicht zum Journal.
+- **Spielgeld:** am besten etwa so viel, wie später echtes Geld handeln soll. Rundung und Kosten hängen von der Größe der Orders ab.
+- **Während des Laufs kein Geld ein- oder auszahlen.** Sonst stimmt der Anteil an diesem Tag nicht, und das Zeugnis meldet einen stillen Tag.
+
+## Ablauf
+| Wann | Was |
+|---|---|
+| Tag 1 | Start auf dem PC. Ab 9:15 Uhr kauft der Bot bis zum Ziel |
+| jeden Abend nach 18 Uhr | Zeugnis ausstellen und die Zeilen mit „verletzt“ ansehen |
+| Tag 2 bis 9 | jeden Abend den Einsatz umstellen, damit der Bot am nächsten Morgen handelt (nächster Abschnitt) |
+| dazwischen | die vier Störungen, höchstens eine am Tag |
+| spätestens Tag 11 | Umzug auf den Server, abends nach der Tagesmeldung: Bot auf dem PC aus, `data/` mitnehmen, dann dort starten |
+| nach Tag 20 | letztes Zeugnis hier eintragen. Dilara entscheidet |
+
+Ist ein Punkt verletzt: Ursache suchen, beheben und von vorn zählen (`--ab` mit dem neuen ersten Tag).
+
+### Damit er oft genug handelt
+Von allein handelt die Taktik nur etwa zweimal im Monat. Deshalb stellt ein Mensch den Einsatz um: `etf_einsatz_pct` in `settings.local.json`. Ein Neustart ist nicht nötig, der neue Wert gilt ab dem nächsten Morgen um 9:15 Uhr.
+
+- **50 → 40 → 50 % reicht zur Zeit nicht.** Der Bot handelt erst, wenn er um mehr als ein Zehntel des Einsatzes danebenliegt, also um 4 bis 5 Punkte. Am 2026-12-30 will die Taktik bei vollem Einsatz 23,9 %. Mit 50 % Einsatz sind das 12,0 %, mit 40 % sind es 9,6 %. Der Unterschied ist nur 2,4 Punkte, es passiert nichts. Der Wechsel wirkt erst sicher, wenn die Taktik bei vollem Einsatz mehr als 50 % will.
+- **Besser 50 → 10 → 50 %.** Das wirkt schon, wenn sie mehr als 12,5 % will. Beim Zeugnis dann `--einsatz 50,10` angeben.
+- **Jede Umstellung in `data/stoerungen.csv` notieren** (Beispiel unten). Sonst rät das Werkzeug den Einsatz aus dem Ziel des Bots und merkt nicht, wenn er nach einer Umstellung stehen bleibt.
+- **Will die Taktik 0 %, gibt es gar keine Orders,** egal bei welchem Einsatz. So war es fast den ganzen Dezember 2026. Dann dauert der Lauf länger.
+- Höchstens eine Order am Tag heißt: 8 Orders brauchen mindestens 8 Handelstage, nicht nur die erste Woche.
+
+### Die vier Störungen
+Was der Bot jeweils tun muss, steht in `generalprobe.md` („Neustart“ heißt dort „Programm abgewürgt“, „Netz weg“ heißt „Trading 212 antwortet gar nicht“). Ein Mensch schaut hin und schreibt das Ergebnis in die Datei `data/stoerungen.csv` beim Übungs-Bot:
+```
+Datum;was;richtig gemeldet
+2027-01-05;Einsatz 10;ja
+2027-01-06;Neustart;ja
+2027-01-08;Netz weg;ja
+2027-01-12;Mensch verkauft in der App;ja
+2027-01-14;Kill-Switch;ja
+2027-01-18;server;ja
+```
+- `ja` heißt: Der Bot hat getan, was dort steht, und hat gemeldet, wenn er etwas nicht konnte. Sonst `nein`.
+- Das Werkzeug erkennt eine Störung am ersten Wort: `Neustart`, `Netz`, `Mensch`, `Kill`.
+- Die Zeile `server` ist keine Störung. Sie nennt den ersten Handelstag auf dem Server. Auch `Einsatz 10` ist keine: Die Zeile nennt den ersten Morgen, an dem dieser Einsatz gilt.
+- Nach dem Verkauf eines Menschen kauft der Bot erst wieder, wenn jemand nachgesehen und `data/order_unklar.json` gelöscht hat. Nach dem Kill-Switch bleibt er aus, bis jemand im Dashboard auf Start drückt, am besten am nächsten Handelstag vor 9:15 Uhr. Jeder weitere Tag zählt als Ausfall.
+
+## Zeugnis ausstellen
+```
+python -m sim.uebung zeugnis --ordner ORDNER_DES_BOTS --schluessel SCHLUESSELDATEI.env --ab 2027-01-04 --einsatz 50,10
+```
+- Es liest nur. Am Bot und am Konto ändert es nichts, der Bot darf dabei weiterlaufen.
+- Es fragt nur das Übungskonto (`demo.trading212.com`), höchstens alle 6 Sekunden. Steht in der Schlüsseldatei nicht `T212_ENVIRONMENT=practice`, bricht es ab.
+- Ohne `--schluessel` geht es auch. Dann fehlt der Vergleich mit Trading 212, und „Buchhaltung“ bleibt offen.
+- Heute zählt erst ab 18 Uhr mit, weil die Tagesmeldung um 17:45 Uhr kommt.
+- Zwischendurch ausgestellte Zeugnisse aufheben: Yahoo hat die 5-Minuten-Kurse nur für 60 Tage. Dauert der Lauf länger, fehlen später die Kosten der ersten Orders.
+
+Es entstehen drei Dateien in `data/uebungszeugnis/<Datum>/` (anders mit `--ziel`): `zeugnis.md` mit dem Urteil, `tage.csv` mit einer Zeile je Tag und `orders.csv` mit einer Zeile je Order. Darin stehen keine Geldbeträge, Kurse, Stückzahlen und Order-Nummern. Sie dürfen ins Repo.
+
+Auf dem Server (noch nicht ausprobiert, geht erst mit einer Fassung, die `sim/uebung/` enthält):
+```
+sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/tradebot/uebungsbot-pakete/aktuell/bin/python \
+  -m sim.uebung zeugnis --ordner . --schluessel .env --ziel /tmp/zeugnis --ab 2027-01-04 --einsatz 50,10
+```
+
+## Noch nie am echten Trading 212 gemessen
+| Frage | Warum wichtig | So messen wir es | Ergebnis |
+|---|---|---|---|
+| Steht in der Order-Historie die neueste Order zuerst? | Geht eine Antwort verloren, sucht der Bot seine Order dort | Zeugnis mit Schlüssel, Zeile „Trading 212“, sobald es zwei Orders gibt | offen |
+| Steht bei offenen Orders, wer sie aufgegeben hat (`initiatedFrom`)? | Nur so kann der Bot eigene und fremde Orders unterscheiden | In der App (Übungskonto) für eine beliebige andere Aktie eine Kauf-Limit-Order 30 % unter dem Kurs anlegen, Zeugnis ausstellen, Order löschen. Zeile „Trading 212“ | offen |
+| Wie viele Sekunden, bis Depot und Historie eine Ausführung zeigen? | So lange darf der Bot nicht glauben, die Order sei verloren | `orders.csv`, Spalte `sekunden_bis_gemeldet`. Der Bot meldet eine Order, sobald er sie dort sieht. Die Zahl ist also eine Obergrenze | offen |
+| Wie viele Sekunden von der Order bis zur Ausführung? | Zeigt, ob die Order wirklich sofort läuft | `orders.csv`, Spalte `sekunden_bis_ausgefuehrt` (auf eine Sekunde genau) | offen |
+| Wie weit liegen An- und Verkaufskurs um 9:15 Uhr auseinander? | So viel kosten ein Kauf und ein Verkauf zusammen, auch ohne Gebühren | An drei Tagen um 9:15 Uhr beide Kurse in der App ablesen: (Kaufkurs − Verkaufskurs) / Verkaufskurs × 10.000 = Basispunkte. Mit dem Punkt „Kosten“ vergleichen | offen |
+
+## Grenzen
+- Ob das Übungskonto Orders genauso ausführt wie das echte Konto, weiß niemand. Kosten und Tempo dort sind ein Anhaltspunkt, kein Beweis.
+- Den Kurs im Moment der Order schätzt das Werkzeug aus 5-Minuten-Kerzen. Bei einer einzelnen Order kann das einige Basispunkte danebenliegen. Der Mittelwert zählt.
+- Der Bot und die zweite Rechnung nehmen beide die Nasdaq-Kurse von Yahoo. Ist dort ein Kurs falsch, merkt es keine von beiden.
+- Fällt der Bot an mehr als 2 Tagen ohne Absicht aus, ist der Punkt „Ziel“ verletzt, auch wenn er es meldet (Vorschlag, Frage 2). Was Absicht war, steht in `stoerungen.csv`.
+- Ist das Ziel klein, fällt eine etwas falsche Stückzahl nicht auf: Bei einem Ziel von 12 % sind 10 % zu wenig nur 1,2 Punkte.
+
+## Fragen an Dilara
+1. Gilt die Messlatte so?
+2. Wie oft darf der Bot sein Ziel ohne Absicht verfehlen, wenn er es meldet? Vorschlag: höchstens an 2 Tagen.
+3. Zählt der Lauf nach einer Änderung am Bot-Code von vorn? Vorschlag: ja, wenn sie das Handeln betrifft.
+
+## Ergebnisse
+| Zeugnis vom | Bot-Stand | gezählt ab | Urteil | Was auffiel |
+|---|---|---|---|---|
+| – | – | – | – | noch kein Lauf |

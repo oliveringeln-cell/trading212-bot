@@ -1,0 +1,28 @@
+isin,ticker_t212,name,waehrung,boerse_vermutet,minTradeQuantity,maxOpenQuantity,yahoo,stand,quelle
+IE00B53SZB19,SXRVd_EQ,iShares NASDAQ 100 (Acc),EUR,Xetra,fehlt in API,3397,SXRV.DE,2026-12-27,GET /equity/metadata/instruments (live)
+IE00B53SZB19,CNDXl_EQ,iShares NASDAQ 100 (Acc),USD,London,fehlt in API,3391,CNDX.L,2026-12-27,dito
+IE0032077012,EQQQm_EQ,Invesco EQQQ Nasdaq-100 (Dist),EUR,Mailand (ungeprüft),fehlt in API,7975,EQQQ.MI,2026-12-27,dito
+IE0032077012,EQQQs_EQ,Invesco EQQQ Nasdaq-100 (Dist),USD,Schweiz (ungeprüft),fehlt in API,7962,,2026-12-27,dito
+IE00BMFKG444,XNASd_EQ,Xtrackers NASDAQ 100 (Acc),EUR,Xetra,fehlt in API,84140,XNAS.DE,2026-12-27,dito
+IE00B5BMR087,SXR8d_EQ,iShares Core S&P 500 (Acc),EUR,Xetra,fehlt in API,50000000,SXR8.DE,2026-12-27,dito
+IE00B5BMR087,CSPX_EQ,iShares Core S&P 500 (Acc),USD,London,fehlt in API,50000000,CSPX.L,2026-12-27,dito
+IE00BFMXXD54,VUAAm_EQ,Vanguard S&P 500 (Acc),EUR,Xetra (ungeprüft),fehlt in API,50000000,VUAA.DE,2026-12-27,dito
+IE00BFMXXD54,VUAAl_EQ,Vanguard S&P 500 (Acc),USD,London,fehlt in API,50000000,VUAA.L,2026-12-27,dito
+IE00B3YCGJ38,SPXSm_EQ,Invesco S&P 500 (Acc),EUR,Mailand (ungeprüft),fehlt in API,360088,,2026-12-27,dito
+IE000A2YGZU5,ANSDd_EQ,Amundi Core Nasdaq-100 (Acc),EUR,Xetra,fehlt in API,981547,,2026-12-27,dito
+IE000UBAW7M3,CSP5d_EQ,Amundi Core S&P 500 (Acc),EUR,Xetra,fehlt in API,751683,,2026-12-27,dito
+DE000A0F5UF5,NDXEXd_EQ,iShares NASDAQ-100 DE (Dist),EUR,Xetra,fehlt in API,20043,EXXT.DE,2026-12-27,dito
+DE0005933931,EXS1d_EQ,iShares Core DAX DE (Acc),EUR,Xetra (Zeitplan 166),fehlt in API,21340,EXS1.DE,2026-12-28,GET /equity/metadata/instruments und /exchanges (live)
+DE000A0S9GB0,4GLDd_EQ,Xetra-Gold,EUR,Xetra (Zeitplan 166),fehlt in API,32367,4GLD.DE,2026-12-28,dito
+IE00B1FZS798,BTMAa_EQ,iShares USD Treasury Bond 7-10yr (Dist),EUR,Euronext Amsterdam (Zeitplan 164),fehlt in API,28523,BTMA.AS,2026-12-28,dito
+LU0290358497,DBXTd_EQ,Xtrackers II EUR Overnight Rate Swap (Acc),EUR,Xetra (Zeitplan 166),fehlt in API,28504,XEON.DE,2026-12-28,dito
+IE00BZ163M45,VGTYd_EQ,Vanguard USD Treasury Bond (Dist),EUR,Xetra (Zeitplan 166),fehlt in API,231932,VGTY.DE,2026-12-28,dito
+IE00BD1F4N50,QDVAd_EQ,iShares Edge MSCI USA Momentum Factor (Acc),EUR,Xetra (Zeitplan 166),fehlt in API,271044,QDVA.DE,2026-12-29,GET /equity/metadata/instruments (Übungskonto)
+IE00BD1F4L37,QDVBd_EQ,iShares Edge MSCI USA Quality Factor (Acc),EUR,Xetra (Zeitplan 166),fehlt in API,293459,QDVB.DE,2026-12-29,dito
+IE00BP3QZ825,IS3Rd_EQ,iShares Edge MSCI World Momentum Factor (Acc),EUR,Xetra (Zeitplan 166),fehlt in API,47637,IS3R.DE,2026-12-29,dito
+IE00BP3QZ601,IWQUm_EQ,iShares Edge MSCI World Quality Factor (Acc),EUR,Mailand (Zeitplan 75; an Xetra heißt er IS3Q),fehlt in API,60310,IWQU.MI,2026-12-29,dito
+IE00BL25JP72,XDEMd_EQ,Xtrackers MSCI World Momentum (Acc),EUR,Xetra (Zeitplan 166),fehlt in API,56632,XDEM.DE,2026-12-29,dito
+IE00BL25JL35,XDEQQd_EQ,Xtrackers MSCI World Quality (Acc),EUR,Xetra (Zeitplan 166),fehlt in API,59249,XDEQ.DE,2026-12-29,dito
+LU2951555403,DBMFEp_EQ,iMGP DBi Managed Futures Fund R EUR (Acc),EUR,Euronext Paris (Zeitplan 162),fehlt in API,35679,DBMFE.PA,2026-12-29,dito
+LU3307218399,EEAUd_EQ,BNP Paribas Easy Managed Futures (Acc),EUR,Xetra (Zeitplan 166),fehlt in API,509736,EEAU.DE,2026-12-29,dito
+IE000BS31R00,MAETd_EQ,Man Active Trend Enhanced (Acc),EUR,Xetra (Zeitplan 166),fehlt in API,219298,MAET.DE,2026-12-29,dito
