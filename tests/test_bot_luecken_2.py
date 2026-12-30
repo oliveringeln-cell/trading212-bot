@@ -1123,6 +1123,11 @@ def test_59_verkauf_abgelehnt_und_die_datei_stimmt_nicht():
     b.titel[AAA]["kurs"] = 94.9
     minuten(e, 14)
     assert b.menge(AAA) == 1.0 and trade(e, AAA) is None, (verkauft(b), b.depot, trade(e, AAA))
+    for eigene, text in ((1.0, "Im Depot liegen 0.5 Stück weniger"), (0.0, "Laut Journal gehören dem Bot 2 Stück, davon fehlen im Depot 0.5.")):
+        b, e = position(2.0, eigene)
+        b.depot[AAA][0] -= 0.5
+        minuten(e, 14)
+        assert gemeldet(text) == gemeldet("fehlen Stücke") == 1 and trade(e, AAA)["quantity"] == 2.0, (eigene, MELDUNGEN)
 
 
 def test_60_verkauf_in_der_app_storniert():
@@ -1298,6 +1303,12 @@ def test_68_kill_switch_verkauft_genau_was_dem_bot_gehoert():
     teile = sorted((t["quantity"], t["exit_price"]) for t in geschlossen(e))
     assert verkauft(b) == [1.5] and not b.depot and trade(e, AAA) is None and [t[0] for t in teile] == [0.5, 1.5] and teile[0][1] == 94.72, (teile, r)
     b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    b._fuehre_aus(b.stops(AAA)[0], 94.72, 0.25)
+    r = e.kill()
+    assert verkauft(b) == [1.5] and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.depot, r)
+    b, e = position(2.0, 3.0)
     b.depot[AAA][0] = 4.5
     r = e.kill()
     assert verkauft(b) == [1.5] and b.menge(AAA) == 3.0 and trade(e, AAA)["quantity"] == 0.5, (verkauft(b), b.depot, r)
@@ -1408,6 +1419,101 @@ def test_73_waehrung_unbekannt():
 
 def keine_antwort():
     raise Trading212ApiError("Trading 212 antwortet nicht")
+
+
+def test_74_verkauf_ohne_antwort_und_der_kurs_steigt_wieder():
+    """Der Bot haelt 2, ein Mensch 3 und hat nichts eingetragen. Der Bot verkauft am Stop, die Antwort bleibt aus, und die Historie zeigt den Verkauf erst nach
+    fuenf Minuten. Gleich danach steht der Kurs wieder ueber dem Stop. Im Depot liegen 3, mehr als im Journal stehen. Bis die Historie es klaert, sendet der Bot
+    nichts und setzt auch keinen neuen Stop, denn der laege auf den 3 des Menschen. Kam der Verkauf dagegen nie an, sendet er ihn nach zwei Minuten neu"""
+    b, e = position(2.0)
+    b.depot[AAA][0] += 3.0
+    minuten(e, 12)
+    b.historie_nach_s, b.titel[AAA]["kurs"] = 300.0, 94.9
+    b.stoere("POST", "/equity/orders/market", "antwort_weg")
+    minuten(e, 1)
+    b.titel[AAA]["kurs"] = 96.0
+    for minute in range(3):
+        minuten(e, 1)
+        assert verkauft(b) == [2.0] and not b.stops(AAA) and trade(e, AAA), (minute, verkauft(b), b.stops(AAA))
+    minuten(e, 4)
+    assert verkauft(b) == [2.0] and not b.stops(AAA) and b.menge(AAA) == 3.0 and [t["exit_price"] for t in geschlossen(e)] == [94.9], (b.depot, geschlossen(e))
+    b, e = position(2.0, 3.0)
+    UHR.vor(minutes=15)
+    minuten(e, 1)
+    b.titel[AAA]["kurs"] = 94.9
+    b.stoere("POST", "/equity/orders/market", "verschluckt")
+    minuten(e, 3)
+    assert verkauft(b) == [2.0, 2.0] and b.menge(AAA) == 3.0 and trade(e, AAA) is None, (verkauft(b), b.depot)
+
+
+def test_75_trockenlauf_ruehrt_bei_trading_212_nichts_an():
+    """Der Trockenlauf wird eingeschaltet, waehrend im Journal ein Trade offen ist und zwei Stops im Markt liegen, einer davon ohne Trade. Der Kurs faellt unter
+    den Stop: Der Bot traegt den Verkauf nur ein. Er sendet und storniert nichts, auch nicht mit dem Kill-Switch"""
+    for knopf in (False, True):
+        b, e = zwei_titel()
+        e.journal.log_exit(trade(e, BBB)["id"], exit_price=100.0, exit_reason="Test", t212_exit_order_id=None)
+        e.dry_run, b.titel[AAA]["kurs"] = True, 94.9
+        b.anfragen.clear()
+        if knopf:
+            e.kill(liquidate_all=True)
+        minuten(e, 3)
+        assert not [a for a in b.anfragen if a[1] != "GET"] and len(b.stops()) == 2 and trade(e, AAA) is None, (knopf, [a for a in b.anfragen if a[1] != "GET"])
+
+
+def test_76_unbekannte_aktien_im_depot():
+    """Auf der Watchlist stehen AAA und BBB, der Bot haelt keine davon. Ein Mensch kauft beide in der App und traegt nichts ein. Beim zweiten Mal sperrt der Bot
+    seine Kaeufe und meldet es, einmal. Kauft der Mensch nach, nennt die Sperre die neue Zahl. Sie loest sich, wenn er die Aktien eintraegt oder verkauft. Ein
+    alter Eintrag von vorher reicht nicht, und fehlen sie nur einmal in der Antwort, bleibt sie auch"""
+    x = kaufsignal({"equity_kill_pct": 0.0, "daily_drawdown_limit_pct": 99.0})      # der Kontowert springt hier mit dem Depot
+    b, e = x.b, x.e
+    b.neu(BBB, 100.0)
+    e.watchlist_getter = lambda: x.wl + [{"yf_symbol": "BBB", "t212_ticker": BBB, "market": "US"}]
+    ab_in = lambda titel, menge: b.depot.update({titel: [menge, 100.0]})
+
+    def sperre() -> str:
+        return (e._order_unklar_lesen() or {}).get("grund") or ""
+    eintragen(e, {AAA: 1.0})
+    UHR.vor(minutes=20)
+    ab_in(AAA, 3.0), ab_in(BBB, 2.0)
+    minuten(e, 1, x.st)
+    assert not sperre() and not b.gesendet
+    minuten(e, 4, x.st)
+    assert f"liegen 3 Stück {AAA}" in sperre() and gemeldet("unbekannte Stücke") == 1 and not b.gesendet, (sperre(), MELDUNGEN)
+    ab_in(AAA, 4.0)
+    minuten(e, 1, x.st)
+    assert f"liegen 4 Stück {AAA}" in sperre() and gemeldet("unbekannte Stücke") == 1, (sperre(), MELDUNGEN)
+    del b.depot[BBB]
+    alles, b.depot = b.depot, {}
+    minuten(e, 1, x.st)
+    b.depot = alles
+    assert sperre() and not b.gesendet, "ein Aussetzer loest keine Sperre"
+    minuten(e, 1, x.st)
+    eintragen(e, {AAA: 4.0})
+    minuten(e, 1, x.st)
+    assert not sperre() and not b.gesendet, sperre()
+    ab_in(BBB, 2.0)
+    minuten(e, 3, x.st)
+    assert f"liegen 2 Stück {BBB}" in sperre() and gemeldet("unbekannte Stücke") == 2, (sperre(), MELDUNGEN)
+    b.depot.clear()
+    eintragen(e, {})
+    minuten(e, 4, x.st)
+    assert sperre() and not b.gesendet, sperre()
+    minuten(e, 3, x.st)
+    assert not sperre() and len(b.kaeufe()) == 1, (sperre(), b.gesendet, e.ruhe_grund)
+
+
+def test_77_aktiensplit_und_danach_fehlt_eine():
+    """Aus 2 Aktien zu 100 werden durch einen Split 4 zu 50, das Journal zieht mit. Danach fehlt im Depot eine, niemand weiss warum. In der Historie steht der Kauf
+    noch mit 2 Stueck. Daraus darf der Bot nicht schliessen, dass er nur 2 gekauft hat, sonst vergaesse er die anderen"""
+    b, e = position(2.0)
+    for o in b.stops(AAA):
+        o.update(status="CANCELLED", um=UHR.jetzt)
+    b.depot[AAA], b.titel[AAA]["kurs"] = [4.0, 50.0], 50.0
+    minuten(e, 1)
+    assert trade(e, AAA)["quantity"] == 4.0 and nah(trade(e, AAA)["stop_loss"], 47.5) and gemeldet("Aktiensplit") == 1, dict(trade(e, AAA))
+    b.depot[AAA][0] = 3.0
+    minuten(e, 12)
+    assert trade(e, AAA)["quantity"] == 4.0 and not verkauft(b) and gemeldet("davon fehlen im Depot 1.") == 1, (dict(trade(e, AAA)), MELDUNGEN)
 
 
 # ================================================================ Absturz
