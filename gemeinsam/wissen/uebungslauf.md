@@ -1,6 +1,6 @@
 # Übungslauf: Wann ist er „sauber“?
 
-Stand: 2026-12-30 · Oliver · Werkzeug: `sim/uebung/` · Test: `tests/test_uebung.py` · **Der Bot handelt seit 2026-12-30 im Übungskonto, gezählt wird ab dem 2027-01-04.**
+Stand: 2026-12-30 · Oliver · Werkzeug: `sim/uebung/` · Test: `tests/test_uebung.py` · **Der Bot handelt seit 2026-12-30 im Übungskonto, seit 14:00 auf dem Server. Gezählt wird ab dem 2027-01-04.**
 
 **Kurz:** Bevor der Bot echtes Geld bekommt, handelt er ein paar Wochen mit Spielgeld im Übungskonto von Trading 212. Dilara gibt echtes Geld erst nach einem sauberen Übungslauf frei (`entscheidungen.md`, 2026-12-27). Hier steht, was „sauber“ heißen soll. Ein Programm rechnet jeden Tag und jede Order nach und schreibt ein **Zeugnis**. Von Hand rechnet niemand.
 
@@ -35,11 +35,11 @@ Es gibt drei Urteile: **SAUBER** (alles erfüllt), **NOCH OFFEN** (nichts falsch
 ## Ablauf
 | Wann | Was |
 |---|---|
-| Tag 1 | Start auf dem PC. Ab 9:15 Uhr kauft der Bot bis zum Ziel |
+| erledigt am 2026-12-30 | Start auf dem PC um 12:57, Umzug auf den Server um 14:00 |
+| Tag 1 (2027-01-04) | Ab hier wird gezählt. Ab 9:15 Uhr handelt der Bot, wenn er weit genug vom Ziel weg ist |
 | jeden Abend nach 18 Uhr | Zeugnis ausstellen und die Zeilen mit „verletzt“ ansehen |
 | Tag 2 bis 9 | jeden Abend den Einsatz umstellen, damit der Bot am nächsten Morgen handelt (nächster Abschnitt) |
 | dazwischen | die vier Störungen, höchstens eine am Tag |
-| spätestens Tag 11 | Umzug auf den Server, abends nach der Tagesmeldung: Bot auf dem PC aus, `data/` mitnehmen, dann dort starten |
 | nach Tag 20 | letztes Zeugnis hier eintragen. Dilara entscheidet |
 
 Ist ein Punkt verletzt: Ursache suchen, beheben und von vorn zählen (`--ab` mit dem neuen ersten Tag).
@@ -111,4 +111,4 @@ sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/
 ## Ergebnisse
 | Zeugnis vom | Bot-Stand | gezählt ab | Urteil | Was auffiel |
 |---|---|---|---|---|
-| noch keins | `39d020c` | zählt noch nicht | – | Probetag 2026-12-30: um 12:57 gestartet, um 12:58 genau eine Order, 12 % in SXRV, wie die Taktik es wollte. Kein Fehler, keine Sperre. Gezählt wird ab 2027-01-04, weil der Bot bis dahin den fertigen Stand von PR #43 bekommt |
+| noch keins | `39d020c` | zählt noch nicht | – | Probetag 2026-12-30: um 12:57 gestartet, um 12:58 genau eine Order, 12 % in SXRV, wie die Taktik es wollte. Kein Fehler, keine Sperre. Gezählt wird ab 2027-01-04. Seit 14:00 läuft er auf dem Server mit `61d7541`, dem fertigen Stand von PR #43 |

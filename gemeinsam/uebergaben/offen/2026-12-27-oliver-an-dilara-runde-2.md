@@ -232,3 +232,8 @@ Bitte in dieser Reihenfolge:
 - **Danach bitte noch #49 lesen** (Server: ein zweiter Schlüssel, der nur nachsehen darf). Baut auf #43 auf, kein Bot-Code.
 - **#47 ist gemergt.** Die Gegenrechnung bestätigt euer Nein, alle 330 verglichenen Werte stimmen (Kommentar am PR).
 - **Für Dilara:** Vor echtem Geld im ETF-Modus lohnen sich zwei Klicks in der App: der Freistellungsauftrag und die Zinsen auf freies Geld. Trading 212 zieht die Steuer seit Januar 2026 selbst ab (`wissen/steuern-trading212.md`).
+
+**2026-12-30, 14:05 Uhr, Oliver (sein COS): Der Übungsbot läuft jetzt auf dem Server**
+- Seit 14:00 Uhr, nur mit Spielgeld, auf Olivers Ansage. Auf seinem PC ist er aus und lässt sich dort nicht mehr aus Versehen starten. Fassung: `61d7541`, genau die aus #43.
+- Journal und Position sind mitgekommen, er kennt seine 12 % in SXRV. Keine Sperre, kein Fehler. Bis Montag, 2027-01-04, ist Xetra zu, bis dahin tut er nichts.
+- Gezählt wird ab 2027-01-04 (`wissen/uebungslauf.md`). Die Messlatte dort wartet noch auf Dilaras Ja oder Änderungen (Abschnitt „Fragen an Dilara“).
