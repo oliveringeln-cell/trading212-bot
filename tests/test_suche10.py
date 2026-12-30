@@ -1,10 +1,11 @@
 """Tests für Suche 10 (sim/suche/runde10.py): Börsenkalender von Hand, Muster am echten Platz und an zufälligen Stellen, kein Blick in die Zukunft, schneller
 Rechner gegen den alten, Auswahl und Probe an erfundenen Märkten mit und ohne eingebautes Sommerloch, Siegel bleibt zu.
 Künstliche Kurse, kein Netzwerk, keine Datenbank, kein Broker, nichts aus app/.   Start:  python tests/test_suche10.py   (rund eine Minute)"""
-import os, pathlib, sys, tempfile, time
+import atexit, os, pathlib, shutil, sys, tempfile, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 T0 = time.time()
 TMP = pathlib.Path(tempfile.mkdtemp())
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)                         # hinterlässt nichts
 os.environ["SUCHE_DIR"] = str(TMP / "suche")
 os.environ["FORSCHUNG_DIR"] = str(TMP / "gibt-es-nicht")
 os.environ["KERZEN_DB"] = str(TMP / "gibt-es-nicht.db")
@@ -12,7 +13,7 @@ os.environ["KERZEN_DB"] = str(TMP / "gibt-es-nicht.db")
 import numpy as np
 import pandas as pd
 
-from sim.suche import branchen, daten, protokoll, pruefung, quellen, rechner, runde10 as r, siegel, vergleich, zukunft
+from sim.suche import branchen, daten, protokoll, pruefung, quellen, rechner, runde10 as r, runde10_text, siegel, vergleich, zukunft
 from sim.suche.bausteine import gewichte, schwelle
 from sim.suche.daten import tag
 
@@ -41,7 +42,7 @@ for j, d in ((1943, "1943-04-25"), (1954, "1954-04-18"), (2000, "2000-04-23"), (
 ZU = {("New York", 2013): "01-01 01-21 02-18 03-29 05-27 07-04 09-02 11-28 12-25", ("New York", 1968): "01-01 02-22 04-12 05-30 07-04 09-02 11-05 11-28 12-25",
       ("New York", 1950): "01-02 02-13 02-22 04-07 05-30 07-04 09-04 10-12 11-07 11-23 12-25", ("New York", 1954): "01-01 02-22 04-16 05-31 07-05 09-06 11-02 11-25 12-24",
       ("New York", 1939): "01-02 02-13 02-22 04-07 05-30 07-04 09-04 10-12 11-07 11-23 12-25", ("New York", 2022): "01-17 02-21 04-15 05-30 06-20 07-04 09-05 11-24 12-26",
-      ("Frankfurt", 2013): "01-01 03-29 04-01 05-01 10-03 12-24 12-25 12-26 12-31", ("London", 2010): "01-01 04-02 04-05 05-03 05-31 08-30 12-27 12-28",
+      ("Frankfurt", 2013): "01-01 03-29 04-01 05-01 10-03 12-24 12-25 12-26 12-31", ("Frankfurt", 2022): "04-15 04-18 12-26", ("London", 2010): "01-01 04-02 04-05 05-03 05-31 08-30 12-27 12-28",
       ("London", 2011): "01-03 04-22 04-25 05-02 05-30 08-29 12-26 12-27", ("Tokio", 2007): "01-01 01-02 01-03 01-08 02-12 03-21 04-30 05-03 05-04 07-16 09-17 09-24 10-08 11-23 12-24 12-31"}
 for (boerse, j), liste in ZU.items():
     assert text(sorted(r.schliesstage(boerse, j))) == [f"{j}-{x}" for x in liste.split()], (boerse, j, text(sorted(r.schliesstage(boerse, j))))
@@ -283,6 +284,14 @@ assert nah(fertig["zins"]["A"]["monat"], pruefung.konto(gewichte(r.A, us.korb), 
 assert fertig["besser_als_a"] == all(fertig["bedingungen"].values()) and (fertig["siegel"] == "zu") != fertig["besser_als_a"]
 print(f"OK 7: Ohne Kalendereffekt fällt die Probe durch (p {nichts['probe1']:.2f}), ein eingebautes Sommerloch findet sie ({r.VARIANTEN[k] and r.name(r.VARIANTEN[k])}). Ausgewählt wird ohne die Zeit ab 2013 ({time.time() - T0:.0f} s)")
 print("   ", fertig["bedingungen"])
+stand = dict(eichen=dict(stufen={x: dict(vorsprung=0.01, probe1=0.5, probe2=0.0) for x in runde10_text.AUFSATZ}), lernen=loch, pruefen=fertig)
+lade, protokoll.lade = protokoll.lade, lambda familie, was: stand[was]
+zeilen = [x for x in runde10_text.text().splitlines() if x]
+protokoll.lade = lade
+trenner = [set(x) == set("|-") for x in zeilen] + [False]
+assert sum(trenner) == 9 and sum(x.count(" · ") for x in zeilen) == 27                                      # neun Tabellen für den Bericht, jede Variante in genau einem Feld,
+assert all(x.count("|") == y.count("|") or trenner[i + 2] for i, (x, y) in enumerate(zip(zeilen, zeilen[1:])))  # jede Zeile so breit wie ihr Kopf
+assert any(x.startswith(f"| **A unverändert** | {runde10_text.mdc(e['A']['monat'], e['A']['dd'], e['A']['calmar'])} |") for x in zeilen)
 
 # ------------------------------------------------------------------ 8 Erfundene Kalender mit Vorwissen
 w = r.wissen(R)
@@ -299,7 +308,7 @@ assert x["probe1"] == x["probe2"] == x["gruppe"] == x["breit"] == 1 and x["wirku
 print(f"OK 8: Erfundene Kalender haben genau die verlangte Trefferquote und bestehen die Probe, wenn sie alles wissen ({time.time() - T0:.0f} s)")
 
 # ------------------------------------------------------------------ 9 Reihenfolge der Schritte, Siegel
-assert r.angemeldet() and geht_nicht(SystemExit, r.schritt_lernen) and geht_nicht(SystemExit, r.schritt_pruefen)
+assert r.angemeldet() and all(geht_nicht(SystemExit, x) for x in (r.schritt_lernen, r.schritt_pruefen, runde10_text.text))
 protokoll.speichere(r.FAMILIE, "eichen", dict(probe1_passt=False, probe2_passt=True))
 assert geht_nicht(SystemExit, r.schritt_lernen) and not (protokoll.ordner(r.FAMILIE) / "ziehungen.npz").exists()
 echt, r.PROTOKOLL = r.PROTOKOLL, TMP / "leer.csv"

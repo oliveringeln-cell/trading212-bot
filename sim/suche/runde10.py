@@ -46,7 +46,7 @@ REGELN = {
     "New York": [(0, IMMER, "1-1+ O-2 7-4± 9Mo1 12-25±"), (0, 1953, "2-12+ 10-12+"), (0, 1970, "2-22± 5-30±"), (1971, IMMER, "2Mo3 5Mo-1"), (0, 1968, "11Mo1+1"),
                  (1972, 1972, "11Mo1+1"), (1976, 1976, "11Mo1+1"), (1980, 1980, "11Mo1+1"), (1934, 1953, "11-11+"), (0, 1938, "11Do-1"), (1939, 1939, "11-23"),
                  (1940, 1940, "11-21"), (1941, 1941, "11-20"), (1942, IMMER, "11Do4"), (1998, IMMER, "1Mo3"), (2022, IMMER, "6-19±")],
-    "Frankfurt": [(0, IMMER, "1-1 O-2 O+1 5-1 12-24 12-25 12-26 12-31"), (0, 1999, "O+39 O+50 O+60"), (1990, 2000, "10-3"), (2011, IMMER, "10-3"), (2015, IMMER, "O+50")],
+    "Frankfurt": [(0, IMMER, "1-1 O-2 O+1 5-1 12-24 12-25 12-26 12-31"), (0, 1999, "O+39 O+50 O+60"), (1990, 2000, "10-3"), (2011, 2021, "10-3"), (2015, 2021, "O+50")],
     "London": [(0, IMMER, "1-1> O-2 O+1 5Mo1 5Mo-1 8Mo-1 12-25> 12-26>")],
     "Paris": [(0, IMMER, "1-1 O-2 O+1 5-1 12-25"), (2000, IMMER, "12-26"), (0, 1998, "5-8 O+39 11-11"), (0, 1999, "8-15 11-1"), (0, 2000, "7-14"), (0, 2001, "O+50")],
     "Zürich": [(0, IMMER, "1-1 1-2 O-2 O+1 5-1 O+39 O+50 12-25 12-26"), (0, 2000, "8-1"), (2006, IMMER, "8-1"), (1998, IMMER, "12-24 12-31")],
@@ -151,7 +151,7 @@ class Lage:
 
 def _ring(x, laenge, u):
     """Ein Muster im Kreis verschieben: u aus [0, 1) je Ring, 0 = die echte Stelle."""
-    return (x - np.floor(u * laenge).astype(np.int64)) % laenge
+    return (x - np.floor(np.multiply(u, laenge)).astype(np.int64)) % laenge
 
 
 @lru_cache(maxsize=None)
@@ -639,7 +639,7 @@ def lernen(R: dict, null: dict) -> dict:
     if fehler:
         raise AssertionError(f"Blick in die Zukunft: {fehler}")
     x = {a: b[..., 0] for a, b in messen(orte, mit_halten, lambda o: echt(o, mit_halten)).items()}
-    halten, g = float(x["depot"][0, V]), GLATT @ x["depot"][0, :V]
+    halten, g = float(x["depot"][0, V]), (GLATT * x["depot"][0, :V]).sum(1)      # ohne @: das rundet je nach Prozessor anders
     k = int(g.argmax())
     art = np.array([q["art"] for q in P])
     beste = {a: int(np.flatnonzero(art == a)[g[art == a].argmax()]) for a in GRUPPEN}

@@ -1,83 +1,121 @@
 # Taktik-Suche 10: Kalender auf A
 
-Stand: 2026-12-30 · Oliver · **„Lernen“ gerechnet, Kandidat steht fest, „Prüfen“ noch nicht gerechnet** (angemeldet: Commit `4d8d2a3`) · Werkzeug: `sim/suche/runde10.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv`
+Stand: 2026-12-30 · Oliver · Werkzeug: `sim/suche/runde10.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md` (dort steht, was Kandidat A genau macht)
 
-**Frage:** Kandidat A hält vom Nasdaq-ETF den Anteil Trend-Drittel × min(1, 20 / s) (Regeltext: `taktik-suche-1.md`). Er kennt nur Kurse. Wird er besser, wenn er an bestimmten Tagen im Jahr mehr oder weniger macht?
+## Kurzfassung
 
-**Warum das gehen könnte:** Der Kalender steht vorher fest, kostet nichts und kommt nie zu spät. In alten Kursen gut belegt sind: das schwächere Sommerhalbjahr (Bouman/Jacobsen 2002; Zhang/Jacobsen 2021: im Winterhalbjahr rund 4 Punkte mehr, also etwa 0,7 Punkte im Monat), der Monatswechsel (Lakonishok/Smidt 1988; McConnell/Xu 2008: 0,15 % an den vier Tagen, sonst 0,00 %), der Tag vor US-Feiertagen (Ariel 1990), die 24 Stunden vor Fed-Entscheiden (Lucca/Moench 2015). Dazu kommt das zweite Jahr der US-Präsidentschaft, das als schwach gilt.
+**Frage:** Kandidat A, unsere beste Taktik, entscheidet nur nach Kursen. Wird er besser, wenn er auch auf den Kalender schaut? Er würde dann im Sommer, am Monatswechsel, vor US-Feiertagen, vor Zinsentscheiden der US-Notenbank (Fed) oder im zweiten Jahr einer US-Präsidentschaft mehr oder weniger vom Nasdaq halten.
 
-**Vorher bekannt**
-- Diese Muster stehen in der Liste, *weil* andere sie bis 2015 in genau diesen Kursen gefunden haben. Ein Treffer auf „Lernen“ (bis 2012) ist deshalb kein neuer Beleg. Neu ist nur 2013–2020.
-- Der Monatswechsel allein (H3) ist verworfen und hat die Zeit ab 2021 schon gesehen, A auch. 2022 war ein zweites Präsidentschaftsjahr mit schwachem Sommer.
+**Antwort: Nein.** Der Zusatz, der bis 2012 am besten aussah, hätte den Gewinn von A 2013–2020 mehr als halbiert. A bleibt, wie es ist. Das Siegel (die zurückgehaltenen Kurse ab 2021) bleibt zu.
 
-## Zwischenstand: Der Kandidat aus „Lernen“ (festgehalten, bevor 2013–2020 gerechnet ist)
-**Kandidat: A mal 0 von Mai bis Oktober, außer in der letzten und den ersten drei Sitzungen des Monats** (Gruppe SM). Glatter Vorsprung 0,114 Punkte im Monat, Probe 1: p = 0,05 % (kein einziger von 2.000 Zufalls-Kalendern war so gut). A unverändert stünde bei 38 %, Halten bei 100 %. Eigener Vorsprung 0,122, erste Hälfte 0,27, zweite 0,03, im Plus in 8 von 10 Märkten.
-
-| Beste je Gruppe bis 2012 | glatter Vorsprung | Probe der eigenen Gruppe |
+| Ø Monat / größter Rücksetzer / Calmar, in Euro, nach Kosten | 2013–2020, SXRV.DE | 1972–2020, Nachbau |
 |---|---|---|
-| Sommer: A mal 0,75 von Mai bis Oktober | 0,032 | 0,2 % |
-| Monatswechsel: außerhalb von „letzte 1 plus erste 3“ A mal 0,5 | 0,093 | 0,05 % |
-| US-Feiertag: auffüllen, nur mit Trend | 0,027 | 0,05 % |
-| Fed-Tag: auffüllen, nur mit Trend | 0,006 | 0,6 % |
-| Wahlzyklus: A mal 0 im zweiten Amtsjahr | 0,015 | 2,2 % |
-| Sommer und Monatswechsel: der Kandidat | 0,114 | 0,05 % |
+| **Kandidat:** Mai bis Oktober nichts halten, außer am Monatswechsel | 0,48 % / −18,1 % / 0,33 | 0,56 % / −44,2 % / 0,16 |
+| bis 2012 beste Sommerbremse: Mai bis Oktober A mal 0,75 | 0,96 % / −15,6 % / 0,78 | 0,77 % / −32,5 % / 0,30 |
+| bis 2012 bester Monatswechsel: an diesen vier Tagen A, sonst A mal 0,5 | 0,52 % / −13,3 % / 0,48 | 0,56 % / −16,8 % / 0,42 |
+| **A unverändert** | 1,08 % / −15,6 % / 0,88 | 0,83 % / −30,8 % / 0,34 |
+| Nasdaq halten | 1,79 % / −28,4 % / 0,84 | 0,91 % / −83,1 % / 0,14 |
 
-Weil der Kandidat zu SM gehört, bleibt das Siegel in jedem Fall zu.
+*Größter Rücksetzer* = tiefster Fall vom letzten Höchststand. *Calmar* = Jahresrendite geteilt durch größten Rücksetzer, höher ist besser. *A mal 0,5* = halb so viel halten wie A. *Nachbau* = Nasdaq in Euro aus Indexdaten, für die Zeit vor dem ETF.
 
-## Die 27 Varianten
-„Sitzung“ = ein Handelstag. „Auffüllen“ = Soll auf min(1, 20 / s), also A ohne die Trend-Drittel, nie über 100 %.
+**Warum nicht?**
+1. **Weniger halten kostet.** Alle 21 Fassungen, die A an bestimmten Tagen bremsen, hatten 2013–2020 weniger Rendite und weniger Calmar als A. Auch an den „schwachen“ Tagen stiegen die Kurse im Schnitt.
+2. **Mehr halten bringt fast nichts.** Die sechs Fassungen, die an guten Tagen auffüllen, brachten 1,08 bis 1,14 % im Monat statt 1,08 %. Bei 10.000 € sind das höchstens 6 € im Monat. An drei von vier Tagen hielt A ohnehin schon so viel, wie seine Bremse erlaubt. Da gibt es nichts aufzufüllen.
+3. **Was bis 2012 galt, galt danach kaum noch.** Bis 2012 sind alle Muster in den Kursen zu sehen. Dort wurden sie ja auch entdeckt. Seither ist der Monatswechsel weg, und der Abstand zwischen Winter und Sommer ist nur noch gut halb so groß.
 
-| Gruppe | Zahl | Regel |
+**Empfehlung:** Nichts einbauen und am Kalender nicht weitersuchen.
+
+## Zwei Fragen in Alltagssprache
+
+**Soll der Bot im Sommer weniger machen? Nein.** Bis 2012 brachten Mai bis Oktober im Mittel von zehn Aktienmärkten 0,4 % im Monat, die Wintermonate 1,2 %. 2013–2020 waren es 0,7 gegen 1,1 %, beim Nasdaq sogar 1,8 gegen 1,6 %. Der Sommer war also schwächer, brachte im Schnitt aber auch Gewinn. Mit einer Pause von Mai bis Oktober hätte A 2013–2020 nur 0,49 % im Monat verdient statt 1,08 %.
+
+**Soll er rund um den Monatswechsel mehr machen? Nein, nicht mehr.** Bis 2012 brachten der letzte und die ersten drei Handelstage des Monats 0,15 % am Tag, alle anderen fast nichts (0,01 %). 2013–2020 waren es 0,02 gegen 0,05 %: Der Vorteil ist weg. Auffüllen an diesen Tagen hätte 1,12 statt 1,08 % im Monat gebracht, bei etwas größerem Rücksetzer (−16,0 statt −15,6 %). Besser als A war auch gut jedes zweite zufällig gewählte Fenster.
+
+## Gab es die Muster in den Kursen?
+
+| Mittel der zehn Märkte, Muster gegen übrige Tage | bis 2012 | Zufall | 2013–2020 | Zufall |
+|---|---|---|---|---|
+| Mai bis Oktober | 0,37 gegen 1,16 % im Monat | 1,2 % | 0,68 gegen 1,13 % im Monat | 27 % |
+| letzter und erste drei Handelstage des Monats | 0,15 gegen 0,01 % am Tag | unter 0,1 % | 0,02 gegen 0,05 % am Tag | 69 % |
+| letzte vier und erste drei | 0,11 gegen 0,00 % am Tag | unter 0,1 % | 0,05 gegen 0,04 % am Tag | 47 % |
+| Tag vor US-Feiertag | 0,30 gegen 0,03 % am Tag | unter 0,1 % | 0,13 gegen 0,04 % am Tag | 19 % |
+| Fed-Tag und Tag davor (ab 1994) | 0,17 gegen 0,02 % am Tag | 0,6 % | 0,17 gegen 0,03 % am Tag | 5,4 % |
+| zweites Amtsjahr, April bis September | −0,63 gegen 0,96 % im Monat | unter 0,1 % | 1,02 gegen 0,88 % im Monat | 51 % |
+
+*Zufall* = so oft sah dasselbe Muster an zufällig gewählten Tagen mindestens so gut aus. Unter 5 % ist auffällig.
+- **Monatswechsel: weg.** Wäre er so stark wie früher, hätten 2013–2020 rund 0,15 Punkte am Tag mehr herauskommen müssen. Es waren 0,03 weniger. So weit liegt der Zufall fast nie daneben.
+- **Sommer: offen.** Acht Jahre reichen nicht, um „verschwunden“ von „nur schwächer“ zu unterscheiden. In neun von zehn Märkten lag eine leichte Sommerbremse bei gleicher Schwankung noch einen Hauch vor A, im Nasdaq nicht (nächste Tabelle).
+- **Fed-Tage und Feiertage: vielleicht noch da.** Es sind aber so wenige Tage, dass A im ETF davon höchstens 4 € im Monat hätte (bei 10.000 €). **Zweites Amtsjahr:** 2013–2020 gab es nur zwei, das sagt nichts.
+
+| Vorsprung vor A 2013–2020 bei gleicher Schwankung, Punkte im Monat | US gesamt | S&P 500 | Nasdaq | DAX | FTSE | CAC | SMI | AEX | Nikkei | Hang Seng |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Kandidat | −0,09 | −0,15 | −0,40 | +0,15 | +0,01 | +0,13 | +0,15 | +0,05 | +0,07 | +0,22 |
+| Sommerbremse | +0,02 | 0,00 | −0,01 | +0,06 | +0,03 | +0,07 | +0,06 | +0,07 | +0,04 | +0,03 |
+| Monatswechsel | −0,18 | −0,20 | −0,24 | −0,16 | −0,11 | −0,19 | −0,08 | −0,17 | −0,16 | −0,09 |
+
+## Bedingungen, vorab festgelegt
+
+*Probe* = So oft wäre eine Suche mit 27 zufällig gelegten Mustern mindestens so gut gewesen. *Gates* = die sechs Mindestanforderungen aus `suchregeln.md`. *Nachbarn* = dieselbe Regel, eine Zahl einen Schritt anders.
+
+| Vorab verlangt | Ergebnis | erfüllt |
 |---|---|---|
-| S Sommerbremse | 12 | A mal 0, 0,5 oder 0,75; ab 1. Mai oder 1. Juni; bis 30. September oder 31. Oktober |
-| M Monatswechsel | 6 | Fenster = letzte 1 oder letzte 4 Sitzungen des Monats plus die ersten 3 des nächsten. Außerhalb A mal 0,5 oder mal 0,75, oder im Fenster auffüllen, solange mindestens ein Trend-Drittel an ist |
-| H US-Feiertag | 2 | in der letzten Sitzung vor einem Schließtag der NYSE auffüllen, nur mit mindestens einem Trend-Drittel oder immer |
-| F Fed-Tag | 2 | in der Sitzung vor und am Tag der planmäßigen Entscheidung auffüllen (ab 1994), nur mit Trend-Drittel oder immer |
-| W Wahlzyklus | 2 | im zweiten Amtsjahr (1930, 1934 … 2018) vom 1. April bis 30. September A mal 0 oder mal 0,5 |
-| SM Sommer und Monatswechsel | 3 | A mal 0, 0,5 oder 0,75 vom 1. Mai bis 31. Oktober, aber nicht im Fenster „letzte 1 plus erste 3“ |
+| bis 2012: Vorsprung in beiden Hälften der Zeit und in mindestens 7 von 10 Märkten | 0,27 und 0,03 Punkte im Monat, 8 von 10 (das schaffen 20 % der Zufalls-Kalender) | ja |
+| Probe 1, bis 2012: höchstens 5 % | unter 0,1 % (A unverändert 38 %, Halten 100 %) | ja |
+| Probe 2, bis 2012 und 2013–2020: höchstens 5 % | 4,0 % (A unverändert 23 %, Halten 100 %) | ja |
+| alle sechs Gates 2013–2020 | Calmar 0,33, bei doppelten Kosten 0,27 (Halten 0,835). Schwächster Nachbar bei 56 % statt 70 %. Die anderen drei halten | **nein** |
+| höherer Calmar als A, 2013–2020 und 1972–2020 | 0,33 gegen 0,88 und 0,16 gegen 0,34, bei doppelten Kosten 0,27 gegen 0,85 und 0,13 gegen 0,29 | **nein** |
 
-- **Handel:** Trend und s kommen wie bei A vom Schluss davor. Gehandelt wird einmal am Tag zur Eröffnung, der Kalender gilt für die Sitzung, die dann beginnt. Wo es nur Schlusskurse gibt, wird zum Schluss gehandelt, dann gilt er für die nächste Sitzung. Die Schwelle von 10 Punkten bleibt. Kosten 0,1 % je Rundreise.
-- **Fed-Fassung:** Kauf zur Xetra-Eröffnung am Tag vor der Entscheidung, Verkauf zur Eröffnung danach. Grund: Der Bot handelt einmal am Tag, einen Verkauf um 17:30 Uhr gibt es bei ihm nicht. Termine: `sim/suche/fed_termine.csv`, ohne außerordentliche Sitzungen.
-- **Kalender nur aus festen Regeln, nie aus den Kursen** (NYSE mit den Regeln von früher, andere Börsen mit ihren Landesfeiertagen). Sommer und Monatswechsel zählen nach der örtlichen Börse, Feiertag, Fed und Wahl nach den USA. Samstagshandel bis 1952 steckt in den Daten im nächsten Werktag.
+Warum besteht der Kandidat die Proben und ist trotzdem schlechter? Die Proben fragen nur, ob ein Kalender mehr ist als Zufall, im Mittel von zehn Märkten und bei gleicher Schwankung. Das war er, vor allem dank der Zeit bis 2012 und der Märkte außerhalb der USA. Im Nasdaq-ETF, auf dem A läuft, blieb davon nichts übrig.
 
-## Auswahl auf „Lernen“ (bis 2012)
-- **Zehn Märkte, jeder zählt gleich:** US-Gesamtmarkt (French, ab 1927), Nasdaq, S&P 500, DAX, FTSE, CAC, SMI, AEX, Nikkei, Hang Seng, ab Beginn ihrer Daten.
-- **Auswahlmaß „Vorsprung“:** Punkte im Monat mehr als A, wenn beide gleich stark schwanken: 2100 × (Ø Tagesertrag der Variante × Schwankung von A / Schwankung der Variante − Ø Tagesertrag von A). Gemessen wird am **Welt-Depot**: an jedem Tag das Mittel der Tageserträge aller Märkte, die es schon gibt. Wer nur dauerhaft weniger macht, bekommt damit 0. Der Calmar taugt zum Auswählen schlecht, er hängt an einem einzigen Einbruch. Er entscheidet erst danach.
-- **Mitte statt Spitze:** Der glatte Wert einer Variante ist das Mittel aus ihr und ihren direkten Nachbarn in der Gruppe (eine Zahl einen Schritt weiter, „Auffüllen“ hat nur das andere Fenster oder die andere Trend-Bedingung als Nachbar). **Kandidat ist die Variante mit dem höchsten glatten Wert.** Er wird gespeichert und committet, bevor „Prüfen“ gerechnet wird.
+| 2013–2020, SXRV.DE | Kandidat | Sommerbremse | Monatswechsel | A | Halten |
+|---|---|---|---|---|---|
+| Calmar bei doppelten Kosten | 0,27 | 0,74 | 0,40 | 0,85 | 0,83 |
+| Calmar, Handel zum Schluss desselben Tages | 0,25 | 0,67 | 0,39 | 0,69 |  |
+| Calmar, Handel einen Tag später | 0,23 | 0,59 | 0,39 | 0,58 |  |
+| Startmonate mit Calmar über Halten, von 85 | 0 | 0 | 14 | 24 |  |
+| Startmonate mit Calmar über A, von 85 | 0 | 0 | 14 |  |  |
+| Nachbarn mit Calmar über Halten | 0 von 17 | 2 von 13 | 1 von 14 | 3 von 8 |  |
+| Käufe und Verkäufe im Jahr | 25 | 28 | 43 | 27 | 0 |
+| Ø Monat bei gleichem größten Rücksetzer (−8,1 %) | 0,22 % | 0,50 % | 0,32 % | 0,56 % | 0,31 % |
 
-## Die Probe: dasselbe Muster an zufälligen Stellen
-Je Ziehung liegt jedes Muster woanders, mit gleich vielen Tagen: der Sommer in jedem Jahr im Kreis verschoben, das Monatsfenster in jedem Monat, das Wahl-Halbjahr in jedem Vierjahresblock. Feiertage und Fed-Tage: Das Jahr wird in so viele gleiche Stücke geteilt, wie es Termine gab, in jedem liegt einer zufällig. Alle Märkte und alle Varianten einer Gruppe bekommen dieselben Zufallszahlen. 2.000 Ziehungen, Startwert 10.
-- **Probe 1 („Lernen“):** bester glatter Vorsprung der 27 echten Varianten gegen den besten der 27 verschobenen. Erlaubt sind 5 %.
-- **Probe 2 (beide Zeiträume, `suchregeln.md`):** In jeder Ziehung wird die ganze Suche wiederholt, also auf „Lernen“ gewählt. Dann zählt für den Gewählten der Vorsprung im Welt-Depot bis 2012 und 2013–2020, der kleinere von beiden. Erlaubt sind 5 %.
-- Beide ersetzen den Zufallsvergleich aus Schritt 4 der Suchregeln (99 % / 95 %), der eine Bremse auf A nicht messen kann. Neben jedem Prozent steht, was A unverändert und Halten in derselben Probe bekämen.
+Zins auf freies Geld, US-Gesamtmarkt 1927–2020: Kandidat 0,76 % im Monat, Calmar 0,39, A 0,77 % und 0,28 (ohne Zins 0,60 % und 0,30 gegen 0,68 % und 0,25). In dem Markt, in dem die Muster entdeckt wurden, sieht der Kandidat also besser aus. Seit 2013 lag er auch dort hinter A.
 
-**Passt die Probe?** Vor den echten Varianten liefen erfundene Kalender mit Vorwissen durch dieselben Proben, je 200. „Treffer“ ist der Anteil der Stellen aus der besseren Hälfte (beim Bremsen: aus der schwächeren), 50 % wäre kein Können. Verlangt war: Probe 1 erkennt mindestens 80 % der 60-%-Halbjahre, Probe 2 mindestens 80 % der 75-%-Halbjahre.
+## Alle 27 Varianten
 
-| Erfundener Kalender | Treffer | Wirkung im Index | bringt A im Monat | Probe 1 besteht (erste Fassung) | Probe 2 (erste Fassung) | nur gegen die eigene Gruppe |
-|---|---|---|---|---|---|---|
-| sechs Monate gebremst | 55 % = Zhang/Jacobsen | 0,65 Punkte im Monat | 0,013 Punkte | 41 % (26) | 33 % (8) | 47 % |
-| | 60 % | 1,33 | 0,037 | **92 %** (73) | 63 % (13) | 93 % |
-| | 75 % | 3,29 | 0,400 | 100 % (100) | **98 %** (48) | 100 % |
-| Monatsfenster, 4 Sitzungen | 60 % | 0,08 Punkte je Tag | 0,015 | 45 % (19) | 50 % (16) | 93 % |
-| | 69 % = McConnell/Xu | 0,15 | 0,096 | 100 % (97) | 92 % (44) | 100 % |
-| Einzeltage wie Feiertage | 75 % = Ariel | 0,34 Punkte je Tag | 0,018 | 100 % (49) | 78 % (0) | 100 % |
-| Tagespaare wie Fed-Termine | 70 % = Lucca/Moench | 0,24 Punkte je Tag | 0,005 | 8 % | 3 % | 91 % |
-| Halbjahr im Wahlzyklus | 80 % = etwa wie oft berichtet | 0,99 Punkte im Monat | 0,011 | 46 % | 34 % | 63 % |
+Vorsprung vor A in Punkten im Monat bis 2012 / 2013–2020 (Mittel der zehn Märkte, gleiche Schwankung) · Calmar 2013–2020 (A 0,88) / 1972–2020 (A 0,34). Gewählt wurde nur nach der ersten Zahl.
 
-**Geändert vor der ersten echten Variante:** Die erste Fassung hat beide Hürden verfehlt (73 und 48 %). Probe 1 nahm das einfache Mittel der zehn einzelnen Vorsprünge. Dort zählt ein Markt mit 20 Jahren so viel wie einer mit 85, das rauscht. Probe 2 verglich den Calmar beim Nasdaq, der an einem Einbruch hängt. Jetzt messen beide am Welt-Depot, in dem jeder Tag gleich zählt. Varianten und alle anderen Bedingungen sind unverändert. Die Stufen 69, 70 und 80 % und die Zeilen Fed und Wahl kamen dazu.
+| Weniger halten | A mal 0 | A mal 0,5 | A mal 0,75 |
+|---|---|---|---|
+| Mai bis September | −0,07 / +0,07 · 0,40 / 0,18 | +0,02 / +0,05 · 0,67 / 0,27 | +0,02 / +0,03 · 0,79 / 0,31 |
+| Mai bis Oktober | −0,03 / +0,08 · 0,38 / 0,16 | +0,05 / +0,06 · 0,64 / 0,24 | +0,03 / +0,03 · 0,78 / 0,30 |
+| Juni bis September | −0,04 / +0,08 · 0,60 / 0,26 | +0,02 / +0,06 · 0,75 / 0,31 | +0,02 / +0,03 · 0,82 / 0,33 |
+| Juni bis Oktober | 0,00 / +0,09 · 0,53 / 0,22 | +0,05 / +0,07 · 0,72 / 0,27 | +0,03 / +0,03 · 0,81 / 0,31 |
+| außer im Fenster letzte 1 plus erste 3 |  | +0,13 / −0,16 · 0,48 / 0,42 | +0,05 / −0,06 · 0,76 / 0,34 |
+| außer im Fenster letzte 4 plus erste 3 |  | +0,10 / −0,19 · 0,52 / 0,36 | +0,04 / −0,08 · 0,78 / 0,36 |
+| im zweiten Amtsjahr, April bis September | +0,01 / −0,04 · 0,52 / 0,37 | +0,02 / −0,02 · 0,71 / 0,37 |  |
+| Mai bis Oktober, nicht am Monatswechsel | +0,12 / +0,01 · 0,33 / 0,16 | +0,11 / +0,03 · 0,64 / 0,25 | +0,05 / +0,02 · 0,76 / 0,29 |
 
-**Was ein Nein bedeuten wird:** Beim Monatswechsel und bei Feiertagen fiele ein Effekt in der Größe der Aufsätze fast sicher auf. Bei Sommer und Wahlzyklus nur in vier bis fünf von zehn Fällen, bei den Fed-Tagen nur in der Probe der eigenen Gruppe. Dort ist der Nutzen für A aber auch winzig: 0,005 bis 0,013 Punkte im Monat, bei 10.000 € also 50 Cent bis 1,30 €. Liegt eine Gruppe in ihrer eigenen Probe unter 0,8 % (5 % geteilt durch sechs Gruppen), steht sie als offene Spur im Bericht. Kandidat wird sie dadurch nicht.
+| Auffüllen | nur mit Trend | immer |
+|---|---|---|
+| im Fenster letzte 1 plus erste 3 | +0,03 / −0,01 · 0,89 / 0,45 |  |
+| im Fenster letzte 4 plus erste 3 | +0,03 / +0,01 · 0,87 / 0,36 |  |
+| vor US-Feiertag | +0,02 / +0,01 · 0,94 / 0,34 | +0,03 / +0,01 · 0,95 / 0,40 |
+| Fed-Tag und Tag davor | 0,00 / +0,03 · 0,89 / 0,38 | +0,01 / +0,07 · 0,88 / 0,36 |
 
-## Was als besser zählt
-**Besser als A** nur, wenn alles gilt:
-1. „Lernen“: Vorsprung des Kandidaten (sein eigener, nicht der glatte Wert) über null in beiden Hälften der Zeit (je Markt in der Mitte geteilt, dann gemittelt) und in mindestens 7 von 10 Märkten.
-2. Probe 1 bestanden, Probe 2 auch, falls sie passt.
-3. Alle sechs Gates 2013–2020. Nachbarn: die acht von A (Durchschnitte, 10 und 40 Tage, Ziel 15 und 25, Schwelle 5 und 20), dazu jede Kalenderzahl einen Schritt weiter (Monat, Faktor, Sitzung, Trend-Bedingung).
-4. Höherer Calmar als A 2013–2020 **und** 1972–2020, mit einfachen und mit doppelten Kosten.
+- **Fünf der 27 haben in beiden Zeiträumen einen höheren Calmar als A,** alle fünf füllen auf. Das heißt nichts: Von 27 zufällig gelegten Mustern schaffen es im Mittel drei, in jedem vierten Durchgang mindestens fünf.
+- **Jede Gruppe gegen ihren eigenen Zufall, bis 2012 → 2013–2020:** Sommer 0,2 → 9,7 %, Monatswechsel unter 0,1 → 91 %, Feiertag unter 0,1 → 12 %, Fed 0,6 → 8,1 %, Wahlzyklus 2,2 → 58 %, Sommer mit Monatswechsel unter 0,1 → 15 %. Nach der Anmeldung heißen alle unter 0,8 % „offene Spur“, das sind fünf der sechs. Seit 2013 bestätigt sich keine davon.
+- **Wie sicher ist das Nein?** Beim Kandidaten und der Sommerbremse aus der ersten Tabelle sicher: in keinem von 85 Startmonaten vor A, auch 1972–2020 schlechter, auch mit doppelten Kosten. Die anderen 13 Sommerfassungen lagen ebenfalls in beiden Zeiträumen hinter A. Beim Monatswechsel sicher: Einen Effekt in alter Größe hätten die Proben fast immer erkannt (Probe 1 in 100, Probe 2 in 92 von 100 Fällen), Feiertage meist (100 und 78). Kleine Effekte in der Größe der Aufsätze erkennen sie oft nicht: Wahlzyklus 46 und 34, Sommer 41 und 33, Fed 8 und 3 von 100. Ausgeschlossen sind sie also nicht. In dieser Größe hätte A davon aber nur rund 0,01 Punkte im Monat, 1 € bei 10.000 €.
 
-**Siegel (ab 2021):** Ein Lauf, nur wenn alle vier Punkte gelten. Bestanden wäre er mit allen Gates und höherem Calmar als A. Gehört der Kandidat zu M oder SM, bleibt es in jedem Fall zu, weil H3 den Monatswechsel ab 2021 schon gesehen hat.
+## Methode, vorab festgelegt
 
-**Nur zum Bericht, entscheidet nichts:** Startmonate, Handel zum Schluss und einen Tag später, zusätzliche Käufe und Verkäufe je Jahr, Monat bei gleichem größten Rücksetzer (Maß: A mit halbem Einsatz), Zins auf freies Geld auf beiden Seiten (US-Gesamtmarkt), die Probe je Gruppe (bei sechs Gruppen ist einmal unter 5 % nichts Besonderes), der Kandidat und die beste Sommer- und Monatswechsel-Variante 2013–2020 in allen zehn Märkten, danach die übrigen Varianten auf „Prüfen“ zur Ansicht.
+- **Reihenfolge:** angemeldet, bevor gerechnet wurde (Commit `4d8d2a3`), Proben geschärft vor der ersten echten Variante (`3214501`), Kandidat festgehalten vor „Prüfen“ (`4bcdbff`). Der volle Wortlaut steht dort in dieser Datei.
+- **27 Varianten:** Sommerbremse 12 (A mal 0, 0,5, 0,75; ab 1. Mai oder 1. Juni; bis 30. September oder 31. Oktober). Monatswechsel 6 (letzte 1 oder 4 plus erste 3 Handelstage; außerhalb A mal 0,5 oder 0,75, oder im Fenster auffüllen). US-Feiertag 2, Fed 2 (Tag davor und Entscheidungstag, ab 1994), Wahlzyklus 2 (zweites Amtsjahr, April bis September, A mal 0 oder 0,5), Sommerbremse außer am Monatswechsel 3 (1. Mai bis 31. Oktober, ausgenommen letzter und erste drei Handelstage jedes Monats).
+- **Auffüllen** = Soll auf min(1, 20 / s), nie über 100 %, „nur mit Trend“ = solange mindestens ein Trend-Drittel an ist. Schwelle 10 Punkte und Kosten 0,1 % je Rundreise wie bei A. Gehandelt wird zur Eröffnung. Bei der Fed heißt das: Kauf am Morgen davor, Verkauf am Morgen danach, denn um 20 Uhr ist Xetra zu.
+- **Kalender nur aus festen Börsenregeln, nie aus den Kursen** (NYSE mit den Regeln von früher). Fed-Termine: `sim/suche/fed_termine.csv`, ohne außerordentliche Sitzungen, die kannte vorher niemand.
+- **Auswahl bis 2012** auf zehn Märkten (US-Gesamtmarkt ab 1927, S&P 500, Nasdaq, DAX, FTSE, CAC, SMI, AEX, Nikkei, Hang Seng): der höchste Vorsprung vor A bei gleicher Schwankung, gemittelt mit den direkten Nachbarn, damit keine einsame Spitze gewinnt. Gemessen an einem gedachten Depot, das jeden Tag alle Märkte gleich hält, die es schon gibt.
+- **Proben:** dieselben 27 Muster 2.000-mal an zufälligen Stellen, mit gleich vielen Tagen: der Sommer in jedem Jahr verschoben, das Fenster in jedem Monat, Feiertage und Fed-Termine einzeln, das Wahl-Halbjahr in jedem Vierjahresblock. Probe 1: bester echter gegen besten zufälligen bis 2012. Probe 2: ganze Suche wiederholt, es zählt der kleinere Vorsprung aus bis 2012 und 2013–2020.
+- **Passen die Proben?** Erfundene Kalender mit Vorwissen liefen vorher durch (je 200). Kennt einer die sechs schwächsten Monate des Jahres mit 60 % Treffern, besteht er Probe 1 in 92 % der Fälle, mit 75 % Treffern Probe 2 in 98 % (verlangt je 80 %). Die erste Fassung der Proben schaffte nur 73 und 48 % und wurde deshalb ersetzt. Samt Gates bestehen von den 75-%-Kalendern nur 47 %, und ein perfekter fällt am Nachbar-Gate durch, weil seine Nachbarn so viel schlechter sind als er. Hier hat das nichts entschieden: Der Kandidat verfehlt schon das Calmar-Gate.
+- **Siegel:** nur bei allen fünf Bedingungen, und nie für eine Variante mit Monatswechsel, weil H3 den ab 2021 schon gesehen hat.
+- **Nachgerechnet** mit einem zweiten, einfachen Programm: A, Kandidat und drei weitere Varianten stimmen bis auf die letzte Stelle. Einziger Unterschied: Am 3.10.2017 hat die ETF-Datei einen Kurs, obwohl Xetra zu war. Zählt man den Tag mit, sinkt der Kandidat von 0,48 auf 0,46 % im Monat.
 
-## Quellen
-[Zhang/Jacobsen 2021](https://ideas.repec.org/a/eee/jimfin/v110y2021ics0261560620302242.html) · [McConnell/Xu 2008](https://rpc.cfainstitute.org/research/financial-analysts-journal/2008/equity-returns-at-the-turn-of-the-month) · [Ariel 1990: ein gutes Drittel des Jahresertrags an acht Tagen](https://ideas.repec.org/a/bla/jfinan/v45y1990i5p1611-26.html) · [Ko/Yang: Vor-Feiertags-Effekt seit 1983 nur noch bei kleinen Firmen](https://cfr.ivo-welch.info/published/papers/ko2021pre.pdf) · [Lucca/Moench: 0,49 % in 24 Stunden](https://www.newyorkfed.org/medialibrary/media/research/staff_reports/sr512.html) · [Kurov u. a.: Vor-Fed-Anstieg in neueren Daten verschwunden](https://www.skidmore.edu/economics/documents/KurovWolfeGilbert-TheDisappearingPre-FOMC-Announce-Drift-200914.pdf) · [Fidelity: zweites Amtsjahr seit 1950 das schwächste](https://www.fidelity.com/learning-center/trading-investing/the-surprising-truth-about-midterms-and-stocks) · Fed-Termine: [federalreserve.gov](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm)
+**Quellen:** [Zhang/Jacobsen 2021](https://ideas.repec.org/a/eee/jimfin/v110y2021ics0261560620302242.html) · [McConnell/Xu 2008](https://rpc.cfainstitute.org/research/financial-analysts-journal/2008/equity-returns-at-the-turn-of-the-month) · [Ariel 1990](https://ideas.repec.org/a/bla/jfinan/v45y1990i5p1611-26.html) · [Ko/Yang: Feiertags-Effekt seit 1983 nur noch bei kleinen Firmen](https://cfr.ivo-welch.info/published/papers/ko2021pre.pdf) · [Lucca/Moench](https://www.newyorkfed.org/medialibrary/media/research/staff_reports/sr512.html) · [Kurov u. a.: Anstieg vor der Fed nach 2011 verschwunden](https://www.skidmore.edu/economics/documents/KurovWolfeGilbert-TheDisappearingPre-FOMC-Announce-Drift-200914.pdf) · [Fidelity: zweites Amtsjahr](https://www.fidelity.com/learning-center/trading-investing/the-surprising-truth-about-midterms-and-stocks) · Fed-Termine: [federalreserve.gov](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm)
