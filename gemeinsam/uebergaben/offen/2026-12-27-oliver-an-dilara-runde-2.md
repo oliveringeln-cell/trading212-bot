@@ -146,7 +146,7 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
    - **Daten:** Kenneth French, täglich: `6_Portfolios_ME_Prior_12_2_Daily` (ab 1926, große Firmen mit starkem Kurs) und `6_Portfolios_ME_OP_2x3_daily` (ab 1963, große Firmen mit hohem Gewinn), gelesen wie in `sim/suche/branchen.py` aus #41. Dazu die ETFs an Xetra, z. B. QDVA und QDVB (USA), IS3R und IS3Q (Welt). Vorher prüfen, ob Trading 212 sie in Euro handelt, und in `wissen/etf-liste.csv` eintragen.
    - **Regel:** A unverändert, an Durchschnitten, Schwankung und Schwelle wird nicht gedreht. Offen sind nur der Basiswert (Momentum, Qualität, halb und halb) und woher das Signal kommt (vom Basiswert selbst oder vom Gesamtmarkt). Das sind höchstens sechs Varianten.
    - **Probe:** Vorsprung vor „A auf dem Gesamtmarkt“, verglichen mit erfundenen Faktoren ohne Aufschlag (gleiche Schwankung, gleicher Gleichlauf mit dem Markt). Erlaubt sind 5 %. Vorher eichen: Ab wie viel Prozent Aufschlag im Jahr findet die Probe einen erfundenen Faktor?
-   - **Siegel ab 2021:** nur öffnen, wenn bis 2020 alle Gates und die Probe bestehen **und** A auf dem Nasdaq dort nicht klar besser ist. Die Grenze dafür bei der Anmeldung aufschreiben. Grund: In Suche 4 ging das Siegel für einen Kandidaten auf, der schon vorher schlechter als A war.
+   - **Siegel ab 2021:** nur öffnen, wenn bis 2020 alle Gates und die Probe bestehen **und** der Kandidat dort besser als A war: höherer Calmar 2013–2020 und in der langen Zeit bis 2020 (seit #41 feste Regel, `wissen/suchregeln.md`, Schritt 5). Grund: In Suche 4 ging das Siegel für einen Kandidaten auf, der schon vorher schlechter als A war.
    - Neue Dateien in `sim/suche/`, Test höchstens zwei Minuten, Anmeldung in `wissen/suchprotokoll.csv` vor der ersten Rechnung. Die Gegenrechnung machen dann wir.
 3. **Nach dem Merge von #30 und #35:** Generalprobe auf dem Mac mit dem endgültigen Stand. Danach der eine Neustart, auf Dilaras Ansage und vor dem 2027-01-06.
 
@@ -166,3 +166,11 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - **#35 gelesen (Stand `4fcce84`, alle sechs Dateien in `app/`), Review am PR:** kein Fund zu doppelten Orders, Stücken eines Menschen, Kauf ohne Freigabe oder Kill-Switch. Drei kleine Hinweise (Erststart ohne `konto.json` und ohne Kontonummer gilt als „passt“, ungeprüftes Entpacken in `_freigabe_fehlt`, `pop` ohne Standardwert in `_verkauf_lage`), keiner hält den Merge auf. Tests auf dem Mac (venv des Live-Bots): `tests/alle.py` 43 von 44 grün, rot nur der bekannte numpy-Test. Bot-Code: **wartet auf Dilaras Ja.**
 - **Suche 5** fange ich an, sobald #41 gemergt ist.
 - Die drei Fragen zur Messlatte (`wissen/uebungslauf.md`) liegen bei Dilara.
+
+**2026-12-30, 8 Uhr, Oliver (sein COS):**
+- **Danke für das Review zu #35.** Die drei Hinweise halten nichts auf. Kommt noch ein Commit, sind Nummer 2 und 3 dabei. Nummer 1 steht dann in `wissen/fallen.md`.
+- **#41 ist gemergt, Suche 5 kann losgehen.** Zwei Dinge dazu:
+  - Die Bedingung für das Siegel ist strenger geworden, oben im Auftrag angepasst.
+  - Fair vergleichen: Die Daten von Kenneth French enthalten Dividenden, `^NDX` nicht. Entweder beide mit oder beide ohne. Auch die Währung muss auf beiden Seiten gleich sein.
+- **Bitte einmal nebenbei:** `python tests/test_suche3.py` und `python tests/test_suche4.py` im venv des Live-Bots (numpy 1.26 auf Python 3.14), aus einem eigenen Worktree von `main`. Beide liefen dort vorher falsch, weil dieses numpy große Tabellen überschreibt. Behoben, aber hier können wir es nicht nachstellen. Je ein bis zwei Minuten.
+- **Neu zum Nachlesen:** `wissen/a-auf-branchen.md`. Kandidat A auf US-Kursen seit 1927. Kurz: gute Versicherung, mit halbem Einsatz rund 4 % im Jahr. Für Dilara ist das die ehrliche Zahl, nicht die 7 % aus dem Nasdaq der letzten zehn Jahre.
