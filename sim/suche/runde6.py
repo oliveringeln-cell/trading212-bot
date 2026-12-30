@@ -5,7 +5,7 @@
   python -m sim.suche.runde6 rechnen     Varianten, Alternativen, Kandidat D, Gates, Pflichtangaben (erst nach der Anmeldung)
   python -m sim.suche.runde6 probe       Zufallsprobe mit 4- und 12-Wochen-Stücken, dazu der Fonds zur falschen Zeit
   python -m sim.suche.runde6 text        alle Tabellen des Berichts als Markdown (runde6_text.py)
-  python -m sim.suche.runde6 alles       die vier Schritte nacheinander, rund 20 Minuten
+  python -m sim.suche.runde6 alles       die vier Schritte nacheinander, rund 15 Minuten
 
 Die Probe: Der Fonds verliert sein Können (Mehrertrag über den Geldmarkt im Mittel null, in Stücken neu gewürfelt), A bleibt echt. Gerechnet werden
 wieder alle zehn Varianten in beiden Zeiträumen. Probenwert ist der Vorsprung vor A mit halbem Einsatz bei gleichem größten Rücksetzer, gemittelt über
@@ -24,7 +24,7 @@ import numpy as np
 
 from sim.suche import daten, protokoll, pruefung, rechner, trendfonds
 from sim.suche.bausteine import gewichte, schwelle
-from sim.suche.standbein import (AUFTEILUNGEN, KOSTEN_A, KOSTEN_ETF, KOSTEN_FONDS, LERNEN, NUR_A, PRUEFEN, SCHWELLE_ZWEI, WAEHRUNG, Aufteilung, Strecke, fonds_mehr, fonds_wege,
+from sim.suche.standbein import (AUFTEILUNGEN, KOSTEN_A, KOSTEN_ETF, KOSTEN_FONDS, LERNEN, NUR_A, PRUEFEN, SCHWELLE_ZWEI, WAEHRUNG, Aufteilung, Strecke, einfach, fonds_mehr, fonds_wege,
                                  gleicher_ruecksetzer, massstab, rechne, strecke, strecken, vorsprung, wuerfeln)
 from sim.suche.welten import Korb, anleger_de, handelswelt
 
@@ -35,7 +35,7 @@ VARIANTEN = [(a, w) for w in range(len(WAEHRUNG)) for a in AUFTEILUNGEN]
 AUF, SPALTE = [a for a, _ in VARIANTEN], [w for _, w in VARIANTEN]
 NAMEN = [f"{a.name}, {WAEHRUNG[w]}" for a, w in VARIANTEN]
 STUECKE = {"4 Wochen": {"lernen": 1, "pruefen": 20}, "12 Wochen": {"lernen": 3, "pruefen": 60}}      # Monate bzw. Handelstage
-GRENZE, SAAT, STAPEL = 0.05, 6, 250
+GRENZE, SAAT, STAPEL = 0.05, 6, 250          # Stapel klein lassen: Ab 32.768 Konten auf einmal überschriebe altes numpy unter Python 3.14 Zwischenwerte (fallen.md)
 ZUEGE = 2000
 KOSTEN = (KOSTEN_A, KOSTEN_FONDS)
 STUFEN = (0, 1, 2, 3, 4, 5, 6, 8, 10)
@@ -255,7 +255,8 @@ def zufallsprobe(R: dict, H: dict, n: int = ZUEGE) -> dict:
         out["arten"][s] = dict(p={k: anteil(w, x) for k, x in werte.items()}, marke=float(np.quantile(w, 1 - GRENZE, method="higher")), beide_besser=float(np.isfinite(w).mean()),
                                nur_lernen=anteil(d["lernen"].max(1), float(L.max())), nur_pruefen=anteil(d["pruefen"].max(1), float(P.max())),
                                alt=anteil(np.minimum(d["lernen"], d["pruefen"]).max(1), float(np.minimum(L, P).max())),
-                               gewaehlte={k: dict(p=anteil(d[k][:, v], float(x[0, v])), mittel=float(d[k][:, v].mean()), streuung=float(d[k][:, v].std())) for k, x in (("lernen", L), ("pruefen", P))})
+                               gewaehlte={k: dict(p=anteil(d[k][:, v], float(x[0, v])), mittel=float(d[k][:, v].mean()), streuung=float(d[k][:, v].std()),
+                                                  marke=float(np.quantile(d[k][:, v], 1 - GRENZE, method="higher"))) for k, x in (("lernen", L), ("pruefen", P))})
     # Wie genau kennen wir den Vorsprung? Der echte Fonds mit seinem echten Mehrertrag, neu gewürfelt
     d = ziehe(S, mehr, "12 Wochen", n, [SAAT, 4], None)
     d["mittel"] = (d["lernen"] + d["pruefen"]) / 2
@@ -305,7 +306,17 @@ def einzelheiten(R: dict, H: dict, monate=("2011-01", "2018-01")) -> dict:
     f = tuple(trendfonds.FONDS)
     out["koerbe"] = {n: eins(st, mp, fonds_mehr(st, R, symbole=s)) for n, s in (("wie gerechnet", f), ("mit vier weiteren Fonds", (*f, *trendfonds.WEITERE)), ("ohne LCSIX (handelt nur Rohstoffe)", tuple(q for q in f if q != "LCSIX")))}
     out["einzeln"] = {s: eins(st, mp, fonds_mehr(st, R, symbole=(s,))) for s in f if trendfonds.lies(s).index[0] < np.datetime64("2013-01-01")}
-    out["billiger"] = {str(e): dict(lernen=eins(lern, ml, fonds_mehr(lern, R) + e / 1200), pruefen=eins(st, mp, echt + e / 100 * st.jahre / st.T)) for e in (0.5, 1.0, 2.0)}
+
+    # Nachträglich, nur Information: derselbe Fonds mit weniger Gebühren im Jahr. Die neuen ETFs sind billiger als die amerikanischen Fonds im Korb
+    def billiger(e):
+        a, b = alle(lern, ml, fonds_mehr(lern, R) + e / 1200), alle(st, mp, echt + e / 100 * st.jahre / st.T)
+        t = gates(st, AUF, SPALTE, fonds_wege(st, echt + e / 100 * st.jahre / st.T))
+        return dict(lernen=float(a[0, v]), pruefen=float(b[0, v]), probenwert=float(probenwert(a, b)[0][0]), calmar=float(t["wert"]["calmar"][0, v]), calmar2=float(t["wert"]["calmar2"][0, v]), gates=bool(t["alle"][0, v]))
+    out["billiger"] = {str(e): billiger(e) for e in (0.0, 0.5, 1.0, 2.0)}
+    # Nachträglich, nur Information: Was bekäme A allein beim Gate „doppelte Kosten“, je nach Größe? Und wie oft wird der Fonds überhaupt gehandelt?
+    out["a_allein"] = {str(e): [float(calmar(x["monat"], x["dd"])[0, 0]) for x in (rechne(st, [Aufteilung("nur A", e)], kosten=(m * KOSTEN_A, 0.0)) for m in (1, 2))] for e in (1.0, auf.einsatz, 0.5)}
+    out["fonds_auftraege"] = len([1 for _, anlage, _ in einfach(st, auf, fonds_wege(st, echt)[:, 0, w])["auftraege"] if anlage == 2])
+    out["gleichlauf"] = {"lernen": gleichlauf(lern, fonds_mehr(lern, R)), "pruefen": gleichlauf(st, echt)}
     # Jahrzehnte: jedes für sich mit frischem Konto, Maßstab ist A mit halbem Einsatz in derselben Zeit. Alles aus dem Nachbau und an Monatsenden abgelesen
     lang = strecke(R, "1985–2020, Nachbau", Korb(anleger_de(R)), LERNEN[0], PRUEFEN[1], True)
     ml_lang, out["jahrzehnte"] = fonds_mehr(lang, R), {}
@@ -319,6 +330,15 @@ def einzelheiten(R: dict, H: dict, monate=("2011-01", "2018-01")) -> dict:
     out["startmonate"] = startmonate(R, auf, w, *monate)
     out["handelszeit"] = handelszeit(st, auf, w, fonds_wege(st, echt))
     return out
+
+
+def gleichlauf(s: Strecke, mehr: np.ndarray) -> dict:
+    """Korrelation der Monatsergebnisse des Fonds (Dollar, Euro) mit A und mit dem Nasdaq in Euro (1 = immer gemeinsam, 0 = unabhängig), dazu seine Schwankung in % pro Jahr."""
+    ende = np.flatnonzero(np.concatenate([s.monat[1:] != s.monat[:-1], [True]]))
+    f = np.cumprod(fonds_wege(s, mehr)[:, 0], 0)[ende]
+    x = {"A": rechne(s, [A_VOLL], stand_an="alle")["stand"][ende, 0, 0], "Nasdaq": np.cumprod(s.on * s.idt)[ende]}
+    r = f[1:] / f[:-1]
+    return {k: [float(np.corrcoef(y[1:] / y[:-1], r[:, c])[0, 1]) for c in (0, 1)] for k, y in x.items()} | {"schwankung": (100 * r.std(0, ddof=1) * 12 ** 0.5).tolist()}
 
 
 def vergleich(s: Strecke, mehr: np.ndarray, auf: Aufteilung, w: int) -> dict:

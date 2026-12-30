@@ -74,13 +74,13 @@ def _gates(E: dict) -> list[str]:
 
 def _probe(Z: dict, F: dict, N: str) -> list[str]:
     a = list(Z["arten"])
-    out = tabelle(["In derselben Probe", "Probenwert", *(f"{s}-Stücke" for s in a)], [[k, z(w, 3), *(p(Z["arten"][s]["p"][k]) for s in a)] for k, w in Z["werte"].items()])
+    out = tabelle(["In derselben Probe", "Probenwert", *(f"{s.replace(' ', '-')}-Stücke" for s in a)], [[k, z(w, 3), *(p(Z["arten"][s]["p"][k]) for s in a)] for k, w in Z["werte"].items()])
     out += [f"Erlaubt sind {p(GRENZE)}, {Z['n']} Fonds ohne Können je Stücklänge. Marke, die der Probenwert schlagen muss: " + ", ".join(f"{s} {z(Z['arten'][s]['marke'], 3)}" for s in a)
             + ". Fonds ohne Können, die in beiden Zeiträumen vor A liegen: " + ", ".join(p(Z["arten"][s]["beide_besser"]) for s in a) + ".", ""]
     out += tabelle(["Nur zur Information", *a], [
         ["beste Variante nur auf Lernen", *(p(Z["arten"][s]["nur_lernen"]) for s in a)], ["beste Variante nur auf Prüfen", *(p(Z["arten"][s]["nur_pruefen"]) for s in a)],
         ["Probe nach Suchregel 2 (schlechterer Zeitraum)", *(p(Z["arten"][s]["alt"]) for s in a)],
-        *([f"{N}, {t}", *(p(Z["arten"][s]["gewaehlte"][k]["p"]) for s in a)] for k, t in (("lernen", "nur Lernen"), ("pruefen", "nur Prüfen")))])
+        *([f"{N}, {t} (95-%-Marke für den Vorsprung)", *(f"{p(Z['arten'][s]['gewaehlte'][k]['p'])} ({z(Z['arten'][s]['gewaehlte'][k]['marke'], 3, True)})" for s in a)] for k, t in (("lernen", "nur Lernen"), ("pruefen", "nur Prüfen")))])
     if "spanne" in Z:
         s = Z["spanne"]
         out += [f"**Wie genau kennen wir den Vorsprung?** {N}, der echte Fonds in 12-Wochen-Stücken neu gewürfelt ({s['n']} Mal, mit seinem echten Mehrertrag): "
@@ -109,7 +109,15 @@ def _einzelheiten(E: dict) -> list[str]:
         + [[f"„streng“ und {k} % im Jahr weniger", z(x["vorsprung"], 3, True), z(x["probenwert"], 3)] for k, x in E["abschlag_mehr"].items()])
     out += ["**Andere Körbe und einzelne Fonds** (Prüfen, Vorsprung vor A in Punkten pro Monat)", ""] + tabelle(
         ["Fonds", "Vorsprung Prüfen"], [[k, z(x, 3, True)] for k, x in E["koerbe"].items()] + [[f"nur {k} ({trendfonds.FONDS.get(k, '')})", z(x, 3, True)] for k, x in E["einzeln"].items()])
-    out += ["**Niedrigere Gebühren** (Lernen / Prüfen): " + ", ".join(f"{z(float(k), 1)} % im Jahr billiger {z(x['lernen'], 3, True)} / {z(x['pruefen'], 3, True)}" for k, x in E["billiger"].items()), ""]
+    out += ["**Nachträglich, nur Information: derselbe Fonds mit niedrigeren Gebühren** (in beiden Zeiträumen)", ""] + tabelle(
+        ["weniger Gebühren im Jahr", "Vorsprung Lernen", "Vorsprung Prüfen", "Probenwert der besten Variante", "Calmar 2013–2020", "bei doppelten Kosten", "alle sechs Gates"],
+        [[f"{z(float(k), 1)} %", z(x["lernen"], 3, True), z(x["pruefen"], 3, True), z(x["probenwert"], 3), z(x["calmar"], 3), z(x["calmar2"], 3), "ja" if x["gates"] else "nein"] for k, x in E["billiger"].items()])
+    out += ["**A allein beim Gate „doppelte Kosten“** (Calmar 2013–2020, einfache / doppelte Kosten, die Latte ist " + z(E["gates"][0]["calmar_halten"], 3) + "): "
+            + ", ".join(f"{z(100 * float(k), 0)} % Einsatz {z(x[0], 3)} / {z(x[1], 3)}" for k, x in E["a_allein"].items()) + ".", ""]
+    g = E["gleichlauf"]
+    out += [f"**Gleichlauf der Monatsergebnisse** (1 = immer gemeinsam, 0 = unabhängig; Dollar / Euro): " + ", ".join(
+        f"{t} mit {n} {z(g[k][n][0])} / {z(g[k][n][1])}" for k, t in (("lernen", "Lernen"), ("pruefen", "Prüfen")) for n in ("A", "Nasdaq")) + ". Schwankung des Fonds im Jahr: " + ", ".join(
+        f"{t} {z(g[k]['schwankung'][0], 1)} / {z(g[k]['schwankung'][1], 1)} %" for k, t in (("lernen", "Lernen"), ("pruefen", "Prüfen"))) + f". Aufträge im Fonds 2013–2020: {E['fonds_auftraege']}.", ""]
     out += ["**Jahrzehnte** (jedes mit frischem Konto, alles aus dem Nachbau in Euro und an Monatsenden, Maßstab A mit halbem Einsatz in derselben Zeit)", ""]
     out += tabelle(["Zeit", "A halb", "Vorsprung mit Trendfonds", *(f"mit {ANDERE[a]}" for a in ANDERE)],
                    [[k, f"{z(x['mass']['monat'])} % / {z(x['mass']['dd'], 1)} %", *(z(x[a]["vorsprung"], 3, True) for a in ("fonds", *ANDERE))] for k, x in E["jahrzehnte"].items()])
@@ -118,7 +126,7 @@ def _einzelheiten(E: dict) -> list[str]:
         ["", *krisen], [[k, *(f"{z(E['krisen'][n][k][0], 1, True)} %" + ("" if E["krisen"][n][k][1] is None else f" / {z(E['krisen'][n][k][1], 1)} %") for n in krisen)] for k in E["krisen"][krisen[0]]])
     s = E["startmonate"]
     out += [f"**Startmonate** ({s['zahl']}, Januar 2011 bis Januar 2018, Ende Dezember 2020): Calmar über Halten {s['halten']} (doppelte Kosten {s['halten2']}), auch über „halb Nasdaq, halb Fonds“ {s['mischung']}, "
-            f"A über Halten {s['a_halten']}. Bei gleichem Rücksetzer vor A: {s['gegen_a']}, Vorsprung {z(s['vorsprung'][0], 3, True)} bis {z(s['vorsprung'][2], 3, True)}, Mitte {z(s['vorsprung'][1], 3, True)}.", ""]
+            f"A mit halbem Einsatz über Halten {s['a_halten']}. Bei gleichem Rücksetzer vor A: {s['gegen_a']}, Vorsprung {z(s['vorsprung'][0], 3, True)} bis {z(s['vorsprung'][2], 3, True)}, Mitte {z(s['vorsprung'][1], 3, True)}.", ""]
     out += ["**Handelszeit** (Prüfen)", ""] + tabelle(["A handelt", "Variante, Größe wie im Namen", "A halb", "Vorsprung bei gleichem Rücksetzer"], [
         [k, mdc(x["monat"], x["dd"], x["calmar"]), f"{z(x['a']['monat'])} % / {z(x['a']['dd'], 1)} %", z(x["vorsprung"], 3, True)] for k, x in E["handelszeit"].items()])
     return out

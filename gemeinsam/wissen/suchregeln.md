@@ -61,5 +61,5 @@ Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil s
 - Zinsen auf nicht investiertes Geld werden nicht gerechnet (vorsichtig).
 
 ## Tests
-- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich` und `test_suche4.py --gruendlich`. Die letzten beiden brauchen auf Olivers PC 11 bis 13 Minuten.
+- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich`, `test_suche4.py --gruendlich` und `test_suche6.py`. Die beiden gründlichen brauchen auf Olivers PC je 9 bis 13 Minuten, der letzte gut eine.
 - **Ohne `--gruendlich`** läuft die schnelle Fassung, ein bis zwei Minuten. Sie hat jede Art von Prüfung, aber weniger Varianten. Neue Suchen bitte genauso: ohne Angabe höchstens zwei Minuten.
