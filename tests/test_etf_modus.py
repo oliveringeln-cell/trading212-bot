@@ -1434,6 +1434,9 @@ def test_64_order_verschwunden():
         w.tick(120)
         assert w.b.nr == 1 and not w.lose and w.zustand["absicht"] and meldung("zeigt sie aber nirgends"), (was, w.b.nr)
         w.am("2027-01-13 10:00")
+        if soll:                                              # 0,83 von 1,66: Das koennte auch ein Mensch gewesen sein, also erst noch ein paar Blicke
+            w.tick(3); assert w.journal == 0.0 and w.zustand["absicht"] and w.b.nr == 1, "zu frueh gebucht"
+            w.tick()
         assert w.b.nr == 1 and w.journal == soll, "der Bestand zeigt eine Teilausfuehrung: genau die wird gebucht"
         w.tick(2)
         assert w.b.nr == 2 and w.orders == ([0.83, 0.83] if soll else [1.66]) and w.zustand.get("verworfen") == (None if soll else ["1"]), w.orders

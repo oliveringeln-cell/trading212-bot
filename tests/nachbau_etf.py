@@ -1078,7 +1078,8 @@ class Lauf:
         if not self.w.journal:
             self.liegt = diff if 0 < diff <= rest else 0.0
         spielraum = max(1e-5, 0.002 * max(self.w.journal, 0), rest if self.rest_eur > 1 or not self.w.journal else 0.0)
-        ohne_frage = 1.05 / self.w.b.kurs if self.pr.get("mensch") else 0.0      # der Kurs beim Austragen war evtl. etwas anders
+        # der Kurs beim Austragen war evtl. etwas anders. Nicht self.pr fragen: Das ist im Ausklang leer, der Rest von vorher liegt dann noch da
+        ohne_frage = 1.05 / self.w.b.kurs if PROFILE[self.profil].get("mensch") else 0.0
         return diff if not -spielraum <= diff <= max(spielraum, self.liegt + 1e-5, ohne_frage) else 0.0
 
     def nachgekauft_umbuchen(self, diff):

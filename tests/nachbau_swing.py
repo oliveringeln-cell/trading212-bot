@@ -321,6 +321,7 @@ class ZBroker(n.T212MitBuch):
         if o["quantity"] > 0:
             self.groesste[o["ticker"]] = max(self.groesste[o["ticker"]], q)
         o["_plan"] = plan
+        o["_gesendet"] = Uhr.mono, S.kill_laeuft, Uhr.mono - S.historie_weg < 5       # was der Bot da wissen konnte, siehe fuelle
         teil = round(q * 0.4, 2)
         for s, m in {"normal": [(0.4, q)], "zwei_teile": [(0.3, teil), (0.6, q - teil)], "langsam": [(12, q)], "sehr_langsam": [(45, q)], "teil": [(1, teil), (25, q - teil)],
                      "teil_spaet": [(1, teil), (150, q - teil)], "teil_nie": [(1, teil)], "teil_verworfen": [(1, teil)],
@@ -384,14 +385,18 @@ class ZBroker(n.T212MitBuch):
                 # Stuecke des Menschen. Das kann der Bot nicht verhindern, erst nach ein paar Durchlaeufen muss der Stop angepasst sein.
                 letzte, wann = S.hand_vom_bot[t]
                 zu_schnell = o["type"] == "STOP" and o["id"] <= letzte and Uhr.mono < max(wann, S.gestoert_bis) + 300
+                # Bei Marktorders zaehlt der Moment des Sendens, ausgefuehrt wird manchmal erst Minuten spaeter
+                gesendet, im_kill, stumm = o.get("_gesendet") or (Uhr.mono, False, False)
+                gesendet = Uhr.mono if o["type"] == "STOP" else gesendet
                 # Auch das nicht: Er verkauft Stuecke des Bots und kauft gleich selbst welche, waehrend der Bot gerade verkauft.
-                getauscht = Uhr.mono - wann < 120 and Uhr.mono - S.hand_gekauft[t] < 60
+                getauscht = gesendet - wann < 120 and gesendet - S.hand_gekauft[t] < 60
                 # Im Notfall schuetzt er nur die bestaetigten: Beim Kill-Switch ist der Stop weg, und die Historie antwortet nicht. Dann
-                # verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf).
-                stumm = Uhr.mono - S.historie_weg < 5
-                notfall = S.kill_laeuft and stumm and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
-                if notfall:
+                # verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf, hinterher hier).
+                notfall = im_kill and stumm and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
+                if notfall and S.kill_laeuft:
                     S.zu_viel.add(t)
+                elif notfall:
+                    notfall = bool(S.kills) and any(t in text and "zu viel" in text for text in S.kills[-1][1]["errors"])
                 if not S.alles_erlaubt and not zu_schnell and not getauscht and not notfall:
                     verstoss("I3b" if S.bestaetigt.get(t) else "I3u", f"{dazu - ab:g} Stueck {t} eines Menschen verkauft (Order {o['id']} {o['type']})")
         for k in bes:
@@ -487,8 +492,9 @@ def absturz(pause):
     S.e, S.kill_laeuft = None, False
     WELT.prozess_toeten()
     S.zaehler["absturz"] += 1
-    S.neustart_um = Uhr.mono + pause
-    Uhr.wecker.append((S.neustart_um, lambda: prozess_start() if S.e is None and not S.ende else None))
+    nr, S.neustart_um = S.zaehler["absturz"], Uhr.mono + pause
+    # Fallen zwei Abstuerze zusammen, startet nur der letzte den Bot wieder. Sonst liefen zwei Prozesse auf einem Konto
+    Uhr.wecker.append((S.neustart_um, lambda: prozess_start() if S.e is None and not S.ende and S.zaehler["absturz"] == nr else None))
 
 
 def knopf(name, alles=False):

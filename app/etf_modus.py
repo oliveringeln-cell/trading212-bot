@@ -528,9 +528,13 @@ class EtfModus:
                 fertig = [(v, -bestellt, wann) for v, bestellt, wann in orders_laut_historie(self.e.client, tk, seit)[0]
                           if bestellt < 0 and von_mensch(v.eintrag) is False]
                 bekannt = self._bekannte_ids()     # erst danach, siehe _laut_bestand
+                # Gebucht wird spaeter als gesendet: Ein Verkauf von vor dem letzten Kauf kann im Journal knapp dahinter stehen. Seine Nummer
+                # fehlt dann in `fertig`, und er zaehlt auf beiden Seiten nicht.
+                nummern = {v.order_id for v, _, _ in fertig} | {""}
                 fehlt = sum(v.menge for v, _, _ in fertig) - sum(
                     float(t["quantity"]) for t in self.e.journal.get_trades(limit=200) if t["ticker"] == tk and t["exit_time"]
-                    and datetime.fromisoformat(t["exit_time"]).timestamp() >= seit and not str(t["exit_reason"] or "").startswith("Abgleich"))
+                    and datetime.fromisoformat(t["exit_time"]).timestamp() >= seit and not str(t["exit_reason"] or "").startswith("Abgleich")
+                    and str(t["t212_exit_order_id"] or "") in nummern)
                 for v, bestellt, wann in fertig:
                     if v.order_id not in bekannt and (_voll(fehlt, v.menge) or fehlt > v.menge):
                         gefunden.append((tk, v.order_id, bestellt, wann))
@@ -605,19 +609,23 @@ class EtfModus:
         """Beim Broker liegt WENIGER als im Journal. Erst nach 3 Durchlaeufen ernst nehmen (Aussetzer oder spaete Anzeige), dann:
         Steht ein Verkauf in der Order-Historie, der nicht vom Bot ist, wird er gebucht. Findet sich keiner, wird nichts geraten:
         Der Bot fragt nach FRAGE_NACH Durchlaeufen den Menschen, bei neuen Zahlen noch einmal. Loescht der die Sperrdatei, gilt
-        der Bestand im Depot, zu dem gefragt war. Hat er danach noch einmal gehandelt, fragt der Bot neu.
+        der Bestand im Depot, zu dem gefragt war. Hat er danach noch einmal gehandelt oder seine eigenen geaendert, fragt der Bot neu.
         Fehlen hoechstens 0,2 %, haelt der Bot deshalb nicht an, sondern macht ohne Rueckfrage weiter."""
         fehlt = journal - max(depot - eigene, 0.0)
         n, zuletzt = self._fehlt_seit.get(tk, (0, fehlt))
         n = n + 1 if _voll(fehlt, zuletzt) else 1          # der Bestand aendert sich noch: von vorn zaehlen
         self._fehlt_seit[tk] = (n, fehlt)
+        gefragt, stand = self.st.get("frage") == tk, zahl(self.st.get("frage_depot"))
+        frei = gefragt and not self._frage_offen(tk)
+        if frei and zahl(self.st.get("frage_eigene")) is None:      # gerade freigegeben: So viele eigene stehen dabei in der Datei
+            self.st["frage_eigene"] = eigene
+            self._speichern(pflicht=False)
         if n < 3:
             return
         if fehlt * self._letzter_kurs(tk) < MINDESTWERT and fehlt < journal:      # Reste vom Runden: nicht der Rede wert, dafuer fragt der Bot niemanden
             self._verkauf_buchen(tk, fehlt, self._letzter_kurs(tk), "Abgleich: Rest unter 1 Euro", None, "schaetzung", settings)
             return
-        gefragt, stand = self.st.get("frage") == tk, zahl(self.st.get("frage_depot"))
-        if gefragt and not self._frage_offen(tk) and (stand is None or abs(depot - stand) < GENAU):
+        if frei and (stand is None or abs(depot - stand) < GENAU) and abs(eigene - zahl(self.st["frage_eigene"])) < GENAU:
             if self._verkauf_buchen(tk, fehlt, self._letzter_kurs(tk), UEBERNOMMEN, None, "schaetzung", settings):
                 self.st["frage"] = None
                 self._speichern()
@@ -654,7 +662,7 @@ class EtfModus:
             if gefragt and (self.e._order_unklar_lesen() or {}).get("grund") == text[:500]:
                 return                                     # gefragt ist schon, mit genau diesen Zahlen
             if self._sperren(tk, text):
-                self.st.update(frage=tk, frage_depot=depot)
+                self.st.update(frage=tk, frage_depot=depot, frage_eigene=None)
                 self._speichern()
                 self._melden(f"weg-{tk}-{depot:g}", f"ETF-Modus: Bestand in {tk} unklar", f"{text} Bis dahin kauft der Bot nichts.", settings)
 
@@ -906,7 +914,11 @@ class EtfModus:
             return
         a = self._neue_absicht(art, symbol, tk, stueck, kurs, p, free_cash, self.st["grund"], self.st["ziel"][symbol])
         self.st["absicht"] = a
-        self._speichern()                               # MUSS vor dem Senden auf der Platte sein
+        try:
+            self._speichern()                           # MUSS vor dem Senden auf der Platte sein
+        except Exception:
+            self.st["absicht"] = None                   # Platte voll, nichts gesendet: Sonst hielte der Kill-Switch die Stuecke fuer unterwegs
+            raise
         if self.e.dry_run:
             self._buchen(a, stueck, kurs, "dry_run", settings)
             return
@@ -1079,12 +1091,14 @@ class EtfModus:
             if nie_da and self.e._eigene_bestaende(settings).get(a["ticker"], 0.0) > 0:
                 return                         # die eigenen des Menschen fehlen auch: Das Depot stimmt sicher nicht, ein zweiter Verkauf traefe evtl. seine
             try:                               # Kill-Switch, Depot leer, Verkauf nie bestaetigt: noch einmal. Was nicht mehr da ist, lehnt der Broker ab
-                menge = 0.0 if nie_da else self._laut_bestand(a, p, settings)
+                menge, glatt = (0.0, True) if nie_da else self._laut_bestand(a, p, settings)
             except Exception as exc:
                 logger.warning("ETF-Modus: Depot oder Order-Historie nicht abrufbar (%s), Klaerung im naechsten Durchlauf", exc)
                 return
             if self._noch_abwarten(a, was, menge, jetzt, settings, not_aus):
                 return
+            if not glatt and self._blicke(a, "raetsel", 2.5 if not_aus else 30.0) < (KILL_BLICKE if not_aus else MIN_BLICKE):
+                return                         # da hat eben noch jemand gehandelt, die Historie zeigt es gleich
             warum = "Die Order ist bei Trading 212 nicht zu finden, der Bestand ist unverändert."
         if menge > 1e-6:
             if not _voll(menge, a["stueck"]):
@@ -1113,10 +1127,10 @@ class EtfModus:
         self._vergeblich[(a["zeit"], was)] = (n, zuletzt)
         return n
 
-    def _laut_bestand(self, a: dict, p, settings: dict) -> float:
-        """Die Order ist nirgends zu finden: Wie viele Stueck hat sie laut Depot bewegt? Was andere Orders im selben Titel seitdem bewegt
-        haben, zaehlt nicht. Sicher fremd ist, was aus der App kam oder ueber eine andere Menge geht. Sonst kann es unsere sein, wenn die
-        Uhren weit auseinandergehen.
+    def _laut_bestand(self, a: dict, p, settings: dict) -> tuple[float, bool]:
+        """Die Order ist nirgends zu finden: Wie viele Stueck hat sie laut Depot bewegt, und geht die Rechnung glatt auf? Was andere Orders im
+        selben Titel seitdem bewegt haben, zaehlt nicht. Sicher fremd ist, was aus der App kam oder ueber eine andere Menge geht. Sonst kann
+        es unsere sein, wenn die Uhren weit auseinandergehen.
         Bei fremden Orders rund um die Sendezeit ist offen, ob `vorher` sie schon enthielt: Die Uhren gehen verschieden, und das Depot kann
         nachhinken. Deshalb rechnet der Bot beides durch. Ebenso bei einem Kauf des Bots, dessen Ausgang beim Senden noch offen war
         (vielleicht_drin). Geht es einmal glatt auf (nichts oder alles bewegt), gilt das. „Nichts“ geht vor, denn eine ausgefuehrte Order
@@ -1137,7 +1151,7 @@ class EtfModus:
         andere = [x["stueck"] * (1 if x["art"] == a["art"] else -1) for x in self._offene()
                   if x is not a and x["ticker"] == tk and self._bewegt(x, p) > x["stueck"] - GENAU]
         if any(abs(r - sum(teil)) < GENAU for r in rechnungen for n in range(1, len(andere) + 1) for teil in combinations(andere, n)):
-            return 0.0
+            return 0.0, True
         if sum(x["ticker"] == tk for x in self._offene()) == 1:                                 # sonst fehlt im Journal noch mehr
             anders = (float(p.quantity) if p is not None else 0.0) - self._stueck(tk) - self.e._eigene_bestaende(settings).get(tk, 0.0)
             zuletzt = [anders if kauf else -anders]
@@ -1145,10 +1159,10 @@ class EtfModus:
             zuletzt = []
         for bewegt in [*sorted(rechnungen, key=abs), *zuletzt]:
             if _voll(bewegt + a["stueck"], a["stueck"]):
-                return 0.0
+                return 0.0, True
             if _voll(bewegt, a["stueck"]):
-                return a["stueck"]
-        return min(max(rechnungen[0], 0.0), a["stueck"])
+                return a["stueck"], True
+        return min(max(rechnungen[0], 0.0), a["stueck"]), False
 
     def _noch_abwarten(self, a: dict, was: str, menge: float, jetzt: float, settings: dict, not_aus: bool) -> bool:
         """Die Order ist seit HISTORIE_FRIST_S nirgends zu finden. Darf jetzt schon der Bestand entscheiden? Erst am naechsten Handelstag, auch
