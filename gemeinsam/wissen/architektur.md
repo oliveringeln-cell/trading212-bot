@@ -74,7 +74,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Storno:** Erfolg = HTTP 200 mit leerer Antwort. Ein zweites Storno und das Lesen einer nicht mehr offenen Order geben beide 404 (`entity-not-found`). Ein 404 heißt also nur „nicht mehr offen“, nicht „storniert“: Die Order kann auch ausgeführt sein.
 - **Verlauf:** Jede Zeile steckt in `{"order": {...}}`. `createdAt` ist dort auf volle Sekunden gekürzt und in UTC, in der Order-Antwort stehen Millisekunden und eine Zeitzone. Stornierte Orders erscheinen sofort als `CANCELLED`.
 - **Grenzen für Aufrufe:** Limit- und Stop-Order 1 je 2 s, Liste offener Orders 1 je 5 s, Börsenzeiten 1 je 30 s, Verlauf 20 je Minute.
-- **Erste ausgeführte Order** (Bot im Übungskonto, 2026-12-30, 12:58 Uhr, Kauf SXRVd_EQ zum Marktpreis): nach 1 Sekunde ausgeführt, nach höchstens 3 Sekunden im Depot, nach höchstens 4 in der Historie. `fill.tradingMethod` = `OTC`, `walletImpact.netValue` = Kurs × Menge (keine Gebühr), `fxRate` = 1, `taxes` = leere Liste. Ob das echte Konto genauso ausführt, ist offen.
+- Offen: Antwort einer ausgeführten Order (Kurs, Gebühr). Wird an einem Handelstag im Übungskonto gemessen.
 
 ## Trading-212-API: Order-Historie (gemessen 2026-12-28, Live-Konto, ein GET mit `sim/lab/historie_format.py` aus PR #29)
 `GET /equity/history/orders?limit=50`, die letzten 50 Orders, alle vom Bot (`initiatedFrom` API), Kauf und Verkauf, Limit und Markt:
@@ -83,6 +83,13 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Verkäufe haben ein Minus** in `order.quantity`, `order.filledQuantity` und `fill.quantity` (23 von 23). Code, der Mengen aus der Historie liest, braucht `abs()`.
 - Status: `FILLED` 46, `CANCELLED` 3, `REJECTED` 1. Bei den 4 nicht ausgeführten fehlt `fill` ganz, `filledQuantity` ist 0.
 - Felder je Zeile: `order.{id (int), ticker, side (BUY/SELL), type (LIMIT/MARKET), status, strategy (QUANTITY), quantity, filledQuantity, limitPrice (nur Limit), currency, extendedHours, createdAt, initiatedFrom, instrument.{ticker, isin, name, currency}}` und `fill.{id (int), type (TRADE), price, quantity, filledAt, tradingMethod, walletImpact.{currency, fxRate, netValue, realisedProfitLoss (23-mal, so oft wie Verkäufe), taxes (Liste)}}`.
+
+## Trading-212-API: Erste ausgeführte Order im Übungskonto (gemessen 2026-12-30)
+Der Bot kaufte um 12:58 Uhr SXRVd_EQ zum Marktpreis:
+- **Tempo:** nach 1 Sekunde ausgeführt, nach höchstens 3 Sekunden im Depot, nach höchstens 4 in der Historie.
+- **Kurs:** genau der Briefkurs von Xetra in dieser Minute (Spanne 2,6 Basispunkte). Also so, als hätte die Order wirklich an der Börse gelegen.
+- **Kosten:** `walletImpact.netValue` = Kurs × Menge, also keine Gebühr. `fxRate` = 1, `taxes` = leere Liste.
+- `fill.tradingMethod` = `OTC`. Ob das echte Konto genauso ausführt, ist offen.
 
 ## Stops
 Software-Stop (Bot prüft alle 60 s) plus Stop-Order bei Trading 212, 0,3 % darunter, gültig bis Widerruf. Zustand in `data/broker_stops.json`, Schalter `swing_broker_stop_enabled`. Ablauf im Detail: `claude/umbau-stop-im-markt-risiko-teilgewinn-2026-12-07.md`.
