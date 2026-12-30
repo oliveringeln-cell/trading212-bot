@@ -1,6 +1,6 @@
 # Betrieb
 
-Stand: 2026-12-29 · Wo der Bot gerade läuft: `../stand.md`
+Stand: 2026-12-30 · Wo der Bot gerade läuft: `../stand.md`
 
 ## Nie zwei Live-Instanzen
 1. Vor einem Start woanders den laufenden Bot beenden und prüfen, dass kein Python-Prozess mehr läuft.
@@ -64,6 +64,20 @@ Für Übungskonto und Server, vor jedem Neustart mit neuem Code:
   | EURUSD=X | ohne 2008. „Close“ ist der Kurs vom Tagesbeginn |
 - Offen: Löcher mitten in einer Yahoo-Antwort werden nicht gemeldet, und es fehlt ein Prüfbefehl „Intraday-Schluss gegen Tagesschluss“ (`aufgaben.md`).
 - Stoppen: Aufgabenplanung › `trading212-kerzen-archiv` deaktivieren. Später gehört der Sammler auf den Server (dort geht `yfinance` trotz der 429-Sperre für den Datenhub, `wissen/fallen.md`).
+
+## Papierhandel am Abend (Olivers PC, seit 2026-12-30)
+- Fünf virtuelle Konten mit je 1.000 €: Kandidat A, A mit halbem Einsatz, H1, Kandidat D und „Nasdaq-ETF halten“ als Vergleich. Kein Broker, keine Schlüssel, nur Kurse von Yahoo.
+- Windows-Aufgabe `trading212-papier`: täglich 23:35, unsichtbar. War der PC aus, holt Windows den Lauf nach. Fehlen Tage, rechnet er sie nach.
+- Von Hand (schadet nie, doppelt gerechnet wird nicht):
+  ```
+  python C:\Users\olive\trading212-daten\papier-abend.py            abrechnen
+  python C:\Users\olive\trading212-daten\papier-abend.py bericht    Stand aller Konten
+  python C:\Users\olive\trading212-daten\papier-abend.py abgleich   Konten gegen eine Nachrechnung prüfen
+  ```
+- Daneben liegen `papier\` (Konten, Protokoll `abend.log`, letzte Ausgabe `ausgabe.txt`) und `papier-code\` (fester Stand des Programms, wird nur von Hand erneuert).
+- An- und abmelden: `papier-aufgabe.ps1` im selben Ordner, mit `-Weg` abmelden. Die Konten bleiben liegen.
+- **Soll ein Konto neu anfangen, muss sein ganzer Ordner weg.** Fehlt nur `konto.json`, gilt der Stand vom Vortag.
+- Auf dem Server laufen dieselben Konten im Dienst `tradebot-sim`, sobald `main` nach `sim/paper` gemergt ist (nur auf Olivers Ja). Dann hier abmelden, sonst gibt es zwei Bücher.
 
 ## Server `tradebot-1`
 - Hetzner, Nürnberg, Ubuntu 24.04. Adresse und Zugang hat Oliver, sie stehen bewusst nicht hier.

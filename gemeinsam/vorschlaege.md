@@ -7,6 +7,7 @@ Gegliedert nach den Abteilungen aus `organisation.md`. Ziel, OKRs, Organisation,
 - 2026-12-19 Oliver: 3 % pro Monat ansteuern. Hebel nur, wenn wir uns sehr sicher sind, und nur mit klarem Signal. Entscheidet Dilara (Risiko), Übergabe `uebergaben/offen/2026-12-19-oliver-an-dilara-server-und-hebel.md`.
 
 - 2026-12-28 COS (Oliver): **Zinsen auf freies Guthaben bei Trading 212 einschalten.** Gibt es auch für Invest-Konten, muss in der App eingeschaltet werden. Fremde Seiten nennen für Dezember 2026 rund 2,8 % im Jahr auf EUR (die offizielle Seite ließ sich nicht abrufen, der gültige Satz steht in der App). Kandidat A hat mit halbem Einsatz im Schnitt zwei Drittel des Kontos in bar (gerechnet 1991–2026), das wären rund 0,15 % pro Monat zusätzlich, ganz ohne Handel. Der Live-Bot hält zurzeit alles in bar. Haken: Das Geld liegt dann zum Teil in Geldmarktfonds, dafür gilt keine Einlagensicherung. Entscheidet Dilara.
+- 2026-12-30 COS (Oliver): **Freistellungsauftrag bei Trading 212 einrichten**, bevor der Bot dort mit echtem Geld verdient. Trading 212 zieht die Steuer seit Januar 2026 selbst ab, ohne den Auftrag vom ersten Euro an. In der App rund zwei Minuten, spart bis zu 264 € im Jahr. Weg und Einzelheiten: `wissen/steuern-trading212.md`. Kann nur Dilara, es ist ihr Konto.
 
 ## Strategie
 - 2026-10-05 Dilara: Zweiter, abschaltbarer Modus für Seitwärtsmärkte. Damals bewusst zurückgestellt, Bedenken in `claude/naechste-schritte-2026-10-05.md`.

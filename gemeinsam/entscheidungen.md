@@ -4,6 +4,8 @@ Nur von Dilara oder Oliver bestätigt. Neueste oben. Überholtes nicht löschen,
 
 | Datum | Wer | Entscheidung | Grund | Status |
 |---|---|---|---|---|
+| 2026-12-30 | Oliver (im Chat: „Ja übung“) | **Übungsbot auf Olivers PC starten**, nur Spielgeld im Übungskonto. Um 12:57 gestartet | Echter Order-Weg, bevor irgendwo echtes Geld handelt | gilt |
+| 2026-12-30 | Oliver (im Chat: „ja server“) | **Übungsbot auf dem Server einrichten** und danach vom PC dorthin umziehen, nur Spielgeld | Ziel bis 2027-01-03: sauberer Bot auf dem Server | gilt. Echtes Geld bleibt Dilaras Entscheidung |
 | 2026-12-30 | Dilara (im Chat) | **Ja zu PR #43** (enthält #30, #35, #36, #38, #40). Merge, sobald Oliver ihn aus dem Entwurf nimmt und die Tests grün sind. **Danach Mac-Live-Bot auf diesen Stand aktualisieren und neu starten** (vorher `tests/alle.py`). Gleiche Taktik und Risikowerte | Absicherung vor 2027-01-06, Server-Übungslauf mit genau diesem Stand | gilt |
 | 2026-12-30 | Dilara (im Chat) | Swing-Live-Bot auf dem Mac **läuft weiter**, bis der Server-Übungslauf mit der besten Taktik sauber war; dann neu entscheiden | Kauft wegen Marktfilter gerade nichts; Replay zeigt keinen Vorteil (−1,7 %) | gilt |
 | 2026-12-30 | Dilara | Mac-Live-Bot auf `main` `292a022` aktualisiert (gegenüber vorher nur PR #8 im Bot-Code, `settings.json` gleich) und neu gestartet. Vorher Tests `test_engine_paths`, `test_swing`, `test_doppelte_orders`, `test_settings_split` grün, keine offene Position | Absicherung gegen doppelte Orders vor 2027-01-06 aktiv | gilt |

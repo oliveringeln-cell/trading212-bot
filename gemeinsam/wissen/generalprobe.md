@@ -56,6 +56,7 @@ Nach jedem Baustein wird verglichen:
 | 2026-12-29 | `3835d88` (PR #35) | kurz, zwei Handelstage | alles in Ordnung, noch mit den lockeren Prüfungen (siehe unten) |
 | 2026-12-30 | `daf02b2` (PR #35) | kurz, drei Handelstage | **alles in Ordnung**, mit den strengen Prüfungen: 72 Prüfungen, 8 Programmstarts, 54 Minuten |
 | 2026-12-30 | `17a026c` (PR #35), **Mac** (venv des Live-Bots, Python 3.14, numpy 1.26.4), Dilaras Claude | kurz, drei Handelstage | **alles in Ordnung**, Exit 0: 72 Prüfungen, 8 Programmstarts, 53 Minuten, eigener Worktree, `nice -n 15` |
+| 2026-12-30 | `34e0f4a` (PR #43 = `39d020c` + `main`), **Mac** (venv des Live-Bots), Dilaras Claude | kurz, drei Handelstage | **alles in Ordnung**, Exit 0: 72 Prüfungen, 8 Programmstarts, 53 Minuten, eigener Worktree, `nice -n 15` |
 | 2026-12-30 | `c0152d3` (PR #30, #35, #36, #38 zusammen, Probe-Merge), Windows | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 54 Minuten |
 | 2026-12-30 | `c0152d3`, **Ubuntu 24.04** (Rechner von GitHub, gleiches System wie der Server, Python 3.12) | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 53 Minuten |
 | 2026-12-30 | `8acf219` (PR #30, #35, #36, #38, #40 zusammen, Probe-Merge), Windows | kurz, drei Handelstage | **alles in Ordnung**: 72 Prüfungen, 8 Programmstarts, 54 Minuten |
@@ -77,6 +78,6 @@ Ein Prüf-Agent hat ihr am 2026-12-29 absichtlich kaputte Bots vorgesetzt. Mehre
 - Das nachgebaute Trading 212 antwortet so, wie wir die Schnittstelle gemessen haben (`architektur.md`). Verhält sich die echte anders, merkt es die Probe nicht. Das zeigt erst das Übungskonto.
 - Sie spielt nur, wenn die Taktik kaufen will. Liegt der Nasdaq längere Zeit unter allen Durchschnitten, meldet sie „nicht spielbar“. Findet sie weniger als drei passende Tage, steht im Bericht, was nicht geprüft ist.
 - Die Sperre von Trading 212 gilt für das Programm selbst, nicht für die kleinen Prozesse, die Kurse abrufen. Die fragen nur Yahoo und bekommen weder die Adresse noch einen Schlüssel.
-- Depot und Historie zeigen eine Ausführung hier nach 2 und 4 Sekunden. Der echte Wert ist noch nicht gemessen.
+- Depot und Historie zeigen eine Ausführung hier nach 2 und 4 Sekunden. Im Übungskonto waren es bei der ersten Order höchstens 3 und 4 Sekunden (2026-12-30).
 - Nur der ETF-Modus. Der Swing-Modus hat dafür den Replay (`replay.md`).
 - Bei `--plan kurz` ist nur die Uhr des Bots verstellt. Pausen und Zeitgrenzen sind echt.

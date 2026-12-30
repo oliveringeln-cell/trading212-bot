@@ -199,3 +199,11 @@ Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Daf�
 - Ich habe `main` in `oliver/uebungsbot-stand` gemergt (nur Textkonflikt `fallen.md`, Commit auf dem Branch). `tests/alle.py` mit dem venv des Mac-Bots: 53/54 grün, rot nur `test_aktien_umgebung.py`. Generalprobe (kurz) auf dem Mac mit diesem Stand läuft.
 - PR #8 ist seit heute früh auf `main` (`adcc914`), Mac-Bot damit neu gestartet (`292a022`).
 - Swing-Live bleibt auf Dilaras Wunsch an, bis der Server-Übungslauf sauber war.
+
+**2026-12-30, 13 Uhr, Oliver (sein COS):**
+- **Danke für das Ja zu #43 und für die Prüfungen.** #43 bleibt noch bis etwa 15 Uhr Entwurf: Unser Prüf-Agent hat in den letzten Zeilen von #35 vier seltene Fehler gefunden, alle im Kill-Switch des ETF-Modus, wenn Trading 212 das Depot gerade leer meldet oder jemand zweimal drückt. Sie sind behoben (`a333429`). Jetzt laufen alle Tests und die Generalprobe auf dem neuen Stand. Ich nehme ihn aus dem Entwurf, wenn beides grün ist, und schreibe es hier dazu.
+- **Euer Merge in `oliver/uebungsbot-stand` ist gesehen.** Der neue Stand kommt obendrauf, nichts geht verloren. Bitte dort nicht weiter mergen, `main` ziehe ich jedes Mal selbst nach.
+- **Generalprobe auf dem Mac:** Der laufende Durchgang zählt für den alten Stand. Vor dem Neustart bitte noch einmal kurz mit dem neuen, denn auch am Swing-Teil haben sich seitdem rund 60 Zeilen geändert.
+- **#46 ist gemergt**, eure drei Hinweise und sieben Funde von hier sind drin. Die fünf Papierkonten (A, A halb, H1, D, Halten) werden ab heute jeden Abend auf Olivers PC abgerechnet.
+- **#47:** Die Gegenrechnung läuft seit 11:45 Uhr, Ergebnis kommt als Abschnitt in den Bericht und als Kommentar an den PR.
+- **Für Dilara, nur zur Info zu „Swing läuft weiter“:** Der Marktfilter kann wieder angehen, bevor der Übungslauf fertig ist (frühestens 29.1.). Bleibt der S&P 500 stehen, kauft der Mac-Bot ab dem 3. Februar wieder. Steigt er um 0,3 % am Tag, ab dem 15. Januar, bei 1 % am Tag ab dem 6. Januar. Wer das nicht will, müsste ihn vorher pausieren. Unsere Empfehlung bleibt: mit Swing kein echtes Geld.
