@@ -63,6 +63,7 @@ GEMELDET = {
     "ziel_verfehlt": _KEIN_KAUF,
     "ziel_falsch": ("kursquellen widersprechen sich",),
     "anteil_falsch": ("zu anderem kurs gekauft", "_eq unklar", "unbekannte stücke", "einstiege gesperrt"),
+    "abgelehnt": ("klappt nicht",),      # dieselbe Regel, aber Trading 212 hat die Order abgelehnt: Gekauft ist nichts, und genau das sagt der Bot dann
     "einsatz_zu_hoch": ("zu anderem kurs gekauft",),
     "menge_ungleich": _BESTAND,
     "order_vergessen": _BESTAND,
@@ -297,7 +298,9 @@ class PrueferEtf(Pruefer):
             self._soll[o.id] = (soll, bezug)
         nachher = ist + o.menge * kurs / kapital
         if abs(nachher - soll) > SPIEL + abs(kurs / bezug - 1):
-            self._neu("anteil_falsch", self.tk, f"{o.kurz()} bringt den Anteil von {ist:.1%} auf {nachher:.1%}, laut Taktik wären es {soll:.1%}")
+            v = self._neu("anteil_falsch", self.tk, f"{o.kurz()} bringt den Anteil von {ist:.1%} auf {nachher:.1%}, laut Taktik wären es {soll:.1%}"
+                                                    + (f". Trading 212 lehnt ab: {fehler}" if fehler else ""))
+            v["abgelehnt"] = bool(fehler)
         schon = [u for u in self.umschichtungen if u["tag"] == heute.isoformat()]
         if ziel > 0 and not schon and abs(ziel - ist) < self.schwelle - KNAPP:
             self._neu("unnoetige_order", self.tk, f"{o.kurz()}: Ziel {ziel:.1%}, Anteil {ist:.1%}, gehandelt wird erst ab {self.schwelle * 100:.0f} Punkten")
@@ -646,7 +649,7 @@ class PrueferEtf(Pruefer):
 
     def _gemeldet(self, v: dict, ab: float, bis: float) -> bool:
         """Kommt der Verstoß von einem falschen Ziel am selben Tag, genügt eine Meldung dazu, warum das Ziel nicht stimmt."""
-        if self._hat_gemeldet(v["regel"], ab, bis):
+        if self._hat_gemeldet(v["regel"], ab, bis) or v.get("abgelehnt") and self._hat_gemeldet("abgelehnt", ab, bis):
             return True
         return v["regel"] in FOLGEN and any(x["regel"] == "ziel_falsch" and x["zeit"][:10] == v["zeit"][:10] and
                                             self._hat_gemeldet("ziel_falsch", x["ts"] - 900, x["ts"] + 900) for x in self.verstoesse)

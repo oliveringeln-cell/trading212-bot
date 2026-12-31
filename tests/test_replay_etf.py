@@ -641,6 +641,9 @@ for art in ("antwort_verloren", "gemischt", "platte_voll", "uhr_falsch", "hand_v
     assert sum(a["stoerungen"]["ausgeloest"].values()) > 0 and (art in BOT_FEHLER or not regeln(a, ("hoch",))), (art, a["verstoesse"])
 text, _ = cli.schreibe_stoerung(befehl(etf=True, gegen=None), TMP, {"code": "Test", "annahmen": "keine", "laeufe": 1, "etf": True}, [{**a, "name": f"{art}-3"}])
 assert f"| {art} | 1 |" in text, text
+# Yahoo zeigt den ETF 5 % zu billig: Der Bot bestellt mehr, als er bezahlen kann. Trading 212 lehnt dreimal ab, und das sagt er auch
+_, e = replay(takt=60, bis="2025-02-03", vorher=lambda r: r.kurse.schief.update({NASDAQ_ETF: 0.95}))
+assert [(x["regel"], x["gemeldet"]) for x in e["verstoesse"]] == [("anteil_falsch", True)] * 3 and "lehnt ab" in e["verstoesse"][0]["text"], e["verstoesse"]
 # Ein falscher Schluss vom 7. Februar ändert das Ziel vom 10. Ein Bot mit zweiter Quelle hört auf die Notenbank und meldet den Widerspruch
 zweite = hasattr(m.etf_modus, "ZWEITE_QUELLE")
 for quelle, falsch in ((NASDAQ, not zweite), (FED, zweite)):
