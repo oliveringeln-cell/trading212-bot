@@ -1,8 +1,8 @@
 # Generalprobe: das echte Programm gegen ein nachgebautes Trading 212
 
-Stand: 2026-12-30 · Oliver · Code: `sim/generalprobe/` · Tests: `tests/test_generalprobe.py` (Nachbau), `tests/test_generalprobe_regie.py` (Regie)
+Stand: 2026-12-31 · Oliver · Code: `sim/generalprobe/` · Tests: `tests/test_generalprobe.py` (Nachbau), `tests/test_generalprobe_regie.py` (Regie)
 
-**Kurz:** Die Probe startet den Bot so, wie er auf dem Server läuft, und spielt ihm in echter Zeit Handelstage mit Störungen vor. Sie braucht kein Konto und keinen Schlüssel. Trading 212 ist dabei gesperrt, statt dessen antwortet ein Server auf dem eigenen Rechner. Vor jedem neuen Stand für das Übungskonto oder den Server einmal laufen lassen.
+**Kurz:** Die Probe startet den Bot so, wie er auf dem Server läuft, und spielt ihm in echter Zeit Handelstage mit Störungen vor. Sie braucht kein Konto und keinen Schlüssel. Trading 212 ist dabei gesperrt, statt dessen antwortet ein Server auf dem eigenen Rechner. Vor jedem neuen Stand für das Übungskonto oder den Server einmal laufen lassen, dazu vor jedem Update auf dem Server die Umstiegsprobe.
 
 ## Wozu, wenn es schon die Zufallstests gibt?
 Die Zufallstests (`tests/nachbau_etf.py`) spielen Tausende Handelstage in Sekunden durch, aber mit einer erfundenen Uhr und ohne das eigentliche Programm. Was dort nicht vorkommt, prüft diese Probe: Programmstart, Dashboard, echte Verbindungen und Zeitgrenzen, der Kursabruf bei Yahoo, Absturz und Neustart, ein Rechner, der einschläft.
@@ -11,6 +11,9 @@ Die Zufallstests (`tests/nachbau_etf.py`) spielen Tausende Handelstage in Sekund
 ```
 python -m sim.generalprobe --stand origin/main --plan kurz                rund 55 Minuten, zu jeder Tageszeit
 python -m sim.generalprobe --stand origin/main --plan tag --ab 08:50      ein Handelstag in echter Zeit, 9 bis 14 Uhr
+
+python -m sim.generalprobe --plan umstieg --von ALT --stand NEU                    rund 8 Minuten: ein Update, während der Bot Stücke hält
+python -m sim.generalprobe --plan umstieg --von ALT --stand NEU --daten ORDNER     rund 5 Minuten: dasselbe mit einer Kopie der echten Daten
 ```
 Auf dem Mac nicht aus dem Ordner starten, in dem der echte Bot läuft, sondern aus einem eigenen Worktree, und mit `nice -n 15` davor.
 
@@ -19,6 +22,8 @@ Auf dem Mac nicht aus dem Ordner starten, in dem der echte Bot läuft, sondern a
 | `--stand` | der Commit oder Branch, der geprüft wird. Er kommt in einen eigenen Ordner, der eigene Arbeitsordner bleibt, wie er ist. Er muss den ETF-Modus kennen: `main` erst nach dem Merge von PR #43, bis dahin `origin/oliver/uebungsbot-stand` |
 | `--plan kurz` | bis zu drei Handelstage. Die Uhr des Bots wird verstellt: Er glaubt, es sei 10:02 Uhr an einem der letzten 15 Handelstage. Die Regie nimmt die letzten drei, an denen die Taktik kaufen wollte. Die Kurse sind die heutigen |
 | `--plan tag` | ein Handelstag in echter Zeit. Geht nur an einem Handelstag und nur vor 9:10 Uhr los. Mit `--bis-abend` läuft er bis 17:40 statt bis 14:10 Uhr |
+| `--plan umstieg` | ein Update wie auf dem Server: neue Fassung, zurück auf die alte, wieder vor. `--von` ist der Stand, der bisher läuft, `--stand` der neue. Siehe unten |
+| `--daten` | nur bei `umstieg`: ein Ordner mit einer Kopie von `data/` des echten Übungs-Bots. Mit ihr und der echten Uhrzeit geht es los. Das nachgebaute Konto bekommt denselben Bestand und genauso viel Geld. Die Kopie selbst bleibt, wie sie ist |
 | `--ab 08:50` | wartet bis zu dieser Uhrzeit, heute oder morgen |
 | `--python` | die Python-Umgebung, mit der der Bot später auch läuft |
 | `--port` | Port für das Dashboard des Probe-Bots, sonst 8020. 8000 (echter Bot) und 8010 (Übungsbot) lehnt sie ab. Antwortet auf dem Port schon jemand, geht nichts los |
@@ -76,6 +81,21 @@ Ein Prüf-Agent hat ihr am 2026-12-29 absichtlich kaputte Bots vorgesetzt. Mehre
 | hängt nach dem ersten Kauf für immer, der Status bleibt RUNNING | nach der ersten Störung 180 Sekunden lang kein neuer Durchlauf |
 | nach dem Kauf scheitert jeder Durchlauf | nach dem ersten Neustart kein Durchlauf ohne Fehler |
 | vergisst die Pause beim Neustart, sendet eine Order ohne Antwort blind noch einmal, der Kill-Switch lässt ein Drittel liegen | alle drei gefunden: nicht mehr pausiert, zwei Orders statt einer, Rest im Depot |
+
+## Umstieg vom alten auf den neuen Stand (ETF-Modus)
+So läuft ein Update auf dem Server ab: Der Bot hält Stücke, wird sauber beendet, bekommt den neuen Code in denselben Ordner und startet wieder. Läuft die neue Fassung nicht, holt das Skript auf dem Server von selbst die alte zurück. Genau das spielt `--plan umstieg` durch:
+1. Der alte Stand kauft. Dann neue Fassung, zurück auf die alte, wieder vor.
+2. Der Einsatz sinkt auf 10 %, am nächsten Handelstag verkauft die neue Fassung genau einmal. So beginnt auch der Übungslauf am 2027-01-04. Danach noch einmal zurück und vor.
+3. Kill-Switch, dann beide Fassungen: Der Bot muss aus bleiben.
+
+Nach jedem Wechsel muss alles sein wie vorher: Journal, Bestand, Ziel, Einstellungen, Höchststand für den Not-Aus. Keine Order, keine Kaufsperre, kein Fehler im Log.
+
+| Datum | von → auf | Ergebnis |
+|---|---|---|
+| 2026-12-31 | `61d7541` (läuft auf dem Server) → `12eb7fc` (alle offenen PRs zusammen: #49, #52, #54, #58, #61 und die ohne Bot-Code) | **alles in Ordnung**, 62 Prüfungen, 8 Minuten |
+| 2026-12-31 | dasselbe, mit einer Kopie der Daten vom Server (Stand 2026-12-30, 17:09 Uhr) | **alles in Ordnung**, 24 Prüfungen, 5 Minuten |
+
+Grenzen: Windows statt Ubuntu und nachgebautes Trading 212. Das Update-Skript selbst prüft `server/probe.sh`. Ändert sich `requirements.txt`, braucht `--python` eine Umgebung mit den neuen Paketen. `konto.json` wird nicht mitkopiert, darin steht der Fingerabdruck des echten Kontos.
 
 ## Umstieg vom alten auf den neuen Stand (Swing-Modus)
 Am 2026-12-30 einmal geprobt, weil der Live-Bot auf dem Mac genau diesen Weg geht. Der alte Stand (`292a022`) lief gegen das nachgebaute Trading 212, wurde beendet, bekam den neuen Code (`f5f655a`) in denselben Ordner und startete wieder. Danach ein zweiter Neustart, zurück auf den alten Stand und wieder vor.

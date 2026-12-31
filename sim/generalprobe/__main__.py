@@ -3,8 +3,8 @@
     python -m sim.generalprobe --stand HEAD --plan kurz      rund 50 Minuten, geht zu jeder Tageszeit (die Uhr des Bots wird verstellt)
     python -m sim.generalprobe --stand HEAD --plan tag       ein ganzer Handelstag in echter Zeit, morgens vor 9 Uhr starten
                                                              (oder am Abend davor mit --ab 08:50, dann wartet er so lange)
-    python -m sim.generalprobe --von ALT --stand NEU --plan umstieg      rund 35 Minuten: ein Update wie auf dem Server, der Bot hält gerade Stücke
-    (dazu --daten ORDNER: mit einer Kopie von data/ des echten Übungs-Bots und der echten Uhrzeit, rund 12 Minuten)
+    python -m sim.generalprobe --von ALT --stand NEU --plan umstieg      rund 10 Minuten: ein Update wie auf dem Server, der Bot hält gerade Stücke
+    (dazu --daten ORDNER: mit einer Kopie von data/ des echten Übungs-Bots und der echten Uhrzeit, rund 6 Minuten)
 
 Was die Zufallstests nicht prüfen, prüft diese Probe: Programmstart, Dashboard, echte Verbindungen und Zeitgrenzen, der Kursabruf im
 eigenen Prozess, Abbruch und Neustart des Programms. Sie braucht kein Konto und keinen Schlüssel, Trading 212 ist dabei gesperrt.
