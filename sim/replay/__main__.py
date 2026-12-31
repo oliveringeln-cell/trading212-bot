@@ -178,7 +178,7 @@ def befehl_lauf(a) -> int:
 # ---------------------------------------------------------------------------
 def befehl_stoerung(a) -> int:
     art_modul = stoerungen_etf if a.etf else stoerungen
-    arten = a.art.split(",") if a.art else list(art_modul.ARTEN)
+    arten = a.art.split(",") if a.art else list(getattr(art_modul, "STANDARD", art_modul.ARTEN))      # siehe stoerungen_etf.STANDARD
     for x in arten:
         if x not in art_modul.ARTEN:
             raise SystemExit(f"Unbekannte Störung {x}. Möglich: {', '.join(art_modul.ARTEN)}")

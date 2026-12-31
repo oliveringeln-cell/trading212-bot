@@ -17,7 +17,7 @@ from typing import Optional
 import pandas as pd
 
 from sim.replay.broker import ETF, Fill, Order
-from sim.replay.kurse import BERLIN, XETRA_VERZUG_S
+from sim.replay.kurse import BERLIN, NOTENBANK, XETRA_VERZUG_S
 from sim.replay.pruefer import REGELN, Pruefer
 from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Bremse, H1Drittel
 
@@ -84,9 +84,23 @@ class PrueferEtf(Pruefer):
     def einsatz(self) -> float:
         return min(max(float(self.s.get("etf_einsatz_pct", 50.0)), 0.0), 100.0) / 100
 
-    def ziel(self, tag: dt.date) -> float:
-        """Zielanteil für diesen Tag: aus allen Schlusskursen des Nasdaq-100 davor, mal Einsatz."""
-        T, ohne = self.kurse.titel[NASDAQ], self.kurse.ohne_schluss(NASDAQ)
+    def _zweite_quelle_da(self) -> bool:
+        """Hat die US-Notenbank dem Bot heute alle Schlusskurse geliefert? Dann ist eine Lücke bei Yahoo keine Ausrede mehr."""
+        for quelle in NOTENBANK:
+            wann, datum = self.kurse.geliefert.get(quelle, (0.0, dt.date.min))
+            if dt.datetime.fromtimestamp(wann, BERLIN).date() == self._datum() and datum == self._letzter_schluss() and not self.kurse.fehlt.get(quelle):
+                return True
+        return False
+
+    def _letzter_schluss(self) -> dt.date:
+        """Der letzte Handelstag des Nasdaq-100 vor heute."""
+        T = self.kurse.titel[NASDAQ]
+        return dt.date.fromordinal(T.tage[bisect_left(T.tage, self._datum().toordinal()) - 1])
+
+    def ziel(self, tag: dt.date, luecken: bool = True) -> float:
+        """Zielanteil für diesen Tag: aus allen Schlusskursen des Nasdaq-100 davor, mal Einsatz. Tage, die Yahoo gerade nicht zeigt, fehlen darin,
+        außer die Notenbank hat sie geliefert. luecken = False: aus allen, die es gibt."""
+        T, ohne = self.kurse.titel[NASDAQ], self.kurse.ohne_schluss(NASDAQ) if luecken and not self._zweite_quelle_da() else set()
         i = bisect_left(T.tage, tag.toordinal())
         key = (i, self.einsatz, str(self.s.get("etf_taktik")), tuple(sorted(ohne)))
         if key not in self._ziele:
@@ -189,9 +203,8 @@ class PrueferEtf(Pruefer):
             self._neu("kauf_trotz_sperre", self.tk, f"{o.kurz()}: gesperrt wegen „{str(self._lies('order_unklar.json').get('grund'))[:120]}“")
         if self.unerklaert() > max(1e-4, 0.002 * self.bot) and t - self._fremd_seit > 180:
             self._neu("kauf_trotz_fremder_stuecke", self.tk, f"{o.kurz()}: {self.unerklaert():g} Stück hat ein Mensch gekauft und nicht erklärt")
-        T = self.kurse.titel[NASDAQ]
-        letzter = dt.date.fromordinal(T.tage[bisect_left(T.tage, heute.toordinal()) - 1])
-        wann, datum = self.kurse.geliefert.get(NASDAQ, (0.0, dt.date.min))
+        letzter = self._letzter_schluss()
+        datum = max(self.kurse.geliefert.get(quelle, (0.0, dt.date.min))[1] for quelle in (NASDAQ, *NOTENBANK))      # eine Quelle reicht
         if datum < letzter or st.get("tag") != heute.isoformat():
             self._neu("kauf_auf_alten_daten", self.tk, f"{o.kurz()}: letzter Schluss im Kursabruf vom {datum}, vorhanden ist {letzter}, "
                                                        f"Plan vom {st.get('tag')}")

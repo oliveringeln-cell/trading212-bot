@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 from bisect import bisect_left
@@ -21,7 +22,7 @@ import httpx
 import pandas as pd
 
 from sim.replay.broker import ETF, Fill, Order
-from sim.replay.kurse import BERLIN, UNSINN, XETRA_VERZUG_S, lese_tage, oeffne_archiv
+from sim.replay.kurse import BERLIN, NOTENBANK, UNSINN, XETRA_VERZUG_S, lese_tage, oeffne_archiv
 from sim.replay.stoerungen import Stoerer, rng_fuer
 from sim.replay.uhr import UhrSperre
 from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Bremse
@@ -58,6 +59,16 @@ ARTEN = {
     "historie_je_teil": "Orders werden in zwei Teilen ausgeführt, und die Historie zeigt je Teil eine Zeile (ob es das gibt, ist nicht gemessen)",
     "gemischt": "Vier Arten gleichzeitig",
 }
+# Ohne --art sagt der Startwert, welche dieser 30 Arten drankommt (Startwert modulo 30). Deshalb bleibt die Liste, wie sie ist: Sonst löste ein
+# alter Startwert plötzlich etwas anderes aus. Neue Arten kommen in ARTEN dazu, gerechnet werden sie nur mit --art
+STANDARD = list(ARTEN)
+ARTEN |= {
+    "notenbank_aus": "Die US-Notenbank (zweite Quelle für den Nasdaq-100) ist Stunden bis zwei Wochen nicht zu erreichen",
+    "notenbank_spaet": "Der Nasdaq-Schluss von gestern steht bei der Notenbank erst gegen Mittag",
+    "notenbank_falsch": "Einer der letzten 21 Nasdaq-Schlusskurse der Notenbank liegt 0,1 bis 3 % daneben",
+    "schluss_falsch": "Yahoos letzter Nasdaq-Schluss liegt 0,3 bis 10 % daneben",
+}
+_ZWEITE = next(iter(NOTENBANK))            # so heißt die zweite Quelle beim Bot
 _MISCHBAR = ("antwort_verloren", "netz_weg", "zu_viele_anfragen", "serverfehler", "yahoo_aus", "schluss_spaet", "neustart", "kurz_vor_schluss",
              "spaet_sichtbar", "teilausfuehrung", "order_haengt", "boerse_zu", "hand_verkauf", "hand_kauf", "geld_bewegt", "kursluecke",
              "yahoo_unsinn", "platte_voll", "depot_leer")
@@ -124,6 +135,7 @@ class StoererEtf(Stoerer):
         self._faellig_ab: dict[str, float] = {}
         self.platte_bis = self.journal_bis = 0.0              # bis dahin lassen sich Dateien bzw. das Journal nicht schreiben
         self.leer_noch = 0                                    # so viele Abfragen des Depots kommen noch leer zurück
+        self.notenbank_fenster: list[tuple[float, float, str]] = []      # (von, bis, wie): solange antwortet die Notenbank nicht
         super().__init__(replay, konfig)
         self._plane_mensch()
 
@@ -182,9 +194,17 @@ class StoererEtf(Stoerer):
         self.uhr.wecker(ts, los)
 
     # -- Kurse und Börse ------------------------------------------------------
-    def _schluss_weg(self, tag: dt.date, von: float, bis: float, art: str, text: str) -> None:
-        """Yahoo zeigt den Nasdaq-Schluss dieses Tages von `von` bis `bis` nicht."""
-        fehlt = self.kurse.fehlt.setdefault(NASDAQ, set())
+    def _yahoo(self, symbol: str, timeframe: str) -> Optional[str]:
+        """Die Notenbank ist ein anderer Server als Yahoo: Sie hat ihre eigenen Ausfälle, nur ohne Netz sind beide weg."""
+        if symbol != _ZWEITE:
+            return super()._yahoo(symbol, timeframe)
+        if self.uhr.jetzt < self.netz_aus_bis:
+            return "leer"
+        return next((wie for von, bis, wie in self.notenbank_fenster if von <= self.uhr.jetzt < bis), None)
+
+    def _schluss_weg(self, tag: dt.date, von: float, bis: float, art: str, text: str, quelle: str = NASDAQ) -> None:
+        """Yahoo (oder die Notenbank) zeigt den Nasdaq-Schluss dieses Tages von `von` bis `bis` nicht."""
+        fehlt = self.kurse.fehlt.setdefault(quelle, set())
 
         def weg():
             fehlt.add(tag)
@@ -243,6 +263,52 @@ class StoererEtf(Stoerer):
             self._melde("kurs_falsch", f"Yahoo zeigt den ETF bis {self.r.protokoll.uhr_text(bis)} um {(faktor - 1) * 100:+.1f} % falsch", self.tk)
         self.uhr.wecker(max(von, self.uhr.jetzt), an)
         self.uhr.wecker(max(bis, self.uhr.jetzt), lambda: self.kurse.schief.pop(self.sym, None))
+
+    def _plane_notenbank_aus(self) -> None:
+        """Mal fehlt sie nur an einem Morgen, mal länger als fünf Handelstage: Dann muss der Bot es melden."""
+        for _ in range(self.rng.choice([1, 2])):
+            von = max(self.r.kalender.auf[self._tag(self.rng.randint(-3, 0))] + self.rng.uniform(-6, 0.2) * 3600, self.uhr.jetzt)
+            dauer, wie = self.rng.choice([3, 10, 30, 80, 250]) * self.rng.uniform(0.5, 1.5) * 3600, self.rng.choice(["haengt", "leer"])
+            self.notenbank_fenster.append((von, von + dauer, wie))
+            self.uhr.wecker(von, lambda bis=von + dauer: self._melde("notenbank_aus", "Die US-Notenbank ist nicht zu erreichen bis "
+                                                                     + self.r.protokoll.uhr_text(bis)))
+
+    def _plane_notenbank_spaet(self) -> None:
+        K, us = self.r.kalender, self.kurse.kalender
+        for t in K.tage:
+            if self.uhr.jetzt <= K.auf[t] <= self.r.ende and (t == self._tag() or self.rng.random() < 0.5):
+                letzter = us.tage[bisect_left(us.tage, t) - 1]
+                self._schluss_weg(dt.date.fromordinal(letzter), us.zu[letzter], K.auf[t] + self.rng.uniform(1, 6) * 3600, "notenbank_spaet",
+                                  f"Die US-Notenbank zeigt den Nasdaq-Schluss vom {dt.date.fromordinal(letzter)} erst um ", _ZWEITE)
+
+    def _falscher_schluss(self, quelle: str, tag: dt.date, faktor: float, von: float, bis: float, art: str) -> None:
+        """In dieser Quelle liegt der Nasdaq-Schluss dieses Tages von `von` bis `bis` um diesen Faktor daneben."""
+        falsch = self.kurse.falsch.setdefault(quelle, {})
+
+        def an():
+            falsch[tag] = faktor
+            self._melde(art, f"{'Die US-Notenbank' if quelle == _ZWEITE else 'Yahoo'} zeigt den Nasdaq-Schluss vom {tag} um {(faktor - 1) * 100:+.2f} % "
+                             f"falsch, bis {self.r.protokoll.uhr_text(bis)}")
+        self.uhr.wecker(max(von, self.uhr.jetzt), an)
+        self.uhr.wecker(max(bis, self.uhr.jetzt), lambda: falsch.pop(tag, None))
+
+    def _plane_notenbank_falsch(self) -> None:
+        """Der Fehler steht dort oft schon vor dem ersten Kauf und bleibt bis zu fünf Tage nach der zweiten Umschichtung stehen."""
+        K, us = self.r.kalender, self.kurse.kalender
+        tag = us.tage[bisect_left(us.tage, self._tag()) - self.rng.randint(1, 21)]
+        faktor = 1 + self.rng.choice([-1, 1]) * self.rng.uniform(0.001, 0.03)
+        self._falscher_schluss(_ZWEITE, dt.date.fromordinal(tag), faktor, us.zu[tag], K.auf[self._tag(self.rng.randint(0, 5))] + 14 * 3600, "notenbank_falsch")
+
+    def _plane_schluss_falsch(self) -> None:
+        """Kleine Fehler sind so häufig wie große. Mal berichtigt Yahoo ihn noch am selben Tag, mal erst nach einigen Tagen."""
+        K, us = self.r.kalender, self.kurse.kalender
+        for t in K.tage:
+            if not self.uhr.jetzt <= K.auf[t] <= self.r.ende or t != self._tag() and self.rng.random() < 0.7:
+                continue
+            letzter = us.tage[bisect_left(us.tage, t) - 1]
+            faktor = 1 + self.rng.choice([-1, 1]) * math.exp(self.rng.uniform(math.log(0.003), math.log(0.1)))
+            dauer = self.rng.uniform(0.3, 9) + (0 if self.rng.random() < 0.6 else 24 * self.rng.randint(1, 6))
+            self._falscher_schluss(NASDAQ, dt.date.fromordinal(letzter), faktor, us.zu[letzter], K.auf[t] + dauer * 3600, "schluss_falsch")
 
     def _plane_boerse_zu(self) -> None:
         tag = self._tag() if self.rng.random() < 0.7 else self._tag(self.rng.choice([-1, 1]))
