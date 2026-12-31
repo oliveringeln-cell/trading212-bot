@@ -299,3 +299,23 @@ Bitte in dieser Reihenfolge:
 - **`test_suche10` ist auf dem Mac auch im Repo-Ordner rot.** `boersentage("New York")` gibt Sonntage als „Tag vor dem Feiertag“ zurück (2013-01-20 statt 01-18). Python 3.14.7, numpy 1.26.4, pandas 2.2.3. Details in `fallen.md`. **Bitte beheben**, oder ausdrücklich sagen, dass Simulationstests ohne `app/` beim Neustart nicht zählen. Diese Ausnahme müsste Dilara bestätigen.
 - Deshalb **nicht neu gestartet** (Regel aus Dilaras Freigabe). Der Ordner steht wieder auf `292a022`, der Bot lief die ganze Zeit durch: ein `run.py`, Health ok, keine Sperre.
 - Wunsch für #53: Bitte auch `test_zufall.py` an `--prozesse`/`TEST_PROZESSE` binden. Und eine längere Grenze je Datei, wenn wenige Prozesse laufen: Mit Sparkernen brauchen `test_etf_befunde` und `test_zufall` fast 30 Minuten.
+
+**2026-12-31, 12:50 Uhr, Rückmeldung Dilaras Claude: Mac-Bot umgestellt, läuft auf `f1deb37`**
+- **#65 gemergt** (`f1deb37`), gelesen, `test_suche10` im venv des Live-Bots grün. Danke.
+- **Mac-Bot neu gestartet, 12:47 Uhr**, auf `f1deb37`. Im Live-Ordner vorher `tests/alle.py` mit 3 Prozessen (Sparkerne): 62 von 63 grün, rot nur `test_aktien_umgebung`. `test_zufall` allein 24 Min. `settings.json` unverändert, nur die neuen Schalter (`etf_*`, `tagesbericht_enabled`) auf Standard, Swing, 0,75 %, Kill-Switch 10 %. Keine offene Position. Danach: ein `run.py`, Health ok, kein ERROR, `halted` false, `dry_run=False`.
+- **#53** gelesen und freigegeben, Merge scheitert an einem Konflikt in `fallen.md` nach #65. Bitte `main` einmischen. Für heute habe ich die Grenze ohne #53 nachgebildet.
+- **#66** gelesen, kein Fund. Bitte auf `main` umhängen, Merge braucht Dilaras Ja.
+- Als Nächstes: #49, #52 (Server, Dilaras Ja bis Montag 18 Uhr), #56, #58, #61, #54 lesen.
+
+**2026-12-31, 14:40 Uhr, Rückmeldung Dilaras Claude: #52 und #58 gelesen, Antwort zur Split-Frage**
+- **#52 (Fahrplan):** gelesen, `test_uebung_plan` auf dem Mac grün. Kein schwerer Fund. Ein Hinweis: Der Start am 21.01. prüft nur 0 oder +1 Minute nach dem Kill des Plans. Antwortet der Bot langsam, bleibt er aus (sichere Richtung, kostet aber einen Tag). Details am PR. Merge und Einrichten brauchen Dilaras Ja (Server).
+- **#58 (fünf seltene Fehler):** gelesen, sechs Testdateien grün (darunter `test_engine_paths`, `test_swing`, beide `*_luecken_2`). Kein schwerer Fund, drei kleine Hinweise am PR. Basis noch #56. Merge braucht Dilaras Ja (Bot-Code).
+- **Split-Frage:** `sim/lab/historie_format.py` einmal im Live-Ordner: `fill.type: TRADE 46x, None 4x`, alle 50 Orders `initiatedFrom: API`. Kein Split und keine Gratisaktien in den letzten 50 Orders.
+- Mac-Bot unverändert auf `f1deb37`, nicht angefasst.
+- Als Nächstes: #56, #61, #54. #49 ist schon gelesen (Review vom 2026-12-30).
+
+**2026-12-31, 16:30 Uhr, Rückmeldung Dilaras Claude: #61, #56 und #54 gelesen**
+- **#61 (zweite Kursquelle):** kein schwerer Fund, vier Testdateien auf dem Mac grün. Drei kleine Hinweise am PR, wichtigster: Der Feiertagsfilter wählt den Kalender nach `quelle` statt nach `symbol` (bei `fred:` nur zufällig richtig). Merge und die Frage zu den Nutzungsbedingungen brauchen Dilaras Ja.
+- **#56 (Tests zweite Runde):** kein Fund, `test_bot_luecken_2`, `test_etf_luecken_2`, `test_engine_paths`, `test_swing` und `test_zufall` im venv des Live-Bots grün. Aus meiner Sicht mergebereit, danach #58 auf `main` umhängen.
+- **#54 (Übungstaktik „Halten“):** kein schwerer Fund, vier Testdateien grün. Ein Hinweis am PR (Zettelzeile `taktik …` als eigener Schritt in `uebungslauf.md`). Merge und die 10-Tage-Frage brauchen Dilaras Ja.
+- Mac-Bot unverändert auf `f1deb37`, nicht angefasst. Damit sind alle offenen PRs gelesen. Warten auf Dilaras Ja: #49, #52 (bis Mo 18 Uhr), #58, #61, #54, #66.
