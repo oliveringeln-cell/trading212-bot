@@ -1,0 +1,45 @@
+# Dienst für den echten Bot (ECHTES GELD). Eingerichtet von server/echtbot.sh, nicht von Hand kopieren.
+[Unit]
+Description=Trading-212-Bot im echten Konto (ECHTES GELD)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# Eigener Benutzer: Unter „tradebot“ läuft auch die Papier-Simulation, die sich ihren Code selbst von GitHub holt.
+User=tradebot-echt
+Group=tradebot-echt
+WorkingDirectory=/opt/tradebot-echt/bot
+# Beide Dateien darf nur root lesen. systemd liest sie und gibt den Inhalt an den Bot weiter, sonst an niemanden.
+# Was darin steht, gilt mehr als die Environment-Zeilen darunter. Deshalb sieht pruefe_echt.py Adresse und Port noch einmal nach.
+EnvironmentFile=/etc/tradebot-echt/schluessel.env
+EnvironmentFile=/etc/tradebot-echt/dashboard.env
+Environment=DASHBOARD_HOST=127.0.0.1 DASHBOARD_PORT=8011
+Environment=PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8 XDG_CACHE_HOME=/var/cache/tradebot-echt
+CacheDirectory=tradebot-echt
+CacheDirectoryMode=0700
+ExecStartPre=/opt/tradebot-echt/pakete/aktuell/bin/python server/pruefe_echt.py
+ExecStart=/opt/tradebot-echt/pakete/aktuell/bin/python run.py
+
+# Nach jedem Ende neu starten: erst nach 15 s, bei Dauerfehlern in immer größeren Abständen bis 10 Minuten.
+Restart=always
+RestartSec=15
+RestartSteps=6
+RestartMaxDelaySec=600
+# Beim Stoppen wartet der Bot bis zu 50 s, bis eine laufende Order fertig und gebucht ist (BotEngine.herunterfahren).
+# Ist er nach 90 s immer noch da, wird er hart beendet. Der nächste Start sieht dann nach, was aus der Order wurde.
+KillMode=mixed
+TimeoutStopSec=90
+
+# Der Bot darf nur nach data/ schreiben. Sein Code und seine Einstellungen gehören root: Er kann sich nicht selbst scharf schalten.
+ProtectSystem=strict
+ReadWritePaths=/opt/tradebot-echt/bot/data
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+MemoryMax=1200M
+
+[Install]
+WantedBy=multi-user.target

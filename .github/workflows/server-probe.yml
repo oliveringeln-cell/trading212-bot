@@ -1,17 +1,26 @@
-# Spielt server/uebungsbot.sh auf einem Wegwerf-Rechner durch, der wie der Server aussieht. Nur wenn sich dort etwas ändert.
+# Spielt die Skripte in server/ auf Wegwerf-Rechnern durch, die wie der Server aussehen. Nur wenn sich dort etwas ändert.
 # Kein Schlüssel, kein Konto, kein Zugriff auf den echten Server.
+# Von Hand:  gh workflow run server-probe.yml --ref ZWEIG            alle drei
+#            gh workflow run server-probe.yml --ref ZWEIG -f nur=echtbot
 name: Server-Probe
 
 on:
   pull_request:
     paths: ["server/**", ".github/workflows/server-probe.yml"]
   workflow_dispatch:
+    inputs:
+      nur:
+        description: "Welche Probe?"
+        type: choice
+        options: [alle, probe, echtbot, echtbot-fehler]
+        default: alle
 
 permissions:
   contents: read
 
 jobs:
-  probe:
+  probe:                      # der Übungs-Bot (Spielgeld)
+    if: ${{ !inputs.nur || inputs.nur == 'alle' || inputs.nur == 'probe' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -19,3 +28,23 @@ jobs:
         with:
           fetch-depth: 0
       - run: bash server/probe.sh
+
+  echtbot:                    # der echte Bot, mit einem nachgebauten Konto
+    if: ${{ !inputs.nur || inputs.nur == 'alle' || inputs.nur == 'echtbot' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: bash server/probe_echt.sh
+
+  echtbot-fehler:             # findet die Probe eingebaute Fehler?
+    if: ${{ !inputs.nur || inputs.nur == 'alle' || inputs.nur == 'echtbot-fehler' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: bash server/probe_echt.sh fehler

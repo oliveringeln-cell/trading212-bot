@@ -1,0 +1,109 @@
+# Teil von probe_echt.sh (dort: „fehler“), nicht allein starten.
+#
+# Prüft die Probe selbst: Nimmt echtbot.sh und seinen Helfern eine Kontrolle nach der anderen weg und lässt den Fall laufen, der das merken
+# muss. Bleibt er grün, hat die Probe eine Lücke. Dass alle Fälle ohne eingebauten Fehler grün sind, zeigt der andere Lauf (probe_echt.sh).
+
+einrichten test_swing
+mkdir -p $W/fehler
+gefunden=0
+uebersehen=()
+
+fehler() {              # $1 = was fehlt, $2 = Datei in server/, $3 = Fall, $4 = daran merkt er es, $5 = Text im Original, $6 = was stattdessen da steht
+  local aus
+  python3 - "$HIER/server/$2" "$W/fehler/$2" "$5" "$6" <<'EOF'
+import pathlib, sys
+von, nach, alt, neu = sys.argv[1:]
+text = pathlib.Path(von).read_text(encoding="utf-8")
+assert text.count(alt) == 1, f"{alt!r} steht {text.count(alt)}-mal in {von}"
+pathlib.Path(nach).write_text(text.replace(alt, neu), encoding="utf-8")
+EOF
+  case "$2" in *.sh) bash -n "$W/fehler/$2" ;; *.py) python3 -c 'import sys; compile(open(sys.argv[1]).read(), "x", "exec")' "$W/fehler/$2" ;; esac      # der Fehler soll etwas weglassen, nicht alles
+  if aus=$(EINBAU=$2 bash "$PROBE" fall "$3" 2>&1); then
+    uebersehen+=("$1 ($3 blieb grün)"); echo "$(date +%H:%M:%S) NICHT GEFUNDEN: $1"
+  elif ! grep -qF -- "$4" <<<"$aus"; then
+    uebersehen+=("$1 ($3 scheiterte an etwas anderem)"); echo "$(date +%H:%M:%S) ANDERER GRUND: $1"; tail -25 <<<"$aus"
+  else
+    gefunden=$((gefunden + 1)); echo "$(date +%H:%M:%S) gefunden: $1"; echo "            $3 sagt: $(grep -F -- "$4" <<<"$aus" | tail -1 | cut -c1-160)"
+  fi
+}
+
+schritt "Schlüssel"
+fehler "Ein Zugang zum Übungskonto wird nicht erkannt" pruefe_echt.py p_schluessel_falsch "erwartet: T212_ENVIRONMENT ist nicht live" \
+  'm.append(f"{name} ist nicht {soll}")' 'pass'
+fehler "Doppelte Zeilen fallen nicht auf" pruefe_echt.py p_schluessel_falsch "HÄTTE SCHEITERN MÜSSEN: bot schluessel" \
+  'm.append(f"{name} steht mehrfach darin")' 'pass'
+fehler "Zeilen, die nicht dazugehören, fallen nicht auf" pruefe_echt.py p_schluessel_falsch "HÄTTE SCHEITERN MÜSSEN: bot schluessel" \
+  'm.append(f"Zeile {nr} gehört' 'str(f"Zeile {nr} gehört'
+fehler "Derselbe Schlüssel wie bei einem anderen Bot" echtbot.sh p_schluessel_doppelt "HÄTTE SCHEITERN MÜSSEN: bot schluessel" \
+  'stop "$name steht auch in' ': "$name steht auch in'
+fehler "Die Schlüsseldatei dürfen alle lesen" echtbot.sh p_schluessel_gut "FEHLT: test 644 root root" \
+  'install -m 600 -o root -g root /dev/stdin "$SCHLUESSEL.neu"' 'install -m 644 -o root -g root /dev/stdin "$SCHLUESSEL.neu"'
+fehler "Der Schlüssel steht in der Prozessliste" echtbot.sh p_geheim "SCHLÜSSEL ODER PASSWORT IN ps.txt" \
+  'helfer echt_konto.py "$@" < "$SCHLUESSEL"' 'helfer echt_konto.py "$@" "$(cat "$SCHLUESSEL")" < "$SCHLUESSEL"'
+fehler "Keine Warnung ohne PUSH_URL" echtbot.sh p_schluessel_gut "erwartet: WARNUNG: PUSH_URL fehlt" \
+  'sag "WARNUNG: PUSH_URL fehlt' ': "WARNUNG: PUSH_URL fehlt'
+
+schritt "Starten"
+fehler "Der Port ist belegt" echtbot.sh p_port "erwartet: Port 8011 ist belegt" \
+  'stop "Port $PORT ist belegt' ': "Port $PORT ist belegt'
+fehler "Das Passwort des Dashboards geht an ein fremdes Programm" echtbot.sh p_port "FEHLT: test ! -e /tmp/probe-echt/fremd.txt" \
+  '[ "$pid" != 0 ] && [[ $(ss -Hltnp "sport = :$PORT") == *"pid=$pid,"* ]]' 'true'
+fehler "„starten“ lässt den Bot scharf" echtbot.sh p_start_entwaffnet "FEHLT: test true = false" \
+  $'  push_da\n  entwaffnen\n' $'  push_da\n'
+fehler "Nach einem gescheiterten Start bleibt der Dienst an" echtbot.sh p_start_gestoert "FEHLT: test acti" \
+  $'    systemctl disable --quiet --now "$DIENST"\n    stop "Der Bot läuft nicht sauber' $'    stop "Der Bot läuft nicht sauber'
+
+schritt "Die Kontrolle vor jedem Start"
+fehler "Der Einsatz liegt über der Grenze" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: der Einsatz ist 50 %" \
+  'm.append(f"der Einsatz ist' 'str(f"der Einsatz ist'
+fehler "Eine Übungstaktik" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: etf_taktik ist" \
+  'm.append(f"etf_taktik ist' 'str(f"etf_taktik ist'
+fehler "Der Not-Aus ist aus" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: der Not-Aus steht auf 0 %" \
+  'm.append(f"der Not-Aus steht auf' 'str(f"der Not-Aus steht auf'
+fehler "Der Bot könnte seine Grenze selbst ändern" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: könnte jemand anderes als root" \
+  'return s.st_uid == 0 and not s.st_mode & 0o022' 'return True'
+
+schritt "Scharf schalten"
+fehler "Ohne Dilaras Ja" echtbot.sh p_scharf "HÄTTE SCHEITERN MÜSSEN: bot scharf 10" \
+  'stop "Das schaltet den Handel' ': "Das schaltet den Handel'
+fehler "Mehr als vereinbart" echtbot.sh p_scharf_worte "erwartet: Vereinbart sind höchstens 10 %" \
+  'stop "Vereinbart sind höchstens' ': "Vereinbart sind höchstens'
+fehler "Ohne die Frage nach dem Mac" echtbot.sh p_scharf_worte "HÄTTE SCHEITERN MÜSSEN: bot scharf 10 DILARA" \
+  'stop "Nie zwei Bots auf einem Konto. Ist' ': "Nie zwei Bots auf einem Konto. Ist'
+fehler "Ungeklärte Stücke im Depot" echt_konto.py p_stuecke_fremd "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
+  'nein.append(f"Im Depot ist ungeklärt' 'str(f"Im Depot ist ungeklärt'
+fehler "Ein anderes Programm handelt mit" echt_konto.py p_zweiter_bot "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
+  'nein.append(f"Ein ANDERES Programm' 'str(f"Ein ANDERES Programm'
+fehler "Eine Order ohne Absender zählt als die eines Menschen" echt_konto.py p_wer_war_das "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
+  'not in eigene and not von_mensch(o)]' 'not in eigene and von_mensch(o) is False]'
+fehler "Mehr als 10 % in der ersten Woche" echtbot.sh p_grenze "HÄTTE SCHEITERN MÜSSEN: bot grenze 11" \
+  'stop "Die erste Woche gelten höchstens 10 %. Sie begann' ': "Die erste Woche gelten höchstens 10 %. Sie begann'
+fehler "Zwei Befehle zugleich" echtbot.sh p_schloss "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
+  'flock -n 9 || stop' 'true || stop'
+
+schritt "Neue Fassung"
+fehler "Sie lief nicht beim Übungs-Bot" echtbot.sh p_fassung "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
+  'TAGE=7 ' 'TAGE=0 '
+fehler "Sie ist nicht gemergt" echtbot.sh p_fassung "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
+  'stop "Commit $1 steht nicht in main' ': "Commit $1 steht nicht in main'
+fehler "Jemand hat von Hand etwas geändert" echtbot.sh p_update_rot "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
+  'stop "In $ZIEL wurden Dateien von Hand geändert' ': "In $ZIEL wurden Dateien von Hand geändert'
+fehler "Sie startet nicht, und es geht nicht zurück" echtbot.sh p_update_kaputt "erwartet: Zurückgenommen. Es läuft wieder" \
+  'still umschalten "$alt" "$alte_pakete" || stop' 'true || stop'
+fehler "Die Verbindung reißt ab, und das Skript stirbt mit" echtbot.sh p_abriss "FEHLT: test" \
+  $'Sonst bliebe der Bot aus.\n  trap \'\' HUP INT TERM PIPE\n' $'Sonst bliebe der Bot aus.\n'
+fehler "Was im zweiten Fenster gestoppt wurde, startet im ersten wieder" echtbot.sh p_zweites_fenster "FEHLT: test active disabled" \
+  'systemctl is-enabled --quiet "$DIENST" ||' 'true ||'
+
+schritt "Notfall und Ausgabe"
+fehler "Kein Ersatz, wenn der Bot hängt" echtbot.sh p_haengt "FEHLT: test SXRVd_EQ 6 TUI1d_EQ 6.1" \
+  'ergebnis=0; frage_konto notverkauf || ergebnis=$?' 'ergebnis=0'
+fehler "Der Notverkauf verkauft auch Stücke eines Menschen" echt_status.py p_verkauf "FEHLT: test" \
+  '{"liquidate_all": False}' '{"liquidate_all": True}'
+fehler "Eine Stückzahl steht im Status" echt_status.py p_stuecke_etf "GEHEIM: In dieser Ausgabe" \
+  'print("Letzter Fehler:", ohne_zahlen(antwort["last_error"]))' 'print("Letzter Fehler:", antwort["last_error"])'
+
+echo
+echo "Eingebaut: $((gefunden + ${#uebersehen[@]})), gefunden: $gefunden"
+if [ ${#uebersehen[@]} != 0 ]; then printf 'LÜCKE: %s\n' "${uebersehen[@]}"; exit 1; fi
+echo "JEDER FEHLER GEFUNDEN"
