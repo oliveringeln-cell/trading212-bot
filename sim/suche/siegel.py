@@ -20,6 +20,7 @@ from sim.suche.bausteine import kurz, schluessel
 
 ORDNER = Path(__file__).resolve().parent / "siegel"
 _AUSGESTELLT: set[int] = set()
+GITHUB = "github.com"                       # dorthin muss „origin“ zeigen. Ein Ordner auf dem eigenen Rechner beweist nichts
 
 
 class SiegelFehler(RuntimeError):
@@ -81,20 +82,25 @@ def _committet(p: Path) -> bool:
 
 
 def _auf_github(p: Path) -> bool:
-    """Genau diese Fassung der Datei liegt im selben Zweig auch auf GitHub. Antwortet GitHub nicht, gilt das als Nein."""
-    still = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")          # nie nach einem Passwort fragen und darauf warten
+    """Was gerade auf der Platte liegt, steht Zeichen für Zeichen auch im Zweig auf GitHub. Antwortet GitHub nicht, gilt das als Nein.
+    Verglichen wird der Inhalt, nicht der Commit: Änderungen kann man vor git verstecken (skip-worktree)."""
+    still = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="")      # nie nach einem Passwort fragen, auch nicht im Fenster
 
     def git(*a):
-        r = subprocess.run(["git", *a], cwd=p.parent, capture_output=True, text=True, timeout=60, env=still)
+        # Schweigt GitHub 30 Sekunden lang, gibt git selbst auf. `timeout` allein reicht unter Windows nicht: Es beendet nur git, nicht dessen Helfer.
+        r = subprocess.run(["git", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30", *a],
+                           cwd=p.parent, capture_output=True, encoding="utf-8", timeout=90, env=still)
         return r.stdout.strip() if r.returncode == 0 else None
     try:
-        zweig = git("symbolic-ref", "--short", "HEAD")
-        if not zweig or git("fetch", "--quiet", "origin", f"refs/heads/{zweig}") is None:     # ohne Zweig, Zweig dort unbekannt, kein Netz
+        zweig = git("symbolic-ref", "HEAD")                                             # refs/heads/<Name>, nichts bei losgelöstem Stand
+        if not zweig or GITHUB not in (git("remote", "get-url", "origin") or ""):
             return False
-        hier, dort = (git("rev-parse", "--verify", "--quiet", f"{stand}:./{p.name}") for stand in ("HEAD", "FETCH_HEAD"))
-    except (OSError, subprocess.TimeoutExpired):
+        zweig = git("config", f"branch.{zweig.removeprefix('refs/heads/')}.merge") or zweig      # der Zweig kann auf GitHub anders heißen
+        if git("fetch", "--quiet", "origin", zweig) is None:                            # Zweig dort unbekannt oder kein Netz
+            return False
+        return git("cat-file", "blob", f"FETCH_HEAD:./{p.name}") == p.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return False
-    return hier is not None and hier == dort
 
 
 def oeffnen(familie: str, rechne, git_pruefen: bool = True) -> dict:

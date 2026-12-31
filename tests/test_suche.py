@@ -351,7 +351,7 @@ except ZeroDivisionError:
 assert abgelehnt(siegel.oeffnen, "kaputt", rechne, git_pruefen=False)                       # auch nach einem Absturz kein zweiter Versuch
 
 
-# Der Commit allein reicht nicht: Genau diese Fassung muss auf GitHub liegen. „GitHub“ ist hier ein leerer Ordner nebenan.
+# Der Commit allein reicht nicht: Genau dieser Inhalt muss auf GitHub liegen. „GitHub“ ist hier ein leerer Ordner nebenan.
 def git(*a, wo=None):
     subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", *a],
                    cwd=wo or KOPIE, check=True, capture_output=True, text=True)
@@ -371,7 +371,8 @@ git("init", "--quiet", "--bare", str(GITHUB), wo=TMP)
 git("init", "--quiet", str(KOPIE), wo=TMP)
 git("checkout", "--quiet", "-b", "suche")
 git("remote", "add", "origin", str(GITHUB))
-siegel.ORDNER, vorher = KOPIE / "siegel", siegel.ORDNER
+vorher = siegel.ORDNER, siegel.GITHUB
+siegel.ORDNER, siegel.GITHUB = KOPIE / "siegel", GITHUB.name
 datei = siegel.festschreiben("github", e["bester"], gut)
 assert "noch nicht committet" in grund()
 git("add", "."), git("commit", "--quiet", "-m", "festgeschrieben")
@@ -386,11 +387,41 @@ assert "nicht auf GitHub" in grund()                                            
 git("checkout", "--quiet", "--detach", "suche")
 assert "nicht auf GitHub" in grund()                                                        # gar kein Zweig
 git("checkout", "--quiet", "suche")
+git("fetch", "--quiet", "origin", "suche")                                                  # der letzte Abruf passt noch ...
 GITHUB.rename(WEG)
-assert "nicht auf GitHub" in grund() and "github" not in gesehen and siegel.lies("github")["geoeffnet"] is None      # keine Antwort heißt nein
+assert "nicht auf GitHub" in grund()                                                        # ... aber keine Antwort heißt nein
 WEG.rename(GITHUB)
+echt = subprocess.run
+
+
+def haengt(befehl, **k):
+    if "fetch" in befehl:
+        raise subprocess.TimeoutExpired(befehl, 90)
+    return echt(befehl, **k)
+
+
+subprocess.run = haengt
+assert "nicht auf GitHub" in grund()                                                        # GitHub antwortet nicht rechtzeitig: nein
+subprocess.run = echt
+siegel.GITHUB = "github.com"
+assert "nicht auf GitHub" in grund()                                                        # „origin“ ist nur ein Ordner auf diesem Rechner
+siegel.GITHUB = GITHUB.name
+richtig = datei.read_bytes()
+git("update-index", "--skip-worktree", "siegel/github.json")
+datei.write_bytes(richtig.replace(b'"varianten": 9', b'"varianten": 7'))
+assert siegel._committet(datei) and "nicht auf GitHub" in grund()                           # Änderung vor git versteckt
+datei.write_bytes(richtig)
+git("update-index", "--no-skip-worktree", "siegel/github.json")
+assert "github" not in gesehen and siegel.lies("github")["geoeffnet"] is None
+git("tag", "suche")
+assert siegel._auf_github(datei)                                                            # ein Kennzeichen mit dem Namen des Zweigs stört nicht
+git("checkout", "--quiet", "-b", "hier-anders", "--track", "origin/suche")
+assert siegel._auf_github(datei)                                                            # der Zweig darf auf GitHub anders heißen
+git("checkout", "--quiet", "-b", "prüfung-Á")
+git("push", "--quiet", "origin", "prüfung-Á")
+assert siegel._auf_github(datei)                                                            # Umlaute im Namen
 assert grund() == "" and gesehen.count("github") == 1 and "schon geöffnet" in grund()       # alles beisammen: geht auf, genau einmal
-siegel.ORDNER = vorher
+siegel.ORDNER, siegel.GITHUB = vorher
 print("OK 10: Siegel öffnet nur mit bestandenen Gates, p <= 5 % und genau der Fassung, die auf GitHub liegt, und nur einmal")
 
 # ------------------------------------------------------------------ 11 Bericht: spätere Ausführung, Hebel-Nachbau, ganzer Text
