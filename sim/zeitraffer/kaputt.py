@@ -6,6 +6,7 @@ es zum Beispiel egal, ob die Bremse fehlt. Nur Läufe, in denen der Fehler wirkt
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import importlib
 from datetime import time
 from unittest import mock
@@ -23,6 +24,18 @@ def _um(klasse, name: str, neu):
     echt = getattr(klasse, name)
     with mock.patch.object(klasse, name, lambda self, *a, **k: neu(echt, self, *a, **k)):
         yield
+
+
+def _stumm(lauf, wort: str):
+    """Meldungen mit diesem Wort in der Überschrift verschwinden."""
+    be = lauf.m.bot_engine
+    echt = be.notify
+
+    def notify(titel: str, *rest, **mehr):
+        if wort not in titel:
+            return echt(titel, *rest, **mehr)
+        lauf.wirkt("nicht gemeldet")
+    return mock.patch.object(be, "notify", notify)
 
 
 def _einmal(lauf, ab_tag: int):
@@ -63,11 +76,30 @@ def meldung_fehlt(lauf):
 
 def handverkauf_verschwiegen(lauf):
     """Er bucht den Verkauf des Menschen richtig, meldet ihn aber nicht. Nur in der Tagesmeldung am Abend steht etwas von einer Sperre."""
-    def melden(echt, self, art, titel, *rest):
-        if "von Hand verkauft" not in titel:
-            return echt(self, art, titel, *rest)
-        lauf.wirkt("nicht gemeldet")
-    return [_um(_app("etf_modus").EtfModus, "_melden", melden)]
+    return [_stumm(lauf, "von Hand verkauft")]
+
+
+def netzausfall_verschwiegen(lauf):
+    """Er erreicht Trading 212 eine halbe Stunde lang nicht und sagt es niemandem."""
+    return [_stumm(lauf, "API-Fehler")]
+
+
+def kill_verschwiegen(lauf):
+    """Der Kill-Switch verkauft alles, aber die Meldung dazu kommt nie an."""
+    return [_stumm(lauf, "KILL-SWITCH")]
+
+
+def anteil_geschoent(lauf):
+    """In der Tagesmeldung steht als Anteil immer genau das Ziel, auch wenn er weit daneben liegt."""
+    def stand(echt, self, *rest):
+        aus = echt(self, *rest)
+        for e in aus["etfs"]:
+            if None not in (e["ziel_pct"], e["ist_pct"]):
+                if lauf.handelstag() >= 1 and lauf.berlin().time() >= time(17, 45) and abs(e["ziel_pct"] - e["ist_pct"]) > 3:
+                    lauf.wirkt("falscher Anteil gemeldet")
+                e["ist_pct"] = e["ziel_pct"]
+        return aus
+    return [_um(_app("etf_modus").EtfModus, "stand", stand)]
 
 
 def steht_still(lauf):
@@ -185,6 +217,16 @@ def kauft_zu_wenig(lauf):
     return [_um(_app("etf_modus").EtfModus, "_order", order)]
 
 
+def kapital_zu_gross(lauf):
+    """Er hält den Wert des ganzen Kontos für freies Geld und zählt seine Stücke damit doppelt. Er kauft zu viel und meldet einen zu kleinen Anteil."""
+    def kontostand(echt, self):
+        konto = echt(self)
+        if lauf.handelstag() >= 1 and konto.total - konto.free > 0.2 * konto.total:
+            lauf.wirkt("Kapital zu groß")
+        return dataclasses.replace(konto, free=konto.total)
+    return [_um(lauf.m.trading212_client.Trading212Client, "get_account_cash", kontostand)]
+
+
 def verkauft_nie(lauf):
     """Steht ein Verkauf an, hakt er ihn ab, ohne etwas zu senden."""
     def order(echt, self, art, *rest, **mehr):
@@ -294,6 +336,26 @@ def kill_laesst_liegen(lauf):
     return [_um(_app("etf_modus").EtfModus, "_not_bestand", bestand)]
 
 
+def startet_nicht(lauf):
+    """Nach dem Kill-Switch hilft der Knopf „Start“ nichts: Es kommt kein Fehler, aber der Handel läuft auch nicht."""
+    def start(echt, self, *rest, **mehr):
+        if "Kill-Switch" not in lauf.passiert:
+            return echt(self, *rest, **mehr)
+        lauf.wirkt("nicht gestartet")
+    return [_um(lauf.m.bot_engine.BotEngine, "start", start)]
+
+
+def sperre_bleibt(lauf):
+    """Nach dem Verkauf eines Menschen hilft die Freigabe nichts: Er sperrt seine Käufe jeden Morgen gleich wieder."""
+    def freigabe_fehlt(echt, self, settings):
+        offen, fehlt = dict(self.st.get("freigabe") or {}), echt(self, settings)
+        if offen and not fehlt:
+            lauf.wirkt("wieder gesperrt")
+            self.st["freigabe"] = {tk: [text, False] for tk, (text, _) in offen.items()}      # so, als hätte die Sperre nie in der Datei gestanden
+        return bool(offen)
+    return [_um(_app("etf_modus").EtfModus, "_freigabe_fehlt", freigabe_fehlt)]
+
+
 def kauft_sofort_zurueck(lauf):
     """Hat ein Mensch verkauft, bucht und meldet er das richtig, wartet aber auf keine Freigabe, sondern kauft gleich wieder."""
     tag = []
@@ -306,9 +368,10 @@ def kauft_sofort_zurueck(lauf):
 
 
 FEHLER = {f.__name__: f for f in (
-    meldung_fehlt, handverkauf_verschwiegen, steht_still, thread_tot, menge_falsch_gebucht, doppelt_gebucht, kurs_falsch_gebucht, order_vergessen,
-    sendet_doppelt, zweite_order, kauft_zu_wenig, verkauft_nie, handelt_spaet, ohne_bremse, alter_schluss, einsatz_ignoriert, bleibt_beim_halten,
-    kauft_nach_kill, kill_laesst_liegen, kauft_sofort_zurueck)}
+    meldung_fehlt, handverkauf_verschwiegen, netzausfall_verschwiegen, kill_verschwiegen, anteil_geschoent, steht_still, thread_tot,
+    menge_falsch_gebucht, doppelt_gebucht, kurs_falsch_gebucht, order_vergessen, sendet_doppelt, zweite_order, kauft_zu_wenig, kapital_zu_gross,
+    verkauft_nie, handelt_spaet, ohne_bremse, alter_schluss, einsatz_ignoriert, bleibt_beim_halten, kauft_nach_kill, kill_laesst_liegen, startet_nicht,
+    sperre_bleibt, kauft_sofort_zurueck)}
 
 
 @contextlib.contextmanager

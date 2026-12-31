@@ -63,7 +63,7 @@ class Auftrag:
     plan: str = "echt"          # siehe fahrplan.PLAENE
     kaputt: str = ""            # eingebauter Fehler, siehe kaputt.py. Leer = der Bot, wie er ist
     startwert: int = 0          # für alles Zufällige: Kurse innerhalb eines Tages, Sekunde des Abwürgens, Uhrzeit des Menschen
-    spanne_bp: float = 2.6      # Geld gegen Brief, gemessen am 2026-12-30 im Übungskonto
+    spanne_bp: float = 2.6      # Geld gegen Brief, gemessen am 2026-12-30 an Xetra (aufgaben.md)
     rutscher_bp: float = 0.0    # so viel schlechter als Geld oder Brief ist jede Ausführung
     mensch_tag: int = 9         # an diesem Handelstag verkauft der Mensch mittags alles
     mensch_sucht: bool = False  # Liegt da nichts im Depot: versucht er es an den nächsten Tagen wieder?

@@ -78,7 +78,8 @@ def bericht(alle: list[dict]) -> str:
         aus.append("- Nur zwischendurch verletzt: " + (", ".join(f"{p} am Abend von Tag {nr}: {n}" for (nr, p), n in sorted(zwischendurch.items())) or "nichts"))
         aus.append("- Der Prüfer des Replays fand am Bot: " + _zaehle(v.split()[2].rstrip(":") for e in gut for v in e["pruefer"]))
     if any(fehler for fehler, _ in gruppen):
-        aus += ["", "## Kaputte Bots", "| eingebauter Fehler | Plan | Läufe | wirkte in | davon NICHT SAUBER | NOCH OFFEN | SAUBER | verletzt war |", "|---|---|---|---|---|---|---|---|"]
+        aus += ["", "## Kaputte Bots", "| eingebauter Fehler | Plan | Läufe | wirkte in | davon NICHT SAUBER | NOCH OFFEN | SAUBER | verletzt war |",
+                "|---|---|---|---|---|---|---|---|"]
     for (fehler, plan), es in sorted(gruppen.items()):
         if fehler:
             wirkte = [e for e in es if e.get("gewirkt")]
