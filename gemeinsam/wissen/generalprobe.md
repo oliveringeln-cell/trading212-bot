@@ -13,8 +13,10 @@ python -m sim.generalprobe --stand origin/main --plan kurz                rund 5
 python -m sim.generalprobe --stand origin/main --plan tag --ab 08:50      ein Handelstag in echter Zeit, 9 bis 14 Uhr
 
 python -m sim.generalprobe --plan umstieg --von ALT --stand NEU                    rund 8 Minuten: ein Update, während der Bot Stücke hält
-python -m sim.generalprobe --plan umstieg --von ALT --stand NEU --daten ORDNER     rund 5 Minuten: dasselbe mit einer Kopie der echten Daten
+python -m sim.generalprobe --plan umstieg --von ALT --stand NEU --daten ORDNER     rund 5 Minuten: Kommt die neue Fassung mit den echten Daten zurecht?
 ```
+**Vor einem Update auf dem Server beide Umstiegsläufe machen, den langen ohne `--daten` und den kurzen mit.** Im kurzen handelt der Bot nicht, alles rund um Kauf und Verkauf zeigt nur der lange. Grün zählt nur, wenn im Ergebnis nicht „Nicht geprüft“ steht.
+
 Auf dem Mac nicht aus dem Ordner starten, in dem der echte Bot läuft, sondern aus einem eigenen Worktree, und mit `nice -n 15` davor.
 
 | Angabe | Bedeutung |
@@ -88,12 +90,26 @@ So läuft ein Update auf dem Server ab: Der Bot hält Stücke, wird sauber beend
 2. Der Einsatz sinkt auf 10 %, am nächsten Handelstag verkauft die neue Fassung genau einmal. So beginnt auch der Übungslauf am 2027-01-04. Danach noch einmal zurück und vor.
 3. Kill-Switch, dann beide Fassungen: Der Bot muss aus bleiben.
 
-Nach jedem Wechsel muss alles sein wie vorher: Journal, Bestand, Ziel, Einstellungen, Höchststand für den Not-Aus. Keine Order, keine Kaufsperre, kein Fehler im Log.
+Nach jedem Wechsel muss alles sein wie vorher: Journal, Bestand, Ziel, Einstellungen, Höchststand für den Not-Aus. Keine Order, keine Kaufsperre, kein Fehler im Log. Nach dem Senken des Einsatzes darf auch das Ziel nicht größer sein als der neue Einsatz.
+
+Mit `--daten` fängt die Probe mit einer Kopie der echten Daten und der echten Uhrzeit an und spielt nur Schritt 1. Abends und am Wochenende handelt der Bot nicht, also fällt dort nur auf, was die neue Fassung mit den Daten falsch macht.
 
 | Datum | von → auf | Ergebnis |
 |---|---|---|
 | 2026-12-31 | `61d7541` (läuft auf dem Server) → `12eb7fc` (alle offenen PRs zusammen: #49, #52, #54, #58, #61 und die ohne Bot-Code) | **alles in Ordnung**, 62 Prüfungen, 8 Minuten |
 | 2026-12-31 | dasselbe, mit einer Kopie der Daten vom Server (Stand 2026-12-30, 17:09 Uhr) | **alles in Ordnung**, 24 Prüfungen, 5 Minuten |
+
+Ein Prüf-Agent hat der Umstiegsprobe am 2026-12-31 fünfzehn absichtlich kaputte Fassungen vorgesetzt:
+
+| Was kaputt ist | langer Lauf | kurzer Lauf |
+|---|---|---|
+| anderes Journal, Stückzahl gerundet, Höchststand vergessen, Kaufsperre angelegt | gemerkt | gemerkt |
+| handelt auch nachts und am Wochenende | spielt nur tagsüber | gemerkt |
+| kauft nach dem Neustart noch einmal, startet nach dem Kill-Switch wieder, verkauft zu viel, Zustandsdatei für die alte Fassung unlesbar, Höchststand steigt mit jedem Start | gemerkt | nicht gemerkt |
+| rechnet mit dem alten Einsatz weiter | gemerkt (seit der Prüfung) | nicht gemerkt |
+| kauft nie wieder, bucht den Verkauf zum halben Kurs, bleibt nach drei Minuten stehen | nicht gemerkt | nicht gemerkt |
+
+Außerdem schlug der lange Lauf manchmal bei einem gesunden Bot an: Der hatte schon verkauft, bevor die Regie den Anteil von vorher gelesen hatte. Auch das ist behoben.
 
 Grenzen: Windows statt Ubuntu und nachgebautes Trading 212. Das Update-Skript selbst prüft `server/probe.sh`. Ändert sich `requirements.txt`, braucht `--python` eine Umgebung mit den neuen Paketen. `konto.json` wird nicht mitkopiert, darin steht der Fingerabdruck des echten Kontos.
 

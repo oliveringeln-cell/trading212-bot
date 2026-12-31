@@ -187,15 +187,17 @@ class Probe:
         db = sqlite3.connect(self.daten / "journal.db")
         offen = db.execute("SELECT ticker, quantity, entry_price, t212_entry_order_id FROM trades WHERE status = 'open'").fetchall()
         db.close()
-        k = self.konto
-        geld = float(json.loads((self.daten / "equity_guard.json").read_text(encoding="utf-8"))["last_equity"])
+        k, wache = self.konto, self.merkzettel("equity_guard.json")
+        bestand = sum(stueck * self.kurs(titel) for titel, stueck, _, _ in offen)
+        geld = float(wache.get("last_equity") or wache.get("peak") or self.a.bar + bestand)     # ohne Notiz des Not-Aus: das Startgeld
         with k.schloss:
-            for titel, stueck, kurs, nr in offen:
+            for i, (titel, stueck, kurs, nr) in enumerate(offen):
                 k.bot[titel] += stueck
                 k.einstand[titel] = kurs
-                k.orders.append(dict(id=int(nr), titel=titel, menge=stueck, art="MARKET", herkunft="API", preis=None, status="FILLED", voll=stueck, kurs=kurs,
-                                     erstellt=self.uhr() - 86400, faellig=0.0, fertig=time.monotonic() - 3600, bargeld=-stueck * kurs))
-            k.bar = geld - sum(stueck * self.kurs(titel) for titel, stueck, _, _ in offen)
+                k.orders.append(dict(id=int(nr) if str(nr or "").isdigit() else 900_000_000 + i, titel=titel, menge=stueck, art="MARKET", herkunft="API",
+                                     preis=None, status="FILLED", voll=stueck, kurs=kurs, erstellt=self.uhr() - 86400, faellig=0.0,
+                                     fertig=time.monotonic() - 3600, bargeld=-stueck * kurs))
+            k.bar = geld - bestand
             k.staende.append((time.monotonic() - 3600, {t: (q, k.einstand[t]) for t, q in k.bot.items()}, k.bar))
 
     def _modul(self, datei: str):
@@ -391,11 +393,15 @@ class Probe:
         """So oft hat der Bot eine Order abgeschickt. Es zählen auch die, die nicht ankamen oder abgelehnt wurden."""
         return sum(n for schluessel, n in list(self.konto.aufrufe.items()) if schluessel.startswith("POST /equity/orders/"))
 
-    def zustand(self) -> dict:
+    def merkzettel(self, name: str) -> dict:
+        """Eine der kleinen Dateien, in denen sich der Bot etwas merkt. Leer, wenn es sie nicht gibt oder er gerade hineinschreibt."""
         try:
-            return json.loads((self.daten / "etf_modus.json").read_text(encoding="utf-8"))
+            return json.loads((self.daten / name).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
+
+    def zustand(self) -> dict:
+        return self.merkzettel("etf_modus.json")
 
     def anteil(self) -> float:
         """So viel vom Geld im Konto steckt in den Stücken des Bots."""
@@ -405,7 +411,7 @@ class Probe:
     def bild(self) -> dict:
         """Was bei einem Wechsel der Fassung gleich bleiben muss."""
         journal = self._im_journal("SELECT id, ticker, quantity, entry_price, status, exit_price, pnl_abs FROM trades ORDER BY id")
-        z, wache = self.zustand(), json.loads((self.daten / "equity_guard.json").read_text(encoding="utf-8"))
+        z, wache = self.zustand(), self.merkzettel("equity_guard.json")
         log = (self.daten / "bot.log").read_text(encoding="utf-8", errors="replace")
         return {"Journal": journal, "Zustand": {n: z.get(n) for n in ("bestand", "eigene", "tag", "ziel", "schritte", "erledigt")},
                 "Höchststand für den Not-Aus": wache.get("peak"), "Not-Aus": wache.get("halted"), "Einstellungen": self.http("/api/settings"),
@@ -643,7 +649,8 @@ class Probe:
         nachher = self.bild()
         alt, neu, hoch = vorher["Einstellungen"], nachher["Einstellungen"], "Höchststand für den Not-Aus"
         nachher["Einstellungen"] = {**alt, **{k: v for k, v in neu.items() if k in alt}}
-        nachher[hoch] = min(nachher[hoch], vorher[hoch])      # steigen darf er, der Kurs läuft ja weiter
+        if (nachher[hoch] or 0) > (vorher[hoch] or 0):
+            nachher[hoch] = vorher[hoch]                      # steigen darf er, der Kurs läuft ja weiter
         anders = [f"{was}: {vorher[was]} -> {nachher[was]}" for was in vorher if vorher[was] != nachher[was]]
         nur_eine = ", ".join(sorted({*alt} ^ {*neu}))
         self.pruefe("nach dem Wechsel ist alles wie vorher", not anders, ", ".join(anders) or (nur_eine and f"Einstellungen, die nur eine Fassung kennt: {nur_eine}"))
@@ -658,10 +665,11 @@ class Probe:
         neu = datei.with_name("settings.neu")                 # erst daneben, dann tauschen: Der Bot liest gerade mit
         neu.write_text(json.dumps(werte, indent=2), encoding="utf-8")
         neu.replace(datei)
+        vorher = self.anteil()                                # vor dem Neustart: Der Bot verkauft manchmal schon sechs Sekunden danach
         self.sauber_beenden_und_neu("RUNNING", naechster_tag=True)
         gilt = self.http("/api/settings").get("etf_einsatz_pct")
         self.pruefe("der neue Einsatz gilt", gilt == prozent, f"{gilt} %")
-        heute, vorher = f"{dt.datetime.fromtimestamp(self.uhr(), BERLIN):%Y-%m-%d}", self.anteil()
+        heute = f"{dt.datetime.fromtimestamp(self.uhr(), BERLIN):%Y-%m-%d}"
 
         def ziel_von_heute() -> float | None:
             z = self.zustand()
@@ -670,6 +678,7 @@ class Probe:
         if not self.warte("Ziel für den neuen Tag steht fest", lambda: ziel_von_heute() is not None, 600):
             raise RuntimeError("ohne neues Ziel gibt es nichts zu vergleichen")
         ziel = ziel_von_heute()
+        self.pruefe("das Ziel ist höchstens so groß wie der neue Einsatz", ziel <= prozent / 100 + 1e-9, f"{ziel:.1%} von höchstens {prozent:g} %")
         if vorher - ziel <= float(self.zustand().get("schwelle") or 0.0):
             self.auslassen(f"der Verkauf nach dem Senken des Einsatzes ({vorher:.1%} liegen nah genug am neuen Ziel {ziel:.1%})")
         else:
