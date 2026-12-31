@@ -12,8 +12,8 @@ Die Zufallstests (`tests/nachbau_etf.py`) spielen Tausende Handelstage in Sekund
 python -m sim.generalprobe --stand origin/main --plan kurz                rund 55 Minuten, zu jeder Tageszeit
 python -m sim.generalprobe --stand origin/main --plan tag --ab 08:50      ein Handelstag in echter Zeit, 9 bis 14 Uhr
 
-python -m sim.generalprobe --plan umstieg --von ALT --stand NEU                    rund 8 Minuten: ein Update, während der Bot Stücke hält
-python -m sim.generalprobe --plan umstieg --von ALT --stand NEU --daten ORDNER     rund 5 Minuten: Kommt die neue Fassung mit den echten Daten zurecht?
+python -m sim.generalprobe --plan umstieg --von ALT --stand NEU                    rund 14 Minuten: ein Update, während der Bot Stücke hält
+python -m sim.generalprobe --plan umstieg --von ALT --stand NEU --daten ORDNER     rund 9 Minuten: Kommt die neue Fassung mit den echten Daten zurecht?
 ```
 **Vor einem Update auf dem Server beide Umstiegsläufe machen, den langen ohne `--daten` und den kurzen mit.** Im kurzen handelt der Bot nicht, alles rund um Kauf und Verkauf zeigt nur der lange. Grün zählt nur, wenn im Ergebnis nicht „Nicht geprüft“ steht.
 
@@ -86,13 +86,15 @@ Ein Prüf-Agent hat ihr am 2026-12-29 absichtlich kaputte Bots vorgesetzt. Mehre
 
 ## Umstieg vom alten auf den neuen Stand (ETF-Modus)
 So läuft ein Update auf dem Server ab: Der Bot hält Stücke, wird sauber beendet, bekommt den neuen Code in denselben Ordner und startet wieder. Läuft die neue Fassung nicht, holt das Skript auf dem Server von selbst die alte zurück. Genau das spielt `--plan umstieg` durch:
-1. Der alte Stand kauft. Dann neue Fassung, zurück auf die alte, wieder vor.
-2. Der Einsatz sinkt auf 10 %, am nächsten Handelstag verkauft die neue Fassung genau einmal. So beginnt auch der Übungslauf am 2027-01-04. Danach noch einmal zurück und vor.
+1. Der alte Stand kauft. Dann neue Fassung (vier Minuten lang beobachtet), zurück auf die alte, wieder vor.
+2. Nächster Handelstag, der Einsatz sinkt auf 10 %: Die neue Fassung verkauft genau einmal. Danach noch einmal zurück und vor.
 3. Kill-Switch, dann beide Fassungen: Der Bot muss aus bleiben.
+4. Nächster Handelstag, der Einsatz steigt auf 50 %, jemand drückt auf Start: Die neue Fassung kauft genau einmal.
+5. **Der nächste echte Handelstag, vorab durchgespielt**, mit 10 % Einsatz und den Schlusskursen von jetzt. Das geht nur, wenn diese Kurse schon feststehen: ab 22:15 Uhr, nachts, früh vor 9 Uhr und am Wochenende. Sonst steht ein Hinweis im Bericht.
 
-Nach jedem Wechsel muss alles sein wie vorher: Journal, Bestand, Ziel, Einstellungen, Höchststand für den Not-Aus. Keine Order, keine Kaufsperre, kein Fehler im Log. Nach dem Senken des Einsatzes darf auch das Ziel nicht größer sein als der neue Einsatz.
+Nach jedem Wechsel muss alles sein wie vorher: Journal, Bestand, Ziel, Einstellungen, Not-Aus. Keine Order, keine Kaufsperre, kein Fehler im Log. Der Höchststand für den Not-Aus darf steigen, aber nie über das hinaus, was im Konto ist. Das Ziel für jeden neuen Tag rechnet die Regie selbst nach, und am Ende müssen die Preise im Journal die sein, zu denen das Konto gehandelt hat.
 
-Mit `--daten` fängt die Probe mit einer Kopie der echten Daten und der echten Uhrzeit an und spielt nur Schritt 1. Abends und am Wochenende handelt der Bot nicht, also fällt dort nur auf, was die neue Fassung mit den Daten falsch macht.
+Mit `--daten` fängt die Probe mit einer Kopie der echten Daten und der echten Uhrzeit an und spielt nur Schritt 1. Abends und am Wochenende handelt der Bot nicht, also fällt dort nur auf, was die neue Fassung mit den Daten falsch macht. Dazu fragt sie das Prüfprogramm `server/uebung_status.py`, nach dem auch der Server entscheidet, ob die neue Fassung bleibt.
 
 | Datum | von → auf | Ergebnis |
 |---|---|---|
