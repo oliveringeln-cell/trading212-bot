@@ -1193,12 +1193,17 @@ class Lauf:
         w.s["strategy_mode"] = "etf"
         Rechner.verstellen(-Rechner.versatz)
         w.e._stop_event.clear(); w.e._pause_event.clear()
-        for i in range(6):
+        for i in range(20):
             w.uhr(tag, 560)
             if i:
                 self.mensch_gibt_frei(sofort=True)
             self.tick(20)
             letzter, tag = tag, naechster_handelstag(tag)
+            # Kennt der Bot den Kurs nur von Yahoo, kauft er nach einem Sprung von ueber 7 % mit Absicht erst am naechsten Tag
+            # (MAX_KURSSPRUNG_YAHOO). An so einem Tag wird deshalb nicht geurteilt (Saat 1152326: Nasdaq +13 %, ETF +7,7 %).
+            j = bisect.bisect_left(w.m.x, letzter)
+            if i >= 5 and abs(w.m.auf[j] / w.m.zu[j - 1] - 1) < 0.065:
+                break
         # erst am letzten Tag gefragt, oder der Not-Aus kam erst da: Auch darauf antwortet er noch
         if w.sperre.exists() or state_file.lesen(w.ordner / "equity_guard.json")[1].get("halted"):
             self.mensch_gibt_frei(sofort=True)

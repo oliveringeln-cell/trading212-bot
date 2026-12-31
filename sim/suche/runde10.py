@@ -112,7 +112,7 @@ def schliesstage(boerse: str, j: int) -> set[int]:
 def boersentage(boerse: str) -> SimpleNamespace:
     """Alle Sitzungen 1925 bis 2028 mit ihrem Platz im Monat und im Jahr. vor = letzte Sitzung vor einem Schließtag."""
     werktage = np.arange(_tag(ERSTES, 1, 1), _tag(ERSTES + JAHRE, 1, 1))
-    werktage = werktage[(werktage + 3) % 7 < 5]
+    werktage = werktage[np.add(werktage, 3) % 7 < 5]                         # np.add statt +: siehe fallen.md, numpy 1.26 auf Python 3.14
     zu = np.array(sorted(set().union(*(schliesstage(boerse, j) for j in range(ERSTES, ERSTES + JAHRE)))))
     t = np.setdiff1d(werktage, zu)
     kal = daten.kalender(t)

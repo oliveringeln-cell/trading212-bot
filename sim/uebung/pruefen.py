@@ -93,14 +93,24 @@ def nach_kurs(anteil: float, faktor: float) -> float:
 
 
 def erklaert(m: dict) -> bool:
-    """Kann diese Störmeldung erklären, warum er heute nicht gehandelt hat? Nicht, wenn sie nachts kam oder Trading 212 nur kurz weg war."""
+    """Kann diese Störmeldung erklären, warum er heute nicht gehandelt hat? Nicht, wenn sie nachts kam oder Trading 212 nur kurz weg war. Auch
+    nicht, wenn sie nur sagt, dass eine der beiden Kursquellen ausfällt oder sich irrt: Dann handelt er mit der anderen."""
     ende = time(13) if (m["zeit"].month, m["zeit"].day) == (12, 30) else time(16)
-    return m["stoerung"] and m["zeit"].time() >= (ende if m["titel"] in ("API-Fehler", "Fehler") else time(9, 15))
+    return m["stoerung"] and "Kursquelle" not in m["titel"] and m["zeit"].time() >= (ende if m["titel"] in ("API-Fehler", "Fehler") else time(9, 15))
+
+
+def laut_notenbank(alle: list[date], daten: dict) -> dict[date, float]:
+    """Dieselbe zweite Rechnung (Ziel bei vollem Einsatz, in Prozent) mit den Schlusskursen der US-Notenbank. Es fehlen Tage, für die sie den
+    letzten Schluss nicht hat."""
+    if daten.get("ndx_notenbank") is None or daten["ndx_notenbank"].empty:
+        return {}
+    a, b = (soll_fuer_handelstage(signal(k), pd.DatetimeIndex(alle)) for k in (daten["ndx"], daten["ndx_notenbank"]))
+    return {d: soll * 100 for d, soll, tag, soll_tag in zip(alle, b["soll"], b["us_tag"], a["us_tag"]) if tag >= soll_tag}      # NaT (gar keiner): auch nicht
 
 
 def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: list[float]) -> list[dict]:
     """Je Handelstag: Welches Ziel nannte der Bot, stimmt es, war er danach nah genug dran, und wenn nicht, hat er es gesagt?"""
-    modus, minuten, aus = daten["modus"], daten["minuten"], []
+    modus, minuten, aus, notenbank = daten["modus"], daten["minuten"], [], laut_notenbank(alle, daten)
     zweite_rechnung = soll_fuer_handelstage(signal(daten["ndx"]), pd.DatetimeIndex(alle))["soll"] * 100       # bei vollem Einsatz
     schluss = {**daten["tage"]["close"].groupby(daten["tage"].index.date).last(), **minuten["close"].groupby(minuten.index.date).last()}
     lose = [(zeit(t["entry_time"]).date(), zeit(t["exit_time"]).date() if t["exit_time"] else date.max, t["quantity"])
@@ -126,6 +136,10 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
         elif ziel and voll > 0:                                      # geraten: Ist der Bot nach einer Umstellung stehen geblieben, fällt es so nicht auf
             einsatz = min(einsaetze, key=lambda e: abs(ziel - e * voll / 100))
         richtig, gruende = einsatz * voll / 100, [m for m in heute if erklaert(m)]
+        anders, nasdaq = einsatz * notenbank.get(d, voll) / 100, "gleich" if d in notenbank else "nur Yahoo"
+        if d in notenbank and abs(anders - richtig) > 0.15:           # Die beiden Quellen widersprechen sich. Richtig ist, was zum Bot passt
+            wie_notenbank = ziel is not None and abs(ziel - anders) < abs(ziel - richtig)
+            nasdaq, richtig = ("verschieden: Bot wie US-Notenbank", anders) if wie_notenbank else ("verschieden: Bot wie Yahoo", richtig)
         if gruende and geplant is None and not handel and ziel is not None and ziel == gestern and abs(ziel - richtig) > genau:
             ziel = None                 # Bot aus oder Trading 212 weg, und er hat es gemeldet: In der Tagesmeldung steht noch das Ziel von gestern
         gestern = laut_bericht if laut_bericht is not None else gestern
@@ -152,4 +166,5 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
                         orders=sum(o["anlass"] == "Ziel" and not (o["seite"] == "Verkauf" and o["menge"] < o.get("bestellt", 0.0) - GENAU) for o in handel),
                         ergebnis="Kill-Rest" if rest else "erreicht" if daneben <= schwelle + SPIEL else "gemeldet" if gruende else "still",
                         stoerungen=" / ".join(stoerungen)))
+        aus[-1]["nasdaq_kurse"] = nasdaq
     return aus

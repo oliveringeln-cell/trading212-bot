@@ -3,6 +3,8 @@
 Start (aus dem Projektordner):
     python tests/alle.py                 alle Dateien
     python tests/alle.py swing etf       nur Dateien, deren Name eines der Woerter enthaelt
+    python tests/alle.py --prozesse 3    nie mehr als drei Prozesse zugleich (sonst bis zu 8 Dateien). Dauerhaft fuer einen Rechner: Umgebungsvariable
+                                         TEST_PROZESSE=3. Jede Datei hat dann 90 statt 30 Minuten Zeit, etwa fuer die Sparkerne eines Macs
 
 Am Ende steht, was rot ist, mit den letzten Zeilen der Ausgabe. Rueckgabewert 0 = alles gruen, sonst die Zahl der roten Dateien.
 Dasselbe laeuft auf GitHub bei jedem Pull Request (.github/workflows/tests.yml), dort unter Linux mit den Versionen des Servers.
@@ -17,32 +19,47 @@ from concurrent.futures import ThreadPoolExecutor
 
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 ALLEIN = ("test_marktdaten_prozess.py",)        # misst Zeiten, darf nicht unter Last laufen
-MINUTEN = 30                                    # laenger darf keine Datei brauchen
+MEHRERE = ("test_zufall.py",)                   # startet selbst mehrere Prozesse, laeuft bei einer festen Grenze deshalb auch allein
+MINUTEN, MINUTEN_MIT_GRENZE = 30, 90            # laenger darf keine Datei brauchen
 
 
-def lauf(datei: pathlib.Path) -> tuple[str, bool, float, str]:
-    beginn = time.time()
+def lauf(datei: pathlib.Path, grenze: int = 0) -> tuple[str, bool, float, str]:
+    """grenze: so viele Prozesse darf die Datei selbst starten, 0 = keine Vorgabe"""
+    beginn, minuten = time.time(), MINUTEN_MIT_GRENZE if grenze else MINUTEN
     # Jede Datei bekommt einen eigenen Temp-Ordner, der danach verschwindet. Sonst bleiben nach jedem Durchgang hunderte Wegwerf-Ordner liegen.
     # Ein Rechenkern je Prozess reicht: Ohne die Grenze reserviert numpy in jedem Prozess Speicher fuer alle Kerne.
     with tempfile.TemporaryDirectory(prefix="bot-tests-", ignore_cleanup_errors=True) as temp:
         umgebung = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", **os.environ, "PYTHONIOENCODING": "utf-8",
-                    **{name: temp for name in ("BOT_TEST_TEMP", "TEMP", "TMP", "TMPDIR")}}
+                    **{name: temp for name in ("BOT_TEST_TEMP", "TEMP", "TMP", "TMPDIR")}, **({"TEST_PROZESSE": str(grenze)} if grenze else {})}
         try:
             r = subprocess.run([sys.executable, str(datei)], cwd=WURZEL, env=umgebung, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, encoding="utf-8", errors="replace", timeout=MINUTEN * 60)
+                               text=True, encoding="utf-8", errors="replace", timeout=minuten * 60)
             gut, ausgabe = r.returncode == 0, r.stdout
         except subprocess.TimeoutExpired as exc:
-            gut, ausgabe = False, f"{exc.stdout or ''}\nnach {MINUTEN} Minuten abgebrochen"
+            gut, ausgabe = False, f"{exc.stdout or ''}\nnach {minuten} Minuten abgebrochen"
     return datei.name, gut, time.time() - beginn, ausgabe
 
 
+def aufruf(argv: list[str], umgebung) -> tuple[list[str], int]:
+    """(Woerter fuer die Dateinamen, feste Grenze fuer die Zahl der Prozesse, 0 = keine). Was in der Zeile steht, gilt vor der Umgebungsvariable."""
+    woerter, grenze = list(argv), umgebung.get("TEST_PROZESSE") or None
+    if "--prozesse" in woerter:
+        i = woerter.index("--prozesse")
+        grenze = woerter[i + 1] if i + 1 < len(woerter) else ""
+        del woerter[i:i + 2]
+    if grenze is not None and (not grenze.isdigit() or int(grenze) < 1):
+        raise SystemExit("Hinter --prozesse (oder in TEST_PROZESSE) muss eine Zahl ab 1 stehen.")
+    return woerter, int(grenze or 0)
+
+
 def main() -> int:
-    woerter = sys.argv[1:]
+    woerter, grenze = aufruf(sys.argv[1:], os.environ)
     dateien = [d for d in sorted((WURZEL / "tests").glob("test_*.py")) if not woerter or any(w in d.name for w in woerter)]
     if not dateien:
         print(f"Keine Testdatei passt zu: {' '.join(woerter)}")
         return 1
-    zusammen, allein = [d for d in dateien if d.name not in ALLEIN], [d for d in dateien if d.name in ALLEIN]
+    fuer_sich = ALLEIN + (MEHRERE if grenze else ())
+    zusammen, allein = [d for d in dateien if d.name not in fuer_sich], [d for d in dateien if d.name in fuer_sich]
     rot = []
 
     def zeige(ergebnis):
@@ -52,11 +69,11 @@ def main() -> int:
             rot.append(name)
             print("      " + "\n      ".join(ausgabe.strip().splitlines()[-25:]), flush=True)
 
-    with ThreadPoolExecutor(max_workers=max(2, min(8, os.cpu_count() or 2))) as pool:
-        for ergebnis in pool.map(lauf, zusammen):
+    with ThreadPoolExecutor(max_workers=grenze or max(2, min(8, os.cpu_count() or 2))) as pool:
+        for ergebnis in pool.map(lambda d: lauf(d, grenze), zusammen):
             zeige(ergebnis)
     for d in allein:
-        zeige(lauf(d))
+        zeige(lauf(d, grenze))
     print(f"{len(dateien) - len(rot)} von {len(dateien)} Dateien gruen" + (f", rot: {', '.join(rot)}" if rot else ""))
     return len(rot)
 
