@@ -63,7 +63,9 @@ def steuern(was: str, ticker: str = "SXRVd_EQ", stueck: str = "1", herkunft: str
     if was == "neu":
         konto.neu()
     elif was == "kauf":
+        geld = broker.cash
         broker.von_hand_kaufen(ticker, float(stueck))
+        broker.cash = geld                  # sie lagen schon vorher da, bezahlt sind sie längst
     elif was == "order":
         broker.nid += 1
         broker.orders.append({"id": broker.nid, "ticker": ticker, "quantity": float(stueck), "type": "MARKET", "status": status, "side": "BUY",

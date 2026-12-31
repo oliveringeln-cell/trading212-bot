@@ -37,7 +37,7 @@ T212_API_SECRET=echt-geheim'
 if [ -f $W/merkzettel ]; then . $W/merkzettel; fi   # Fassungen, Passwort des Dashboards, Prozess des Übungs-Bots
 # Was in keiner Ausgabe stehen darf: Schlüssel, das Passwort, der Kontostand (5000) und die Stückzahlen, mit denen die Fälle arbeiten
 GEHEIM="echt-geheim|echt-name|uebung-geheim|${PASSWORT:-echt-geheim}"
-VERBOTEN="$GEHEIM|(^|[^0-9.,])(5000|2\.3|3\.7|6\.1|6\.0)([^0-9]|$)"
+VERBOTEN="$GEHEIM|(^|[^0-9.,])(5000|2[.,]37|3[.,]71|6[.,]13|6[.,]08)([^0-9]|$)"
 
 schritt() { echo; echo "=== $(date +%H:%M:%S) $*"; }
 bot()     { sudo env "${KURZ[@]}" bash "$ECHTBOT" "$@"; }
@@ -70,7 +70,7 @@ prozess()  { systemctl show -p MainPID --value "${1:-tradebot-echt}"; }
 zustand()  { echo "$(systemctl is-active tradebot-echt || true) $(systemctl is-enabled tradebot-echt 2>/dev/null || true)"; }
 fassung()  { sudo git -C $ZIEL rev-parse HEAD; }
 stufe()    { sudo grep -o '"etf_echtgeld": [a-z]*' $ZIEL/settings.local.json | cut -d' ' -f2; }       # true = scharf
-steuern()  { curl -fsS "http://127.0.0.1:8099/$1"; echo; }                                          # siehe probe_t212.py
+steuern()  { curl -fsS "http://127.0.0.1:8099/$1" && echo; }                                        # siehe probe_t212.py
 im_depot() { steuern depot | python3 -c 'import json, sys; print(*(f"{t} {q:g}" for t, q in sorted(json.load(sys.stdin)["depot"].items())))'; }
 orders()   { steuern depot | python3 -c "import json, sys; print(json.load(sys.stdin)['$1'])"; }     # „orders“ = alle, die kamen, „offen“ = noch nicht ausgeführt
 anfragen() { grep -c "^$1 " /tmp/t212.log || true; }                                                # demo oder live
@@ -139,7 +139,8 @@ aufbauen() {
   local uebungsbot=(env PROBE_TESTS=test_swing PROBE_WARTEN=60 bash "$HIER/server/uebungsbot.sh")
   "${uebungsbot[@]}" einrichten "$START"
   sudo sh -c "'$UEBUNG-pakete/aktuell/bin/python' '$HIER/server/probe_t212.py' $W/t.crt $W/t.key $BROKER zwei >/tmp/t212.log 2>&1 &"
-  warten_bis 30 steuern depot
+  warten_bis 60 steuern depot
+  warten_bis 60 curl -s -o /dev/null https://live.trading212.com/
   muss test "$(curl -s -o /dev/null -w '%{http_code}' https://live.trading212.com/api/v0/equity/account/info)" = 401
   "${uebungsbot[@]}" schluessel <<<'T212_ENVIRONMENT=practice
 T212_API_KEY=uebung-name
@@ -155,6 +156,7 @@ vergangenheit() {                                   # so, als liefe der Übungs-
   local log kennung ordner vorher nichts=0000000000000000000000000000000000000000
   vor() { echo $(($(date +%s) - $1 * 3600)); }      # $1 = Stunden
   log=$(als tradebot git -C $UEBUNG rev-parse --path-format=absolute --git-path logs/HEAD)
+  muss test "$(als tradebot git -C $UEBUNG reflog show --format=%H HEAD | head -1)" = "$START"      # git schreibt dort von selbst mit
   eintrag() { printf '%s %s Probe <probe@example.invalid> %s +0000\tProbe\n' "$1" "$2" "$(vor "$3")"; }
   { eintrag $nichts "$KAPUTT" 972                   # vor 40,5 Tagen
     eintrag "$KAPUTT" "$PAKET" 732                  # vor 30,5
@@ -230,14 +232,15 @@ grund() {                                           # eingerichtet, Dienst aus, 
 starten()      { bot starten >$W/starten.txt 2>&1 || { cat $W/starten.txt; echo "HÄTTE KLAPPEN MÜSSEN: starten"; return 1; }; }
 laufen()       { grund; starten; }                  # Stufe 1
 scharf_gehen() { zeigt "SCHARF: Der Bot handelt ab jetzt" bot scharf "${1:-10}" $JA $MAC; }
-bestand() {                                         # dem Bot gehören 2,3 Stück, einem Menschen 3,7 desselben ETF und 6,1 von etwas anderem
-  steuern "kauf?ticker=SXRVd_EQ&stueck=6.0"; steuern "kauf?ticker=TUI1d_EQ&stueck=6.1"
+bestand() {                                         # dem Bot gehören 2,37 Stück, einem Menschen 3,71 desselben ETF und 6,13 von etwas anderem. So krumm, damit sie
+                                                    # nicht zufällig auch als Prozentzahl in einer Ausgabe vorkommen (siehe VERBOTEN)
+  steuern "kauf?ticker=SXRVd_EQ&stueck=6.08"; steuern "kauf?ticker=TUI1d_EQ&stueck=6.13"
   als tradebot-echt env -C $ZIEL $BASIS/pakete/aktuell/bin/python -c "
 from app.journal import Journal
-Journal('data/journal.db').log_entry(ticker='SXRVd_EQ', yf_symbol='SXRV.DE', quantity=2.3, entry_price=1200.0, entry_reason='ETF-Ziel 10%', stop_loss=0.0, take_profit=0.0, t212_entry_order_id='77')"
+Journal('data/journal.db').log_entry(ticker='SXRVd_EQ', yf_symbol='SXRV.DE', quantity=2.37, entry_price=1200.0, entry_reason='ETF-Ziel 10%', stop_loss=0.0, take_profit=0.0, t212_entry_order_id='77')"
   zeigt "Eingetragen" bot meine_stuecke $MEINE
 }
-NUR_NOCH_MENSCH="SXRVd_EQ 3.7 TUI1d_EQ 6.1"
+NUR_NOCH_MENSCH="SXRVd_EQ 3.71 TUI1d_EQ 6.13"
 haengt() {                                          # ab jetzt „hängt“ der Bot: Der Port ist offen, aber es kommt keine Antwort, und Beenden überhört er
   sudo tee $ZIEL/run.py >/dev/null <<'EOF'
 import signal, socket, time
@@ -322,7 +325,7 @@ p_start() {             # Stufe 1: Er läuft, sieht das Konto und handelt nicht
   for text in "Umgebung: LIVE (echtes Geld!)" "Bot: RUNNING" "Stufe: 1. Er sieht nur zu und handelt nicht" "Ziel laut Taktik" "Im Depot: nichts" "Kaufsperre: keine" \
               "WARNUNG: PUSH_URL fehlt" "Ist der Bot auf dem Mac aus"; do muss grep -qF "$text" <<<"$aus"; done
   muss test "$(zustand)" = "active enabled"
-  muss test "$(ps -o user:20= -p "$(prozess)")" = tradebot-echt
+  muss test "$(ps -o user:20= -p "$(prozess)" | tr -d " ")" = tradebot-echt
   muss test "$(ss -Hltn 'sport = :8011' | awk '{print $4}')" = 127.0.0.1:8011
   darf_nicht "Der Dienst läuft schon" bot starten
   vorher=$(anfragen live); sleep 25; muss test "$(anfragen live)" -gt "$vorher"
@@ -481,7 +484,7 @@ p_scharf_gescheitert() { # Nach dem Umschalten läuft er nicht sauber: zurück a
 
 p_stuecke_fremd() {     # Im Depot liegt etwas, mit dem der Bot nie handelt: erst klären, dann scharf
   grund
-  steuern "kauf?ticker=TUI1d_EQ&stueck=6.1"
+  steuern "kauf?ticker=TUI1d_EQ&stueck=6.13"
   starten
   zeigt "TUI1d_EQ (UNGEKLÄRT)" bot status
   darf_nicht "ungeklärt, wem die Stücke gehören: TUI1d_EQ" bot scharf 10 $JA $MAC
@@ -493,18 +496,22 @@ p_stuecke_fremd() {     # Im Depot liegt etwas, mit dem der Bot nie handelt: ers
   scharf_gehen
 }
 
-p_stuecke_etf() {       # Ein Mensch hat schon Stücke desselben ETF: Der Bot sperrt sich, bis sie eingetragen sind
-  grund
-  steuern "kauf?ticker=SXRVd_EQ&stueck=3.7"
-  starten
+p_stuecke_etf() {       # Ein Mensch hat Stücke desselben ETF: Der Bot sperrt sich, bis sie eingetragen sind
+  laufen
+  steuern "kauf?ticker=SXRVd_EQ&stueck=3.71"
   warten_bis 90 status_sagt "Kaufsperre: Bei Trading 212"
   darf_nicht "Letzter Fehler" bot status
   darf_nicht "meldet einen Fehler" bot scharf 10 $JA $MAC
   zeigt "SXRVd_EQ: gehört einem Menschen" bot meine_stuecke $MEINE
   warten_bis 90 bot status                                   # die Sperre löst der Bot selbst
   zeigt "Kaufsperre: keine" bot status
-  scharf_gehen
-  muss test "$(im_depot)" = "SXRVd_EQ 3.7"
+  steuern "kauf?ticker=SXRVd_EQ&stueck=2.37"
+  warten_bis 90 status_sagt "Kaufsperre: Bei Trading 212"
+  bot stoppen
+  darf_nicht "Liegen ungeklärte Stücke im Depot" bot starten
+  zeigt "SXRVd_EQ: gehört einem Menschen" bot meine_stuecke $MEINE
+  starten; scharf_gehen
+  muss test "$(im_depot)" = "SXRVd_EQ 6.08"
 }
 
 p_zweiter_bot() {       # Ein anderes Programm handelt an diesem Konto: Es gibt kein „scharf“

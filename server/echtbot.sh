@@ -119,7 +119,7 @@ tage_beim_uebungsbot() {                # $1 = Commit. An wie vielen Tagen hat d
   while read -r commit seit; do         # die neueste zuerst
     seit=${seit//[!0-9]/}
     if [ "$(uebung_git rev-parse "${HANDELSCODE[@]/#/$commit:}" 2>/dev/null || true)" = "$soll" ]; then
-      journalctl -u "$UEBUNG_DIENST" --since "@$seit" --until "$bis" -q --no-pager -o short-iso -g 'equity/portfolio "HTTP/1.1 200' | cut -c1-10 || true
+      journalctl -u "$UEBUNG_DIENST" --since "@$seit" --until "$bis" -q --no-pager -o short-iso -g 'equity/(portfolio|positions) "HTTP/1.1 200' | cut -c1-10 || true
     fi
     bis=@$seit
   done < <(uebung_git reflog show --date=unix --format='%H %gd' HEAD) | sort -u | wc -l
@@ -153,7 +153,7 @@ umgebung() {                            # $1 = Ordner mit requirements.txt. Gibt
     { install -d -m 2750 -o root -g "$BENUTZER" "$PAKETE" && echo "$liste" > "$ort.txt" && install -d -m 2750 -o "$BENUTZER" -g "$BENUTZER" "$ort" &&
       als python3.12 -m venv --clear "$ort" &&
       als "$ort/bin/python" -m pip install --quiet --disable-pip-version-check --no-cache-dir -r "$1/requirements.txt" -c "$ort.txt" >&2 &&
-      chown -hR "root:$BENUTZER" "$ort" && chmod -R go-w "$ort" && touch "$ort/fertig"; } ||
+      chown -hR "root:$BENUTZER" "$ort" && chmod -R g-w,o= "$ort" && touch "$ort/fertig"; } ||
       { rm -rf "$ort"; stop "Die Python-Pakete ließen sich nicht holen. Am echten Bot wurde nichts geändert."; }
   fi
   echo "$ort"
@@ -398,7 +398,7 @@ alles_verkaufen() {
     if laeuft; then stop "Der alte Prozess lässt sich nicht beenden. $APP"; fi
     ergebnis=0; frage_konto notverkauf || ergebnis=$?
   fi
-  still systemctl stop "$DIENST" || true
+  still systemctl stop "$DIENST" || sag "ACHTUNG: Der Dienst lässt sich nicht beenden. Kaufen kann er nichts mehr"
   if [ $ergebnis = 0 ]; then sag "Erledigt. Der Bot ist aus und bleibt es. Bitte zur Sicherheit in der App nachsehen"; return; fi
   if [ $ergebnis = 2 ]; then
     stop "NICHT alles ist verkauft (siehe NOCH OFFEN). Der Bot ist aus. Bitte sofort in der App nachsehen: Liegt dort ein Verkauf, wird er ausgeführt, sobald die Börse öffnet. Liegt dort keiner, hilft nur noch die App: dort verkaufen."

@@ -96,7 +96,7 @@ fehler "Was im zweiten Fenster gestoppt wurde, startet im ersten wieder" echtbot
   'systemctl is-enabled --quiet "$DIENST" ||' 'true ||'
 
 schritt "Notfall und Ausgabe"
-fehler "Kein Ersatz, wenn der Bot hängt" echtbot.sh p_haengt "FEHLT: test SXRVd_EQ 6 TUI1d_EQ 6.1" \
+fehler "Kein Ersatz, wenn der Bot hängt" echtbot.sh p_haengt "FEHLT: test SXRVd_EQ 6.08 TUI1d_EQ 6.13" \
   'ergebnis=0; frage_konto notverkauf || ergebnis=$?' 'ergebnis=0'
 fehler "Der Notverkauf verkauft auch Stücke eines Menschen" echt_status.py p_verkauf "FEHLT: test" \
   '{"liquidate_all": False}' '{"liquidate_all": True}'
