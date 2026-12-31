@@ -1,0 +1,193 @@
+"""Noch mehr Ablaeufe fuer den ETF-Modus (app/etf_modus.py).
+
+Fortsetzung von test_etf_luecken.py. Hier stehen die Ablaeufe, in denen sich eingebaute Fehler zeigen, die vorher als folgenlos galten
+(gemeinsam/wissen/mutationstests.md). Broker, Uhr und Kurse kommen von dort.
+Kein Netzwerk, kein Konto, kein echter API-Aufruf.
+Start:  python tests/test_etf_luecken_2.py   (aus dem Projektordner)"""
+import contextlib, json, pathlib, sys
+from datetime import datetime, timedelta
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_etf_modus import BERLIN
+from test_etf_luecken import (MELDUNGEN, TK, Absturz, Boerse, Journal, Uhr, Welt, druecken, em, ersetzt, halten, meldung, mensch, mit_eigenen,
+                              nach_der_naechsten_order, nicht_erreichbar, stirbt, vergessen, vom_bot)
+
+
+# ================================================================ Ein Rest vom Runden
+def test_01_rest_vom_runden_neben_eigenen():
+    """Der Bot haelt laut Journal 2,203 Stueck, im Depot liegen 2,2 und dazu 1,1 des Menschen, zusammen 3,3. Fuer den Rechner ist 3,3 minus 1,1 nicht
+    genau 2,2. Verkauft der Bot alles, sind die 0,003 Stueck trotzdem aus dem Journal. Sonst staende dort ein Rest, den es im Depot nicht gibt: Der Bot
+    fragte den Menschen danach und kaufte bis zur Antwort nichts mehr"""
+    assert 3.3 - 1.1 != 2.2
+    w = Welt(440.6); w.b.erlaubt = w.b.gelernt = 3; Boerse.lage = "hoch"; w.tick()
+    assert w.orders == [2.203], w.orders
+    w.b.pos[TK] = (3.3, 100.0); w.eigene(1.1); Boerse.lage = "tief"; w.am("2027-01-13 10:00", 14)
+    assert w.orders == [2.203, -2.2] and not w.lose and not w.sperre.exists(), (w.orders, w.journal, MELDUNGEN)
+    print("OK 01: ein Rest vom Runden bleibt nicht im Journal stehen")
+
+
+def test_02_ein_euro_und_das_depot_kommt_leer_an():
+    """Der Bot haelt nur 0,01 Stueck fuer genau einen Euro. Einmal kommt das Depot leer an. Das ist kein Aktiensplit: Im Journal bleibt die 0,01
+    stehen. Mit 0 Stueck im Journal scheiterte sonst jeder weitere Durchlauf an einer Teilung durch null"""
+    w = Welt(2.0, swing_min_order_value=0.0); Boerse.lage = "hoch"; w.tick()
+    assert w.orders == [0.01], w.orders
+    w.b.stoerung = True; w.tick(); w.b.stoerung = False; w.tick(2)
+    assert w.journal == 0.01 and not meldung("Aktiensplit"), (w.journal, MELDUNGEN)
+    print("OK 02: ein Euro im ETF und ein leeres Depot -> kein Aktiensplit")
+
+
+# ================================================================ Vergessene Verkaeufe
+def test_03_vergessener_verkauf_und_zwei_neustarts():
+    """Der Bot hat seinen Notverkauf vergessen, die Order wartet noch. Nach dem Neustart findet er sie. In derselben Minute wird sie ausgefuehrt, und das
+    Programm startet noch einmal neu. Depot und Historie zeigen den Verkauf erst nach 100 Sekunden. Dass es die Order gibt, steht da schon in der
+    Zustandsdatei: Der Bot wartet und verkauft nicht noch einmal 5, das waeren die des Menschen"""
+    w = mit_eigenen(halten()); w.b.pos[TK] = (12.0, 100.0); w.eigene(7.0); vergessen(w, "wartet"); Boerse.lage = "tief"; w.tick()
+    w.b.depot_nach = w.b.historie_nach = 100.0
+    w.b.ausfuehren(); w.neustart(); w.tick(6)
+    assert w.b.nr == 2 and vom_bot(w) == 0.0 and w.broker == 7.0 and not w.lose, (w.orders, w.journal)
+    print("OK 03: ein wiedergefundener Verkauf wird sofort gemerkt")
+
+
+# ================================================================ Kill-Switch
+def test_04_kill_waehrend_der_bot_auf_antwort_wartet():
+    """Der Mensch hat die 5 Stueck des Bots verkauft, seine eigenen (4 oder nur 0,8) liegen noch da. Der Bot hat danach gefragt und noch keine Antwort.
+    Inzwischen hat der Mensch 5 fuer sich gekauft und nicht eingetragen. Beim Kill-Switch kommt das Depot fuenf Sekunden lang leer an. Damals lag vom Bot
+    nichts mehr da: Er ist sofort fertig und sagt, was fehlt. Wartete er auf das Depot, hielte er die neuen 5 des Menschen fuer seine und verkaufte sie"""
+    for eigene in (4.0, 0.8):
+        w = halten(); w.b.pos[TK] = (5.0 + eigene, 100.0); w.eigene(eigene); mensch(w, -5.0); w.tick(12)
+        assert w.zustand["frage"] == TK and w.zustand["frage_depot"] == eigene, w.zustand
+        mensch(w, 5.0)
+        depot, bis = w.b.get_portfolio, Uhr.jetzt + timedelta(seconds=5)
+        w.b.get_portfolio = lambda: depot() if Uhr.jetzt >= bis else []
+        zu, fehler, dauer = druecken(w)
+        assert w.b.nr == 1 and w.broker == 5.0 + eigene and not zu and dauer < 5 and "5 Stück sind NICHT verkauft" in str(fehler), (
+            eigene, w.orders, zu, fehler, dauer)
+    print("OK 04: Kill-Switch bei offener Frage -> neue Stuecke des Menschen bleiben")
+
+
+def test_05_kill_waehrend_der_ersten_suche():
+    """Gleich nach dem Start sucht der Bot nach vergessenen Verkaeufen. Genau dabei drueckt jemand den Kill-Switch. Der Durchlauf hoert auf, ohne zu
+    stolpern und ohne selbst zu verkaufen: Das macht der Kill-Switch"""
+    w = halten("tief"); w.neustart(); historie = w.b.get_order_history
+
+    def gedrueckt(*a, **k):
+        w.e._stop_event.set()
+        return historie(*a, **k)
+    w.b.get_order_history = gedrueckt
+    w.tick()
+    assert w.b.nr == 1 and w.journal == 5.0, w.orders
+    print("OK 05: Kill-Switch waehrend der ersten Suche -> der Durchlauf hoert einfach auf")
+
+
+@contextlib.contextmanager
+def stirbt_nach(name):
+    """Das Programm stirbt gleich nach diesem Eintrag ins Journal."""
+    def eintragen(self, *a, **k):
+        echt(self, *a, **k)
+        raise Absturz()
+    with ersetzt(Journal, name, eintragen) as echt:
+        yield
+
+
+def test_06_kill_nach_einem_absturz_beim_eintragen():
+    """Der Kauf steht im Journal, da stirbt das Programm: In der Zustandsdatei gilt er noch als offen. Nach dem Neustart drueckt jemand den Kill-Switch,
+    Trading 212 antwortet nicht, und der Verkauf geht unterwegs verloren. Zwanzig Minuten spaeter drueckt er noch einmal, jetzt kommt das Depot leer an.
+    Der Verkauf ist nirgends zu finden, also geht er noch einmal raus. Dafuer muss der Bot wissen, dass der Kauf damals schon im Journal stand. Sonst
+    hielte er die 5 Stueck fuer fremde und liesse sie liegen"""
+    w = Welt(); Boerse.lage = "hoch"
+    with stirbt_nach("log_entry"):
+        stirbt(w)
+    w.neustart()
+    assert w.journal == 5.0 and w.zustand["absicht"], w.zustand
+    w.b.historie_weg, w.b.get_portfolio, w.b.plan = True, nicht_erreichbar, ["unklar_weg"]
+    zu, fehler, _ = druecken(w)
+    assert w.orders == [5.0] and w.b.nr == 2 and not zu, (w.orders, zu, fehler)
+    w.b.historie_weg, w.b.get_portfolio = False, lambda: []
+    Uhr.weiter(1200); zu, fehler, _ = druecken(w)
+    assert w.orders == [5.0, -5.0] and zu == [TK] and not w.lose, (w.orders, w.b.nr, zu, fehler)
+    print("OK 06: Kill-Switch nach einem Absturz beim Eintragen -> der verlorene Verkauf geht noch einmal raus")
+
+
+def test_07_frage_offen_und_der_mensch_hat_mehr_eingetragen_als_da_ist():
+    """Der Mensch hat 4 eigene eingetragen und verkauft dann 6 Stueck: die 5 des Bots und eine eigene. Im Depot liegen noch 3. Sicher dem Bot gehoert
+    davon nichts mehr, das Dashboard zeigt also 0 % und keinen negativen Anteil"""
+    w = mit_eigenen(halten()); mensch(w, -6.0); gezeigt = []
+    for _ in range(14):
+        w.tick(); gezeigt.append(w.anzeige()["reason"])
+    assert w.zustand["frage"] == TK and any("heute 0%" in x for x in gezeigt) and not any("heute -" in x for x in gezeigt), gezeigt
+    print("OK 07: weniger da als eingetragen -> die Anzeige wird nicht negativ")
+
+
+def test_08_kill_kauf_gebucht_und_der_verkauf_wartet_noch():
+    """Der Bot haelt ein Stueck, der Mensch 2. Eben hat der Bot noch eins gekauft, das zeigen weder Depot noch Historie. Der Kill-Switch verkauft das erste,
+    die Order wartet. Jetzt steht der Kauf in der Historie und wird gebucht. Das Depot von eben ist damit zu alt: Dort fehlt das neue Stueck, und das
+    saehe aus, als waere der Verkauf schon durch. Der Bot fragt es neu ab und sagt am Ende, dass der Verkauf noch wartet"""
+    w = Welt(400.0, etf_einsatz_pct=25.0); Boerse.lage = "hoch"; w.tick()
+    w.b.pos[TK] = (3.0, 100.0); w.eigene(2.0); w.s["etf_einsatz_pct"] = 50.0; Uhr.stelle("2027-01-13 10:00")
+    echt, altes_depot, alt_bis = w.b.get_portfolio, w.b.get_portfolio(), [Uhr.jetzt + timedelta(days=1)]
+    w.b.get_portfolio = lambda: altes_depot if Uhr.jetzt < alt_bis[0] else echt()
+    w.b.historie_weg = True; w.tick()
+    assert w.orders == [1.0, 1.0] and w.journal == 1.0 and w.zustand["absicht"], (w.orders, w.zustand)
+
+    def nach_dem_verkauf():
+        w.b.historie_weg, liste, alt_bis[0] = False, w.b.get_open_orders, Uhr.jetzt + timedelta(seconds=1)
+
+        def einmal():
+            w.b.get_open_orders = nicht_erreichbar
+            return liste()
+        w.b.get_open_orders = einmal
+    w.b.plan = ["wartet"]; nach_der_naechsten_order(w, nach_dem_verkauf)
+    zu, fehler, _ = druecken(w)
+    assert w.orders == [1.0, 1.0, -1.0] and len(w.b.offen) == 1, (w.orders, w.b.offen)
+    assert not zu and "Verkauf von 1 Stück ist schon unterwegs" in str(fehler) and w.journal > 0, (zu, fehler, w.journal)
+    print("OK 08: Kill-Switch, ein Verkauf wartet noch -> er gilt nicht als erledigt")
+
+
+# ================================================================ Grenzen
+def test_09_genau_der_mindestbetrag():
+    """Die kleinste Order steht auf 500 Euro, und genau so viel will der Bot kaufen: Die Order geht raus"""
+    w = Welt(swing_min_order_value=500.0); Boerse.lage = "hoch"; w.tick()
+    assert w.orders == [5.0] and not meldung("Order zu klein"), (w.orders, MELDUNGEN)
+    print("OK 09: eine Order ueber genau den Mindestbetrag geht raus")
+
+
+def test_10_ab_17_uhr_zaehlt_der_naechste_handelstag():
+    """Eine Order von 17:00 schafft es vielleicht nicht mehr vor Boersenschluss, sie wird spaetestens am naechsten Handelstag ausgefuehrt. So lange muss
+    der Bot auf sie warten. Eine von 16:59 gilt noch fuer denselben Tag, eine vom Freitag um 17:00 bis Montag"""
+    for tag, uhrzeit, soll in (("2027-01-12", "16:59", "2027-01-12"), ("2027-01-12", "17:00", "2027-01-13"), ("2027-01-15", "17:00", "2027-01-18")):
+        wann = datetime.strptime(f"{tag} {uhrzeit}", "%Y-%m-%d %H:%M").replace(tzinfo=BERLIN).timestamp()
+        assert em.EtfModus._handelstag_ab(wann).isoformat() == soll, (tag, uhrzeit)
+    print("OK 10: ab 17 Uhr gilt eine Order fuer den naechsten Handelstag")
+
+
+# ================================================================ Zustandsdatei
+# ================================================================ Kill-Switch
+def test_11_kill_und_der_etf_modus_stuerzt_ab():
+    """Kill-Switch, und im Notverkauf des ETF-Modus steckt ein Programmfehler. Dann verkauft der Bot die Anteile wie jede andere Position. Sonst blieben sie ohne
+    Meldung liegen, und nach dem Kill-Switch laeuft kein Durchlauf mehr, der es nachholt"""
+    for alles in (False, True):
+        w = halten()
+        with ersetzt(em.EtfModus, "not_aus", nicht_erreichbar), ersetzt(em.EtfModus, "unterwegs", nicht_erreichbar):
+            antwort = w.e.kill(liquidate_all=alles)
+        assert w.orders == [5.0, -5.0] and not w.broker and not w.journal and antwort == {"closed_positions": [TK], "errors": []}, (alles, w.orders, antwort)
+    print("OK 11: Kill-Switch, der ETF-Modus stuerzt ab -> die Anteile werden trotzdem verkauft")
+
+
+def test_12_alles_verkaufen_und_ein_verkauf_wartet_noch():
+    """„Alles verkaufen“, und das Journal ist nicht lesbar. Der Verkauf der 5 Anteile des Bots wartet beim Broker, im Depot liegen sie noch, dazu 2 des Menschen.
+    Fuer die 5 geht keine zweite Order raus, nur eine fuer die 2. Gehoert der Ordner data/ dagegen zu einem anderen Konto, zaehlt die wartende Order darin
+    nicht: Dann geht alles raus, was in diesem Konto liegt"""
+    w = halten(); w.b.pos[TK] = (7.0, 100.0); w.b.plan = ["wartet"]
+    with ersetzt(Journal, "get_all_open_trades", nicht_erreichbar):
+        antwort = w.e.kill(liquidate_all=True)
+    assert w.orders == [5.0, -2.0] and [z["order"]["quantity"] for z in w.b.offen] == [-5.0], (w.orders, w.b.offen, antwort)
+    w.b.offen.clear(); w.e._konto_passt = lambda **k: False
+    antwort = w.e.kill(liquidate_all=True)
+    assert w.orders == [5.0, -2.0, -5.0] and not w.broker, (w.orders, antwort)
+    print("OK 12: Alles verkaufen, ein Verkauf wartet noch -> keine zweite Order fuer dieselben Anteile")
+
+
+if __name__ == "__main__":
+    for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
+        test()
+    print("ALLE TESTS BESTANDEN")
