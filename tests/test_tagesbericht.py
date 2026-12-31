@@ -3,14 +3,12 @@ Gezeigt wird: genau eine Nachricht am Tag, keine am Feiertag, keine doppelte nac
 letzte Durchlauf aelter als 15 Minuten ist, keine Betraege im Text, und der Waechter in app/main.py legt keine Engine an.
 Kein Netzwerk, kein Konto, kein Bot-Start. Arbeitet nur in einem Temp-Ordner.
 Start:  python tests/test_tagesbericht.py   (aus dem Projektordner, venv aktiv)"""
-import os, pathlib, sys, tempfile
+import pathlib, sys, tempfile
 from datetime import datetime, timedelta, timezone
-for k in list(os.environ):
-    if k.upper().startswith(("T212_", "ENABLE_LIVE", "DASHBOARD_", "PUSH_URL")):
-        del os.environ[k]
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import abschirmen                          # zuerst: hält .env, Einstellungen und data/ des echten Bots fern
 from app import tagesbericht as tb
 from app.config import DEFAULT_SETTINGS
 

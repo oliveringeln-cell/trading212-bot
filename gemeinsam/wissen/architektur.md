@@ -38,7 +38,7 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
   tactics.py            Swing-Pullback (nutzt app/strategy/swing_pullback.py), Donchian-55, IBS-Reversal, Gap-Drift
   backtest.py, metrics.py   historischer Backtest, Kennzahlen, Gates
   suche/                Taktik-Suche mit Index-ETFs: python -m sim.suche daten | suche | pruefen | zufall | siegel | bericht. Regeln: suchregeln.md,
-                        Berichte: taktik-suche-1.md bis -6.md. Ab Suche 3 hat jede ihr eigenes Programm (runde3.py, runde4.py, runde6.py)
+                        Berichte: taktik-suche-1.md bis -10.md. Ab Suche 3 hat jede ihr eigenes Programm (runde3.py bis runde6.py, runde8.py bis runde10.py)
   aktien/               Suche mit Einzelaktien (backtest-aktien-2026-12-27.md), gegen/: Gegenrechnungen mit eigenem Code (gegenrechnung-*.md)
   uebung/               Zeugnis für den Übungslauf: rechnet jeden Tag und jede Order nach (uebungslauf.md)
   etf_papier.py         Papierkonten der ETF-Taktiken (A, H1, D), zielgewichte.py: ihre Regeln, A und H1 dieselben wie im Bot. Einmal am Abend:
@@ -98,6 +98,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 - **Verkäufe haben ein Minus** in `order.quantity`, `order.filledQuantity` und `fill.quantity` (23 von 23). Code, der Mengen aus der Historie liest, braucht `abs()`.
 - Status: `FILLED` 46, `CANCELLED` 3, `REJECTED` 1. Bei den 4 nicht ausgeführten fehlt `fill` ganz, `filledQuantity` ist 0.
 - Felder je Zeile: `order.{id (int), ticker, side (BUY/SELL), type (LIMIT/MARKET), status, strategy (QUANTITY), quantity, filledQuantity, limitPrice (nur Limit), currency, extendedHours, createdAt, initiatedFrom, instrument.{ticker, isin, name, currency}}` und `fill.{id (int), type (TRADE), price, quantity, filledAt, tradingMethod, walletImpact.{currency, fxRate, netValue, realisedProfitLoss (23-mal, so oft wie Verkäufe), taxes (Liste)}}`.
+- **Auch Aktiensplits stehen dort** ([Doku](https://docs.trading212.com/api/historical-events/orders_1), gelesen 2026-12-30, **nicht gemessen**): `fill.type` ist nicht immer `TRADE`. Splits und Gratisaktien: `STOCK_SPLIT`, `STOCK_DISTRIBUTION`, `CUSTOM_STOCK_DISTRIBUTION`, `STOCK_DIVIDENDS`, `SCRIP_STOCK_DIVIDENDS`, `SPIN_OFF`, `EQUITY_RIGHTS`. Übernahmen: `STOCK_ACQUISITION`, `CASH_AND_STOCK_ACQUISITION`. Umbuchungen: `FOP`, `FOP_CORRECTION`. Ab PR #58 zählt der Bot die erste Gruppe nicht als Orders, die anderen schon (nach einer Übernahme sind die Stücke wirklich weg). Welche Menge und welche Herkunft (`initiatedFrom`) bei einem Split dort steht, ist offen: beim nächsten messen.
 
 ## Trading-212-API: Erste ausgeführte Order im Übungskonto (gemessen 2026-12-30)
 Der Bot kaufte um 12:58 Uhr SXRVd_EQ zum Marktpreis:
