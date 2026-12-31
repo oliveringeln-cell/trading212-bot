@@ -27,6 +27,7 @@ from typing import Callable, Optional
 import httpx
 import numpy as np
 import pandas as pd
+from curl_cffi import Curl
 
 from sim.replay.uhr import Zeitersatz, _ModulErsatz
 
@@ -47,8 +48,9 @@ def _gesperrt(*a, **k):
 
 @contextmanager
 def ohne_netz():
-    """Sperrt alle Netzverbindungen dieses Prozesses, solange der Block läuft."""
-    namen = [(socket.socket, "connect"), (socket.socket, "connect_ex"), (socket, "create_connection"), (socket, "getaddrinfo")]
+    """Sperrt alle Netzverbindungen dieses Prozesses, solange der Block läuft. curl_cffi (damit fragt yfinance bei Yahoo an) geht nicht
+    über Pythons socket und braucht deshalb eine eigene Sperre."""
+    namen = [(socket.socket, "connect"), (socket.socket, "connect_ex"), (socket, "create_connection"), (socket, "getaddrinfo"), (Curl, "perform")]
     alt = [(o, n, getattr(o, n)) for o, n in namen]
     for o, n in namen:
         setattr(o, n, _gesperrt)
@@ -108,7 +110,8 @@ def _waechter(ereignis: str, args: tuple) -> None:
             ziel = _sqlite_pfad(ziel)
         if ziel is None or isinstance(ziel, int):
             continue                                    # schon offene Datei, oder nichts zu schützen
-        if os.path.basename(os.fsdecode(ziel)).lower() == ".env":
+        name = os.path.basename(os.fsdecode(ziel)).lower()
+        if name.startswith(".env") and name != ".env.example" or name.endswith(".env"):      # auch .env.alt oder uebungskonto.env
             _verbieten(".env lesen", os.fsdecode(ziel))
         if ereignis == "_winapi.CopyFile2" and nr == 0:
             continue                                    # die Quelle wird nur gelesen
@@ -177,7 +180,7 @@ def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
         try:
             pathlib.Path.mkdir = mkdir
             os.chdir(leer)
-            with schreibsperre(ordner):
+            with schreibsperre(ordner), ohne_netz():
                 importlib.import_module("app.bot_engine")
                 for n in _NEUERE:                       # der Bot lädt sie erst bei Bedarf, dann bekämen sie die echte Uhr
                     if (ordner / "app" / f"{n.replace('.', '/')}.py").exists():

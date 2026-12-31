@@ -20,6 +20,7 @@ try:
 except AttributeError:
     pass
 
+import curl_cffi
 import httpx
 import numpy as np
 import pandas as pd
@@ -565,6 +566,7 @@ with umgebung.schreibsperre(m.ordner, unten):
     lies_nur.close()
     for versuch in (lambda: open(spur, "w"), lambda: spur.open("ab"), lambda: (TMP / "frei.txt").rename(spur), lambda: spur.unlink(),
                     lambda: umgebung.sqlite3.connect(spur), lambda: spur.with_suffix("").mkdir(), lambda: open(TMP / ".env"),
+                    lambda: open(TMP / ".env.alt"), lambda: open(TMP / "uebungskonto.env"),
                     lambda: umgebung.sqlite3.connect(adresse, uri=True), lambda: umgebung.sqlite3.connect(adresse + "?mode=rwc", uri=True),
                     lambda: shutil.copy2(TMP / "frei.txt", spur), lambda: shutil.copy(TMP / "frei.txt", spur),
                     lambda: shutil.move(shutil.copy2(TMP / "frei.txt", TMP / "weg.txt"), spur), lambda: os.utime(da), lambda: os.chmod(da, 0o600),
@@ -584,7 +586,21 @@ with umgebung.schreibsperre(m.ordner, unten):
     umgebung._SPERRE["versucht"].clear()
 assert (TMP / "frei.txt").exists() and umgebung._SPERRE["ordner"] is None
 assert umgebung.numpy_fehlerhaft() is False or sys.version_info >= (3, 14)       # der numpy-Fehler 28681 braucht Python 3.14
-print("OK 10: der Bot kann im Replay nicht in seinen eigenen Ordner schreiben und keine .env lesen, data/ ist umgelenkt")
+with umgebung.ohne_netz():
+    for anfrage in (lambda: umgebung.socket.create_connection(("127.0.0.1", 9)), lambda: umgebung.httpx.get("http://127.0.0.1:9"),
+                    lambda: curl_cffi.requests.get("http://127.0.0.1:9")):                  # curl_cffi: So fragt yfinance bei Yahoo an
+        try:
+            anfrage()
+            raise AssertionError("Der Bot kam ins Netz")
+        except umgebung.NetzGesperrt:
+            pass
+(TMP / "bot" / "app").mkdir(parents=True)                      # auch schon beim Laden darf ein Bot nicht ins Netz
+(TMP / "bot" / "app" / "__init__.py").touch()
+(TMP / "bot" / "app" / "bot_engine.py").write_text('import socket\nsocket.create_connection(("127.0.0.1", 9))\n')
+laden = subprocess.run([sys.executable, "-c", f"from sim.replay import umgebung; umgebung.lade_app({str(TMP / 'bot')!r})"],
+                       cwd=m.ordner, capture_output=True, encoding="utf-8", errors="replace")
+assert "NetzGesperrt" in laden.stderr, laden.stderr
+print("OK 10: der Bot kann im Replay nicht in seinen eigenen Ordner schreiben, keine .env lesen und nicht ins Netz, data/ ist umgelenkt")
 
 shutil.rmtree(TMP, ignore_errors=True)          # nur nach bestandenem Test, sonst bleibt der Ordner zum Nachsehen liegen
 print(f"\nAlle Replay-Tests bestanden ({time.time() - T_START:.0f} s)")
