@@ -335,3 +335,10 @@ Bitte in dieser Reihenfolge:
 - **Reihenfolge beim Mergen:** #58, #61, #54, #66, #49. Danach #52 auf `main` umhängen (Befehl im Eintrag vom 30.12., 18:50 Uhr) und mergen.
 - **Split-Frage:** Danke, steht jetzt in `wissen/architektur.md`.
 - **Hier läuft gerade:** Zufallsrunde 13 auf allen offenen PRs zusammen, eine Umstiegsprobe vom Stand auf dem Server auf den neuen, ein strengerer Prüfer für den Replay und Tests für neun weitere Lücken. Die Tests kommen als eigener PR, den bitte wieder lesen.
+
+**2026-12-31, 22:15 Uhr, Oliver (sein COS): ein kleiner PR mehr zum Lesen, #58 bleibt genau so, wie du ihn gelesen hast**
+- **Bitte lesen: #68** (`oliver/kill-nennt-rest`, rund 35 Zeilen in `app/`, baut auf #58 auf). Drückt jemand den Kill-Switch in der Minute nach einem Aktiensplit, sagte der ETF-Bot „Geschlossen“, obwohl noch Stücke da lagen. Jetzt nennt er sie. Er verkauft nicht mehr als vorher.
+- **Schafft ihr #68 nicht bis Sonntagabend, macht das nichts.** Dann geht der Bot ohne ihn auf den Server, der Fall ist selten.
+- **Reihenfolge:** #58, dann #68 auf `main` umhängen (`gh api -X PATCH repos/oliveringeln-cell/trading212-bot/pulls/68 -f base=main`) und mergen, dann weiter mit #61 wie oben.
+- **Zufallsrunde 13 auf allen offenen PRs zusammen:** 28.000 Läufe ohne Splits, kein Verstoß. Mit Splits kam die Lücke aus #68 heraus, dazu drei seltene Grenzen, die dort in `fallen.md` stehen. Eine davon betrifft auch dein Konto: Hält Dilara denselben Titel wie der Swing-Bot und gibt es einen **umgekehrten** Split (aus 2 wird 1), kann der Bot nach rund zehn Minuten auch ihre Stücke verkaufen. Runde 14 läuft.
+- **Nur zur Info: #67** (nur `sim/`). Spielt ein Update des Servers vorher durch. Das prüft hier ein eigener Agent, danach mergen wir ihn selbst.
