@@ -106,7 +106,8 @@ class PrueferEtf(Pruefer):
         self._daneben: list[float] = []
         self._chancen_tag: Optional[dt.date] = None           # Durchläufe dieses Tages, in denen ein Verkauf fällig und möglich war
         self._chancen: list[float] = []
-        self._nichts_faellig = False                          # in mindestens einem Durchlauf stimmte der Anteil
+        self._nichts_faellig = False                          # am Morgen stimmte der Anteil
+        self._wartet_seit = self.uhr.jetzt                    # Ende des letzten Durchlaufs, seitdem wartet der Bot auf den nächsten
         self._sperren: dict[str, tuple[float, str]] = {}      # eigenes Gedächtnis: Anlass -> (ab wann der Bot es weiß, Grund)
         self._von_hand = 0.0                                  # Stücke des Bots, die ein Mensch seit der letzten Freigabe verkauft hat
         self._geld = 0.0                                      # Euro, die Verkäufe der Stücke des Bots gebracht haben, minus ihre Käufe
@@ -388,6 +389,7 @@ class PrueferEtf(Pruefer):
             if self._journal_menge == 0 and len(self._geprueft) != self._verglichen:
                 self._vergleiche_konto(t)
         self._merke_chance(engine)
+        self._wartet_seit = t
 
     # -- verpasster Verkauf ------------------------------------------------------
     def _zu_viel(self) -> tuple[float, float]:
@@ -402,8 +404,19 @@ class PrueferEtf(Pruefer):
         return ziel, zu_viel if zu_viel * kapital > KLEIN and (ziel == 0 or zu_viel > self.schwelle + SPIEL) else 0.0
 
     def _verkauf_unterwegs(self) -> bool:
-        """Liegt ein Verkauf des Bots beim Broker und wartet? Dann hat er getan, was er kann."""
-        return any(o.herkunft == "API" and o.ticker == self.tk and not o.kauf for o in self.broker.offen.values())
+        """Liegt ein Verkauf des Bots beim Broker und wartet? Dann hat er getan, was er kann. Ein Verkauf mit Limit oder Stop zählt nicht:
+        Der wartet auf einen Kurs, nicht auf den Broker."""
+        return any(o.herkunft == "API" and o.ticker == self.tk and not o.kauf and o.art == "MARKET" for o in self.broker.offen.values())
+
+    def _verschlafen(self, tag: dt.date) -> float:
+        """So viele Minuten bis zum Ende des Handelsfensters hat der Bot von sich aus nur gewartet: Er lief, und Trading 212 war da. 0, wenn es nicht
+        länger war als sonst zwischen zwei Durchläufen."""
+        fenster = self._fenster(tag)
+        if fenster is None or not self.r.laeuft:
+            return 0.0
+        frei_seit = max(self._wartet_seit, self.r.stoerer.blind_bis() if self.r.stoerer is not None else 0.0)
+        gewartet = fenster[1] - max(fenster[0], self._minute(self.uhr.jetzt) - (self.uhr.jetzt - frei_seit) / 60)
+        return gewartet if gewartet > max(10.0, 2 * float(self.s.get("poll_interval_seconds", 60)) / 60) else 0.0
 
     def _merke_chance(self, engine) -> None:
         """War in diesem Durchlauf ein Verkauf fällig, und konnte der Bot ihn senden? Er konnte nicht, wenn die Börse zu ist, das Netz oder
@@ -416,10 +429,11 @@ class PrueferEtf(Pruefer):
             return
         if self.r.stoerer is not None and self.takt_beginn < self.r.stoerer.blind_bis():
             return
-        if not self._zu_viel()[1]:
+        if self._zu_viel()[1]:
+            if not self._verkauf_unterwegs():
+                self._chancen.append(self.takt_beginn)
+        elif len(self._chancen) < CHANCEN:                    # war er vorher lange genug fällig, hilft es nicht, wenn der Kurs ihn später erledigt
             self._nichts_faellig = True
-        elif not self._verkauf_unterwegs():
-            self._chancen.append(self.takt_beginn)
 
     def _pruefe_plan(self) -> None:
         """Einmal je Tag: Rechnet der Bot dasselbe Ziel aus wie die Taktik?"""
@@ -477,20 +491,26 @@ class PrueferEtf(Pruefer):
         if not zu_viel:
             return
         chancen = self._chancen if self._chancen_tag == tag else []
+        verschlafen = self._verschlafen(tag)
         if self._verkauf_unterwegs():
             ausrede = "der Verkauf liegt beim Broker und wartet"
         elif self._nichts_faellig and self._chancen_tag == tag:
             ausrede = "am Morgen war nichts fällig"          # erst danach stieg der Anteil, umgeschichtet wird einmal am Tag
-        elif len(chancen) < CHANCEN:
+        elif len(chancen) < CHANCEN and not verschlafen:
             ausrede = f"nur {len(chancen)} Durchläufe möglich"
         else:
             ausrede = ""
-            v = self._neu("verkauf_verpasst", self.tk, f"Ziel {ziel:.1%}, Anteil {ziel + zu_viel:.1%}. {len(chancen)} Durchläufe lang hätte der Bot "
-                                                       f"verkaufen können, zum ersten Mal um {self.r.protokoll.uhr_text(chancen[0])[11:16]} Uhr")
-            v["ts_beginn"], v["punkte"] = chancen[0], round(100 * zu_viel, 1)
+            warum = f"Der Bot lief, wartete aber von sich aus die letzten {verschlafen:.0f} Minuten des Handelsfensters" if verschlafen else \
+                f"{len(chancen)} Durchläufe lang hätte der Bot verkaufen können, zum ersten Mal um {self.r.protokoll.uhr_text(chancen[0])[11:16]} Uhr"
+            v = self._neu("verkauf_verpasst", self.tk, f"Ziel {ziel:.1%}, Anteil {ziel + zu_viel:.1%}. {warum}")
+            v["ts_beginn"], v["punkte"] = chancen[0] if chancen else self._wartet_seit, round(100 * zu_viel, 1)
         self.tage[-1]["zu_viel"], self.tage[-1]["ausrede"] = round(zu_viel, 4), ausrede
 
     # -- Knöpfe im Dashboard -----------------------------------------------------
+    def bot_gestartet(self, engine) -> None:
+        super().bot_gestartet(engine)
+        self._wartet_seit = self.uhr.jetzt
+
     def bot_laeuft(self, knopf: bool) -> None:
         if not knopf and self._letzter_knopf == "kill":
             self._neu("bot_trotz_not_aus", "", "Das Programm startete von selbst neu, und der Bot läuft")

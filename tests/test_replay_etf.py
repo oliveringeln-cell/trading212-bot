@@ -465,6 +465,26 @@ for stunde, tage in ((17, [12, 13, 14]), (12, [10, 12, 13, 14])):               
     assert [int(x["zeit"][8:10]) for x in v] == tage, v
 
 
+def verschlaeft(r):
+    """Am 10. Februar wartet der Bot nach dem Durchlauf um 9 Uhr zehn Stunden auf den nächsten."""
+    echt = r.uhr.takt_ende
+    r.uhr.takt_ende = lambda ereignis, s: echt(ereignis, 36_000 if berlin("2025-02-10", 9) <= r.uhr.jetzt < berlin("2025-02-10", 9, 10) else s)
+
+
+def mit_limit(r):
+    """Jeder Verkauf hat ein Limit weit über dem Kurs. Er liegt beim Broker, wird aber nie ausgeführt."""
+    echt = r.broker.nimm_order
+
+    def nimm_order(art, ticker, stueck, **mehr):
+        return echt("LIMIT", ticker, stueck, **{**mehr, "limit": 9999.0}) if stueck < 0 else echt(art, ticker, stueck, **mehr)
+    r.broker.nimm_order = nimm_order
+
+
+for vorher, tage in ((verschlaeft, [10]), (mit_limit, [10, 12, 13, 14])):         # keine Ausrede: selbst gewartet, und eine Order, die nie etwas wird
+    v = [x for x in replay(vorher=vorher, bis="2025-02-14")[1]["verstoesse"] if x["regel"] == "verkauf_verpasst"]
+    assert [int(x["zeit"][8:10]) for x in v] == tage, v
+
+
 # Kaufsperre: Der Prüfer weiß selbst, seit wann sie gelten muss, und glaubt nicht, dass eine fehlende Sperrdatei eine Freigabe ist
 def hand(r):
     um_uhr("2025-02-05", 11, 0, lambda r: r.broker.mensch_verkauft(TK, 0.3))(r)
