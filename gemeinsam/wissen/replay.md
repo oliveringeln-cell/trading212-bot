@@ -1,16 +1,18 @@
 # Replay: der echte Bot auf alten Kursen
 
-Stand: 2026-12-30 · Auftrag Oliver · Code `sim/replay/`, Tests `tests/test_replay.py` und `tests/test_replay_etf.py` (ETF-Modus) · Nur Simulation: kein Konto, keine Schlüssel, kein Netz.
+Stand: 2027-01-01 · Auftrag Oliver · Code `sim/replay/`, Tests `tests/test_replay.py` und `tests/test_replay_etf.py` (ETF-Modus) · Nur Simulation: kein Konto, keine Schlüssel, kein Netz.
 
 ## Kurz
 - **Was es ist:** Der unveränderte Bot-Code aus `app/` läuft über alte Kurse. Ersetzt sind nur Uhr, Trading 212, Kursabruf und Meldungen. Ein Prüfer kontrolliert nach jedem Durchlauf, ob der Bot seine Regeln einhält. Das geht für den ETF-Modus und den Swing-Modus.
 
-**ETF-Modus** (Bot-Stand `61d7541` vom 2026-12-30, seit PR #43 auf `main`. Derselbe Stand handelt seit dem 2026-12-30 im Übungskonto auf dem Server):
-- **Bringt der Bot dasselbe wie die Rechnung? Ja.** In zehn Jahren 1,113 statt 1,119 % im Monat bei vollem Einsatz, 0,587 statt 0,589 % bei halbem. Beide handeln an denselben 270 Tagen, die Abweichung liegt in jedem Jahr unter 0,4 Punkten.
+**ETF-Modus.** Geprüft sind zwei Bot-Stände. **Heute** ist `61d7541` (derselbe Bot-Code wie auf `main`), er handelt seit dem 2026-12-30 im Übungskonto auf dem Server. Der **Kandidat** `12eb7fc` soll ihn dort ablösen: derselbe Bot mit den PRs #54, #58 und #61, ein Zweig auf Olivers PC.
+- **Bringt der Bot dasselbe wie die Rechnung? Ja.** In zehn Jahren 1,113 statt 1,119 % im Monat bei vollem Einsatz, 0,587 statt 0,589 % bei halbem. Beide handeln an denselben 270 Tagen, die Abweichung liegt in jedem Jahr unter 0,4 Punkten. Der Kandidat sendet dieselben 270 Orders, jede zwei Sekunden später, weil er vorher noch die US-Notenbank fragt. Am Ergebnis ändert das nichts.
 - **Not-Aus:** Mit 50 % Einsatz löst er in zehn Jahren nie aus, mit 100 % neunmal. Gibt ihn dort niemand frei, kauft der Bot ab August 2017 nichts mehr: +13,6 % statt +275,8 %. Gibt ihn ein Mensch jedes Mal nach 7 Tagen frei, sind es +271,6 %.
-- **Hält er seine Regeln ein?** Ohne Störungen ja, in zehn Jahren kein Verstoß. Mit Störungen verletzt er in 21 von 1.500 kurzen Läufen eine wichtige Regel, und **in diesen 1.500 Läufen sagte er es jedes Mal selbst**. Neunmal war seine Merk-Datei genau an einer Order zerstört, achtmal lieferte Yahoo einen falschen Kurs, dreimal handelte ein Mensch im selben ETF mit, einmal war die Festplatte 37 Stunden lang voll. Auf einem älteren Stand (`8230a9c`, PR #30) waren es 26, neun davon ohne Meldung. Immer gilt das nicht: Weicht der Kurs um weniger als 2 % ab, schweigt der Bot mit Absicht, und so ein Lauf mit 1,9 Punkten Abweichung kam in der Prüfung von PR #64 heraus (`kurs_falsch` 2548: 92,1 statt 94,0 % im ETF).
+- **Hält er seine Regeln ein?** Ohne Störungen ja, in zehn Jahren kein Verstoß. Mit Störungen verletzt der Kandidat in **60 von 1.500** kurzen Läufen eine wichtige Regel und **sagt es jedes Mal selbst**. Beim heutigen Stand sind es 83, drei davon ohne Meldung. Früher standen hier 21: Der Prüfer ist seit dem 2027-01-01 strenger und zählt auch jeden verpassten Verkauf. Das sind 38 der 60 Läufe, meist kam der Verkauf einen Tag zu spät (E10 bis E12).
+- **Die zweite Kursquelle hilft** (PR #61, nur im Kandidaten). Ist Yahoos letzter Nasdaq-Schluss falsch, rechnet der heutige Stand in 39 von 40 Läufen mit einem falschen Ziel und **merkt es nie**. Der Kandidat rechnet in keinem einzigen falsch. Fehlt bei Yahoo ein Schluss, nimmt er den der US-Notenbank (E13). Umgekehrt glaubt er ihr immer: Ist ihr Kurs falsch, stimmt sein Ziel in 27 von 40 Läufen nicht. Das meldet er jedes Mal (E14).
+- **Wann er schweigt:** Weicht der Kurs von Yahoo um weniger als 2 % ab, meldet der Bot es mit Absicht nicht. So ein Lauf mit 1,9 Punkten Abweichung kam in der Prüfung von PR #64 heraus (`kurs_falsch` 2548: 92,1 statt 94,0 % im ETF).
 - **Behoben mit PR #35:** Der Bot sendete eine Order noch einmal, wenn Trading 212 ihre Ausführung länger als 10 Minuten nicht zeigte (E8). Ohne die Tageskerze von gestern kaufte er nicht (E7). Eine Kaufsperre löste sich zu früh (E9). Einen falschen Kurs beim ersten Kauf kann er nicht verhindern, er meldet ihn jetzt aber (E1).
-- **Empfehlung (nicht entschieden):** Für das Übungskonto reicht es. Vor echtem Geld: 1. Im Übungskonto messen, wie groß die Spanne um 9:15 Uhr ist und wie eine Order in mehreren Teilen aussieht. 2. Nach jeder Änderung am ETF-Code die Störungsläufe wiederholen (35 Minuten). 3. Mit 50 % Einsatz anfangen: Mit 100 % muss fast jedes Jahr jemand den Not-Aus freigeben. Das entscheidet Dilara.
+- **Empfehlung (nicht entschieden):** Für das Übungskonto ist der Kandidat gut genug und besser als der heutige Stand. Vor echtem Geld: 1. Im Übungskonto messen, wie groß die Spanne um 9:15 Uhr ist und wie eine Order in mehreren Teilen aussieht. 2. Nach jeder Änderung am ETF-Code die Störungsläufe wiederholen (35 Minuten). 3. Mit 50 % Einsatz anfangen: Mit 100 % muss fast jedes Jahr jemand den Not-Aus freigeben. 4. Entscheiden, ob E10, E11 und E14 behoben werden (unten). Das entscheidet Dilara.
 
 **Swing-Modus:**
 - **Was gelaufen ist:** zehn Läufe über je zehn Jahre (2017 bis 2026-12-24) und je 380 kurze Läufe mit Störungen auf dem alten Bot (bis 2026-12-30 auf `main`), mit PR #8, mit der Bot-Härtung und mit PR #30.
@@ -35,6 +37,7 @@ Stand: 2026-12-30 · Auftrag Oliver · Code `sim/replay/`, Tests `tests/test_rep
 | **ETF-Modus:** zehn Jahre, zweimal gerechnet | `python -m sim.replay lauf --etf --app <Ordner> --setze etf_einsatz_pct=100 --kill aus --zweimal` | 35 min |
 | … Vergleich mit der Rechnung, je Jahr | `python -m sim.replay vergleich --etf --app <Ordner> --replay <Ordner dieses Laufs>` | 20 s |
 | … Störungsläufe | `python -m sim.replay stoerung --etf --app <Ordner> --startwert 0 --laeufe 600 --prozesse 3` | 35 min |
+| … falsche oder fehlende Schlusskurse bei Yahoo und bei der US-Notenbank | `python -m sim.replay stoerung --etf --app <Ordner> --laeufe 160 --prozesse 3 --art schluss_falsch,notenbank_aus,notenbank_spaet,notenbank_falsch` | 10 min |
 | … einen Fehler nachstellen, mit Ablauf | `python -m sim.replay stoerung --etf --app <Ordner> --laeufe 1 --zeige --art <Art> --startwert <Nr>` | 10 s |
 | … weiß der Bot etwas aus der Zukunft? | `python -m sim.replay zukunft --etf --app <Ordner> --stichtag 2023-03-15` | 1 min |
 
@@ -97,11 +100,11 @@ Ob ein früherer Kauf besser wäre, könnte der Replay messen. Das wäre eine ne
 | Stimmen die Kosten? | Rutscher beim Verkauf: echtes Journal (23 Verkäufe) gegen Replay | im Mittel 0,059 % gegen 0,054 % |
 | Stimmen die Handelszeiten? | Börsenzeiten der API vom 2026-12-07 bis 2026-12-24 | gleich, auch der halbe Tag am 24.12. |
 | Findet der Prüfer Fehler? | `tests/test_replay.py` baut absichtlich Fehler ein | er meldet sie |
-| ETF-Modus: Kommt zweimal dasselbe heraus? | Zehn Jahre mit 100 % Einsatz zweimal gerechnet | Ja, Orders und Konto sind gleich (`474ae048a2902a35`, bei 50 % `fad9bb704d7cfec4`), auf allen fünf Bot-Ständen von `56b61d7` bis `8230a9c`. PR #35 (`daf02b2`) braucht vor dem ersten Kauf eine Abfrage weniger und sendet ihn deshalb 0,2 Sekunden früher. Sonst kommen alle 270 Orders zur selben Sekunde, die Mengen weichen höchstens 0,007 % ab. Die neuen Abdrücke sind `52d5e5f5816f3ac2` und `775daf7609716e85`, auch auf den Ständen danach bis `61d7541`. Das Ergebnis bleibt bei 1,11 und 0,59 % im Monat |
+| ETF-Modus: Kommt zweimal dasselbe heraus? | Zehn Jahre mit 100 % Einsatz zweimal gerechnet | Ja, Orders und Konto sind gleich (`474ae048a2902a35`, bei 50 % `fad9bb704d7cfec4`), auf allen fünf Bot-Ständen von `56b61d7` bis `8230a9c`. PR #35 (`daf02b2`) braucht vor dem ersten Kauf eine Abfrage weniger und sendet ihn deshalb 0,2 Sekunden früher. Sonst kommen alle 270 Orders zur selben Sekunde, die Mengen weichen höchstens 0,007 % ab. Die neuen Abdrücke sind `52d5e5f5816f3ac2` und `775daf7609716e85`, auch auf den Ständen danach bis `61d7541`. Der Kandidat fragt vorher noch die Notenbank und hat deshalb einen eigenen Abdruck, bei 50 % `7152b7a106189ac5`: dieselben 270 Orders, zwei Sekunden später, Mengen höchstens 0,013 % anders. Das Ergebnis bleibt bei 1,11 und 0,59 % im Monat |
 | ETF-Modus: Weiß der Bot etwas aus der Zukunft? | wie oben, zwei Proben | Nein. Die 13 Orders vor dem Stichtag 2023-03-15 bleiben gleich, ob die Kurse dort enden oder danach anders weiterlaufen |
 | ETF-Modus: Stimmt die Rechnung, gegen die verglichen wird? | Mit den Kursen des Replays die Prüfpunkte aus `taktik-suche-1.md` nachgerechnet | Ja, 2021 bis 2026-12-23: 1,179 % im Monat, −12,40 %. 2013 bis 2020: 1,08 %, −15,60 % |
 | ETF-Modus: Stimmt der Tagesverlauf bis 9:15 Uhr? | 42 Tage mit echten 5-Minuten-Kerzen gegen erzeugte Verläufe derselben Tage | Der ETF bewegt sich in den ersten 15 Minuten im Mittel um 0,07 %, erzeugt um 0,12 %. Eine Richtung hat beides nicht. Die Spalte „9:15 Uhr“ ist also eher zu groß als zu klein |
-| ETF-Modus: Findet der Prüfer Fehler? | `tests/test_replay_etf.py` baut für jede der 24 Regeln einen Fehler in den Bot ein | er meldet jeden. Echte Fehler hat er auch gefunden, siehe „ETF-Modus: Störungsläufe“ |
+| ETF-Modus: Findet der Prüfer Fehler? | `tests/test_replay_etf.py` baut für jede der 26 Regeln einen Fehler in den Bot ein. Dazu 21 Bots mit je einem eingebauten Fehler aus der Prüfung von PR #64, zusammen 540 Störungsläufe | Er meldet jeden Fehler, der etwas anrichtete, auch die zehn, die er vorher übersah oder kaum bemerkte. Zwei findet er nicht: Einer (Hoch des Not-Aus beim Neustart vergessen) änderte in seinen 20 Läufen nichts. Der andere schickt keine Meldungen mehr, siehe „Grenzen“ |
 
 **Grenzen:**
 - Die Aktienliste ist die von heute (Survivorship-Bias), das Ergebnis also eher zu gut.
@@ -118,11 +121,14 @@ Ob ein früherer Kauf besser wäre, könnte der Replay messen. Das wäre eine ne
 - **ETF-Modus:** Die Spanne ist fest 0,10 %, also 0,05 % je Richtung wie in der Rechnung. Wie groß sie um 9:15 Uhr wirklich ist, ist nicht gemessen. Steuern rechnet weder der Replay noch die Rechnung.
 - **ETF-Modus, Tageskerze von gestern:** Der Replay liefert sie immer pünktlich, außer an den sieben Tagen ohne Kerze und in der Störung `yahoo_unsinn`. In echt kommt sie manchmal Tage später. Der Bot nimmt dann den letzten 5-Minuten-Kurs von gestern (seit PR #35).
 - **ETF-Modus, nicht durchgespielt:** Umschalten zwischen Swing und ETF, solange noch eine Position offen ist, und eine kaputte `journal.db`.
-- **ETF-Modus, blinde Flecken des Prüfers** (gefunden bei der Prüfung von PR #64):
-  - Einen **verpassten oder verspäteten Verkauf** meldet er erst nach drei Handelstagen, während einer Pause gar nicht, und auch nicht, wenn der Bot in dieser Zeit irgendetwas anderes gemeldet hat.
-  - Ob eine **Kaufsperre** gilt, liest er in der Sperrdatei des Bots nach. Hebt der Bot eine Sperre zu Unrecht auf, sieht er das nicht.
-  - Vom **Journal** vergleicht er nur Kurse, zu denen eine Order-Nummer steht, nicht den Gewinn.
-- **„Gemeldet“ heißt:** Der Bot hat eine Meldung erzeugt. Aufs Handy kommt sie nur, wenn `PUSH_URL` gesetzt ist.
+- **ETF-Modus, was der Prüfer offen lässt:**
+  - Ein **Verkauf** gilt nur als verpasst, wenn er schon am Morgen fällig war und der Bot im Handelsfenster mindestens drei Durchläufe lang handeln konnte. Steigt der Anteil erst am Tag über die Schwelle, ist der nächste Morgen dran, so will es die Taktik. Ein verpasster **Kauf** zählt erst nach drei Tagen ohne Meldung, er kostet kein Geld.
+  - Das **Journal** vergleicht er mit dem Konto, sobald der Bot nichts mehr hält, und am Ende des Laufs. In 28 von 1.500 Läufen des Kandidaten ging das am Ende nicht, weil noch eine Order oder eine Frage an den Menschen offen war.
+  - Welche **Meldung** zu welchem Verstoß passt, steht von Hand in `pruefer_etf.py` (`GEMELDET`). Bekommt eine Meldung im Bot einen anderen Titel, gehört er auch dorthin.
+  - Fehlt bei Yahoo ein älterer **Schlusskurs**, gilt das Ziel ohne ihn als richtig, außer die Notenbank hat ihn geliefert. Was das ausmacht, steht bei E13.
+  - Ein Bot, der **gar nichts mehr meldet**, fällt nur auf, wenn dabei noch etwas anderes schiefgeht. Dafür gibt es die Tagesmeldung.
+  - Die **US-Notenbank** liefert im Replay genau die Schlusskurse aus dem Yahoo-Archiv, ab 5:40 Uhr. Kleine echte Unterschiede zwischen beiden kommen nicht vor.
+- **„Gemeldet“ heißt:** Der Bot hat eine Meldung erzeugt, im ETF-Modus eine, die zu dem Verstoß passt. Aufs Handy kommt sie nur, wenn `PUSH_URL` gesetzt ist.
 - **ETF-Modus, Nacht und Wochenende:** Da schläft der Bot im Replay. In echt läuft er durch.
 - **ETF-Modus, erster Kurs am Morgen:** Im Replay handelt der Bot um 9:15 Uhr. In echt hinkt Yahoo 15 Minuten hinterher, der erste brauchbare Kurs kommt gegen 9:20 Uhr.
 - **ETF-Modus, seltene Kombinationen:** Mehrere Störungen auf einmal hat hier nur die Art `gemischt` (340 von 1.500 Läufen). Dafür gibt es den Zufallstest `tests/nachbau_etf.py`, der in einer Runde rund 72.000 Abläufe durchspielt. Er fand seltene Fehler, die hier nicht aufgefallen sind, die meisten rund um den Kill-Switch und Menschen, die mithandeln (`fallen.md`, alle behoben). Vor echtem Geld beide laufen lassen.
@@ -131,7 +137,7 @@ Ob ein früherer Kauf besser wäre, könnte der Replay messen. Das wäre eine ne
 1. **Nach jeder größeren Änderung am Swing-Code** die 380 Störungsläufe wiederholen, vor echtem Geld auch den Nachtlauf:
    `python -m sim.replay stoerung --von 2004-06-01 --laeufe 7600 --prozesse 5 --app "<Ordner>" --name nacht`
    Das sind 400 Läufe je Störungsart. Mit 6 Prozessen schafft Olivers PC rund 700 in der Stunde, je Prozess braucht er 900 MB Speicher. Ohne `--bruchteile`, damit die Antworten wie in der echten API aussehen.
-2. **ETF-Modus.** Am Übungskonto messen: Spanne um 9:15 Uhr, eine Order in mehreren Teilen. Wie schnell Depot und Historie eine Ausführung zeigen, ist an der ersten Order gemessen: höchstens 3 und 4 Sekunden (2026-12-30). Danach die zehn Jahre mit der echten Spanne neu rechnen (`--spanne`). Nach jeder Änderung am ETF-Code die 1.500 Störungsläufe wiederholen. **Vorher den Prüfer schärfen** (blinde Flecken oben): Ein Verkauf muss bis zum Schluss erledigt sein, nach einem Verkauf von Hand darf der Bot erst nach einer Freigabe wieder kaufen, und der Gewinn im Journal muss zum Konto passen.
+2. **ETF-Modus.** Am Übungskonto messen: Spanne um 9:15 Uhr, eine Order in mehreren Teilen. Wie schnell Depot und Historie eine Ausführung zeigen, ist an der ersten Order gemessen: höchstens 3 und 4 Sekunden (2026-12-30). Danach die zehn Jahre mit der echten Spanne neu rechnen (`--spanne`). Nach jeder Änderung am ETF-Code die 1.500 Störungsläufe wiederholen, dazu die vier Arten mit falschen Schlusskursen (Befehl unter „Starten“). Die Übungstaktik „Halten“ (PR #54) kennt der Prüfer noch nicht. Vor Störungsläufen mit ihr gehört sie in `pruefer_etf.py` (`TAKTIKEN`).
 3. **Ausgeführte Orders** am Übungskonto messen und mit dem nachgebauten Trading 212 vergleichen: Kurs, Dauer, wann der Bestand sie zeigt. Die Felder der Order-Historie sind verglichen, offen ist dort nur eine Order in mehreren Teilen.
 
 ## Swing-Modus: Fehlerliste des Bots
@@ -288,31 +294,53 @@ Rendite je Jahr. Abweichung und Gründe in Prozentpunkten, Minus heißt: Der Bot
 ## ETF-Modus: Störungsläufe
 Jeder Lauf beginnt kurz vor einer Umschichtung und dauert rund zwölf Handelstage, mal mit 50, mal mit 100 % Einsatz. Die Störungen liegen meist um 9:15 Uhr oder direkt an einer Order. Auch hier sagen die Zahlen, **was** schiefgehen kann, nicht, wie oft es im Alltag passiert. Einmal am Tag sieht ein Mensch nach und tut nach 0,4 bis 3 Tagen, was in der Meldung steht.
 
-**Ergebnis:** 1.500 Läufe je Stand, dieselben Startwerte: 0 bis 599 und 1000 bis 1599 (je Art 40), dazu 300 mit vier Störungen auf einmal (`gemischt`, 2000 bis 2299). Jeder Lauf mit schwerem Verstoß ist im Ablauf nachgelesen. „Ohne Meldung“ heißt: Von 15 Minuten vor dem Verstoß bis 15 Minuten nach seinem Ende hat der Bot nichts dazu gesagt.
+**Ergebnis:** 1.500 Läufe je Stand, dieselben Startwerte: 0 bis 599 und 1000 bis 1599 (je Art 40), dazu 300 mit vier Störungen auf einmal (`gemischt`, 2000 bis 2299). Jeder Lauf mit schwerem Verstoß ist im Ablauf nachgelesen. „Ohne Meldung“ heißt: Von 15 Minuten vor dem Verstoß bis 15 Minuten nach seinem Ende hat der Bot nichts gesagt, was dazu passt.
 
-| Störungsart | Läufe | PR #30 (`8230a9c`) | davon ohne Meldung | `main` (`61d7541`) | davon ohne Meldung | Ursache |
-|---|---|---|---|---|---|---|
-| `datei_kaputt`: Stromausfall beim Schreiben, eine Merk-Datei ist danach leer oder abgeschnitten | 40 | 9 | 0 | 9 | 0 | E6, so gewollt |
-| `kurs_falsch`: Yahoo zeigt für den ETF heute einen Kurs, der 2 bis 20 % daneben liegt | 40 | 8 | 7 | 8 | 0 | Rest von E1, wird jetzt gemeldet |
-| `gemischt`: Vier Arten gleichzeitig | 340 | 9 | 2 | 3 | 0 | so gewollt, siehe unten |
-| `hand_kauf`: Ein Mensch kauft im selben ETF | 40 | 0 | 0 | 1 | 0 | so gewollt, siehe unten |
-| die 26 anderen Arten | 1.040 | 0 | 0 | 0 | 0 | |
-| **zusammen** | **1.500** | **26** | **9** | **21** | **0** | |
+| Störungsart | Läufe | heute (`61d7541`) | Kandidat (`12eb7fc`) | Ursache |
+|---|---|---|---|---|
+| `gemischt`: Vier Arten gleichzeitig | 340 | 45 | 31 | fast immer ein verpasster Verkauf, siehe unten |
+| `datei_kaputt`: Stromausfall beim Schreiben, eine Merk-Datei ist danach leer oder abgeschnitten | 40 | 9 | 9 | E6, so gewollt |
+| `kurs_falsch`: Yahoo zeigt für den ETF heute einen Kurs, der 2 bis 20 % daneben liegt | 40 | 8 | 8 | Rest von E1 |
+| `kursluecke`: Der ETF springt um −25 bis +20 % | 40 | 5 | 5 | E10 |
+| `yahoo_unsinn`: Ein Schlusskurs bei Yahoo ist leer, null, zehnfach oder der vom Vortag | 40 | 5 | 1 | viermal E13, einmal E10 |
+| `schluss_spaet`: Der Nasdaq-Schluss von gestern steht erst im Lauf des Tages bei Yahoo | 40 | 5 | 0 | E13 |
+| `serverfehler`: Serien von 5xx-Antworten, Orders mal angenommen, mal nicht | 40 | 4 | 4 | E11 |
+| `platte_voll`: Festplatte voll oder `journal.db` gesperrt | 40 | 1 | 1 | E12 |
+| `hand_kauf`: Ein Mensch kauft im selben ETF | 40 | 1 | 1 | so gewollt, siehe unten |
+| die 21 anderen Arten | 840 | 0 | 0 | |
+| **zusammen** | **1.500** | **83** | **60** | |
+| davon ohne Meldung | | **3** | **0** | |
 
-- **Die drei bei `gemischt`:** Zweimal verkaufte ein Mensch eigene Stücke und welche des Bots und berichtigte seine Zahl nicht (2102, 2287). Einmal war die Festplatte 37 Stunden lang voll, da konnte der Bot nichts eintragen (2184). Jedes Mal sagte er sofort Bescheid.
+- **Verpasste Verkäufe** machen beim Kandidaten 38 der 60 Läufe aus: 14-mal E10, 16-mal E11 (einmal beides), 8-mal E12. Einmal zeigte Trading 212 den letzten Teil einer Ausführung erst nach sieben Stunden (`gemischt` 2172). In 33 Läufen fehlte der Verkauf an einem Handelstag, höchstens an drei. Der Anteil lag dann im Mittel 21 Punkte über dem Ziel, höchstens 45. Achtmal war das Ziel 0 %.
+- **Warum sind es heute mehr?** In 22 Läufen fehlte ein Nasdaq-Schluss bei Yahoo, oder er war Unsinn (E13). Mit der zweiten Quelle sind sie weg. Der Rest ist Zufall (8 gegen 7 Läufe): Der Kandidat sendet zwei Sekunden später und trifft deshalb andere Störungen.
+- **Die drei ohne Meldung** gibt es nur heute, alle durch E13. `gemischt` 2252: Ein Schluss von vor drei Wochen fehlte, der Bot rechnete mittags ohne ihn und blieb bei 58 statt 44 %. 2296: Elf Minuten nach Handelsbeginn war das Programm weg, drei Tage lang. 2161: Nach drei Minuten zahlte ein Mensch Geld ein, danach war kein Verkauf mehr fällig.
+- **Die vier anderen bei `gemischt`** (Kandidat): Dreimal verkaufte ein Mensch auch Stücke des Bots und berichtigte seine Zahl gar nicht oder erst am nächsten Tag (2102, 2200, 2287). Einmal war die Festplatte 37 Stunden lang voll, da konnte der Bot nichts eintragen (2184). Jedes Mal sagte er sofort Bescheid.
 - **Der eine bei `hand_kauf` (46) ist eine Verbesserung.** Ein Mensch hatte eigene Stücke verkauft und seine Zahl nicht berichtigt. Am nächsten Tag lag der Anteil bei 81 %, das Ziel bei 64 %. Der Bot fragte nach und verkaufte, was sicher ihm gehörte, das ergab 68 %. Im Stand `daf02b2` verkaufte er in dieser Lage gar nichts und blieb bei 81 %. Das fiel nicht auf, weil der Prüfer nur nach einer Order auf den Anteil schaut.
-- **Welche Regeln:** Der Anteil nach der Order war falsch, oder Journal und Depot waren ungleich. Mit PR #30 kam je einmal dazu: zweiter Kauf am selben Tag, Stücke eines Menschen verkauft, Kauf neben Stücken, die niemand erklärt hat, falscher Gewinn im Journal. **In diesen 1.500 Läufen nie vorgekommen:** Kauf trotz Sperre, Not-Aus, Pause oder Tageslimit, Kauf auf altem Nasdaq-Schluss, mehr Geld im ETF als erlaubt, Handel nach dem Notfall-Knopf. Mit anderen Startwerten steckte einmal etwas mehr Geld im ETF als erlaubt (`kurs_falsch` 1818: 51,8 statt höchstens 50 %). Was der Prüfer gar nicht sehen kann, steht unter „Grenzen“.
-- **Ältere Stände** (Startwerte ab 0): `2871bad` (2026-12-27) 70 von 290 Läufen, 61 ohne Meldung. `56b61d7` (2026-12-28) 6 von 580, 1 ohne Meldung, noch ohne die Art `kurs_falsch`. `10dda35` (2026-12-28 abends) 23 von 600, 17 ohne Meldung, davon 18 durch `kurs_falsch`. `1340095` (2026-12-29) 9 von 600, 3 ohne Meldung. `f134687` (2026-12-29, 16 Uhr) 20 von 1.200, 8 ohne Meldung.
+- **Auf beiden Ständen nie vorgekommen:** Kauf trotz Sperre, Not-Aus, Pause oder Tageslimit, Kauf auf altem Nasdaq-Schluss, zweiter Kauf am selben Tag, Verkauf fremder Stücke, mehr Geld im ETF als erlaubt, Handel nach dem Notfall-Knopf. Mit anderen Startwerten steckte einmal etwas mehr Geld im ETF als erlaubt (`kurs_falsch` 1818: 51,8 statt höchstens 50 %). Was der Prüfer gar nicht sehen kann, steht unter „Grenzen“.
+- **Ältere Stände,** noch mit dem alten Prüfer, der verpasste Verkäufe nicht zählte: `61d7541` 21 von 1.500 Läufen, alle gemeldet. `8230a9c` (PR #30) 26 von 1.500, 9 ohne Meldung. `2871bad` (2026-12-27) 70 von 290, 61 ohne Meldung.
 - **Geht die Uhr des Rechners rund zwei Minuten falsch,** handelt der Bot gar nicht und meldet es (13 von 40 Läufen `uhr_falsch`). Das ist kein Verstoß, kostet aber jeden Tag, bis jemand die Uhr stellt.
+
+**Falsche oder fehlende Schlusskurse** (neu am 2027-01-01, je Art die Startwerte 0 bis 39). Aus den Schlusskursen des Nasdaq-100 rechnet der Bot sein Ziel. Der heutige Stand kennt nur Yahoo, der Kandidat fragt zusätzlich die US-Notenbank (PR #61).
+
+| Störungsart | heute: Läufe mit falschem Ziel | Kandidat |
+|---|---|---|
+| `schluss_falsch`: Yahoos letzter Nasdaq-Schluss liegt 0,3 bis 10 % daneben | **39 von 40, alle ohne Meldung.** Am schlimmsten Tag eines Laufs liegt das Ziel im Mittel 30 Punkte daneben, höchstens 100 | 0 |
+| `notenbank_aus`: Die Notenbank ist Stunden bis Tage nicht erreichbar | 0 | 0 |
+| `notenbank_spaet`: Ihr letzter Schluss kommt erst mittags | 0 | 0 |
+| `notenbank_falsch`: Einer ihrer letzten 21 Schlüsse liegt 0,1 bis 3 % daneben | 0, er fragt sie nicht | **27 von 40, alle gemeldet.** 20 davon mehr als einen Punkt daneben, höchstens 33 (E14) |
 
 **Offen.** Nachstellen, wenn nichts anderes dasteht: `python -m sim.replay stoerung --etf --app <Ordner> --laeufe 1 --zeige --art <Art> --startwert <Nr>`
 
 | Nr | Fehler | Nachstellen | Vorschlag |
 |---|---|---|---|
 | **E1** | **Falscher Kurs beim ersten Kauf.** Hält der Bot keinen ETF, nennt ihm nur Yahoo den Kurs, und daraus folgt die Stückzahl. Kurse, die mehr als 7 % vom letzten Schluss weg sind, lehnt er ab. Darunter merkt er es erst am Preis der Ausführung: 85,0 statt 79,9 % im ETF. Seit PR #35 meldet er es ab 2 % Unterschied. Die nächste Umschichtung gleicht es aus | `kurs_falsch` 98, 278, 368, 1088, 1118, 1448, 1538, 1598 | Verhindern geht nicht: Trading 212 nennt über die API keinen Kurs für einen ETF, den man nicht hält |
-| **E6** | **`etf_modus.json` wird genau an einer Order zerstört.** Der Bot weiß dann nichts mehr von ihr, sperrt Käufe und fragt sofort nach. Bis ein Mensch nachsieht, rechnet er nur mit den Stücken aus dem Journal. Vergessene Verkäufe findet er seit `8230a9c` nach einem Neustart selbst wieder | `datei_kaputt` 84, 174, 264, 294, 534, 1194, 1254, 1344, 1554 | So gewollt. Praktisch ausgeschlossen, weil er die Datei erst fertig schreibt und dann austauscht |
+| **E6** | **`etf_modus.json` wird genau an einer Order zerstört.** Der Bot weiß dann nichts mehr von ihr, sperrt Käufe und fragt sofort nach. Bis ein Mensch nachsieht, rechnet er nur mit den Stücken aus dem Journal. War der Kauf noch nicht gebucht, fehlt sein Gewinn im Journal für immer (534, 1254, 1344) | `datei_kaputt` 84, 174, 264, 294, 534, 1194, 1254, 1344, 1554 | So gewollt. Praktisch ausgeschlossen, weil er die Datei erst fertig schreibt und dann austauscht |
+| **E10** | **Er glaubt Trading 212 den Kurs nicht und verkauft einen Tag zu spät,** auch bei Ziel 0. Das passiert, wenn der Kurs mehr als 15 % neben dem letzten Schluss bei Yahoo liegt: nach einem Sprung über Nacht oder weil Yahoos Schluss falsch ist (`yahoo_unsinn` 1297, `gemischt` 2034). Um 17 Uhr meldet er „heute nicht gehandelt“. Der größte echte Sprung von SXRV.DE seit 2011 war +10,6 % (2025-04-10) | `kursluecke` 288, 498, 1038, 1098, 1158, `yahoo_unsinn` 1297, `gemischt` 419, 2034, 2092, 2107, 2116, 2196, 2266, 2268 | Ist das Ziel 0, braucht er für den Verkauf gar keinen Kurs. Sonst bei Verkäufen den von Trading 212 nehmen, zu dem wird ja gehandelt. Das macht er heute schon, wenn Yahoo keinen Schluss liefert. Vorsicht bei einem Aktiensplit: Kurs und Stückzahl passen dann vielleicht kurz nicht zusammen |
+| **E11** | **Trading 212 antwortet auf den Verkauf mit einem Serverfehler (503).** Der Bot weiß nicht, ob er trotzdem ankam, meldet „unklar“ und wartet bis zum nächsten Handelstag. Das ist der Preis von E8: lieber einen Tag später als doppelt. Auch wenn Trading 212 einen Verkauf dreimal ablehnt, versucht er es erst am nächsten Handelstag wieder (auf dem heutigen Stand `gemischt` 2210) | `serverfehler` 423, 1293, 1353, 1533, `gemischt` 29, 509, 1469, 2022, 2036, 2062, 2066, 2086, 2091, 2100, 2116, 2179 | Nur für Verkäufe: Zeigen nach zwei Stunden weder Depot noch offene Orders noch Historie etwas, am selben Tag noch einmal senden. Gemessen sind 3 bis 4 Sekunden, bis eine Ausführung zu sehen ist |
+| **E12** | **Volle Festplatte: kein Verkauf, dafür Meldung jede Minute.** Kann der Bot seine Merk-Datei nicht schreiben, sendet er mit Absicht keine Order. Er meldet den Fehler aber in jedem Durchlauf (bis zu 447-mal am Tag), und um 17 Uhr heißt es „heute nicht gehandelt, Grund: unbekannt“ | `platte_voll` 1015, `gemischt` 2012, 2089, 2144, 2156, 2190, 2205, 2297 | Dieselbe Fehlermeldung höchstens einmal in der Stunde, und den Grund nennen |
+| **E14** | **Bei einem Widerspruch gewinnt immer die US-Notenbank** (nur Kandidat). Ist ihr Kurs der falsche, rechnet der Bot bis zu 21 Handelstage lang mit einem falschen Ziel. Er meldet den Widerspruch einmal und nennt beide Kurse | `notenbank_falsch` 16 (acht Tage 99 statt 72 bis 86 %), 18, 27, 30 | Ob sie je falsch liegt, ist nicht gemessen. Als Schiedsrichter taugt vielleicht der letzte 5-Minuten-Kurs vom Vortag (nicht gerechnet) |
 
-**Behoben,** die genannten Startwerte sind auf `61d7541` ohne Verstoß:
+**Behoben.** Die Startwerte sind auf `61d7541` ohne Verstoß, bei E13 erst auf dem Kandidaten:
 
 | Nr | Fehler | gefunden in | Startwerte |
 |---|---|---|---|
@@ -323,16 +351,17 @@ Jeder Lauf beginnt kurz vor einer Umschichtung und dauert rund zwölf Handelstag
 | E7 | Fehlte bei Yahoo die Tageskerze von gestern (so am 18., 21. und 28.12.2026), kaufte der Bot aus dem Stand nicht. Den Kurs verlangte er auch bei Ziel 0 ohne Bestand und meldete dann „heute nicht gehandelt“, obwohl nichts zu tun war | `36db245` | Lauf vom 2026-12-14 bis 2026-12-23 |
 | E8 | Zeigte Trading 212 eine Ausführung länger als 10 Minuten nirgends, sendete der Bot dieselbe Order noch einmal. Folgen: zweiter Kauf am selben Tag (66,8 statt 42,4 % im ETF), doppelter Verkauf (2,5 statt 16,7 %), einmal traf es Stücke eines Menschen. Jetzt entscheidet immer erst der nächste Handelstag. Der Preis: Kam eine Order wirklich nie an, holt er sie erst dann nach | allen Ständen bis `8230a9c` | `gemischt` 1289, 2124, 2141, 2191, 2221, 2233 |
 | E9 | Ein Mensch kaufte neue eigene Stücke dazu, der Bot sperrte richtig. Kam das Depot danach ein einziges Mal leer an, hob er die Sperre auf und kaufte | `8230a9c` | `gemischt` 2084 |
+| E13 | Fehlte Yahoos letzter Nasdaq-Schluss den ganzen Tag oder war er offensichtlich Unsinn, konnte der Bot kein Ziel rechnen und verkaufte einen Tag zu spät. Fehlte ein älterer der letzten 21, rechnete er ab 12 Uhr ohne ihn und sagte es nicht: In 38 der 1.500 Läufe lag sein Ziel dadurch daneben, höchstens 33 Punkte. Mit PR #61 nimmt er dann die Kurse der US-Notenbank. Alle 19.585 Ziele des Kandidaten in den 1.500 Läufen stimmten | `61d7541` | `yahoo_unsinn` 7, 127, 217, 1057, `schluss_spaet` 155, 335, 455, 1055, 1535, `gemischt` 1589, 2002, 2060, 2074, 2082, 2113, 2123, 2133, 2161, 2252, 2270, 2276, 2296 |
 
 ## Aufbau
 | Datei | Aufgabe |
 |---|---|
 | `uhr.py` | Künstliche Zeit für alle Module in `app/`. Warten stellt die Uhr vor |
-| `kurse.py` | Kurse aus dem Archiv, nur bis zum künstlichen Jetzt. Tagesverlauf aus echten 5-Minuten-Kerzen (ab 2026-10-21), echten Stundenkerzen (ab 2024-12) oder erzeugt. Kalender für New York und Xetra |
+| `kurse.py` | Kurse aus dem Archiv, nur bis zum künstlichen Jetzt. Tagesverlauf aus echten 5-Minuten-Kerzen (ab 2026-10-21), echten Stundenkerzen (ab 2024-12) oder erzeugt. Kalender für New York und Xetra. Die Schlusskurse der US-Notenbank (`fred:NASDAQ100`) baut er aus dem eigenen Archiv nach, geladen wird dort nichts |
 | `broker.py` | Nachgebautes Trading 212: Konto, Orders, Gebühr, Spanne, Kurslücken, HTTP-Schnittstelle mit Rate-Limits. Titel in Dollar und in Euro |
 | `umgebung.py` | Lädt den Bot aus einem Ordner, sperrt Netz, Schlüssel und das Schreiben in diesen Ordner |
 | `lauf.py` | Treibt die echte Schleife `_run_loop`, mehrere Läufe parallel |
-| `pruefer.py`, `pruefer_etf.py` | 27 Regeln für Swing, 24 für den ETF-Modus. Zu jedem Verstoß Zeit, Titel und Ablauf |
-| `stoerungen.py`, `stoerungen_etf.py` | 19 Arten von Störungen für Swing, 30 für den ETF-Modus, mit Startwert wiederholbar |
+| `pruefer.py`, `pruefer_etf.py` | 27 Regeln für Swing, 26 für den ETF-Modus. Zu jedem Verstoß Zeit, Titel und Ablauf |
+| `stoerungen.py`, `stoerungen_etf.py` | 19 Arten von Störungen für Swing, 34 für den ETF-Modus, mit Startwert wiederholbar. Vier davon kommen nur mit `--art` dran, damit alte Startwerte dasselbe auslösen wie früher |
 | `bericht.py`, `bericht_etf.py` | Berichte und Kennzahlen |
 | `vergleich.py`, `vergleich_etf.py`, `zukunft.py`, `eichung.py` | Gegenproben |
