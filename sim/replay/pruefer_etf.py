@@ -60,6 +60,7 @@ _BESTAND = ("_eq unklar", "noch ungeklärt", "wartet noch", "unbekannte stücke"
             "von hand verkauft", "nachgetragen", "nicht beschreibbar", "journal-fehler", "api-fehler")
 GEMELDET = {
     "verkauf_verpasst": _KEIN_HANDEL + (("kill-switch", "fehler:"),),
+    "unklar": (("einstiege gesperrt", "bestand unklar"),),      # dieselbe Regel, aber ein Mensch hat eigene Stücke verkauft und es nicht eingetragen
     "ziel_verfehlt": _KEIN_KAUF,
     "ziel_falsch": ("kursquellen widersprechen sich",),
     "anteil_falsch": ("zu anderem kurs gekauft", "_eq unklar", "unbekannte stücke", "einstiege gesperrt"),
@@ -74,7 +75,8 @@ GEMELDET = {
     "ausnahme": ("fehler",),
     "bot_haengt": ("api-fehler",),
 }
-RUECKBLICK = {"ziel_falsch": 31 * 86_400}      # ein falscher Schlusskurs wirkt 21 Handelstage lang, gemeldet wird er nur einmal
+# Ein falscher Schlusskurs wirkt 21 Handelstage lang, gemeldet wird er nur einmal. An einen unklaren Bestand erinnert der Bot einmal am Tag, auch vor 9 Uhr
+RUECKBLICK = {"ziel_falsch": 31 * 86_400, "unklar": 9 * 3600}
 FOLGEN = ("anteil_falsch", "einsatz_zu_hoch", "unnoetige_order", "verkauf_verpasst", "ziel_verfehlt")      # kann alles von einem falschen Ziel kommen
 SPIEL = 0.01                    # so genau (1 Prozentpunkt) muss eine Order das Ziel treffen
 KNAPP = 0.003                   # so nah an der Schwelle (0,3 Punkte) darf der Bot anders entscheiden als der Prüfer: Sein Kurs ist Sekunden älter
@@ -415,11 +417,14 @@ class PrueferEtf(Pruefer):
         zu_viel = anteil - ziel
         return ziel, zu_viel if zu_viel * kapital > KLEIN and (ziel == 0 or zu_viel > self.schwelle + KNAPP) else 0.0
 
-    def _zu_viel(self) -> tuple[float, float]:
-        """Dasselbe für jetzt. Stücke, die der Bot nicht mehr kennt, zählen nicht, dafür gibt es die Regel menge_ungleich."""
+    def _zu_viel(self, sicher: bool = False) -> tuple[float, float]:
+        """Dasselbe für jetzt. Stücke, die der Bot nicht mehr kennt, zählen nicht, dafür gibt es die Regel menge_ungleich. sicher = True: nur mit den
+        Stücken, die nach data/eigene_bestaende.json keinem Menschen gehören können. Mehr verkauft der Bot nicht, bis die Zahl dort stimmt."""
         kurs, kapital, anteil = self._lage()
         if kapital > 0 and not any(self._st.get(x) for x in ("absicht", "notverkauf")):
             anteil = min(self.bot, self._journal_menge) * kurs / kapital
+        if kapital > 0 and sicher:
+            anteil += min(self.unerklaert(), 0.0) * kurs / kapital
         return self._ueber(anteil, kapital)
 
     def _nichts_mehr_faellig(self, warum: str) -> None:
@@ -545,6 +550,7 @@ class PrueferEtf(Pruefer):
                 f"{len(chancen)} Durchläufe lang hätte der Bot verkaufen können, zum ersten Mal um {self.r.protokoll.uhr_text(chancen[0])[11:16]} Uhr"
             v = self._neu("verkauf_verpasst", self.tk, f"Ziel {ziel:.1%}, Anteil {ziel + zu_viel:.1%}. {warum}{abends}")
             v["ts_beginn"], v["punkte"] = chancen[0] if chancen else self._wartet_seit, round(100 * zu_viel, 1)
+            v["unklar"] = not abends and not self._zu_viel(sicher=True)[1]
         self.tage[-1]["zu_viel"], self.tage[-1]["ausrede"] = round(zu_viel, 4), ausrede
 
     # -- Knöpfe im Dashboard -----------------------------------------------------
@@ -649,7 +655,7 @@ class PrueferEtf(Pruefer):
 
     def _gemeldet(self, v: dict, ab: float, bis: float) -> bool:
         """Kommt der Verstoß von einem falschen Ziel am selben Tag, genügt eine Meldung dazu, warum das Ziel nicht stimmt."""
-        if self._hat_gemeldet(v["regel"], ab, bis) or v.get("abgelehnt") and self._hat_gemeldet("abgelehnt", ab, bis):
+        if self._hat_gemeldet(v["regel"], ab, bis) or any(v.get(x) and self._hat_gemeldet(x, ab, bis) for x in ("abgelehnt", "unklar")):
             return True
         return v["regel"] in FOLGEN and any(x["regel"] == "ziel_falsch" and x["zeit"][:10] == v["zeit"][:10] and
                                             self._hat_gemeldet("ziel_falsch", x["ts"] - 900, x["ts"] + 900) for x in self.verstoesse)

@@ -587,14 +587,36 @@ assert not regeln(replay(vorher=um_uhr("2025-02-07", 3, 0, split))[1])          
 
 
 # Stücke eines Menschen: Er hat sie erklärt, der Bot verkauft sie trotzdem mit
+def traegt_ein(r):
+    r.broker.bis(r.uhr.jetzt)                                                     # sein Kauf ist ausgeführt
+    assert r.pruefer.mensch > 0
+    (r.daten / "eigene_bestaende.json").write_text(json.dumps({TK: r.pruefer.mensch}))
+
+
 def erklaert(r):
     kauf(r)
-    um_uhr("2025-02-05", 11, 1, lambda r: (r.daten / "eigene_bestaende.json").write_text(json.dumps({TK: r.pruefer.mensch})))(r)
+    um_uhr("2025-02-05", 11, 1, traegt_ein)(r)
 
 
 findet("fremde_stuecke_verkauft", Modus, "_order", lambda echt: lambda self, art, symbol, tk, stueck, kurs, pos, *w: echt(
     self, art, symbol, tk, pos[tk].quantity if art == "VERKAUF" else stueck, kurs, pos, *w), vorher=erklaert)
 assert not regeln(replay(vorher=erklaert)[1])                                     # der echte Bot lässt sie liegen
+
+
+# Er verkauft später einen Teil davon und berichtigt die Datei nicht. Der Bot verkauft dann nur, was sicher ihm gehört, und erinnert jeden Tag daran
+def nicht_berichtigt(anteil):
+    def los(r):
+        um_uhr("2025-02-05", 11, 0, lambda r: r.broker.mensch_kauft(TK, 0.3))(r)
+        um_uhr("2025-02-05", 11, 1, traegt_ein)(r)
+        um_uhr("2025-02-07", 11, 0, lambda r: r.broker.mensch_verkauft(TK, anteil))(r)
+    return dict(vorher=los, einstellungen={"etf_einsatz_pct": 50.0})
+
+
+v = replay(**nicht_berichtigt(0.25), bis="2025-02-14")[1]["verstoesse"]           # sicher seins ist weniger als das Ziel: Mehr als erinnern kann er nicht
+assert [(x["regel"], x["zeit"][8:10], x["gemeldet"]) for x in v] == [("verkauf_verpasst", tag, True) for tag in ("10", "12", "13", "14")], v
+v = findet("verkauf_verpasst", Modus, "_handeln", ruht_in_der_pause, **nicht_berichtigt(0.05))      # sicher seins ist genug: Die Erinnerung entschuldigt nichts
+assert [x["gemeldet"] for x in v] == [False] * 4, v
+assert "verkauf_verpasst" not in regeln(replay(**nicht_berichtigt(0.05), bis="2025-02-14")[1])      # der echte Bot verkauft, was sicher seins ist
 
 
 # Notfall-Knopf
