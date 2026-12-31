@@ -82,8 +82,10 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
     zu_oft = [f"{len(ungeplant)} Ausfälle ohne Absicht: {', '.join(ungeplant)}"] if len(ungeplant) > UNGEPLANT else []
     punkt("Ziel erreicht oder gemeldet", f"an {n - len(still) - len(verfehlt)} von {n} Tagen erreicht, an {len(verfehlt)} verfehlt und gemeldet, "
           f"{len(still)} stille Tage. Ausfälle ohne Absicht: {len(ungeplant)} (höchstens {UNGEPLANT})", still + zu_oft, offen=not n)
-    punkt("Lebenszeichen", f"Tagesmeldung an {n - len(stumm)} von {n} Tagen, davon {len(tage_mit('tagesmeldung', 'Warnung'))} mit Warnung", stumm,
-          offen=not n)
+    falscher_anteil = [f"{d} (der Anteil in der Tagesmeldung passt nicht zu Stückzahl, Kurs und Kontowert)" for d in tage_mit("anteil_stimmt", "nein")]
+    punkt("Lebenszeichen", f"Tagesmeldung an {n - len(stumm)} von {n} Tagen, davon {len(tage_mit('tagesmeldung', 'Warnung'))} mit Warnung. Den Anteil "
+          f"darin nachgerechnet: an {len(tage_mit('anteil_stimmt', 'ja')) + len(falscher_anteil)} Tagen, {len(falscher_anteil)} davon falsch",
+          stumm + falscher_anteil, offen=not n)
     geprueft = [t for t in tage if t["ziel_stimmt"]]
     falsch = [f"{t['tag']} Bot {t['ziel_bot_pct']:.1f} %, richtig {t['ziel_zweite_rechnung_pct']:.1f} %" for t in geprueft if t["ziel_stimmt"] == "nein"]
     einsatz = Counter(f"{t['einsatz_pct']:.0f} %" for t in geprueft).most_common()
@@ -158,7 +160,7 @@ def main(argv: list[str] | None = None, jetzt: datetime | None = None, kurse=que
     anfang = min([ab, *(quellen.zeit(t["entry_time"]).date() for t in daten["journal"])])
     bis = jetzt.date() - timedelta(days=jetzt.hour < 18)                  # heute zählt erst, wenn die Tagesmeldung (17:45 Uhr) fällig war
     alle = [d.date() for d in pd.date_range(anfang, bis) if xetra_offen(d.date())]
-    tage = [t for t in tage_pruefen(alle, daten, orders, [float(e) for e in a.einsatz.split(",")]) if t["tag"] >= ab]
+    tage = [t for t in tage_pruefen(alle, daten, orders, [float(e) for e in a.einsatz.split(",")], not falsch_gebucht) if t["tag"] >= ab]
     punkte = messlatte(daten, tage, orders, falsch_gebucht, ab)
     zahl, stoerungen = Counter(p[1] for p in punkte), Counter(m["titel"] for m in meldungen if m["stoerung"] and m["zeit"].date() >= ab)
     text = "\n".join([

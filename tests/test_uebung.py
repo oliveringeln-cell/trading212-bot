@@ -13,7 +13,7 @@ import re
 import sqlite3
 import sys
 import tempfile
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from unittest import mock
 
 import httpx
@@ -27,6 +27,7 @@ from sim.etf_papier import BERLIN, xetra_offen
 from sim.generalprobe import broker
 from sim.uebung import __main__ as uebung
 from sim.uebung import quellen
+from sim.uebung.pruefen import konto_am_abend
 from sim.zielgewichte import NASDAQ, NASDAQ_ETF, H1Bremse, Halten
 
 assert quellen.PAUSE >= 6, "Der Bot benutzt denselben Schlüssel, das Werkzeug muss sich zurückhalten"
@@ -134,7 +135,7 @@ def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(),
     return dict(journal=journal, historie=historie, meldungen=meldungen, depot=round(besitz() + EIGENE, 5), offen=[],
                 stoerungen=["Datum;was;richtig gemeldet"] + [f"{TAGE[12 if was == 'server' else i]};{was};ja" for i, was in zettel.items()],
                 modus={"tag": str(TAGE[-1]), "ziel": {NASDAQ_ETF: ziel}, "schwelle": einsatz / 10, "erledigt": True, "absicht": None, "notverkauf": []},
-                guard={"peak": 5123.45, "halted": False, "last_equity": 5012.34, "ts": 1.0}, sperre=None)
+                guard={"peak": 5123.45, "halted": False, "last_equity": round(bar + (besitz() + EIGENE) * PUNKTE[TAGE[-1]][-1], 2), "ts": 1.0}, sperre=None)
 
 
 # ---------------------------------------------------------------- Zeugnis ausstellen lassen
@@ -352,7 +353,7 @@ def test_pruefung_pr42():
 
 
 def test_funde_zeitraffer():
-    """Was der Zeitraffer (sim/zeitraffer) am Zeugnis fand: zweimal zu streng, dreimal zu gutgläubig"""
+    """Was der Zeitraffer (sim/zeitraffer) am Zeugnis fand: Mal war es zu streng, mal zu gutgläubig"""
     ziel, stoerung = "Ziel erreicht oder gemeldet", "Störungen mit Absicht"
     berichte = [i for i, m in enumerate(GUT["meldungen"]) if "Tagesmeldung" in m["title"]]
 
@@ -393,6 +394,23 @@ def test_funde_zeitraffer():
         assert zeugnis(lauf(wechsel=(1, 3, 5, 7, KILL)))[0] == "SAUBER"
         nur(ziel_von_gestern(lauf(wechsel=(1, 3, 5, 7, KILL))), "Ziel richtig gerechnet", "verletzt", "am Tag des Kill-Switch noch mit dem Ziel von gestern gehandelt")
 
+    # In der Tagesmeldung steht ein geschönter Anteil. Das Zeugnis rechnet ihn nach und nimmt dann seinen eigenen
+    def behauptet(l, tag):
+        m = l["meldungen"][[i for i, m in enumerate(l["meldungen"]) if "Tagesmeldung" in m["title"]][tag]]
+        m["message"] = re.sub(r"jetzt [\d.]+ %", "jetzt " + re.search(r"Ziel ([\d.]+ %)", m["message"])[1], m["message"])
+        return l
+    for tag in (KILL, MENSCH):
+        alles = nur(behauptet(copy.deepcopy(GUT), tag), "Lebenszeichen", "verletzt", "meldet den vollen Anteil, obwohl die Stücke weg sind")
+        assert f"{TAGE[tag]} (der Anteil in der Tagesmeldung passt nicht" in alles, alles
+    _, punkte, alles = zeugnis(behauptet(lauf(still=[2]), 2))
+    assert {p for p, e in punkte.items() if e == "verletzt"} == {ziel, "Lebenszeichen"} and f"{ziel}** verletzt: {TAGE[2]}\n" in alles, alles
+
+    def halb_so_viel(l):                        # Er hält sein Kapital für doppelt so groß, wie es ist. In der Tagesmeldung passt trotzdem alles zusammen
+        eigene = EIGENE * PUNKTE[TAGE[-1]][-1]
+        l["guard"]["last_equity"] = (l["guard"]["last_equity"] - eigene) / 2 + eigene
+    _, punkte, alles = zeugnis(kaputt(halb_so_viel))          # nur am Tag des Kill-Switch stimmt es: Da hat er 0 %
+    assert {p for p, e in punkte.items() if e == "verletzt"} == {ziel, "Lebenszeichen"} and "an 22 Tagen, 21 davon falsch" in alles, alles
+
     # Am Abend nach dem Verkauf eines Menschen ist die Kaufsperre genau richtig. Sie muss nur noch gelöst werden
     sperre = {"gesperrt": True, "art": "etf", "ticker": T, "grund": f"In {T} wurden 1.23456 Stück außerhalb des Bots verkauft. Der Bot kauft erst nach Freigabe wieder."}
     alles = nur(kaputt(lambda l: l.update(sperre=sperre)), "Nichts hängt", "noch offen", "Kaufsperre nach dem Verkauf eines Menschen")
@@ -401,7 +419,22 @@ def test_funde_zeitraffer():
     assert zeugnis(kaputt(lambda l: l.update(sperre={**sperre, "gesperrt": False})))[0] == "SAUBER"
 
     assert "Späteste Order um 09:15 Uhr" in zeugnis(GUT)[2] and "Späteste Order um 14:10 Uhr" in zeugnis(lauf(zurueck=[2]))[2]
-    print("OK 5: Rückkauf am selben Tag, verschwiegene Störungen, und zwei Fälle, in denen das Zeugnis zu streng war")
+    print("OK 5: Rückkauf am selben Tag, verschwiegene Störungen, geschönter Anteil, und zwei Fälle, in denen das Zeugnis zu streng war")
+
+
+def test_kontowert():
+    """Von Hand nachgerechnet: 2 Stück am ersten Tag zu 100 gekauft und am dritten zu 130 verkauft, 1 Stück am zweiten Tag zu 110 gekauft und
+    behalten. Am dritten Abend ist das Konto 1000 wert."""
+    a, b, c = TAGE[:3]
+    lose, schluss = [(a, c, 2.0, 100.0, 130.0), (b, date.max, 1.0, 110.0, None)], {a: 105.0, b: 120.0, c: 140.0}
+
+    def werte(eigene, guard):
+        am = konto_am_abend(lose, schluss, dict(guard=guard, eigene=eigene))
+        return [am(d) for d in (a, b, c)]
+    assert werte({}, {"last_equity": 1000.0}) == [920.0, 960.0, 1000.0]              # am dritten Tag 2 x 10 und 20 gewonnen, am zweiten 2 x 15 und 10
+    assert werte({T: 1.0}, {"last_equity": 1000.0}) == [780.0, 820.0, 860.0]         # ein weiteres Stück gehört einem Menschen, heute ist es 140 wert
+    assert werte({T: 1.0, "ANDERER_EQ": 3.0}, {"last_equity": 1000.0}) == werte({}, {}) == [None] * 3, "Dann ist der Wert nicht zu sagen"
+    print("OK 5b: Wert des Kontos an früheren Abenden, auch wenn dort Stücke eines Menschen liegen")
 
 
 def test_rest():
@@ -530,6 +563,7 @@ if __name__ == "__main__":
     test_zweite_quelle()
     test_pruefung_pr42()
     test_funde_zeitraffer()
+    test_kontowert()
     test_rest()
     test_uebungstaktik()
     test_abbruch()

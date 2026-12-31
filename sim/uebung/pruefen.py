@@ -18,6 +18,7 @@ TAKTIK, HALTEN = "h1_bremse", "halten_nasdaq"       # die echte, und die nur fü
 NACH_ORDER = 1.0        # Prozentpunkte. So nah muss er nach einer eigenen Order am Ziel sein. Ein Zehntel des Einsatzes gilt nur für Tage ohne Order
 GENAU = 2e-5            # Stück. Kleinere Unterschiede kommen vom Runden
 SPIEL = 0.3             # Prozentpunkte. Die Anteile in der Tagesmeldung sind gerundet, und Yahoo trifft den Kurs nicht ganz genau
+NACHGERECHNET = 1.0     # Prozentpunkte. So weit darf der Anteil in der Tagesmeldung höchstens neben dem nachgerechneten liegen
 VON_HAND = "Abgleich: von Hand verkauft"        # dieser Grund steht im Journal, wenn ein Mensch Stücke des Bots verkauft hat
 IM_BERICHT = re.compile(re.escape(NASDAQ_ETF) + r": Ziel (?:([\d.]+) %|\?), jetzt (?:([\d.]+) %|\?)")
 
@@ -110,16 +111,28 @@ def laut_notenbank(alle: list[date], daten: dict) -> dict[date, float]:
     return {d: soll * 100 for d, soll, tag, soll_tag in zip(alle, b["soll"], b["us_tag"], a["us_tag"]) if tag >= soll_tag}      # NaT (gar keiner): auch nicht
 
 
-def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: list[float]) -> list[dict]:
+def konto_am_abend(lose: list[tuple], schluss: dict[date, float], daten: dict):
+    """Eine Funktion: Wie viel war das Konto am Abend dieses Tages wert? Der letzte bekannte Wert, ohne den Gewinn seitdem. Den letzten Wert nennt
+    Trading 212, der Bot schreibt ihn in equity_guard.json. Er selbst rechnet sein Kapital anders: freies Geld plus seine Stücke. None = nicht zu
+    sagen, zum Beispiel weil ein Mensch dort noch andere Titel hat: Deren Kurse kennt das Zeugnis nicht."""
+    zuletzt, konto = schluss[max(schluss)], daten["guard"].get("last_equity")
+    if not konto or any(stueck for titel, stueck in daten["eigene"].items() if titel != TICKER):
+        return lambda d: None
+    konto -= daten["eigene"].get(TICKER, 0.0) * zuletzt              # Stücke eines Menschen gehören nicht zum Kapital des Bots
+    return lambda d: konto - sum(q * ((raus or zuletzt) - (rein if von > d else schluss[d])) for von, bis, q, rein, raus in lose if bis > d)
+
+
+def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: list[float], buch_stimmt=True) -> list[dict]:
     """Je Handelstag: Welches Ziel nannte der Bot, stimmt es, war er danach nah genug dran, und wenn nicht, hat er es gesagt?"""
     modus, minuten, aus, notenbank = daten["modus"], daten["minuten"], [], laut_notenbank(alle, daten)
     zweite_rechnung = soll_fuer_handelstage(signal(daten["ndx"]), pd.DatetimeIndex(alle))["soll"] * 100       # bei vollem Einsatz
     schluss = {**daten["tage"]["close"].groupby(daten["tage"].index.date).last(), **minuten["close"].groupby(minuten.index.date).last()}
-    lose = [(zeit(t["entry_time"]).date(), zeit(t["exit_time"]).date() if t["exit_time"] else date.max, t["quantity"])
+    lose = [(zeit(t["entry_time"]).date(), zeit(t["exit_time"]).date() if t["exit_time"] else date.max, t["quantity"], t["entry_price"], t["exit_price"])
             for t in daten["journal"] if t["yf_symbol"] == NASDAQ_ETF]
+    konto_am = konto_am_abend(lose, schluss, daten)
     notiert = sorted((ab, float(e[1])) for ab, was, _ in daten["zettel"] if (e := re.match(r"einsatz (\d+)", was)))      # ab diesem Morgen gilt er
     taktiken = sorted((ab, e[1]) for ab, was, _ in daten["zettel"] if (e := re.match(r"taktik (\w+)", was)))             # ebenso
-    anteil, stueck, kurs, einsatz, gestern = 0.0, 0.0, 1.0, einsaetze[0], None
+    kurs, einsatz, gestern = 1.0, einsaetze[0], None
     for d, voll in zip(alle, zweite_rechnung):
         taktik = next((t for ab, t in reversed(taktiken) if ab <= d), TAKTIK)
         voll = 100.0 if taktik == HALTEN else voll                   # „Halten“ will immer den vollen Einsatz
@@ -151,15 +164,17 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
             ziel = None                 # Bot aus oder Trading 212 weg, und er hat es gemeldet: In der Tagesmeldung steht noch das Ziel von gestern
         gestern = laut_bericht if laut_bericht is not None else gestern
 
-        # 2) Anteil am Abend: aus der Tagesmeldung. Fehlt sie, aus dem Anteil von gestern, dem Kurs und den Stückzahlen im Journal
-        neu, abend = sum(q for von, bis, q in lose if von <= d < bis), schluss.get(d, kurs)
-        if jetzt is None:
-            jetzt = 0.0 if neu <= GENAU else nach_kurs(anteil, abend / kurs) * neu / stueck if stueck > GENAU else laut_order or 0.0
-        anteil, stueck, kurs = jetzt, neu, abend
+        # 2) Anteil am Abend: aus der Tagesmeldung. Geglaubt wird er nur, wenn auch Stückzahl (Journal), Kurs und Kontowert ihn ergeben. Sonst zählt
+        #    diese Rechnung, auch wenn die Tagesmeldung fehlt. Ist im Journal etwas falsch gebucht, taugt es dafür nicht
+        kurs, konto = schluss.get(d, kurs), konto_am(d) if buch_stimmt and d in schluss else None
+        gerechnet = 100 * sum(q for von, bis, q, *_ in lose if von <= d < bis) * kurs / konto if konto and konto > 0 else None
+        anteil_stimmt = "" if None in (jetzt, gerechnet) else "ja" if abs(jetzt - gerechnet) <= NACHGERECHNET else "nein"
+        if anteil_stimmt != "ja":
+            jetzt = next((x for x in (gerechnet, jetzt, laut_order) if x is not None), 0.0)
 
         # 3) Entschieden hat der Bot am Morgen oder bei seiner letzten Order. Es zählt der Anteil, zurückgerechnet auf den Kurs von da
         damals = kurs_um(minuten, handel[-1]["zeit"] if handel else datetime.combine(d, time(9, 15), BERLIN))
-        dabei, verlangt = nach_kurs(anteil, (damals or abend) / abend), richtig if ziel is None else ziel
+        dabei, verlangt = nach_kurs(jetzt, (damals or kurs) / kurs), richtig if ziel is None else ziel
         daneben, schwelle = abs(verlangt - dabei), einsatz / 10 if verlangt > 0 else 0.0
         if verlangt > 0 and nach_plan:
             schwelle = min(schwelle, NACH_ORDER)
@@ -174,7 +189,7 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
         aus.append(dict(tag=d, tagesmeldung="fehlt" if not bericht else "Warnung" if "WARNUNG" in bericht["titel"] else "ja", taktik=taktik,
                         einsatz_pct=einsatz, ziel_bot_pct=ziel, ziel_zweite_rechnung_pct=richtig,
                         ziel_stimmt="" if ziel is None else "ja" if abs(ziel - richtig) <= genau else "nein",
-                        anteil_pct=dabei, daneben_punkte=daneben, schwelle_punkte=schwelle,
+                        anteil_stimmt=anteil_stimmt, anteil_pct=dabei, daneben_punkte=daneben, schwelle_punkte=schwelle,
                         orders=sum(not (o["seite"] == "Verkauf" and o["menge"] < o.get("bestellt", 0.0) - GENAU) for o in nach_plan),
                         ergebnis="Kill-Rest" if rest else "Rückkauf" if rueckkauf else "erreicht" if daneben <= schwelle + SPIEL
                         else "gemeldet" if gruende else "still",
