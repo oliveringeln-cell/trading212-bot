@@ -585,11 +585,12 @@ class StoererEtf(Stoerer):
         P, p, sperre = self.r.pruefer, self.broker.pos.get(self.tk), self.r.daten / "order_unklar.json"
         if any(o.herkunft == "APP" for o in self.broker.offen.values()):
             return                                            # sein eigener Auftrag von gestern Abend wartet noch auf die Börse
-        if P._lies("order_unklar.json").get("art") != "bestand":
+        if (art := P._lies("order_unklar.json").get("art")) != "bestand":
             if P.mensch > 1e-6 or (self.r.daten / "eigene_bestaende.json").exists():
                 self._erklaert(P.mensch)
             self.r.protokoll("Mensch", "freigabe", "", "hat nachgesehen und löscht order_unklar.json")
             sperre.unlink(missing_ok=True)
+            P.sperre_geloest(art)                             # ab jetzt darf der Bot wieder kaufen
         elif P.mensch > 1e-6 and self.mensch.random() < 0.6:
             self._erklaert(P.mensch)
             if self.mensch.random() < 0.4:                    # später verkauft er sie doch, ohne die Datei zu berichtigen

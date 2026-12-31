@@ -324,6 +324,9 @@ class Pruefer:
     def tagesschluss(self, tag: int) -> None:
         """Einmal je Handelstag, kurz nach Börsenschluss."""
 
+    def datei_zerstoert(self, name: str) -> None:
+        """Die Störung hat eine Merk-Datei des Bots unlesbar gemacht."""
+
     def bot_gestoppt(self) -> None:
         self._con = None
         if self.not_aus_gedrueckt:
