@@ -492,6 +492,15 @@ def test_kopie_der_daten():
     letzte = p.konto.get("/equity/history/orders", {"limit": ["50"]})["items"]
     assert [(z["order"]["id"], z["order"]["initiatedFrom"], z["fill"]["quantity"]) for z in letzte] == [(60300458162, "API", 0.4)]
     assert p.stimmt("Journal und Konto passen zusammen") and not p.bestellt()
+    p.lade = lambda pfad: b"" if pfad == "/api/journal/export" else b"da"
+    p.dashboard()
+    assert p.fehler == 1, "Im Journal steht etwas, aber zum Herunterladen gibt es nichts"
+    db = sqlite3.connect(p.daten / "journal.db")
+    db.execute("DELETE FROM trades")
+    db.commit()
+    db.close()
+    p.dashboard()
+    assert p.fehler == 1, "Noch nie gehandelt, da gibt es auch nichts herunterzuladen"
     print("OK 15: Mit einer Kopie von data/ hat das nachgebaute Konto denselben Bestand und genauso viel Geld")
 
 

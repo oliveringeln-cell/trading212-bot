@@ -347,12 +347,13 @@ class Probe:
         return json.loads(self.lade(pfad, inhalt, warten))
 
     def dashboard(self) -> None:
-        """Jede Seite des Dashboards antwortet, auch im ETF-Modus."""
-        kaputt = []
+        """Jede Seite des Dashboards antwortet, auch im ETF-Modus. Leer sein darf nur die Tabelle zum Herunterladen, und nur solange noch nie
+        gehandelt wurde."""
+        kaputt, gehandelt = [], self._im_journal("SELECT 1 FROM trades LIMIT 1")
         for pfad in ("/", "/api/status", "/api/settings", "/api/watchlist", "/api/journal", "/api/stats", "/api/stats/detail", "/api/journal/export",
                      "/api/notifications", "/api/health"):
             try:
-                if not self.lade(pfad):
+                if not self.lade(pfad) and (gehandelt or pfad != "/api/journal/export"):
                     kaputt.append(f"{pfad} ist leer")
             except OSError as exc:
                 kaputt.append(f"{pfad}: {exc}")
