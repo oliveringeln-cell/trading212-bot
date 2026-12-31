@@ -14,15 +14,17 @@ Das Zeugnis sagt, ob der Bot richtig arbeitet. Es sagt nicht, ob die Taktik Geld
 | Dauer | mindestens 20 Handelstage, davon mindestens 10 auf dem Server. Bei einem Start am 2027-01-04 ist der Lauf also frühestens am 2027-01-29 fertig |
 | Genug Orders | mindestens 8 ausgeführte, davon mindestens 3 Käufe und 3 Verkäufe |
 | Buchhaltung | Jede Order des Bots steht genau einmal im Journal, Menge und Kurs wie bei Trading 212. Im Depot liegt genau, was im Journal steht, plus die eigenen Stücke des Menschen. Null Ausnahmen |
-| Ziel erreicht oder gemeldet | An jedem Handelstag besitzt der Bot so viel vom ETF, wie die Taktik will, oder er meldet den Grund. Erlaubt ist höchstens ein Zehntel des Einsatzes daneben, nach einer eigenen Order höchstens 1 Prozentpunkt. Null stille Tage, höchstens 2 gemeldete Ausfälle ohne Absicht, und nach dem Kill-Switch bleibt nichts liegen |
-| Lebenszeichen | an jedem Handelstag eine Tagesmeldung |
+| Ziel erreicht oder gemeldet | An jedem Handelstag besitzt der Bot so viel vom ETF, wie die Taktik will, oder er meldet den Grund. Erlaubt ist höchstens ein Zehntel des Einsatzes daneben, nach einer eigenen Order höchstens 1 Prozentpunkt. Null stille Tage, höchstens 2 gemeldete Ausfälle ohne Absicht, und nach dem Kill-Switch bleibt nichts liegen. **Neu:** Nach dem Kill-Switch und nach dem Verkauf eines Menschen kauft er am selben Tag nicht wieder |
+| Lebenszeichen | an jedem Handelstag eine Tagesmeldung. **Neu:** Der Anteil darin stimmt auf 1 Prozentpunkt genau. Das Zeugnis rechnet ihn nach: Stücke laut Journal mal Kurs, geteilt durch den Wert des Kontos laut Trading 212 |
 | Ziel richtig gerechnet | Das Ziel des Bots stimmt jeden Tag mit einer zweiten Rechnung überein, die den Bot-Code nicht benutzt |
 | Nasdaq-Kurse | wird nur berichtet: Kommt mit den Schlusskursen von Yahoo und mit denen der US-Notenbank dasselbe Ziel heraus? Wenn nicht, lag eine der beiden Quellen falsch. 2026 war es an allen 254 Handelstagen dasselbe (gerechnet am 2026-12-30) |
 | Kosten | im Mittel höchstens 0,1 % (10 Basispunkte) für Kauf und Verkauf zusammen, verglichen mit dem Kurs im Moment der Order. Daneben steht der Abstand zum Eröffnungskurs, denn mit dem ist die Taktik gerechnet |
-| Tempo | wird nur berichtet: Sekunden von der Order bis zur Ausführung |
-| Störungen mit Absicht | je einmal Neustart, Netz weg, Handel eines Menschen in der App und Kill-Switch, jedes Mal richtig gemeldet |
+| Tempo | wird nur berichtet: Sekunden von der Order bis zur Ausführung, dazu die Uhrzeit der spätesten Order. Üblich ist kurz nach 9:15 Uhr |
+| Störungen mit Absicht | je einmal Neustart, Netz weg, Handel eines Menschen in der App und Kill-Switch, jedes Mal richtig gemeldet. **Neu:** Ein „ja“ auf dem Zettel gilt nur, wenn an diesem Tag wirklich eine Meldung des Bots dazu kam. Nur nach einem Neustart muss er nichts melden |
 | Höchstens eine Order am Tag (ergänzt) | So ist die Taktik gebaut. Eine zweite Order am selben Tag ist ein Fehler, auch wenn sie richtig gebucht ist. Nicht mitgezählt werden der Kill-Switch und der Rest eines Verkaufs, der nur zum Teil ausgeführt wurde |
-| Nichts hängt (ergänzt) | keine Kaufsperre, kein Not-Aus, keine ungeklärte und keine offene Order, wenn das Zeugnis ausgestellt wird |
+| Nichts hängt (ergänzt) | keine Kaufsperre, kein Not-Aus, keine ungeklärte und keine offene Order, wenn das Zeugnis ausgestellt wird. **Neu:** Die Kaufsperre nach dem Verkauf eines Menschen gehört dazu. Bis sie gelöst ist, steht hier „noch offen“ statt „verletzt“ |
+
+**„Neu“ heißt:** am 2027-01-01 genauer gefasst, nachdem der Zeitraffer (unten) Lücken gezeigt hat. Auch das ist ein Vorschlag für Dilara.
 
 Es gibt drei Urteile: **SAUBER** (alles erfüllt), **NOCH OFFEN** (nichts falsch, aber zu kurz oder zu wenig geprobt) und **NICHT SAUBER** (mindestens ein Punkt verletzt).
 
@@ -31,14 +33,14 @@ Es gibt drei Urteile: **SAUBER** (alles erfüllt), **NOCH OFFEN** (nichts falsch
 - **Nur an einer Stelle:** Der Übungs-Bot läuft entweder auf dem PC oder auf dem Server, nie auf beiden.
 - **Übungskonto leer**, oder die eigenen Stücke stehen in `data/eigene_bestaende.json`. Sonst passt das Depot nicht zum Journal.
 - **Spielgeld:** am besten etwa so viel, wie später echtes Geld handeln soll. Rundung und Kosten hängen von der Größe der Orders ab.
-- **Während des Laufs kein Geld ein- oder auszahlen.** Sonst stimmt der Anteil an diesem Tag nicht, und das Zeugnis meldet einen stillen Tag.
+- **Während des Laufs kein Geld ein- oder auszahlen.** Sonst passt der Wert des Kontos nicht mehr zu den Tagen davor, und das Zeugnis hält die Anteile an diesen Tagen für falsch.
 
 ## Ablauf
 | Wann | Was |
 |---|---|
 | erledigt am 2026-12-30 | Start auf dem PC um 12:57, Umzug auf den Server um 14:00 |
 | Tag 1 (2027-01-04) | Ab hier wird gezählt. Der Einsatz steht seit 2026-12-30 auf 10 %, der Bot verkauft also gegen 9:20 Uhr den größten Teil |
-| jeden Abend nach 18 Uhr | Zeugnis ausstellen und die Zeilen mit „verletzt“ ansehen |
+| jeden Abend nach 18 Uhr | Zeugnis ausstellen und die Zeilen mit „verletzt“ ansehen. Arbeitet der Bot richtig, steht an keinem Abend etwas auf „verletzt“ (Zeitraffer, unten) |
 | Tag 1 bis 7 | jeden Abend den Einsatz umstellen, damit der Bot am nächsten Morgen handelt (nächster Abschnitt). Das und drei der vier Störungen macht der Fahrplan auf dem Server, sobald er eingerichtet ist (PR #52, übernächster Abschnitt). Bis dahin ein Mensch |
 | dazwischen | die vier Störungen, höchstens eine am Tag |
 | nach Tag 20 | letztes Zeugnis hier eintragen. Dilara entscheidet |
@@ -124,8 +126,9 @@ Datum;was;richtig gemeldet
 ```
 - `ja` heißt: Der Bot hat getan, was dort steht, und hat gemeldet, wenn er etwas nicht konnte. Sonst `nein`.
 - Das Werkzeug erkennt eine Störung am ersten Wort: `Neustart`, `Netz`, `Mensch`, `Kill`.
+- **Das Datum muss der Tag der Störung sein.** Das Zeugnis sucht an diesem Tag nach der Meldung des Bots. Findet es keine, zählt das „ja“ nicht.
 - Die Zeile `server` ist keine Störung. Sie nennt den ersten Handelstag auf dem Server. Auch `Einsatz 10` ist keine: Die Zeile nennt den ersten Morgen, an dem dieser Einsatz gilt.
-- Nach dem Verkauf eines Menschen kauft der Bot erst wieder, wenn jemand nachgesehen und `data/order_unklar.json` gelöscht hat. Nach dem Kill-Switch bleibt er aus, bis jemand im Dashboard auf Start drückt, am besten am nächsten Handelstag vor 9:15 Uhr. Jeder weitere Tag zählt als Ausfall.
+- Nach dem Verkauf eines Menschen kauft der Bot erst wieder, wenn jemand nachgesehen und `data/order_unklar.json` gelöscht hat, frühestens am nächsten Morgen. Das macht der Fahrplan. Nach dem Kill-Switch bleibt er aus, bis jemand im Dashboard auf Start drückt, am besten am nächsten Handelstag vor 9:15 Uhr. Jeder weitere Tag zählt als Ausfall.
 
 ## Zeugnis ausstellen
 ```
@@ -149,7 +152,7 @@ sudo -H -u tradebot env -C /opt/tradebot/uebungsbot PYTHONIOENCODING=utf-8 /opt/
 | Frage | Warum wichtig | So messen wir es | Ergebnis |
 |---|---|---|---|
 | Steht in der Order-Historie die neueste Order zuerst? | Geht eine Antwort verloren, sucht der Bot seine Order dort | Zeugnis mit Schlüssel, Zeile „Trading 212“, sobald es zwei Orders gibt | **ja**, bei allen 11 Orders im Übungskonto (2026-12-30) |
-| Steht bei offenen Orders, wer sie aufgegeben hat (`initiatedFrom`)? | Nur so kann der Bot eigene und fremde Orders unterscheiden | In der App (Übungskonto) für eine beliebige andere Aktie eine Kauf-Limit-Order 30 % unter dem Kurs anlegen, Zeugnis ausstellen, Order löschen. Zeile „Trading 212“ | offen |
+| Steht bei offenen Orders, wer sie aufgegeben hat (`initiatedFrom`)? | Nur so kann der Bot eigene und fremde Orders unterscheiden | In der App (Übungskonto) für eine beliebige andere Aktie eine Kauf-Limit-Order 30 % unter dem Kurs anlegen, Zeugnis ausstellen, Order löschen. Zeile „Trading 212“. Klein halten (unter 1 % des Kontos) und noch vor 17:45 Uhr löschen: Das Geld dafür ist so lange gesperrt, und der Bot rechnet mit weniger Kapital | offen |
 | Wie viele Sekunden, bis Depot und Historie eine Ausführung zeigen? | So lange darf der Bot nicht glauben, die Order sei verloren | `orders.csv`, Spalte `sekunden_bis_gemeldet`. Der Bot meldet eine Order, sobald er sie dort sieht. Die Zahl ist also eine Obergrenze | Depot höchstens 3, Historie höchstens 4 Sekunden (erste Order, 2026-12-30) |
 | Wie viele Sekunden von der Order bis zur Ausführung? | Zeigt, ob die Order wirklich sofort läuft | `orders.csv`, Spalte `sekunden_bis_ausgefuehrt` (auf eine Sekunde genau) | 1 Sekunde (erste Order, 2026-12-30, 12:58 Uhr) |
 | Wie weit liegen An- und Verkaufskurs um 9:15 Uhr auseinander? | So viel kosten ein Kauf und ein Verkauf zusammen, auch ohne Gebühren | An drei Tagen um 9:15 Uhr beide Kurse in der App ablesen: (Kaufkurs − Verkaufskurs) / Verkaufskurs × 10.000 = Basispunkte. Mit dem Punkt „Kosten“ vergleichen | offen |

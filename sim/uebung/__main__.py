@@ -14,7 +14,7 @@ import re
 import sqlite3
 import sys
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from statistics import mean, median
 
@@ -101,9 +101,10 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
     punkt("Kosten", "zu wenige Orders gemessen" if kosten is None else f"{kosten:.1f} Basispunkte je Rundreise gegenüber dem Kurs im Moment der Order "
           f"(höchstens {KOSTEN_BP}), schlechteste Order {max(werte('kosten_bp')):.1f}. Gegenüber dem Eröffnungskurs: "
           + ("–" if zur_eroeffnung is None else f"{zur_eroeffnung:.1f}"), ["zu teuer"] if (kosten or 0) > KOSTEN_BP else (), offen=kosten is None)
+    uhr = [o["zeit"].time() for o in orders if o["anlass"] == "Ziel"]
     punkte.append(("Tempo", "nur berichtet", f"Order bis Ausführung: {sekunden('sekunden_bis_ausgefuehrt')}. Ausführung bis Meldung des Bots: "
                    + sekunden("sekunden_bis_gemeldet")
-                   + (f". Späteste Order um {max(uhr):%H:%M} Uhr" if (uhr := [o["zeit"].time() for o in orders if o["anlass"] == "Ziel"]) else ""), ()))
+                   + (f". Späteste Order um {max(uhr):%H:%M} Uhr, nach 10 Uhr kamen {sum(u >= time(10) for u in uhr)} von {len(uhr)}" if uhr else ""), ()))
     fehlt = [name for wort, name in STOERUNGEN.items() if not any(was.startswith(wort) for _, was, _ in zettel)]
     schlecht = []                                      # nur der Name der Störung, nie der Text des Menschen: Darin kann ein Betrag stehen
     for d, was, ok in zettel:
@@ -112,8 +113,12 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
             schlecht.append(f"{d} {name} nicht richtig gemeldet")
         elif not gemeldet(was, d, daten["meldungen"]):
             schlecht.append(f"{d} {name}: Auf dem Zettel steht „ja“, aber an diesem Tag kam vom Bot keine Meldung dazu")
-    punkt("Störungen mit Absicht", f"{len(STOERUNGEN) - len(fehlt)} von {len(STOERUNGEN)} geprobt" + (f", es fehlt: {', '.join(fehlt)}" if fehlt else ""),
-          schlecht, offen=bool(fehlt))
+    # War beim Kill-Switch das Depot leer, oder stand ohne Netz gar kein Handel an, hat die Probe wenig bewiesen. Das steht dann dabei
+    gehandelt = {(o["zeit"].date(), o["anlass"]) for o in orders}
+    leer = sorted({STOERUNGEN[wort] for wort, anlass in (("kill", "Kill-Switch"), ("netz", "Ziel")) for d, was, _ in zettel
+                   if was.startswith(wort) and (d, anlass) not in gehandelt})
+    punkt("Störungen mit Absicht", f"{len(STOERUNGEN) - len(fehlt)} von {len(STOERUNGEN)} geprobt" + (f", es fehlt: {', '.join(fehlt)}" if fehlt else "")
+          + (f". Ohne eine Order an dem Tag, also wenig bewiesen: {', '.join(leer)}" if leer else ""), schlecht, offen=bool(fehlt))
 
     # Zwei Punkte sind ergänzt: Eine zweite Order am Tag kann sauber gebucht sein und ist trotzdem ein Fehler. Und am Ende darf nichts hängen
     oft = [str(t["tag"]) for t in tage if t["orders"] > 1]

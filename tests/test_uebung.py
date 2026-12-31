@@ -418,7 +418,15 @@ def test_funde_zeitraffer():
     nur(kaputt(lambda l: l.update(sperre={**sperre, "art": "kauf"})), "Nichts hängt", "verletzt", "Kaufsperre anderer Art")
     assert zeugnis(kaputt(lambda l: l.update(sperre={**sperre, "gesperrt": False})))[0] == "SAUBER"
 
-    assert "Späteste Order um 09:15 Uhr" in zeugnis(GUT)[2] and "Späteste Order um 14:10 Uhr" in zeugnis(lauf(zurueck=[2]))[2]
+    alles = zeugnis(GUT)[2]
+    assert "Späteste Order um 09:15 Uhr, nach 10 Uhr kamen 0 von 11" in alles and "wenig bewiesen" not in alles, alles
+    assert "Späteste Order um 14:10 Uhr, nach 10 Uhr kamen 1 von " in zeugnis(lauf(zurueck=[2]))[2]
+
+    def ohne_order(l):                          # Netz weg an einem Tag, an dem ohnehin nichts zu tun war. Es zählt, das Zeugnis sagt es aber dazu
+        l["stoerungen"] = [z.replace(str(TAGE[NETZ]), str(TAGE[16])) if "Netz" in z else z for z in l["stoerungen"]]
+        mit_meldung(l, 16, time(9, 20), "API-Fehler")
+    urteil, _, alles = zeugnis(kaputt(ohne_order))
+    assert urteil == "SAUBER" and "4 von 4 geprobt. Ohne eine Order an dem Tag, also wenig bewiesen: Netz weg" in alles, alles
     print("OK 5: Rückkauf am selben Tag, verschwiegene Störungen, geschönter Anteil, und zwei Fälle, in denen das Zeugnis zu streng war")
 
 
