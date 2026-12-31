@@ -1,6 +1,6 @@
 """Suche 8: der eine Blick auf die Kurse ab 2021, nur für den vorher festgeschriebenen Kandidaten.
 
-  python -m sim.suche.runde8_siegel festschreiben   schreibt sim/suche/siegel/bitcoin_neben_a.json, nur wenn alle acht Bedingungen erfüllt sind. Danach committen
+  python -m sim.suche.runde8_siegel festschreiben   schreibt sim/suche/siegel/bitcoin_neben_a.json, nur wenn alle acht Bedingungen erfüllt sind. Danach committen und pushen
   python -m sim.suche.runde8_siegel oeffnen         prüft beide Quellen mit Kursen von Dezember 2020, holt dann die Bitcoin-Kurse ab 2021 und rechnet genau einmal
   python -m sim.suche.runde8_siegel text            Tabellen aus dem gespeicherten Ergebnis
   python -m sim.suche.runde8_siegel rueckblick      Warum? Was Bitcoin dem Konto im Jahr brachte und wann die tiefsten Rücksetzer waren. Liest nur gespeicherte Tagesverläufe
@@ -335,7 +335,7 @@ def main(argv=None) -> int:
         s.reconfigure(encoding="utf-8")
     schritt = ((argv if argv is not None else sys.argv[1:]) or ["text"])[0]
     if schritt == "festschreiben":
-        print("Festgeschrieben:", festschreiben(), "\nJetzt committen, erst dann geht das Siegel auf.")
+        print("Festgeschrieben:", festschreiben(), "\nJetzt committen und pushen, erst dann geht das Siegel auf.")
     elif schritt in ("oeffnen", "öffnen"):
         vorab()
         siegel.oeffnen(FAMILIE, versiegelt)
