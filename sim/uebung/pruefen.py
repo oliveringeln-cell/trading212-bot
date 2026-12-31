@@ -18,6 +18,7 @@ TAKTIK, HALTEN = "h1_bremse", "halten_nasdaq"       # die echte, und die nur fü
 NACH_ORDER = 1.0        # Prozentpunkte. So nah muss er nach einer eigenen Order am Ziel sein. Ein Zehntel des Einsatzes gilt nur für Tage ohne Order
 GENAU = 2e-5            # Stück. Kleinere Unterschiede kommen vom Runden
 SPIEL = 0.3             # Prozentpunkte. Die Anteile in der Tagesmeldung sind gerundet, und Yahoo trifft den Kurs nicht ganz genau
+VON_HAND = "Abgleich: von Hand verkauft"        # dieser Grund steht im Journal, wenn ein Mensch Stücke des Bots verkauft hat
 IM_BERICHT = re.compile(re.escape(NASDAQ_ETF) + r": Ziel (?:([\d.]+) %|\?), jetzt (?:([\d.]+) %|\?)")
 
 
@@ -145,7 +146,8 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
         if d in notenbank and abs(anders - richtig) > 0.15:           # Die beiden Quellen widersprechen sich. Richtig ist, was zum Bot passt
             wie_notenbank = ziel is not None and abs(ziel - anders) < abs(ziel - richtig)
             nasdaq, richtig = ("verschieden: Bot wie US-Notenbank", anders) if wie_notenbank else ("verschieden: Bot wie Yahoo", richtig)
-        if gruende and geplant is None and not handel and ziel is not None and ziel == gestern and abs(ziel - richtig) > genau:
+        nach_plan = [o for o in handel if o["anlass"] == "Ziel"]      # ohne den Notverkauf des Kill-Switch
+        if gruende and geplant is None and not nach_plan and ziel is not None and ziel == gestern and abs(ziel - richtig) > genau:
             ziel = None                 # Bot aus oder Trading 212 weg, und er hat es gemeldet: In der Tagesmeldung steht noch das Ziel von gestern
         gestern = laut_bericht if laut_bericht is not None else gestern
 
@@ -159,18 +161,23 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
         damals = kurs_um(minuten, handel[-1]["zeit"] if handel else datetime.combine(d, time(9, 15), BERLIN))
         dabei, verlangt = nach_kurs(anteil, (damals or abend) / abend), richtig if ziel is None else ziel
         daneben, schwelle = abs(verlangt - dabei), einsatz / 10 if verlangt > 0 else 0.0
-        if verlangt > 0 and any(o["anlass"] == "Ziel" for o in handel):
+        if verlangt > 0 and nach_plan:
             schwelle = min(schwelle, NACH_ORDER)
         kill = next((m["zeit"] for m in heute if m["titel"].startswith("KILL-SWITCH") and time(9) <= m["zeit"].time() < time(17)), None)
         rest = kill and any(t["yf_symbol"] == NASDAQ_ETF and zeit(t["entry_time"]) < kill and (not t["exit_time"] or zeit(t["exit_time"]).date() > d)
                             for t in daten["journal"])
+        # Nach dem Kill-Switch und nach dem Verkauf eines Menschen darf er an diesem Tag nichts mehr kaufen. Am Anteil am Abend sieht man das nicht
+        von_hand = [zeit(t["exit_time"]) for t in daten["journal"] if t["yf_symbol"] == NASDAQ_ETF and str(t["exit_reason"]).startswith(VON_HAND)]
+        schluss_ab = min([z for z in (kill, *von_hand) if z and z.date() == d], default=None)
+        rueckkauf = schluss_ab and any(o["seite"] == "Kauf" and o["zeit"] > schluss_ab for o in handel)
         stoerungen = sorted({m["titel"] for m in heute if m["stoerung"]})
         aus.append(dict(tag=d, tagesmeldung="fehlt" if not bericht else "Warnung" if "WARNUNG" in bericht["titel"] else "ja", taktik=taktik,
                         einsatz_pct=einsatz, ziel_bot_pct=ziel, ziel_zweite_rechnung_pct=richtig,
                         ziel_stimmt="" if ziel is None else "ja" if abs(ziel - richtig) <= genau else "nein",
                         anteil_pct=dabei, daneben_punkte=daneben, schwelle_punkte=schwelle,
-                        orders=sum(o["anlass"] == "Ziel" and not (o["seite"] == "Verkauf" and o["menge"] < o.get("bestellt", 0.0) - GENAU) for o in handel),
-                        ergebnis="Kill-Rest" if rest else "erreicht" if daneben <= schwelle + SPIEL else "gemeldet" if gruende else "still",
+                        orders=sum(not (o["seite"] == "Verkauf" and o["menge"] < o.get("bestellt", 0.0) - GENAU) for o in nach_plan),
+                        ergebnis="Kill-Rest" if rest else "Rückkauf" if rueckkauf else "erreicht" if daneben <= schwelle + SPIEL
+                        else "gemeldet" if gruende else "still",
                         stoerungen=" / ".join(stoerungen)))
         aus[-1]["nasdaq_kurse"] = nasdaq
     return aus

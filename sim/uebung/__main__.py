@@ -31,6 +31,18 @@ UNGEPLANT = 2           # an so vielen Tagen darf er ohne Absicht sein Ziel verf
 STOERUNGEN = {"neustart": "Neustart", "netz": "Netz weg", "mensch": "Handel eines Menschen in der App", "kill": "Kill-Switch"}
 
 
+def gemeldet(was: str, tag: date, meldungen: list[dict]) -> bool:
+    """Hat der Bot an diesem Tag wirklich etwas zu der Störung gesagt? Die Tagesmeldung am Abend zählt nicht, sie käme Stunden zu spät. Nach einem
+    Neustart muss er nichts melden."""
+    titel = [m["titel"] for m in meldungen if m["stoerung"] and m["zeit"].date() == tag and not m["titel"].startswith("Tagesmeldung")]
+    if was.startswith("kill"):
+        return any(t.startswith("KILL-SWITCH") for t in titel)
+    if was.startswith("mensch"):
+        # Dass Trading 212 oder eine Kursquelle kurz weg war, hat mit dem Menschen nichts zu tun
+        return any(t not in ("API-Fehler", "Fehler") and "Kursquelle" not in t for t in titel)
+    return bool(titel) or not was.startswith("netz")
+
+
 def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht: list[str], ab: date) -> list[tuple]:
     """Die Punkte des Zeugnisses: (Name, Ergebnis, Zahl, Verstöße)"""
     punkte, n, broker = [], len(tage), daten["broker"]
@@ -63,11 +75,12 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
           "nicht mit Trading 212 verglichen, --schluessel fehlte", falsch_gebucht, offen=not broker)
 
     still = tage_mit("ergebnis", "still") + [f"{d} (Kill-Switch ließ etwas liegen)" for d in tage_mit("ergebnis", "Kill-Rest")]
-    gemeldet, stumm = tage_mit("ergebnis", "gemeldet"), tage_mit("tagesmeldung", "fehlt")
+    still += [f"{d} (kaufte nach dem Kill-Switch oder dem Verkauf eines Menschen am selben Tag wieder)" for d in tage_mit("ergebnis", "Rückkauf")]
+    verfehlt, stumm = tage_mit("ergebnis", "gemeldet"), tage_mit("tagesmeldung", "fehlt")
     ohne_ziel = [str(t["tag"]) for t in tage if t["tagesmeldung"] == "ja" and not t["ziel_stimmt"]]
-    ungeplant = sorted({*gemeldet, *tage_mit("tagesmeldung", "Warnung"), *ohne_ziel} - {str(d) for d, *_ in zettel})
+    ungeplant = sorted({*verfehlt, *tage_mit("tagesmeldung", "Warnung"), *ohne_ziel} - {str(d) for d, *_ in zettel})
     zu_oft = [f"{len(ungeplant)} Ausfälle ohne Absicht: {', '.join(ungeplant)}"] if len(ungeplant) > UNGEPLANT else []
-    punkt("Ziel erreicht oder gemeldet", f"an {n - len(still) - len(gemeldet)} von {n} Tagen erreicht, an {len(gemeldet)} verfehlt und gemeldet, "
+    punkt("Ziel erreicht oder gemeldet", f"an {n - len(still) - len(verfehlt)} von {n} Tagen erreicht, an {len(verfehlt)} verfehlt und gemeldet, "
           f"{len(still)} stille Tage. Ausfälle ohne Absicht: {len(ungeplant)} (höchstens {UNGEPLANT})", still + zu_oft, offen=not n)
     punkt("Lebenszeichen", f"Tagesmeldung an {n - len(stumm)} von {n} Tagen, davon {len(tage_mit('tagesmeldung', 'Warnung'))} mit Warnung", stumm,
           offen=not n)
@@ -87,20 +100,29 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
           f"(höchstens {KOSTEN_BP}), schlechteste Order {max(werte('kosten_bp')):.1f}. Gegenüber dem Eröffnungskurs: "
           + ("–" if zur_eroeffnung is None else f"{zur_eroeffnung:.1f}"), ["zu teuer"] if (kosten or 0) > KOSTEN_BP else (), offen=kosten is None)
     punkte.append(("Tempo", "nur berichtet", f"Order bis Ausführung: {sekunden('sekunden_bis_ausgefuehrt')}. Ausführung bis Meldung des Bots: "
-                   + sekunden("sekunden_bis_gemeldet"), ()))
+                   + sekunden("sekunden_bis_gemeldet")
+                   + (f". Späteste Order um {max(uhr):%H:%M} Uhr" if (uhr := [o["zeit"].time() for o in orders if o["anlass"] == "Ziel"]) else ""), ()))
     fehlt = [name for wort, name in STOERUNGEN.items() if not any(was.startswith(wort) for _, was, _ in zettel)]
+    schlecht = []                                      # nur der Name der Störung, nie der Text des Menschen: Darin kann ein Betrag stehen
+    for d, was, ok in zettel:
+        name = next((name for wort, name in STOERUNGEN.items() if was.startswith(wort)), "Störung")
+        if not ok:
+            schlecht.append(f"{d} {name} nicht richtig gemeldet")
+        elif not gemeldet(was, d, daten["meldungen"]):
+            schlecht.append(f"{d} {name}: Auf dem Zettel steht „ja“, aber an diesem Tag kam vom Bot keine Meldung dazu")
     punkt("Störungen mit Absicht", f"{len(STOERUNGEN) - len(fehlt)} von {len(STOERUNGEN)} geprobt" + (f", es fehlt: {', '.join(fehlt)}" if fehlt else ""),
-          [f"{d} {next((name for wort, name in STOERUNGEN.items() if was.startswith(wort)), 'Störung')} nicht richtig gemeldet"
-           for d, was, ok in zettel if not ok], offen=bool(fehlt))       # nur der Name, nie der Text des Menschen: Darin kann ein Betrag stehen
+          schlecht, offen=bool(fehlt))
 
     # Zwei Punkte sind ergänzt: Eine zweite Order am Tag kann sauber gebucht sein und ist trotzdem ein Fehler. Und am Ende darf nichts hängen
     oft = [str(t["tag"]) for t in tage if t["orders"] > 1]
     punkt("Höchstens eine Order am Tag", f"an {len(oft)} von {n} Tagen mehr (Kill-Switch zählt nicht mit)", oft, offen=not n)
     modus, offene = daten["modus"], broker["offen"] if broker else []
-    haengt = {"Kaufsperre": daten["sperre"], "Not-Aus": daten["guard"].get("halted"), "ungeklärte Order": modus.get("absicht") or modus.get("notverkauf"),
-              "offene Order": any(o.get("initiatedFrom") == "API" for o in offene)}
+    haengt = {"Kaufsperre": daten["sperre"] and not daten["freigabe_fehlt"], "Not-Aus": daten["guard"].get("halted"),
+              "ungeklärte Order": modus.get("absicht") or modus.get("notverkauf"), "offene Order": any(o.get("initiatedFrom") == "API" for o in offene)}
     haengt = [was for was, ja in haengt.items() if ja]
-    punkt("Nichts hängt", f"{len(haengt)} von 4 (Kaufsperre, Not-Aus, ungeklärte Order, offene Order)", haengt)
+    punkt("Nichts hängt", f"{len(haengt)} von 4 (Kaufsperre, Not-Aus, ungeklärte Order, offene Order)" + (
+        ". Die Kaufsperre nach dem Verkauf eines Menschen wartet noch auf die Freigabe" if daten["freigabe_fehlt"] else ""), haengt,
+          offen=daten["freigabe_fehlt"])
     if broker:
         punkte.append(("Trading 212", "nur berichtet", f"Historie mit der neuesten Order zuerst: {'ja' if broker['neueste_zuerst'] else 'NEIN'} "
                        f"({broker['gesehen']} Orders gesehen). Offene Orders mit Angabe der Herkunft: "

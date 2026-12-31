@@ -22,6 +22,7 @@ _zuletzt = [-1e9]
 # Diese Meldungen sind Alltag, jede andere nennt eine Störung. Auch in einer normalen Tagesmeldung kann stehen, warum nicht gekauft wurde
 ALLTAG = re.compile(r"(Kauf|Verkauf) \S+|Tagesmeldung, alles normal|.* (geklärt|nachgetragen)")
 GRUND_IM_BERICHT = re.compile(r"^(Kein Kauf, weil|Gesperrt|Im Weg|Pausiert|Tagesverlust)", re.M)
+AUSSERHALB = "außerhalb des Bots verkauft"         # so begründet der Bot die Kaufsperre, wenn ein Mensch seine Stücke verkauft hat
 
 
 def zeit(text: str) -> datetime:
@@ -57,7 +58,13 @@ def bot_ordner(ordner: Path) -> dict:
     modus, guard, eigene = (json.loads(lies(name) or "{}") for name in ("etf_modus.json", "equity_guard.json", "eigene_bestaende.json"))
     # Die Kaufsperre gilt, solange die Datei da ist, egal was darin steht. Ausnahme: ein Mensch hat "gesperrt": false eingetragen
     sperre = (d / "order_unklar.json").exists() and not re.search(r'"gesperrt":\s*false', lies("order_unklar.json"))
-    return dict(journal=journal, meldungen=meldungen, zettel=zettel, modus=modus, guard=guard, eigene=eigene, sperre=sperre)
+    # Nach dem Verkauf eines Menschen gehört sie dazu: Sie wartet dann nur noch auf die Freigabe, wie der Fahrplan sie am nächsten Morgen gibt
+    try:
+        info = json.loads(lies("order_unklar.json"))
+        freigabe_fehlt = sperre and info.get("art") == "etf" and AUSSERHALB in str(info.get("grund"))
+    except (ValueError, AttributeError):           # keine Datei, oder es steht nichts Lesbares darin
+        freigabe_fehlt = False
+    return dict(journal=journal, meldungen=meldungen, zettel=zettel, modus=modus, guard=guard, eigene=eigene, sperre=sperre, freigabe_fehlt=freigabe_fehlt)
 
 
 def hole(adresse: str, auth: tuple[str, str]):

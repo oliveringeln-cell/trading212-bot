@@ -65,11 +65,12 @@ def kurs(wann: datetime) -> float:
 
 
 # ---------------------------------------------------------------- Ein Bot, der alles richtig macht
-def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(), doppelt=(), menge=1.0, kill=1.0, halten=()) -> dict:
+def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(), doppelt=(), menge=1.0, kill=1.0, halten=(), zurueck=()) -> dict:
     """wechsel: Tage mit 40 statt 50 % Einsatz. still: Der Bot handelt nicht und sagt nichts. falsch: Er rechnet das Ziel falsch.
     doppelt: Er handelt später am Tag noch einmal hin und her. spread: Basispunkte je Order gegenüber dem Kurs im Moment der Order.
     menge: So viel von der nötigen Stückzahl handelt er. kill: So viel vom Bestand verkauft der Kill-Switch. halten: Tage mit der
-    Übungstaktik „Halten“, sie will immer den vollen Einsatz."""
+    Übungstaktik „Halten“, sie will immer den vollen Einsatz. zurueck: Tage, an denen er nach dem Kill-Switch oder dem Verkauf eines
+    Menschen alles gleich wieder kauft."""
     bar, journal, historie, meldungen = 5000.0, [], [], []
 
     def melde(wann, titel, text=""):
@@ -123,6 +124,9 @@ def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(),
         if i == mensch:                         # Ein Mensch verkauft in der App die Hälfte der Stücke des Bots
             order(datetime.combine(tag, time(11), BERLIN), -round(besitz() / 2, 5), "Abgleich: von Hand verkauft", api=False)
             melde(datetime.combine(tag, time(11, 2), BERLIN), f"ETF-Modus: {T} von Hand verkauft")
+        if i in zurueck:
+            wann = datetime.combine(tag, time(14, 10), BERLIN)
+            order(wann, round(ziel * (bar + besitz() * kurs(wann)) / kurs(wann) - besitz(), 5), f"ETF-Ziel {ziel:.0%}: Nasdaq 21000: SMA50 drueber")
         wert = besitz() * PUNKTE[tag][-1]
         melde(abends, f"Tagesmeldung: WARNUNG, {warnung}" if warnung else "Tagesmeldung, alles normal", "Status RUNNING, letzter Durchlauf vor 0 Min.\n"
               f"ETF ({taktik.key}): {NASDAQ_ETF}: Ziel {round(ziel * 100, 1):g} %, jetzt {round(wert / (bar + wert) * 100, 1):g} %\nErgebnis: noch kein Trade")
@@ -195,6 +199,12 @@ GUT = lauf()
 def kaputt(aendern) -> dict:
     l = copy.deepcopy(GUT)
     aendern(l)
+    return l
+
+
+def mit_meldung(l: dict, tag: int, uhr: time, titel: str) -> dict:
+    """Der Bot sagt an diesem Tag noch etwas."""
+    l["meldungen"].append({"ts": int(datetime.combine(TAGE[tag], uhr, BERLIN).timestamp()), "title": f"Trading212-Bot: {titel}", "message": "x"})
     return l
 
 
@@ -331,7 +341,7 @@ def test_pruefung_pr42():
     nur(kaputt(lambda l: l["historie"][0]["order"].update(ticker="AAPL_US_EQ")), "Buchhaltung", "verletzt", "Order in einem fremden Titel")
     nur(kaputt(lambda l: l["stoerungen"].append(f" {TAGE[15]};Mensch verkauft 2 Stück für 3012.55 €;nein")), "Störungen mit Absicht", "verletzt",
         "Text des Menschen bleibt draußen")
-    assert zeugnis(kaputt(lambda l: l["stoerungen"].append(f"{TAGE[15]};Mensch, 2 Teile;ja (nach 2 Minuten)")))[0] == "SAUBER"
+    assert zeugnis(kaputt(lambda l: l["stoerungen"].append(f"{TAGE[MENSCH]};Mensch, 2 Teile;ja (nach 2 Minuten)")))[0] == "SAUBER"
 
     def bot_aus(l):                             # Den ganzen Tag aus, und er sagt es. In der Tagesmeldung steht noch das Ziel von gestern
         gestern, m = l["meldungen"][tagesmeldung[17]]["message"], l["meldungen"][tagesmeldung[18]]
@@ -341,9 +351,63 @@ def test_pruefung_pr42():
     print("OK 4: falsche Ordergröße, liegen gebliebene Stücke, fremde Titel und langer Stillstand fallen auf")
 
 
+def test_funde_zeitraffer():
+    """Was der Zeitraffer (sim/zeitraffer) am Zeugnis fand: zweimal zu streng, dreimal zu gutgläubig"""
+    ziel, stoerung = "Ziel erreicht oder gemeldet", "Störungen mit Absicht"
+    berichte = [i for i, m in enumerate(GUT["meldungen"]) if "Tagesmeldung" in m["title"]]
+
+    # Er kauft am selben Tag wieder. Am Abend stimmt der Anteil, und es war seine einzige Order an dem Tag
+    for tag in (KILL, MENSCH):
+        alles = nur(lauf(zurueck=[tag]), ziel, "verletzt", "kauft nach dem Kill-Switch gleich wieder" if tag == KILL else "kauft nach dem Verkauf des Menschen gleich wieder")
+        assert f"{TAGE[tag]} (kaufte nach dem Kill-Switch oder dem Verkauf eines Menschen am selben Tag wieder)" in alles, alles
+    nur(lauf(zurueck=[KILL + 1]), "Höchstens eine Order am Tag", "verletzt", "zweite Order einen Tag nach dem Kill-Switch")
+
+    # Auf dem Zettel steht „ja“, aber der Bot hat nichts gemeldet
+    def ohne(titel, tag, neu=None):
+        def aendern(l):
+            vorher = len(l["meldungen"])
+            l["meldungen"][berichte[tag]]["title"] = "Trading212-Bot: Tagesmeldung: WARNUNG, Käufe gesperrt, ein Mensch muss nachsehen"
+            l["meldungen"] = [m for m in l["meldungen"] if titel not in m["title"]]
+            assert len(l["meldungen"]) == vorher - 1, titel
+            if neu:
+                mit_meldung(l, tag, time(11, 5), neu)
+        return kaputt(aendern)
+    for titel, tag, name in (("unklar", NETZ, "Netz weg"), ("von Hand verkauft", MENSCH, "Handel eines Menschen in der App"), ("KILL-SWITCH", KILL, "Kill-Switch")):
+        alles = nur(ohne(titel, tag), stoerung, "verletzt", f"{name}: „ja“ auf dem Zettel, aber keine Meldung")
+        assert f"{TAGE[tag]} {name}: Auf dem Zettel steht „ja“" in alles, alles
+    for anderes in ("API-Fehler", "ETF-Modus: zweite Kursquelle fehlt"):
+        nur(ohne("von Hand verkauft", MENSCH, anderes), stoerung, "verletzt", f"Verkauf des Menschen nicht gemeldet, nur „{anderes}“")
+    assert zeugnis(ohne("von Hand verkauft", MENSCH, f"ETF-Modus: Bestand in {T} unklar"))[0] == "SAUBER", "Fragt er nach, hat er es auch gemeldet"
+    assert zeugnis(ohne("unklar", NETZ, "API-Fehler"))[0] == "SAUBER"
+
+    # Kill-Switch, bevor er an dem Tag gerechnet hatte: In der Tagesmeldung steht noch das Ziel von gestern. Das ist kein Rechenfehler. An einem Tag, an dem
+    # er morgens gehandelt hat, wäre es einer. Dafür ist der Kill-Switch hier an einem Tag, an dem sich das Ziel ändert
+    with mock.patch.dict(globals(), KILL=15):
+        def ziel_von_gestern(l):
+            gestern, heute = (re.search(r"Ziel [\d.]+ %", l["meldungen"][i]["message"])[0] for i in [i for i, m in enumerate(l["meldungen"]) if "Tagesmeldung" in m["title"]][14:16])
+            assert gestern != heute, "So prüft der Test nichts"
+            bericht = next(m for m in l["meldungen"] if "Status STOPPED" in m["title"])
+            bericht["message"] = bericht["message"].replace(heute, gestern)
+            return l
+        assert zeugnis(ziel_von_gestern(lauf()))[0] == "SAUBER"
+        assert zeugnis(lauf(wechsel=(1, 3, 5, 7, KILL)))[0] == "SAUBER"
+        nur(ziel_von_gestern(lauf(wechsel=(1, 3, 5, 7, KILL))), "Ziel richtig gerechnet", "verletzt", "am Tag des Kill-Switch noch mit dem Ziel von gestern gehandelt")
+
+    # Am Abend nach dem Verkauf eines Menschen ist die Kaufsperre genau richtig. Sie muss nur noch gelöst werden
+    sperre = {"gesperrt": True, "art": "etf", "ticker": T, "grund": f"In {T} wurden 1.23456 Stück außerhalb des Bots verkauft. Der Bot kauft erst nach Freigabe wieder."}
+    alles = nur(kaputt(lambda l: l.update(sperre=sperre)), "Nichts hängt", "noch offen", "Kaufsperre nach dem Verkauf eines Menschen")
+    assert "wartet noch auf die Freigabe" in alles, alles
+    nur(kaputt(lambda l: l.update(sperre={**sperre, "art": "kauf"})), "Nichts hängt", "verletzt", "Kaufsperre anderer Art")
+    assert zeugnis(kaputt(lambda l: l.update(sperre={**sperre, "gesperrt": False})))[0] == "SAUBER"
+
+    assert "Späteste Order um 09:15 Uhr" in zeugnis(GUT)[2] and "Späteste Order um 14:10 Uhr" in zeugnis(lauf(zurueck=[2]))[2]
+    print("OK 5: Rückkauf am selben Tag, verschwiegene Störungen, und zwei Fälle, in denen das Zeugnis zu streng war")
+
+
 def test_rest():
     nur(lauf(spread=6.0), "Kosten", "verletzt", "zu teuer")
-    nur(lauf(wechsel=[1, 3], mensch=None), "Genug Orders", "noch offen", "nur 7 Orders")
+    # Hier kauft der Mensch eigene Stücke, statt die des Bots zu verkaufen. Der meldet es, handelt danach aber nicht noch einmal
+    nur(mit_meldung(lauf(wechsel=[1, 3], mensch=None), MENSCH, time(11, 2), f"unbekannte Stücke {T}"), "Genug Orders", "noch offen", "nur 7 Orders")
     nur(kaputt(lambda l: l["stoerungen"].insert(1, f"{TAGE[2]};server;ja")), "Dauer", "noch offen", "erst 18 Tage, 16 davon auf dem Server", bis=TAGE[17])
     nur(kaputt(lambda l: l["stoerungen"].pop(1)), "Dauer", "noch offen", "22 Tage, aber nie auf dem Server")
     nur(kaputt(lambda l: l["stoerungen"].pop()), "Störungen mit Absicht", "noch offen", "eine Störung nicht geprobt")
@@ -354,7 +418,7 @@ def test_rest():
     nur(kaputt(lambda l: l.update(sperre={"gesperrt": True, "grund": "Kauf unklar"})), "Nichts hängt", "verletzt", "Kaufsperre aktiv")
     nur(kaputt(lambda l: l["modus"].update(absicht={"art": "KAUF"})), "Nichts hängt", "verletzt", "ungeklärte Order")
     nur(kaputt(lambda l: l["offen"].append({"ticker": T, "initiatedFrom": "API"})), "Nichts hängt", "verletzt", "offene Order des Bots")
-    print("OK 5: Kosten, Anzahl, Dauer, Störungen und hängende Sperren")
+    print("OK 6: Kosten, Anzahl, Dauer, Störungen und hängende Sperren")
 
 
 def test_uebungstaktik():
@@ -383,7 +447,7 @@ def test_uebungstaktik():
             assert zeugnis(mit(lauf(wechsel=(2, 3), halten=halten), *zettel))[1][richtig] == "erfüllt"
             assert zeugnis(mit(lauf(wechsel=(2, 3)), *zettel))[1][richtig] == "verletzt", "laut Zettel „Halten“, aber der Bot bremst"
     nur(mit(lauf(halten=range(2, 15)), zettel[0], f"{TAGE[15]};Taktik h1_bremse;ja"), "Dauer", "noch offen", "nur 9 Tage mit der echten Taktik")
-    print("OK 6: Tage mit der Übungstaktik rechnet das Zeugnis nach deren Regel, und mindestens 10 Tage gehören der echten")
+    print("OK 7: Tage mit der Übungstaktik rechnet das Zeugnis nach deren Regel, und mindestens 10 Tage gehören der echten")
 
 
 # ---------------------------------------------------------------- Abrufe: nur lesen, nur das Übungskonto, selten genug
@@ -413,7 +477,7 @@ def test_abbruch():
     bricht_ab("unlesbare Datei", lambda: zeugnis(kaputt(lambda l: l["stoerungen"].append("31.13.2027;Netz weg;ja"))))
     gerade = {"ts": int(datetime.combine(TAGE[-1], time(18), BERLIN).timestamp()), "title": f"Trading212-Bot: Kauf {T}", "message": ""}
     assert "in 10 Minuten" in bricht_ab("gerade gehandelt", lambda: zeugnis(kaputt(lambda l: l["meldungen"].append(gerade))))
-    print("OK 7: echtes Konto, fehlendes practice und fremde Adressen werden abgelehnt, bevor etwas abgefragt wird")
+    print("OK 8: echtes Konto, fehlendes practice und fremde Adressen werden abgelehnt, bevor etwas abgefragt wird")
 
 
 class Konto(broker.Konto):
@@ -456,7 +520,7 @@ def test_abrufe():
     assert all(name.startswith("GET ") for name in k.aufrufe), k.aufrufe
     server.shutdown()
     k.schliessen()
-    print("OK 8: Historie in mehreren Seiten, „zu viele Abrufe“, 6 Sekunden Pause, nur GET")
+    print("OK 9: Historie in mehreren Seiten, „zu viele Abrufe“, 6 Sekunden Pause, nur GET")
 
 
 if __name__ == "__main__":
@@ -465,6 +529,7 @@ if __name__ == "__main__":
     test_tage()
     test_zweite_quelle()
     test_pruefung_pr42()
+    test_funde_zeitraffer()
     test_rest()
     test_uebungstaktik()
     test_abbruch()
