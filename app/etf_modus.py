@@ -583,14 +583,15 @@ class EtfModus:
         return ", ".join(f"{s} {z:.1%}" for s, z in (self.st.get("ziel") or {}).items()) or "keins"
 
     @staticmethod
-    def _tageskurse(symbol: str, periode: str, heute: date, settings: dict) -> pd.Series:
+    def _tageskurse(symbol: str, periode: str, heute: date, settings: dict, quelle: str = "") -> pd.Series:
         """Schlusskurse nur von abgeschlossenen Handelstagen. Die Kerze von heute (laeuft noch) faellt weg, ebenso ein Kurs von einem Tag, an
-        dem die Boerse zu war: Den gibt es nicht, trotzdem steht manchmal einer da (bei der US-Notenbank zum Beispiel Karfreitag 2019)."""
-        df = be.fetch_candles(symbol, "1d", periode, timeout_seconds=int(settings.get("market_data_timeout_seconds", 20)))
+        dem die Boerse zu war: Den gibt es nicht, trotzdem steht manchmal einer da (bei der US-Notenbank zum Beispiel Karfreitag 2019).
+        quelle: woher die Kurse kommen, wenn nicht von Yahoo. Wann die Boerse offen war, entscheidet immer das Yahoo-Symbol."""
+        df = be.fetch_candles(quelle or symbol, "1d", periode, timeout_seconds=int(settings.get("market_data_timeout_seconds", 20)))
         c = df["close"].dropna()
         c = c[[t.date() < heute and handelstage(t.date(), t.date(), symbol) > 0 for t in c.index]]
         if c.empty:
-            raise MarketDataError(f"{symbol}: keine Schlusskurse")
+            raise MarketDataError(f"{quelle or symbol}: keine Schlusskurse")
         return c
 
     def _schlusskurse(self, symbol: str, heute: date, settings: dict) -> pd.Series:
@@ -673,7 +674,7 @@ class EtfModus:
         """Schlusskurse aus einer Quelle, ein Jahr zurueck geprueft. Der letzte Schluss muss vom letzten Handelstag sein, sonst wird nicht
         gerechnet. Auch nicht bei doppelten oder fehlenden Tagen, einem stehenden Kurs oder einem unmoeglichen Sprung: Aus diesen
         Kursen folgen Durchschnitte und Schwankung, ein einziger falscher Schluss wuerde fast alles verkaufen und bald zurueckkaufen."""
-        c = self._tageskurse(quelle, "2y", heute, settings)
+        c = self._tageskurse(symbol, "2y", heute, settings, quelle)
         letzter, soll = c.index[-1].date(), letzter_handelstag_vor(heute, symbol)
         if letzter != soll:
             raise MarketDataError(f"{quelle}: letzter Schluss ist vom {letzter}, erwartet {soll}")

@@ -409,9 +409,23 @@ def test_12_kurs_am_feiertag():
     print("OK 12: ein Kurs von einem Feiertag zählt nicht")
 
 
+def test_13_kalender_nach_dem_symbol():
+    """Welche Tage Handelstage waren, sagt das Yahoo-Symbol, nicht der Name der Quelle: Am 26.11.2026 (Thanksgiving) war nur die US-Börse zu,
+    am 24.12.2026 nur Xetra."""
+    tage = [date(2026, 11, 25), date(2026, 11, 26), date(2026, 12, 23), date(2026, 12, 24)]
+    vorher, n.be.fetch_candles = n.be.fetch_candles, lambda symbol, *_, **__: pd.DataFrame({"close": [1.0, 2.0, 3.0, 4.0]}, index=pd.DatetimeIndex(tage))
+    try:
+        for symbol, kurse in (("^NDX", [1.0, 3.0, 4.0]), ("SXRV.DE", [1.0, 2.0, 3.0])):
+            for quelle in ("", FRED):
+                assert list(em.EtfModus._tageskurse(symbol, "2y", TAG, {}, quelle)) == kurse, (symbol, quelle)
+    finally:
+        n.be.fetch_candles = vorher
+    print("OK 13: Den Feiertagskalender bestimmt das Symbol, nicht die Quelle")
+
+
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
     for name, test in [(k, f) for k, f in list(globals().items()) if k.startswith("test_")]:
         test()
-    print("\nALLE 12 TESTS ZUR ZWEITEN KURSQUELLE BESTANDEN")
+    print("\nALLE 13 TESTS ZUR ZWEITEN KURSQUELLE BESTANDEN")
     sys.exit(0)
