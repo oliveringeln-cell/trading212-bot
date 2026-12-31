@@ -75,6 +75,34 @@ def test_1_der_plan_im_repo():
     print("OK 1: Der Plan im Repo ist in Ordnung")
 
 
+def test_1b_der_plan_mit_ersatztaktik():
+    """Für den Fall, dass die echte Taktik 0 % will: Der Bot handelt trotzdem jeden Tag, und zehn der zwanzig Tage gehören der echten Taktik."""
+    punkte = plan.lesen((WURZEL / "server" / "uebung_plan_halten.csv").read_text(encoding="utf-8"))
+    with server():
+        assert "kennt" in plan.maengel(punkte, um("2027-01-03 18:00"), xetra_offen)[0]                    # ein Bot ohne „Halten“ lehnt ihn ab
+        (plan.BOT / "app" / "strategy" / "etf_ziel.py").write_text('    key = "h1_bremse"\n    key = "halten_nasdaq"\n', encoding="utf-8")
+        assert plan.maengel(punkte, um("2027-01-03 18:00"), xetra_offen) == []
+    tage = [um("2027-01-04 09:00") + timedelta(days=i) for i in range(26)]
+    tage = [t for t in tage if xetra_offen(t.date())]                         # die zwanzig gezählten Handelstage bis zum 29. Januar
+    assert len(tage) == 20
+
+    def gilt(art: str, vorher: str, morgen: datetime) -> str:                 # was zuletzt umgestellt wurde, bevor an diesem Tag gehandelt wird
+        return ([vorher] + [p.wert for p in punkte if p.art == art and p.zeit < morgen])[-1]
+    taktik = {t.date().day: gilt("Taktik", "h1_bremse", t) for t in tage}
+    einsatz = {t.date().day: int(gilt("Einsatz", "10", t)) for t in tage}
+    halten = [tag for tag in taktik if taktik[tag] == "halten_nasdaq"]
+    assert halten == [5, 6, 7, 8, 11, 12, 13, 14, 15, 18] and len(taktik) - len(halten) == 10, taktik
+    # Vom 5. bis zum 13. wechselt der Einsatz jeden Tag zwischen 50 und 10 %, also handelt der Bot jeden Tag. Mit dem 4. sind das acht Orders
+    assert [einsatz[tag] for tag in halten[:7]] == [50, 10, 50, 10, 50, 10, 50] and {einsatz[tag] for tag in taktik if tag >= 13} == {50}
+    # Neustart und „Netz weg“ treffen Tage, an denen er kauft, und der Kill-Switch kommt, wenn er etwas hat
+    stoerung = {p.zeit.date().day: p.art for p in punkte if p.art in plan.STOERUNGEN}
+    assert stoerung == {7: "Neustart", 11: "Netz weg", 13: "Kill-Switch"} and all(einsatz[tag] == 50 for tag in stoerung)
+    # Verkauft der Mensch am 14., 15. oder 18., ist die Sperre am nächsten Handelsmorgen weg. An allen dreien besitzt der Bot etwas
+    frei = {p.zeit.date().day for p in punkte if p.art == "Freigeben" and p.zeit.hour == 8}
+    assert frei == {tag for tag in taktik if tag >= 15} and {14, 15, 18} <= set(halten)
+    print("OK 1b: Auch wenn die echte Taktik 0 % will, kommen mit dem zweiten Plan alle Orders und Störungen zusammen")
+
+
 def test_2_was_ein_plan_nicht_darf():
     for zeilen, grund in (("morgen;Einsatz 10", "nicht lesbar"), ("2027-01-04 25:00;Start", "nicht lesbar"), ("2027-01-04 18:10;Einsatz", "nicht lesbar"),
                           ("2027-01-04 18:10;Verkaufen", "nicht lesbar"), ("2027-01-04 18:10;Einsatz 10;x", "nicht lesbar"),
