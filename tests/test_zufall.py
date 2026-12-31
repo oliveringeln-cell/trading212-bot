@@ -23,7 +23,7 @@ ETF_JE_PROFIL = 4
 
 
 def lauf(name: str, *argumente) -> None:
-    prozesse = str(max(2, min(6, (os.cpu_count() or 2) - 1)))
+    prozesse = os.environ.get("TEST_PROZESSE") or str(max(2, min(6, (os.cpu_count() or 2) - 1)))      # die Grenze aus tests/alle.py gilt auch hier
     r = subprocess.run([sys.executable, "-W", "ignore", str(HIER / name), *argumente, "--prozesse", prozesse], stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     print(r.stdout.strip()[-6000:])
