@@ -3,12 +3,17 @@
 Getrieben wird die echte Schleife `BotEngine._run_loop`. Ihr Warten (`_stop_event.wait`) stellt die künstliche
 Uhr vor. Zwischen den Durchläufen schaut der Prüfer nach. Außerhalb der Handelszeit springt die Uhr:
 nötig sind nur ein kurzes Fenster nach Mitternacht (dann lädt der Bot die neuen Tageskerzen) und die Sitzung.
+
+Zwei Betriebsarten, so wie der Bot sie kennt (Einstellung strategy_mode):
+  swing  US-Titel der Watchlist, New Yorker Handelszeiten
+  etf    ein ETF an Xetra nach einem Zielanteil (app/etf_modus.py), wach ist der Bot montags bis freitags 8:50 bis 17:45 Uhr
 """
 from __future__ import annotations
 
 import dataclasses
 import datetime as dt
 import hashlib
+import inspect
 import json
 import logging
 import multiprocessing as mp
@@ -25,9 +30,10 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from sim.replay import umgebung
-from sim.replay.broker import BASIS_URL, Broker
+from sim.replay.broker import BASIS_URL, ETF, Broker
 from sim.replay.kurse import NY, Kurse
 from sim.replay.uhr import BotHaengt, Neustart, Uhr
+from sim.zielgewichte import NASDAQ, NASDAQ_ETF
 
 BERLIN = ZoneInfo("Europe/Berlin")
 PROZESSE = max(1, min(10, (os.cpu_count() or 1) // 3))      # Standard: ein Drittel der Kerne, dort läuft vielleicht der Live-Bot
@@ -63,12 +69,18 @@ class Plan:
     protokoll: bool = True                        # vollständiges Log schreiben
     gedaechtnis: bool = True
 
+    @property
+    def etf(self) -> bool:
+        """ETF-Modus? Steht er schon in settings.json des Bots, trägt ihn die Befehlszeile trotzdem hier ein (__main__.grundplan)."""
+        return self.einstellungen.get("strategy_mode") == "etf"
+
     def annahmen(self) -> str:
         """Womit gerechnet wurde, für den Kopf jedes Berichts."""
         z = [f"Spanne {self.spanne_bp:g} bp, Rutscher {self.rutscher_bp:g} bp je Ausführung"]
         for an, text in ((self.vorsichtig, "nach jedem Kauf zuerst das Tagestief"), (not self.fein, "nur Tageskerzen"),
+                         (self.etf, "ETF in Euro ohne Währungsgebühr, Yahoo-Kurs 15 Minuten alt"),
                          (self.bruchteile, "minTradeQuantity vorhanden (der Bot kauft Bruchteile)"),
-                         (not self.bruchteile, "minTradeQuantity fehlt wie in der echten API"),
+                         (not self.bruchteile and not self.etf, "minTradeQuantity fehlt wie in der echten API"),
                          (self.kill_freigabe_tage is not None, f"Freigabe des Kill-Switch nach {self.kill_freigabe_tage} Tagen"),
                          (not self.springen, "auch nachts wach")):
             if an:
@@ -93,6 +105,15 @@ def zeitfenster(von: dt.date, bis: dt.date, maerkte, nacht_min: float) -> list[t
     return sorted(out)
 
 
+def zeitfenster_etf(von: dt.date, bis: dt.date, luecken: set[str]) -> list[tuple[float, float]]:
+    """ETF-Modus: montags bis freitags 8:50 bis 17:45 Uhr, auch an Feiertagen. Nachts tut der Bot in diesem Modus nichts.
+    An Tagen ohne Kurse im Archiv (luecken) schläft er, denn so eine Störung gab es damals nicht."""
+    tage = [von + dt.timedelta(days=i) for i in range((bis - von).days + 1)]
+    return [(dt.datetime(t.year, t.month, t.day, 8, 50, tzinfo=BERLIN).timestamp(),
+             dt.datetime(t.year, t.month, t.day, 17, 45, tzinfo=BERLIN).timestamp())
+            for t in tage if t.weekday() < 5 and t.isoformat() not in luecken]
+
+
 class Replay:
     def __init__(self, plan: Plan, *, daten: Optional[dict] = None, watchlist: Optional[list] = None,
                  einstellungen: Optional[dict] = None):
@@ -114,24 +135,35 @@ class Replay:
         if fremd:
             raise ValueError(f"Diese Einstellung kennt der Bot nicht: {', '.join(fremd)}")
         self.einstellungen.update(plan.einstellungen)
-        maerkte = list(self.einstellungen.get("swing_allowed_markets") or [])
-        if self.einstellungen.get("strategy_mode") != "swing" or maerkte != ["US"]:
-            raise ValueError(f"Der Replay kann nur den Swing-Modus mit US-Titeln, eingestellt ist {maerkte}")
+        modus, maerkte = self.einstellungen.get("strategy_mode"), list(self.einstellungen.get("swing_allowed_markets") or [])
+        self.etf = modus == "etf"
+        if self.etf and self.m.etf_modus is None:
+            raise ValueError("Dieser Bot-Stand kennt den ETF-Modus nicht (app/etf_modus.py fehlt). Mit --app den Ordner eines "
+                             "neueren Stands angeben")
+        if not self.etf and (modus != "swing" or maerkte != ["US"]):
+            raise ValueError(f"Der Replay kann den ETF-Modus und den Swing-Modus mit US-Titeln, eingestellt ist {modus} mit {maerkte}")
         self.watchlist = watchlist if watchlist is not None else \
             json.loads((self.m.ordner / "watchlist.json").read_text(encoding="utf-8"))
         us = [e["yf_symbol"] for e in self.watchlist if e.get("market", "US") == "US"]
         mehr = dict(startwert=plan.startwert, vorsichtig=plan.vorsichtig)
+        if self.etf:
+            mehr["index"] = NASDAQ                 # er bestimmt die US-Handelstage, aus ihm rechnet der Bot das Ziel
         if daten is not None:
             self.kurse = Kurse(self.uhr, **daten, lauf_ab=von, **mehr)
+        elif self.etf:                             # zwei Jahre Vorlauf, so viel holt der Bot auch von Yahoo
+            self.kurse = Kurse.aus_archiv(self.uhr, [NASDAQ_ETF], von, bis, plan.db, vorlauf_tage=760, fein=plan.fein, **mehr)
         else:
             self.kurse = Kurse.aus_archiv(self.uhr, us, von, bis, plan.db, fein=plan.fein, **mehr)
-        self.broker = Broker(self.uhr, self.kurse, [e for e in self.watchlist if e.get("market", "US") == "US"]
+        self.kalender = self.kurse.xetra if self.etf else self.kurse.kalender      # Börse, an der gehandelt wird
+        self.broker = Broker(self.uhr, self.kurse, ([ETF] if self.etf else [])
+                             + [e for e in self.watchlist if e.get("market", "US") == "US"]
                              + [e for e in self.watchlist if e.get("market", "US") != "US"], kapital=plan.kapital,
                              spanne_bp=plan.spanne_bp, rutscher_bp=plan.rutscher_bp, bruchteile=plan.bruchteile)
         self.protokoll = umgebung.Protokoll(self.uhr, self.ordner / "ablauf.log" if plan.protokoll else None)
         self.broker.protokoll = self.protokoll
         self.melder = umgebung.Meldungen(self.uhr, self._meldung)
-        self.fenster = zeitfenster(von, bis, maerkte, plan.nacht_min)
+        self.luecken: list[str] = self._luecken(von, bis) if self.etf else []
+        self.fenster = zeitfenster_etf(von, bis, set(self.luecken)) if self.etf else zeitfenster(von, bis, maerkte, plan.nacht_min)
         self._fenster_start = [a for a, _ in self.fenster]
         self.uhr.takt_ende = self._takt_ende
         self.engine = None
@@ -143,12 +175,14 @@ class Replay:
         self._kill_seit: Optional[float] = None
         self._mensch_tag = None
         self.log_fehler: list[dict] = []
-        from sim.replay.pruefer import Pruefer
-        self.pruefer = Pruefer(self)
-        self.stoerer = None
-        if plan.stoerung:
+        if self.etf:
+            from sim.replay.pruefer_etf import PrueferEtf as Pruefer
+            from sim.replay.stoerungen_etf import StoererEtf as Stoerer
+        else:
+            from sim.replay.pruefer import Pruefer
             from sim.replay.stoerungen import Stoerer
-            self.stoerer = Stoerer(self, plan.stoerung)
+        self.pruefer = Pruefer(self)
+        self.stoerer = Stoerer(self, plan.stoerung) if plan.stoerung else None
         if plan.zukunft_anders_ab is not None:
             for sym in self.kurse.titel:
                 self.kurse.schock(sym, plan.zukunft_anders_ab, 0.6 + zlib.crc32(sym.encode()) % 800 / 1000)
@@ -159,17 +193,26 @@ class Replay:
             if tag.day == 1 and tag > von:
                 self.uhr.wecker(dt.datetime(tag.year, tag.month, tag.day, tzinfo=BERLIN).timestamp() - 30, self._neu_strecken)
             tag += dt.timedelta(days=1)
-        for t in self.kurse.kalender.tage:         # Kontostand zu jedem Börsenschluss
-            zu = self.kurse.kalender.zu[t]
+        for t in self.kalender.tage:               # Kontostand zu jedem Börsenschluss
+            zu = self.kalender.zu[t]
             if start <= zu <= self.ende:
                 self.uhr.wecker(zu + 1, lambda tag=t: self._tagesschluss(tag))
+
+    def _luecken(self, von: dt.date, bis: dt.date) -> list[str]:
+        """Tage, an denen Xetra nach dem Kalender von heute offen war, das Archiv aber keine Tageskerze des ETF hat. Das sind
+        fehlende Daten und Feiertage, die Xetra vor 2022 noch hatte. Die Rechnung in sim/zielgewichte.py handelt dort auch nicht."""
+        from sim.etf_papier import xetra_offen
+        tage = (von + dt.timedelta(days=i) for i in range((bis - von).days + 1))
+        return [t.isoformat() for t in tage if xetra_offen(t) and t.toordinal() not in self.kalender.stelle]
 
     # -- Was der Bot vom Replay bekommt -----------------------------------
     def _hole_einstellungen(self) -> dict:
         return self.einstellungen
 
     def _hole_watchlist(self) -> list:
-        """Titel, die es zu diesem Zeitpunkt noch nicht an der Börse gab, fehlen."""
+        """Titel, die es zu diesem Zeitpunkt noch nicht an der Börse gab, fehlen. Im ETF-Modus handelt der Bot keinen davon."""
+        if self.etf:
+            return self.watchlist
         tag = int(self.uhr.jetzt // 86_400)
         if tag != self._wl_tag:
             self._wl_tag = tag
@@ -227,14 +270,15 @@ class Replay:
     def _erster_kauf(self, order, fill) -> None:
         """Kurze Läufe: nach dem ersten Kauf nur noch einige Handelstage weiterrechnen."""
         self.broker.bei_fill.remove(self._erster_kauf)
-        K = self.kurse.kalender
+        K = self.kalender
         i = bisect_right(K._auf, fill.ts) - 1 + self.plan.nachlauf_tage
         if i < len(K.tage):
             self.ende = self.uhr.ende = min(self.ende, K._zu[i] + 1800.0)
 
     def _tagesschluss(self, tag: int) -> None:
         self.broker.bis(self.uhr.jetzt)
-        self.konto.append((dt.date.fromordinal(tag).isoformat(), round(self.broker.eigenkapital(), 4)))
+        self.konto.append((dt.date.fromordinal(tag).isoformat(), round(self.broker.eigenkapital(mitte=self.etf), 4)))
+        self.pruefer.tagesschluss(tag)
 
     def _mensch_gibt_frei(self) -> None:
         """Optional: ein Mensch gibt den Kill-Switch nach n Tagen wieder frei, so wie es im Bot-Code steht."""
@@ -260,7 +304,7 @@ class Replay:
         self.gib_kill_frei(self.plan.kill_freigabe_art)
 
     def gib_kill_frei(self, art: str) -> None:
-        """Freigabe durch einen Menschen. Der Bot-Code nennt zwei Wege: Datei löschen oder "halted" auf false."""
+        """Freigabe durch einen Menschen: Er löscht die Datei, wie es die Meldung des Bots verlangt, oder er setzt nur "halted" auf false."""
         pfad = self.daten / "equity_guard.json"
         if not pfad.exists():
             return
@@ -272,9 +316,17 @@ class Replay:
         else:
             pfad.rename(pfad.with_name(f"equity_guard.freigegeben-{int(self.uhr.jetzt)}.json"))
             self.protokoll("Mensch", "freigabe", "", "gibt den Kill-Switch frei: equity_guard.json gelöscht")
-        self.pruefer.kill_freigegeben()
+        self.pruefer.kill_freigegeben(geloescht=art != "halted")
 
     # -- Lauf ---------------------------------------------------------------
+    def _starte(self, knopf: bool) -> bool:
+        """Startet den Bot so wie app/main.py. knopf: Ein Mensch drückt im Dashboard auf Start, das hebt auch eine Pause auf. Sonst ist das
+        Programm von selbst da (erster Start oder nach einem Absturz), und main.py ruft start(auto=True) auf: Dann gilt weiter, was zuletzt
+        gedrückt war. Ältere Bot-Stände kennen `auto` nicht. Zurück: läuft er? Nach dem Notfall-Knopf bleibt er beim Programmstart aus."""
+        von_selbst = not knopf and "auto" in inspect.signature(self.engine.start).parameters
+        self.engine.start(**({"auto": True} if von_selbst else {}))
+        return self.engine._thread is not None
+
     def laufe(self) -> dict:
         t0 = echte_zeit.time()
         abbruch = None
@@ -283,24 +335,28 @@ class Replay:
                 umgebung.bot_umgebung(self.m, self.uhr, self.kurse, self.broker, self.melder, self.daten,
                                       self.plan.twelvedata, self.plan.gedaechtnis) as db:
             self.db = db
+            knopf = False                                    # drückt gleich ein Mensch auf Start?
             while self.uhr.jetzt < self.ende:
                 try:
                     self.engine = self._baue_bot()
                     self.pruefer.bot_gestartet(self.engine)
-                    self.engine.start()                      # der echte Start, siehe app/main.py (auto_start)
-                    self.laeuft = True
-                    self.engine._thread.lauf()               # hier läuft BotEngine._run_loop
-                    self.laeuft = False
-                    if self.uhr.jetzt >= self.ende:
-                        break
-                    # Der Bot wurde gestoppt (Notfall-Knopf): ein Mensch startet ihn später wieder
-                    self.pruefer.bot_gestoppt()
+                    if self._starte(knopf):                  # der echte Start
+                        self.laeuft = True
+                        self.pruefer.bot_laeuft(knopf)
+                        self.engine._thread.lauf()           # hier läuft BotEngine._run_loop
+                        self.laeuft = False
+                        if self.uhr.jetzt >= self.ende:
+                            break
+                        # Der Bot wurde gestoppt (Notfall-Knopf): ein Mensch startet ihn später wieder
+                        self.pruefer.bot_gestoppt()
                     db.alle_zu()
                     pause = self.stoerer.pause_nach_stopp() if self.stoerer else 3600.0
-                    self.protokoll("Mensch", "start", "", "startet den gestoppten Bot wieder")
+                    knopf = not (self.stoerer and self.stoerer.neustart_nach_stopp())
+                    if knopf:
+                        self.protokoll("Mensch", "start", "", "startet den gestoppten Bot wieder")
                     self.uhr.stelle(min(self.uhr.jetzt + pause, self.ende))
                 except Neustart as n:
-                    self.laeuft = False
+                    self.laeuft = knopf = False
                     self.neustarts += 1
                     db.alle_zu()
                     self.broker.bis(self.uhr.jetzt)

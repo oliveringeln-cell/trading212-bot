@@ -192,7 +192,7 @@ def _siegel(a):
                      zufall_bestanden=all(zufall.urteil(f.name, zu).values()), zufall_regel=regel, glatt_lernen=pr["glatt_lernen"], glatt_gesamt=pr["glatt_gesamt"],
                      pruefen=dict(monat=r["monat"], dd=r["dd"], calmar=r["calmar"], massstab={n: x["calmar"] for n, x in pr["gates"]["massstab"].items()}))
         ort = siegel.festschreiben(f.name, aus_json(pr["gewaehlt"]), beleg)
-        print(f"Festgeschrieben: {ort}\nJetzt committen, dann: python -m sim.suche siegel öffnen {f.name}")
+        print(f"Festgeschrieben: {ort}\nJetzt committen und pushen, dann: python -m sim.suche siegel öffnen {f.name}")
         return 0
     if f.name in zufall.MIT_WARNER:
         warner.bereit(f.name)

@@ -1,10 +1,12 @@
 """Tests für den Replay (sim/replay/). Künstliche Kurse, keine Datenbank, kein Netz, kein Broker.
 Start:  python tests/test_replay.py   (aus dem Projektordner, rund 20 Sekunden)"""
 import datetime as dt
+import inspect
 import os
 import pathlib
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -18,15 +20,17 @@ try:
 except AttributeError:
     pass
 
+import curl_cffi
 import httpx
 import numpy as np
 import pandas as pd
 
 from sim.replay import __main__ as cli, stoerungen, umgebung
-from sim.replay.broker import BASIS_URL, Abgelehnt, Broker
+from sim.replay.broker import BASIS_URL, Abgelehnt, Broker, Episode, Fill, Order
 from sim.replay.eichung import form
 from sim.replay.kurse import NY, Kalender, Kurse, Tagesverlauf, erzeuge_verlauf
 from sim.replay.lauf import Plan, Replay
+from sim.replay.pruefer import Pruefer
 from sim.replay.uhr import Neustart, Uhr, UhrSperre, Zeitersatz, echte_uhr
 from sim.replay.zukunft import orders_bis
 
@@ -297,7 +301,10 @@ def replay(takt=600, tage=None, vorher=None, **mehr):
     r = Replay(Plan(**{**plan, **mehr}), daten={"tage": tage or kunstmarkt()}, watchlist=WATCHLIST)
     if vorher:
         vorher(r)
-    return r, r.laufe()
+    try:
+        return r, r.laufe()
+    finally:
+        r.protokoll.schliessen()                       # auch wenn ein Lauf mit Absicht abbricht (Teil 10)
 
 
 def schwere(e) -> set:
@@ -410,6 +417,104 @@ def neustart_mit_position(r, datei_kaputt=False):
 r9, e9 = replay(vorher=neustart_mit_position)
 assert r9.neustarts == 1 and not schwere(e9), e9["verstoesse"]                    # Journal und Stop überleben den Neustart
 assert [t["titel"] for t in e9["trades"]][:1] == [t["titel"] for t in kurz["trades"]][:1]
+starts = []
+
+
+def merkt_start(echt):
+    """Ein Bot, der wie in app/main.py zwischen Programmstart (auto) und Knopf unterscheidet"""
+    def f(self, auto=False):
+        starts.append(auto)
+        return echt(self, auto=auto) if "auto" in inspect.signature(echt).parameters else echt(self)
+    return f
+
+
+def notaus_mit_position(r):
+    neustart_mit_position(r)
+    r.uhr.wecker(kurz["trades"][0]["ts_ein"] + 10800, lambda: r.engine.kill(liquidate_all=False))
+
+
+mit_fehler(Engine, "start", merkt_start, vorher=notaus_mit_position)
+assert starts == [True, True, False], starts                   # Programmstart, nach dem Absturz von selbst, nach dem Notfall-Knopf von Hand
+p9, gesunken = r9.pruefer, lambda: sum(v["regel"] == "stop_gesunken" for v in r9.pruefer.verstoesse)
+for stop, split, soll in ((59.14, None, 0), (5.92, 10, 0), (5.92, None, 0), (5.80, None, 1)):      # Nach 1:10 ist 5,92 kein tieferer Stop, 5,80 schon
+    if split:
+        for haken in r9.broker.bei_split:                      # so ruft ihn der Broker bei einem Aktiensplit
+            haken("T9_US_EQ", split)
+    p9.bei_order(Order(id=1, ticker="T9_US_EQ", sym="T9", art="STOP", menge=-1.0, erstellt=0.0, wirksam=0.0, stop=stop), None)
+    assert gesunken() == soll, (stop, gesunken())
+# Zusammenlegung 10:1: Aus dem auf Cent gerundeten Stop 133,98 darf 1.339,76 werden (genau waren es 133,976), 1.339,60 wäre gesunken
+for tk, stop, soll in (("T10_US_EQ", 1339.76, 1), ("T11_US_EQ", 1339.60, 2)):
+    for kurs in (133.98, stop):
+        p9.bei_order(Order(id=1, ticker=tk, sym="T", art="STOP", menge=-1.0, erstellt=0.0, wirksam=0.0, stop=kurs), None)
+        if kurs == 133.98:
+            p9.bei_split(tk, 0.1)
+    assert gesunken() == soll, (tk, gesunken())
+
+
+def blind(regel: str, dauer, meldung) -> bool:
+    """Ein Verstoß, der `dauer` Minuten anhielt. `meldung` Minuten nach seinem Beginn sagte der Bot, dass er Trading 212 nicht erreicht."""
+    t, alt = r9.uhr.jetzt, list(r9.melder.liste)
+    r9.melder.liste[:] = [] if meldung is None else [(t + 60 * meldung, "Trading212-Bot: API-Fehler", "keine Antwort (seit 3 Versuchen in Folge)")]
+    v = dict(regel=regel, ts=t + 300, ts_beginn=t, titel="BLIND_US_EQ", dauer_min=dauer)
+    try:
+        return p9._gemeldet(v, t - 900, t + 300 + 60 * (dauer or 0) + 900)
+    finally:
+        r9.melder.liste[:] = alt
+
+
+assert blind("menge_ungleich", 18, 15) and blind("position_ohne_stop", 9, 4)       # Ausfall gemeldet, gleich danach stimmte alles wieder
+assert not blind("menge_ungleich", 40, 15)                      # 25 Minuten nach der letzten Meldung immer noch falsch: selbst nicht bemerkt
+assert not blind("menge_ungleich", 18, None) and not blind("doppelte_order", None, 4)       # nichts gesagt, oder der Ausfall ist keine Ausrede
+# Kill-Switch: Der Bot verlangt, equity_guard.json zu löschen. Setzt ein Mensch nur „halted“ auf false, darf er sich wieder sperren
+for art, soll in (("halted", 0), ("datei", 1)):
+    waechter = r9.daten / "equity_guard.json"
+    waechter.write_text('{"halted": true}')
+    r9.gib_kill_frei(art)
+    waechter.write_text('{"halted": true}')                    # so sieht es aus, wenn sich der Bot gleich wieder sperrt
+    p9._pruefe_freigabe(r9.broker.eigenkapital())
+    assert sum(v["regel"] == "freigabe_wirkungslos" for v in p9.verstoesse) == soll, art
+
+
+def teilverkauf(halten=False, offen=False, fehler=1.0, split=1, nummern=True) -> tuple[list[dict], int]:
+    """Kauf: 1 Stück zu 100 $. Ein Mensch verkauft 0,4 davon zu 101 $, später der Bot den Rest zu 95 $. Der Wechselkurs ist jedes Mal anders.
+    halten: Der Rest ist noch da. offen: Den zweiten Verkauf hat der Bot noch nicht eingetragen. fehler: um so viel ist der zweite Kurs im
+    Journal falsch. split: Aktiensplit zwischen den Verkäufen. Zurück: Verstöße und Anzahl der Einträge, die der Prüfer erledigt hat."""
+    p, t, tk, g = Pruefer(r9), r9.uhr.jetzt, "TEIL_US_EQ", r9.broker.gebuehr
+    fills, zeilen = [], []
+    for ts, nr, menge, preis, fx in ((t - 100, 1, 1.0, 100.0, 1.10), (t - 50, 2, -0.4, 101.0, 1.12), (t + 50, 3, -0.6 * split, 95.0 / split, 1.05)):
+        eur = -menge * preis / fx
+        if nr < 3 or not halten:
+            fills.append(Fill(ts, nr, tk, menge, preis, preis, fx, eur - abs(eur) * g, abs(eur) * g))
+        if nr > 1:                                             # so rechnet der Bot: alles zum Wechselkurs vom Tag des Verkaufs
+            ein, aus = 100.0 if nr == 2 else 100.0 / split, preis if nr == 2 else preis * fehler
+            einsatz = -menge * ein / fx
+            gewinn = -menge * (aus - ein) / fx - 2 * g * einsatz
+            wann = dt.datetime.fromtimestamp(ts + 5, dt.timezone.utc).isoformat()
+            verkauf = (aus, "closed", gewinn, gewinn / einsatz * 100, str(nr) if nummern else None, "broker", wann)
+            zeilen.append((tk, "T1", -menge, "", ein, "1", *(verkauf if nr == 2 or not (halten or offen) else (None, "open", *[None] * 5))))
+    r9.broker.episoden.append(Episode(tk, "T1", t - 100, None if halten else t + 50, fills))
+    if split != 1:
+        p.bei_split(tk, split)
+    pfad = TMP / f"teilverkauf{len(r9.broker.episoden)}.db"
+    m.journal.Journal(pfad)
+    p._con = sqlite3.connect(pfad)
+    p._con.row_factory = sqlite3.Row
+    p._con.executemany("INSERT INTO trades (ticker, yf_symbol, quantity, entry_time, entry_price, t212_entry_order_id, exit_price, status, pnl_abs, pnl_pct, "
+                       "t212_exit_order_id, exit_price_source, exit_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", zeilen)
+    for _ in range(2):                                         # beim zweiten Mal darf nichts mehr dazukommen
+        p._lies_journal()
+    p._con.close()
+    return p.verstoesse, len(p._geprueft)
+
+
+# Zum selben Kauf stehen zwei Einträge im Journal: Sie zählen zusammen, jeder mit dem Wechselkurs seines Verkaufs
+assert teilverkauf(halten=True) == teilverkauf(offen=True) == ([], 0)             # erst wenn alles verkauft und eingetragen ist
+for mehr in ({}, {"split": 10}, {"nummern": False}):
+    (v,), fertig = teilverkauf(**mehr)
+    assert fertig == 2 and v["regel"] == "gewinn_ohne_waehrung" and "Verkaufskurs" not in v["text"] and "Stückzahl" not in v["text"], v
+    assert abs(v["diff_eur"] + 1.9547) < 1e-3 and abs(v["diff_eur"] - v["waehrung_eur"]) < 1e-3 and "2 Einträge" in v["text"], v
+(v,), _ = teilverkauf(fehler=1.03)
+assert v["regel"] == "gewinn_falsch" and abs(v["kurs_eur"] - 0.6 * 95 * 0.03 / 1.05) < 1e-3, v       # ein falscher Kurs fällt weiter auf
 rk, _ = replay(vorher=lambda r: neustart_mit_position(r, True), bis="2025-02-14")
 assert any("broker_stops.json" in x["text"] for x in rk.protokoll.letzte), "Die kaputte Datei kam nicht beim Bot an"
 for art in ("antwort_verloren", "gemischt"):
@@ -461,6 +566,7 @@ with umgebung.schreibsperre(m.ordner, unten):
     lies_nur.close()
     for versuch in (lambda: open(spur, "w"), lambda: spur.open("ab"), lambda: (TMP / "frei.txt").rename(spur), lambda: spur.unlink(),
                     lambda: umgebung.sqlite3.connect(spur), lambda: spur.with_suffix("").mkdir(), lambda: open(TMP / ".env"),
+                    lambda: open(TMP / ".env.alt"), lambda: open(TMP / "uebungskonto.env"),
                     lambda: umgebung.sqlite3.connect(adresse, uri=True), lambda: umgebung.sqlite3.connect(adresse + "?mode=rwc", uri=True),
                     lambda: shutil.copy2(TMP / "frei.txt", spur), lambda: shutil.copy(TMP / "frei.txt", spur),
                     lambda: shutil.move(shutil.copy2(TMP / "frei.txt", TMP / "weg.txt"), spur), lambda: os.utime(da), lambda: os.chmod(da, 0o600),
@@ -480,6 +586,21 @@ with umgebung.schreibsperre(m.ordner, unten):
     umgebung._SPERRE["versucht"].clear()
 assert (TMP / "frei.txt").exists() and umgebung._SPERRE["ordner"] is None
 assert umgebung.numpy_fehlerhaft() is False or sys.version_info >= (3, 14)       # der numpy-Fehler 28681 braucht Python 3.14
-print("OK 10: der Bot kann im Replay nicht in seinen eigenen Ordner schreiben und keine .env lesen, data/ ist umgelenkt")
+with umgebung.ohne_netz():
+    for anfrage in (lambda: umgebung.socket.create_connection(("127.0.0.1", 9)), lambda: umgebung.httpx.get("http://127.0.0.1:9"),
+                    lambda: curl_cffi.requests.get("http://127.0.0.1:9")):                  # curl_cffi: So fragt yfinance bei Yahoo an
+        try:
+            anfrage()
+            raise AssertionError("Der Bot kam ins Netz")
+        except umgebung.NetzGesperrt:
+            pass
+(TMP / "bot" / "app").mkdir(parents=True)                      # auch schon beim Laden darf ein Bot nicht ins Netz
+(TMP / "bot" / "app" / "__init__.py").touch()
+(TMP / "bot" / "app" / "bot_engine.py").write_text('import socket\nsocket.create_connection(("127.0.0.1", 9))\n')
+laden = subprocess.run([sys.executable, "-c", f"from sim.replay import umgebung; umgebung.lade_app({str(TMP / 'bot')!r})"],
+                       cwd=m.ordner, capture_output=True, encoding="utf-8", errors="replace")
+assert "NetzGesperrt" in laden.stderr, laden.stderr
+print("OK 10: der Bot kann im Replay nicht in seinen eigenen Ordner schreiben, keine .env lesen und nicht ins Netz, data/ ist umgelenkt")
 
+shutil.rmtree(TMP, ignore_errors=True)          # nur nach bestandenem Test, sonst bleibt der Ordner zum Nachsehen liegen
 print(f"\nAlle Replay-Tests bestanden ({time.time() - T_START:.0f} s)")

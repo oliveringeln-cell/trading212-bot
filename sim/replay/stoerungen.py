@@ -75,14 +75,18 @@ def lauf_daten(startwert: int, art: str, tage: list[str]) -> dict:
 
 
 class Stoerer:
+    # Im ETF-Modus gelten andere, siehe stoerungen_etf.py
+    ARTEN, MISCHBAR = ARTEN, _MISCHBAR
+    DATEIEN = ["broker_stops.json", "equity_guard.json"]
+
     def __init__(self, replay, konfig: dict):
         self.r = replay
         self.uhr, self.broker, self.kurse = replay.uhr, replay.broker, replay.kurse
         self.art = konfig["art"]
-        if self.art not in ARTEN:
-            raise ValueError(f"Unbekannte Störung {self.art}. Möglich: {', '.join(ARTEN)}")
+        if self.art not in self.ARTEN:
+            raise ValueError(f"Unbekannte Störung {self.art}. Möglich: {', '.join(self.ARTEN)}")
         self.rng = rng_fuer("stoerung", self.art, konfig.get("startwert", 0))
-        self.an = {self.art} if self.art != "gemischt" else set(self.rng.sample(_MISCHBAR, 4))
+        self.an = {self.art} if self.art != "gemischt" else set(self.rng.sample(self.MISCHBAR, 4))
         self.zaehler: Counter = Counter()
         self.netz_aus_bis = 0.0
         self.fehler_fenster: list[tuple[float, float, tuple, float]] = []
@@ -111,7 +115,7 @@ class Stoerer:
 
     def _verteile(self, je_tag: float, fn, sitzung: float = 0.75) -> None:
         """Zufällige Zeitpunkte über den Lauf verteilt, im Mittel `je_tag` pro Handelstag."""
-        K = self.kurse.kalender
+        K = self.r.kalender
         for t in K.tage:
             if not self.uhr.jetzt <= K.auf[t] <= self.r.ende:
                 continue
@@ -124,7 +128,7 @@ class Stoerer:
 
     def _danach(self, ts: float, tage_von: int, tage_bis: int, nachts: bool = False) -> float:
         """Zufälliger Zeitpunkt einige Handelstage nach `ts`, in der Sitzung oder nachts danach."""
-        K = self.kurse.kalender
+        K = self.r.kalender
         i = min(max(bisect_right(K._auf, ts) - 1 + self.rng.randint(tage_von, tage_bis), 0), len(K.tage) - 1)
         if nachts:
             return max(ts + 1, K._zu[i] + self.rng.uniform(0.5, 12) * 3600)
@@ -200,11 +204,7 @@ class Stoerer:
             return None
         was = "Order" if order else "Storno"
         if "antwort_verloren" in self.an and r.random() < (0.6 if order else 0.3):
-            self._melde("antwort_verloren", f"{was} {pfad} angenommen, Antwort geht verloren", tk)
-            if r.random() < 0.6:
-                self.uhr.sleep(15.0)
-                raise httpx.ReadTimeout("The read operation timed out", request=request)
-            raise httpx.RemoteProtocolError("Server disconnected without sending a response.", request=request)
+            self._antwort_weg(was, pfad, tk, request)
         if "serverfehler" in self.an and r.random() < 0.3:
             self._melde("order_5xx", f"{was} {pfad} angenommen, Antwort lautet aber 504", tk)
             return self._antwort(504)
@@ -224,6 +224,13 @@ class Stoerer:
             self.uhr.wecker(self.uhr.jetzt + r.uniform(0.3, 9), self._not_aus)
         return None
 
+    def _antwort_weg(self, was: str, pfad: str, tk: str, request: httpx.Request) -> None:
+        self._melde("antwort_verloren", f"{was} {pfad} angenommen, Antwort geht verloren", tk)
+        if self.rng.random() < 0.6:
+            self.uhr.sleep(15.0)
+            raise httpx.ReadTimeout("The read operation timed out", request=request)
+        raise httpx.RemoteProtocolError("Server disconnected without sending a response.", request=request)
+
     def _letzte_order(self, tk: str) -> str:
         o = next((x for x in reversed(self.broker.orders.values()) if x.ticker == tk), None)
         return "" if o is None else "KAUF" if o.kauf else "VERKAUF"
@@ -239,7 +246,7 @@ class Stoerer:
         self._verteile(0.35, aus)
 
     def _plane_yahoo_alt(self) -> None:
-        K = self.kurse.kalender
+        K = self.r.kalender
         for t in K.tage:
             if self.uhr.jetzt <= K.auf[t] <= self.r.ende and self.rng.random() < 0.6:
                 a = K.zu[t]                                       # ab Börsenschluss fehlt der Tag noch eine Weile
@@ -272,7 +279,7 @@ class Stoerer:
         if not self.r.laeuft:
             return
         if "datei_kaputt" in self.an:
-            self._zerstoere(self.rng.choice(["broker_stops.json", "equity_guard.json"]))
+            self._zerstoere(self.rng.choice(self.DATEIEN))
         self._starte_neu(grund)
 
     def _zerstoere(self, name: str) -> None:
@@ -373,7 +380,7 @@ class Stoerer:
 
     # -- Knöpfe im Dashboard ------------------------------------------------------
     def _plane_pause(self) -> None:
-        K = self.kurse.kalender
+        K = self.r.kalender
         i = bisect_right(K._auf, self.uhr.jetzt)
         ts = self._danach(K._auf[i], 0, 4)
 
@@ -411,3 +418,7 @@ class Stoerer:
 
     def pause_nach_stopp(self) -> float:
         return self.rng.uniform(1, 40) * 3600
+
+    def neustart_nach_stopp(self) -> bool:
+        """Startet nach dem Notfall-Knopf zuerst das Programm von selbst neu (True) oder drückt ein Mensch auf Start?"""
+        return False
