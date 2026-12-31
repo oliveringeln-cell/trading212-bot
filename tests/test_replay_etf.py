@@ -471,6 +471,23 @@ assert len(v) == 1 and "Am Abend passte der Anteil auch ohne Verkauf wieder" in 
 assert not regeln(replay(vorher=einzahlung, bis="2025-02-10")[1])
 
 
+def kauft_mit(art):
+    """Gleich nach dieser Order des Bots kauft ein Mensch für das halbe Bargeld. Der Anteil des Bots am Rest steigt, aber verkaufen muss er erst morgen."""
+    def los(r):
+        def fn(o, f):
+            if o.herkunft == "API" and o.kauf == (art == "KAUF"):
+                r.broker.bei_fill.remove(fn)
+                r.uhr.wecker(r.uhr.jetzt + 1, lambda: r.broker.mensch_kauft(TK, 0.5))
+        r.broker.bei_fill.append(fn)
+    return los
+
+
+for art, tag, ausrede in (("KAUF", "2025-02-03", "am Morgen war nichts fällig"), ("VERKAUF", "2025-02-10", "heute schon umgeschichtet")):
+    r, e = replay(vorher=kauft_mit(art), takt=60, bis=tag, einstellungen={"etf_einsatz_pct": 50.0})
+    ende = r.pruefer.tage[-1]
+    assert ende["zu_viel"] > 0.1 and ende["ausrede"] == ausrede and not regeln(e), (ende, e["verstoesse"])
+
+
 def netz_weg(stunde):
     """Am 10. Februar ist Trading 212 von 9 Uhr bis zu dieser Stunde nicht zu erreichen."""
     def los(r):
@@ -588,7 +605,8 @@ def knopf(r):
 
 not_aus = um_uhr("2025-02-05", 14, 0, knopf)
 findet("position_nach_not_aus", Modus, "not_aus", lambda echt: lambda self, *w: ([], []), vorher=not_aus, bis="2025-02-07")
-v = findet("position_nach_not_aus", Modus, "not_aus", lambda echt: lambda self, *w: ([], [f"{TK}: 0.01 Stück sind NICHT verkauft"]), vorher=not_aus, bis="2025-02-07")
+v = findet("position_nach_not_aus", Modus, "not_aus", lambda echt: lambda self, *w: ([], [f"{TK}: 0.01 Stück sind NICHT verkauft"]), vorher=not_aus,
+           bis="2025-02-07")
 assert "gemeldet wurden nur 0.01" in v[0]["text"], v                              # alles liegt noch da, und die Meldung verharmlost es
 
 

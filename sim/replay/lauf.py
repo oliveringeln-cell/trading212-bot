@@ -257,7 +257,7 @@ class Replay:
             if i < 0 or ziel >= self.fenster[i][1]:
                 ziel = self._fenster_start[i + 1] if i + 1 < len(self.fenster) else self.ende
         self.uhr.stelle(min(ziel, self.ende))
-        self.pruefer.takt_beginn = self.uhr.jetzt
+        self.pruefer.takt_beginnt()
         if self.uhr.jetzt >= self.ende:
             ereignis.set()
 

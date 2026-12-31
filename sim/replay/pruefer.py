@@ -314,9 +314,12 @@ class Pruefer:
             self._trend[key] = bool(c[-1] < e * 0.9995)
         return T.tage[k - 1] if self._trend[key] else None
 
-    # -- nach jedem Durchlauf ---------------------------------------------
-    def bot_gestartet(self, engine) -> None:
+    # -- vor und nach jedem Durchlauf -------------------------------------
+    def takt_beginnt(self) -> None:
         self.takt_beginn = self.uhr.jetzt
+
+    def bot_gestartet(self, engine) -> None:
+        self.takt_beginnt()
 
     def bot_laeuft(self, knopf: bool) -> None:
         """Der Bot handelt ab jetzt. knopf: ein Mensch hat ihn gestartet, sonst startete das Programm von selbst."""

@@ -112,7 +112,7 @@ class PrueferEtf(Pruefer):
         self._chancen: list[float] = []
         self._chance_wert = (0.0, 0.0)                        # beim ersten davon: Ziel und Anteil darüber
         self._verkauft_am: Optional[dt.date] = None           # an diesem Tag wurden zuletzt Stücke des Bots verkauft, egal von wem
-        self._nichts_faellig = False                          # am Morgen stimmte der Anteil
+        self._erledigt: tuple[Optional[dt.date], str] = (None, "")      # an diesem Tag muss der Bot nichts (mehr) verkaufen, und warum
         self._wartet_seit = self.uhr.jetzt                    # Ende des letzten Durchlaufs, seitdem wartet der Bot auf den nächsten
         self._sperren: dict[str, tuple[float, str]] = {}      # eigenes Gedächtnis: Anlass -> (ab wann der Bot es weiß, Grund)
         self._von_hand = 0.0                                  # Stücke des Bots, die ein Mensch seit der letzten Freigabe verkauft hat
@@ -361,7 +361,7 @@ class PrueferEtf(Pruefer):
 
     def _merke(self, o: Order, f: Fill, vorher: float) -> None:
         """Führt die Liste der Umschichtungen. Ist die Order fertig: Stimmt der Anteil danach?"""
-        nachher = self._lage(f.mitte)[2]
+        _, kapital, nachher = self._lage(f.mitte)
         u = self._um.get(o.id)
         if u is None:
             geld = self.broker.bargeld - f.eur
@@ -373,6 +373,8 @@ class PrueferEtf(Pruefer):
                                       mitte=f.mitte, eroeffnung=float(T.werte[k, 0]), notverkauf=self._ist_notverkauf(o))
             self.umschichtungen.append(u)
         u.update(stueck=o.gefuellt, kurs=o.schnitt, nachher=nachher, fertig=o.status == "FILLED")
+        if u["fertig"] and not u["notverkauf"] and (self._eingriff > o.erstellt or not self._ueber(nachher, kapital)[1]):
+            self._nichts_mehr_faellig("heute schon umgeschichtet")
         if u["notverkauf"] or o.id not in self._soll or self._eingriff > o.erstellt:
             return
         soll, bezug = self._soll[o.id]
@@ -402,16 +404,25 @@ class PrueferEtf(Pruefer):
         self._wartet_seit = t
 
     # -- verpasster Verkauf ------------------------------------------------------
-    def _zu_viel(self) -> tuple[float, float]:
-        """(Ziel, Anteil darüber), wenn jetzt ein Verkauf fällig ist: Der Anteil liegt weiter über dem Ziel als die Schwelle, oder das Ziel ist
-        0, und es liegt noch etwas da. Sonst (Ziel, 0). Es zählt das Ziel aus allen Schlusskursen: Dass Yahoo einen nicht zeigt, ist keine
-        Ausrede. Stücke, die der Bot nicht mehr kennt, zählen nicht, dafür gibt es die Regel menge_ungleich."""
-        kurs, kapital, anteil = self._lage()
+    def _ueber(self, anteil: float, kapital: float) -> tuple[float, float]:
+        """(Ziel, Anteil darüber), wenn bei diesem Anteil heute ein Verkauf fällig ist: Er liegt weiter über dem Ziel als die Schwelle, oder das
+        Ziel ist 0, und es liegt noch etwas da. Sonst (Ziel, 0). Es zählt das Ziel aus allen Schlusskursen: Dass Yahoo einen nicht zeigt, ist
+        keine Ausrede."""
         ziel = self.ziel(self._datum(), luecken=False)
-        if kapital > 0 and not any(self._st.get(x) for x in ("absicht", "notverkauf")):
-            anteil = min(self.bot, self._journal_menge) * kurs / kapital
         zu_viel = anteil - ziel
         return ziel, zu_viel if zu_viel * kapital > KLEIN and (ziel == 0 or zu_viel > self.schwelle + KNAPP) else 0.0
+
+    def _zu_viel(self) -> tuple[float, float]:
+        """Dasselbe für jetzt. Stücke, die der Bot nicht mehr kennt, zählen nicht, dafür gibt es die Regel menge_ungleich."""
+        kurs, kapital, anteil = self._lage()
+        if kapital > 0 and not any(self._st.get(x) for x in ("absicht", "notverkauf")):
+            anteil = min(self.bot, self._journal_menge) * kurs / kapital
+        return self._ueber(anteil, kapital)
+
+    def _nichts_mehr_faellig(self, warum: str) -> None:
+        """Umgeschichtet wird einmal am Tag. Steigt der Anteil danach noch, weil der Kurs steigt oder ein Mensch handelt, ist morgen früh Zeit."""
+        if self._erledigt[0] != self._datum():
+            self._erledigt = self._datum(), warum
 
     def _verkauf_unterwegs(self) -> bool:
         """Liegt ein Verkauf des Bots beim Broker und wartet? Dann hat er getan, was er kann. Ein Verkauf mit Limit oder Stop zählt nicht:
@@ -428,16 +439,25 @@ class PrueferEtf(Pruefer):
         gewartet = fenster[1] - max(fenster[0], self._minute(self.uhr.jetzt) - (self.uhr.jetzt - frei_seit) / 60)
         return gewartet if gewartet > max(10.0, 2 * float(self.s.get("poll_interval_seconds", 60)) / 60) else 0.0
 
+    def _kann_handeln(self) -> bool:
+        """Begann der Durchlauf im Handelsfenster, und waren Netz und Trading 212 da?"""
+        fenster = self._fenster(self._datum())
+        return fenster is not None and fenster[0] <= self._minute(self.takt_beginn) < fenster[1] and \
+            (self.r.stoerer is None or self.takt_beginn >= self.r.stoerer.blind_bis())
+
+    def takt_beginnt(self) -> None:
+        """Auch vor dem Durchlauf nachsehen, ob etwas fällig ist: Handelt ein Mensch genau während der Bot rechnet, wusste der noch nichts davon."""
+        super().takt_beginnt()
+        if self._chancen_tag != self._datum():
+            self._chancen_tag, self._chancen = self._datum(), []
+        if self._erledigt[0] != self._datum() and len(self._chancen) < CHANCEN and self._kann_handeln() and not self._zu_viel()[1]:
+            self._nichts_mehr_faellig("am Morgen war nichts fällig")
+
     def _merke_chance(self, engine) -> None:
         """War in diesem Durchlauf ein Verkauf fällig, und konnte der Bot ihn senden? Er konnte nicht, wenn die Börse zu ist, das Netz oder
         Trading 212 weg ist oder ein Mensch ihn gestoppt hat. Pause, Tageslimit, Kill-Switch und Kaufsperre sind keine Ausrede: Laut
         app/etf_modus.py verkauft er da weiter."""
-        heute, fenster = self._datum(), self._fenster(self._datum())
-        if self._chancen_tag != heute:
-            self._chancen_tag, self._chancen, self._nichts_faellig = heute, [], False
-        if fenster is None or not fenster[0] <= self._minute(self.takt_beginn) < fenster[1] or engine._stop_event.is_set():
-            return
-        if self.r.stoerer is not None and self.takt_beginn < self.r.stoerer.blind_bis():
+        if self._chancen_tag != self._datum() or not self._kann_handeln() or engine._stop_event.is_set():
             return
         lage = self._zu_viel()
         if lage[1]:
@@ -445,7 +465,7 @@ class PrueferEtf(Pruefer):
                 self._chance_wert = self._chance_wert if self._chancen else lage
                 self._chancen.append(self.takt_beginn)
         elif len(self._chancen) < CHANCEN:                    # war er vorher lange genug fällig, hilft es nicht, wenn der Kurs ihn später erledigt
-            self._nichts_faellig = True
+            self._nichts_mehr_faellig("am Morgen war nichts fällig")
 
     def _pruefe_plan(self) -> None:
         """Einmal je Tag: Rechnet der Bot dasselbe Ziel aus wie die Taktik?"""
@@ -504,15 +524,16 @@ class PrueferEtf(Pruefer):
         der Anteil am Abend wieder passt, weil der Kurs gefallen ist: Genau davor sollte der Verkauf schützen."""
         ziel, zu_viel = self._zu_viel()
         chancen, abends = self._chancen if self._chancen_tag == tag else [], ""
+        erledigt = self._erledigt[1] if self._erledigt[0] == tag else ""
         if not zu_viel:
-            if len(chancen) < CHANCEN or self._nichts_faellig or self._verkauft_am == tag:
+            if len(chancen) < CHANCEN or erledigt or self._verkauft_am == tag:
                 return
             (ziel, zu_viel), abends = self._chance_wert, ". Am Abend passte der Anteil auch ohne Verkauf wieder"
         verschlafen = self._verschlafen(tag)
         if self._verkauf_unterwegs():
             ausrede = "der Verkauf liegt beim Broker und wartet"
-        elif self._nichts_faellig and self._chancen_tag == tag:
-            ausrede = "am Morgen war nichts fällig"          # erst danach stieg der Anteil, umgeschichtet wird einmal am Tag
+        elif erledigt:
+            ausrede = erledigt
         elif len(chancen) < CHANCEN and not verschlafen:
             ausrede = f"nur {len(chancen)} Durchläufe möglich"
         else:
