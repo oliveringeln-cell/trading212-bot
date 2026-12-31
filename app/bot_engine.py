@@ -335,7 +335,7 @@ class BotEngine:
             self._kill_nachholen = not frei
             try:
                 passt = self._konto_passt(not_aus=True)
-                etf = self._kill_etf(settings, frei) if passt else ([], [])
+                etf = self._kill_etf(settings, frei, liquidate_all) if passt else ([], [])
                 offen = ([ANDERES_KONTO] if passt is False else [] if passt is None else
                          self._kill_kauf_klaeren(settings, bool(etf and etf[1])) if frei else
                          ["Ein Kauf oder Verkauf des Bots läuft noch (Verbindung?). Was dabei noch gekauft wird, verkauft der "
@@ -384,13 +384,13 @@ class BotEngine:
         logger.warning("Beim Beenden ist noch eine Order unterwegs. Der naechste Start sieht nach, was daraus wurde.")
         return False
 
-    def _kill_etf(self, settings: dict, frei: bool) -> Optional[tuple[list[str], list[str]]]:
+    def _kill_etf(self, settings: dict, frei: bool, alles: bool) -> Optional[tuple[list[str], list[str]]]:
         """Notverkauf der ETF-Anteile: (verkaufte Titel, Meldungen). Das macht der ETF-Modus selbst, er weiss, welche seiner Orders
         noch unterwegs sind. None = Trockenlauf oder Programmfehler dort: Dann verkauft _liquidate_positions auch diese Anteile."""
         if self.dry_run:
             return None
         try:
-            return self._etf_modus().not_aus(settings, frei)
+            return self._etf_modus().not_aus(settings, frei, alles)
         except Exception:
             logger.exception("Kill-Switch: Notverkauf im ETF-Modus gescheitert, die Anteile werden wie jede andere Position verkauft.")
             return None

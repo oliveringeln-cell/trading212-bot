@@ -760,7 +760,8 @@ def test_30_not_aus():
     assert len(w.lose) >= 2
     w.b.mensch(TK, 1.0)
     res = w.e.kill()
-    assert abs(w.broker - 1.0) < 1e-6 and not w.lose and not res["errors"], (w.broker, res)
+    assert abs(w.broker - 1.0) < 1e-6 and not w.lose and res["closed_positions"] == [TK], (w.broker, res)
+    assert len(res["errors"]) == 1 and "liegen noch 1 Stück, von denen der Bot nichts weiß" in res["errors"][0], res      # der Mensch hat sie nicht eingetragen
     n = len(w.orders); Boerse.lage = "mitte"; w.am("2027-01-15 10:00")
     assert len(w.orders) == n, "nach dem Not-Aus sendet auch ein noch laufender Durchlauf nichts mehr"
     w = Welt(); w.b.plan = ["wartet"]; w.tick(2)
