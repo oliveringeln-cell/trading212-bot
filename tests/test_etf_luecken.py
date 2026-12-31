@@ -941,6 +941,11 @@ def test_59_journal_und_platte_zugleich():
 
 
 # ================================================================ Kill-Switch
+def nur_vier_unbekannt(fehler, eigene):
+    """Der Kill-Switch hat nichts zu melden. Nur wenn der Mensch seine 4 Stueck nicht eingetragen hat, sagt er, dass sie noch da liegen."""
+    return not fehler if eigene else len(fehler) == 1 and "liegen noch 4 Stück, von denen der Bot nichts weiß" in fehler[0]
+
+
 def druecken(w):
     """Drueckt den Kill-Switch. Rueckgabe: (verkaufte Titel, Meldungen, wie lange es gedauert hat)"""
     beginn = Uhr.jetzt
@@ -1046,13 +1051,14 @@ def test_65_kill_depot_faellt_aus():
 
 def test_66_kill_bei_voller_platte():
     """Die Platte ist voll, nur das Journal geht noch, und der Verkauf ist erst nach fuenf Sekunden zu sehen. Der Kill-Switch verkauft und
-    bucht trotzdem genau einmal, ohne falsche Meldung. Die 4 Stuecke des Menschen bleiben, auch wenn er sie nicht eingetragen hat."""
+    bucht trotzdem genau einmal, ohne falsche Meldung. Die 4 Stuecke des Menschen bleiben, auch wenn er sie nicht eingetragen hat. Nur dann
+    sagt er, dass sie noch da liegen."""
     for eigene in (4.0, 0.0):
         w = halten(); w.b.pos[TK] = (9.0, 100.0); w.eigene(eigene); w.b.depot_nach = w.b.historie_nach = 5.0
         with platte_voll():
             zu, fehler, _ = druecken(w)
-            assert w.orders == [5.0, -5.0] and w.broker == 4.0 and zu == [TK] and not fehler and not w.lose, (eigene, w.orders, zu, fehler)
-            assert not meldung("Journal nicht beschreibbar"), MELDUNGEN
+            assert w.orders == [5.0, -5.0] and w.broker == 4.0 and zu == [TK] and not w.lose, (eigene, w.orders, zu, fehler)
+            assert nur_vier_unbekannt(fehler, eigene) and not meldung("Journal nicht beschreibbar"), (eigene, fehler, MELDUNGEN)
     print("OK 66: volle Platte haelt den Kill-Switch nicht auf")
 
 
@@ -1092,7 +1098,7 @@ def test_69_kill_unerwarteter_fehler():
             _echt(*a)
             raise ValueError("Antwort nicht zu verstehen")
         w.b.place_market_order = senden; zu, fehler, _ = druecken(w)
-        assert w.b.nr == 2 and w.broker == 4.0 and zu == [TK] and not fehler and not w.lose, (eigene, w.orders, zu, fehler)
+        assert w.b.nr == 2 and w.broker == 4.0 and zu == [TK] and nur_vier_unbekannt(fehler, eigene) and not w.lose, (eigene, w.orders, zu, fehler)
     print("OK 69: unerwarteter Fehler beim Notverkauf -> gilt als gesendet, kein zweiter")
 
 
@@ -1954,10 +1960,11 @@ def test_125_kauf_nicht_gebucht_und_der_notverkauf_kam_nie_an():
 
 def test_126_kill_halb_ausgefuehrt_neben_eigenen_stuecken():
     """Im Depot liegen neben den 5 Stueck des Bots auch 4 des Menschen, eingetragen oder nicht. Trading 212 fuehrt den Notverkauf nur zur
-    Haelfte aus. Der Kill-Switch verkauft den Rest gleich hinterher, und die 4 bleiben."""
+    Haelfte aus. Der Kill-Switch verkauft den Rest gleich hinterher, und die 4 bleiben. Sind sie nicht eingetragen, sagt er, dass sie noch da liegen."""
     for eigene in (4.0, 0.0):
         w = halten(); w.b.pos[TK] = (9.0, 100.0); w.eigene(eigene); w.b.plan = ["teil"]; zu, fehler, _ = druecken(w)
-        assert w.orders == [5.0, -2.5, -2.5] and w.broker == 4.0 and zu == [TK] and not fehler and not w.lose, (eigene, w.orders, zu, fehler)
+        assert w.orders == [5.0, -2.5, -2.5] and w.broker == 4.0 and zu == [TK] and not w.lose, (eigene, w.orders, zu, fehler)
+        assert nur_vier_unbekannt(fehler, eigene), (eigene, fehler)
     print("OK 126: halb ausgefuehrter Notverkauf -> der Rest geht hinterher, die Stuecke des Menschen bleiben")
 
 

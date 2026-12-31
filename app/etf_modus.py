@@ -242,7 +242,7 @@ class EtfModus:
         return be.time.time() + (getattr(self.e.client, "uhr_abstand", None) or 0.0)
 
     # ------------------------------------------------------------------ Kill-Switch
-    def not_aus(self, settings: dict, frei: bool = True) -> tuple[list[str], list[str]]:
+    def not_aus(self, settings: dict, frei: bool = True, alles: bool = False) -> tuple[list[str], list[str]]:
         """Kill-Switch: verkauft alles, was dem Bot im ETF-Modus gehoert. Rueckgabe: (verkaufte Titel, Meldungen fuer den Menschen).
         1. Ausgang der letzten Order klaeren. Ein wartender Kauf wird storniert, ein doch ausgefuehrter gebucht und mitverkauft. Gleich
            nach dem Start auch nach vergessenen Verkaeufen sehen: Wer nach einem Neustart sicherheitshalber noch einmal drueckt, soll nicht
@@ -251,9 +251,11 @@ class EtfModus:
         3. Ausgang abwarten. Wurde nur ein Teil verkauft oder die Order abgelehnt, noch einmal versuchen.
         4. Ist ein Kauf von eben noch nirgends oder nur in der Historie zu sehen, etwas laenger warten: Danach laeuft kein Bot mehr, der
            ihn verkauft. Taucht er nicht auf, steht das in der Rueckgabe.
-        frei = False: Der Bot-Thread haengt noch in einer Order. Dann wird nichts geklaert, nur verkauft. Er holt den Rest spaeter nach."""
+        5. Liegt danach noch etwas im Depot, von dem der Bot nichts weiss, steht auch das in der Rueckgabe (siehe _unbekannt).
+        frei = False: Der Bot-Thread haengt noch in einer Order. Dann wird nichts geklaert, nur verkauft. Er holt den Rest spaeter nach.
+        alles = True: Was danach noch im Depot liegt, verkauft gleich die Engine. Schritt 5 faellt dann weg."""
         betroffen, grund, runden, bis = {a["ticker"] for a in self._offene() if a["art"] == "VERKAUF"}, {}, 0, be.time.monotonic() + KILL_GEDULD_S
-        self._aufgegeben = {}
+        self._aufgegeben, mehr = {}, None if frei and not alles else {}      # None = noch nicht nachgesehen
         if frei:
             if not self._offene():
                 self._vergessene_suchen({}, settings, not_aus=True)
@@ -263,6 +265,8 @@ class EtfModus:
         while runden < KILL_RUNDEN:
             mengen, pos, fehlt = self._not_mengen(settings, knapp)
             betroffen |= {tk for tk, q in self._not_bestand().items() if q > 0}
+            if mehr is None and pos:               # vor dem ersten Verkauf
+                mehr = self._unbekannt(betroffen, pos, settings)
             senden = {tk: self.e.client.menge_abrunden(tk, q) for tk, q in mengen.items()}
             senden = {tk: q for tk, q in senden.items() if q > 0}      # ein Rest hinter der letzten erlaubten Stelle bleibt liegen
             for tk, stueck in senden.items():
@@ -276,7 +280,24 @@ class EtfModus:
             if not self._offene():
                 be.time.sleep(3.0)                 # nichts zu klaeren, nur auf das Depot zu warten
             self._abwarten(settings)
-        return self._not_bericht(betroffen, grund, settings)
+        if mehr:                                   # Fehlte dem Depot vorhin nur ein Verkauf (gemessen: bis 3 Sekunden), ist gleich nichts mehr uebrig
+            be.time.sleep(5.0)
+            try:
+                jetzt = self._unbekannt(betroffen, {p.ticker: p for p in self.e.client.get_portfolio()}, settings)
+                mehr = {tk: min(q, jetzt[tk]) for tk, q in mehr.items() if tk in jetzt}      # den Verkauf von eben zeigt es vielleicht noch nicht
+            except Exception:
+                logger.warning("ETF-Modus: Kill-Switch, das Depot ist danach nicht abrufbar", exc_info=True)
+        return self._not_bericht(betroffen, grund, settings, mehr or {})
+
+    def _unbekannt(self, titel: set[str], pos: dict, settings: dict) -> dict[str, float]:
+        """{Titel: Stueck im Depot, die weder das Journal noch data/eigene_bestaende.json kennt}, ab 1 Euro. Der Kill-Switch verkauft nur, was dem
+        Bot gehoert, und danach sieht er nicht mehr nach. Gleich nach einem Aktiensplit liegen aber doppelt so viele Stuecke da, wie er kennt."""
+        bestand, eigene, mehr = self._not_bestand(), self.e._eigene_bestaende(settings), {}
+        for tk in titel & set(pos):
+            stueck = float(pos[tk].quantity) - bestand.get(tk, 0.0) - eigene.get(tk, 0.0)
+            if stueck * (float(pos[tk].current_price or 0.0) or self._letzter_kurs(tk)) >= MINDESTWERT:
+                mehr[tk] = stueck
+        return mehr
 
     def _abwarten(self, settings: dict) -> None:
         """Fuer den Kill-Switch: ein paar Mal nachsehen, bis der Ausgang aller gesendeten Orders feststeht."""
@@ -402,16 +423,19 @@ class EtfModus:
         self._speichern(pflicht=False)
         return grund
 
-    def _not_bericht(self, betroffen: set[str], grund: dict[str, str], settings: dict) -> tuple[list[str], list[str]]:
+    def _not_bericht(self, betroffen: set[str], grund: dict[str, str], settings: dict, mehr: dict[str, float]) -> tuple[list[str], list[str]]:
         """(verkaufte Titel, Meldungen fuer den Menschen). _aufgegeben: Ein Verkauf von vorhin war nirgends zu finden, also verkauft der Kill-Switch
         diese Stuecke noch einmal. Zeigt Trading 212 ihn nur sehr spaet, sind dann beide ausgefuehrt. Der zweite traefe Stuecke, die nicht dem
-        Bot gehoeren."""
+        Bot gehoeren. mehr: siehe _unbekannt"""
         verkauft, texte, offen, bestand, unterwegs = [], [], self._offene(), self._not_bestand(), self.unterwegs()
         for tk in sorted(betroffen | {a["ticker"] for a in offen}):
             von_vorhin, fremde = self._aufgegeben.get(tk, (0.0, False))
             if fremde:
                 texte.append(f"{tk}: Der Verkauf von {von_vorhin:g} Stück von vorhin war bei Trading 212 nirgends zu finden, deshalb hat der Bot sie noch "
                              f"einmal zum Verkauf gestellt. Dort liegen auch Stücke, die ihm nicht gehören. Bitte in der App prüfen, ob beide ausgeführt sind.")
+            if tk in mehr and not any(a["art"] == "KAUF" and not a.get("ausgefuehrt") for a in offen if a["ticker"] == tk):      # sonst sind es wohl die
+                texte.append(f"{tk}: Im Depot liegen noch {mehr[tk]:g} Stück, von denen der Bot nichts weiß. Verkauft hat er nur seine. Gehören sie "
+                             f"nicht dir (das kann nach einem Aktiensplit vorkommen), bitte in der App verkaufen.")
             for a in (a for a in offen if a["ticker"] == tk and not a.get("ausgefuehrt")):
                 if a["art"] == "KAUF":
                     texte.append(f"{tk}: Der letzte Kauf ({a['stueck']:g} Stück) ist noch ungeklärt. Bitte in der App prüfen.")
