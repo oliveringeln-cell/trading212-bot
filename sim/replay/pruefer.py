@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 import sqlite3
 from collections import defaultdict
@@ -16,7 +17,7 @@ from typing import Optional
 import httpx
 import numpy as np
 
-from sim.replay.broker import Fill, Order
+from sim.replay.broker import Episode, Fill, Order
 from sim.replay.kurse import NY
 
 # Regel -> (Schwere, was sie bedeutet)
@@ -45,13 +46,15 @@ REGELN = {
     "gewinn_falsch": ("mittel", "Gewinn im Journal passt nicht zum Kontoverlauf"),
     "gewinn_ohne_waehrung": ("niedrig", "Gewinn im Journal lässt die Bewegung EUR/USD während der Haltezeit weg"),
     "position_nach_not_aus": ("hoch", "Nach dem Notfall-Knopf ist noch eine Position offen, die niemand verkauft"),
-    "freigabe_wirkungslos": ("mittel", "Mensch gibt den Kill-Switch frei, der Bot sperrt sich sofort wieder"),
+    "freigabe_wirkungslos": ("mittel", "Mensch löscht equity_guard.json, um den Kill-Switch freizugeben, der Bot sperrt sich sofort wieder"),
     "ausnahme": ("mittel", "Unerwarteter Programmfehler im Log"),
     "bot_haengt": ("hoch", "Ein Durchlauf dauert länger als 10 Minuten"),
 }
 
 
 class Pruefer:
+    REGELN = REGELN                                          # im ETF-Modus gelten eigene, siehe pruefer_etf.py
+
     def __init__(self, replay):
         self.r = replay
         self.uhr, self.broker, self.kurse = replay.uhr, replay.broker, replay.kurse
@@ -65,7 +68,7 @@ class Pruefer:
         self._geprueft: set[int] = set()                     # Journal-Trades mit abgeschlossenem Gewinn-Vergleich
         self._einstieg_geprueft: set[int] = set()
         # eigene Wahrheit für Kill-Switch und Tageslimit
-        self._hoch = self._tagesstart = replay.broker.eigenkapital()
+        self._hoch = self._eq_vorher = self._tagesstart = replay.broker.eigenkapital()
         self._kill = False
         self._kill_takte = self._limit_takte = 0
         self._limit_tag = ""
@@ -74,6 +77,7 @@ class Pruefer:
         self.not_aus_gedrueckt = False                       # setzt die Störung „Not-Aus“
         self._freigabe: Optional[float] = None
         self._stop_hoch: dict[str, float] = {}
+        self._splits: list[tuple[str, float, float]] = []    # (Titel, Zeitpunkt, Verhältnis) jedes Aktiensplits
         self._zu_gross: set = set()
         self._pos_seit: dict[str, float] = {}
         self._kapital_bei_kauf: dict[int, float] = {}
@@ -81,6 +85,7 @@ class Pruefer:
         self._filter: dict[int, bool] = {}
         self.broker.bei_order.append(self.bei_order)
         self.broker.bei_fill.append(self.bei_fill)
+        self.broker.bei_split.append(self.bei_split)
         tag = self.uhr.datum().date()
         while True:                                          # Tagesstart-Kontostand um Mitternacht (Zone des Bots)
             tag += dt.timedelta(days=1)
@@ -99,7 +104,7 @@ class Pruefer:
         ts = self.uhr.jetzt
         if seit is not None:
             text += f", gesperrt seit {self.r.protokoll.uhr_text(seit)[:16]}"
-        v = dict(regel=regel, schwere=REGELN[regel][0], ts=ts, zeit=self.r.protokoll.uhr_text(ts), titel=ticker,
+        v = dict(regel=regel, schwere=self.REGELN[regel][0], ts=ts, zeit=self.r.protokoll.uhr_text(ts), titel=ticker,
                  text=text, dauer_min=None, gemeldet=False,
                  ablauf=self._ablauf(ticker, min(ts - 20 * 86_400, ts if seit is None else seit - 300)))
         self.verstoesse.append(v)
@@ -113,9 +118,7 @@ class Pruefer:
         for e in reversed(self.r.protokoll.letzte):
             if e["ts"] < ab:
                 break
-            eigen = ticker and e["ticker"] == ticker
-            allgemein = not e["ticker"] and (e["wer"] in ("Störung", "Mensch", "Markt", "Bot!") or not ticker)
-            if not (eigen or allgemein) or e["wer"] == "PRÜFER" or e["art"] == "rate_limit":
+            if not self._gehoert_dazu(e, ticker) or e["wer"] == "PRÜFER" or e["art"] == "rate_limit":
                 continue
             key = e["wer"] + re.sub(r"[\d.,#+-]+", "#", e["text"])[:90]
             if key in out:
@@ -124,6 +127,10 @@ class Pruefer:
                 out[key] = [e["ts"], f"{e['wer']}: {e['text'][:220]}", 1]
         return [f"{self.r.protokoll.uhr_text(t)} {text}" + (f"  (zuletzt, insgesamt {n}-mal)" if n > 1 else "")
                 for t, text, n in sorted(out.values(), key=lambda x: x[0])]
+
+    def _gehoert_dazu(self, e: dict, ticker: str) -> bool:
+        """Gehört dieses Ereignis in den Ablauf eines Verstoßes bei diesem Titel?"""
+        return bool(ticker) and e["ticker"] == ticker or not e["ticker"] and (e["wer"] in ("Störung", "Mensch", "Markt", "Bot!") or not ticker)
 
     def _zustand(self, regel: str, ticker: str, verletzt: bool, text: str = "", ab_takten: int = 1) -> None:
         """Für Verstöße, die eine Weile andauern: erst nach `ab_takten` Durchläufen melden, Dauer festhalten."""
@@ -167,6 +174,18 @@ class Pruefer:
             if o.stop < alt - 0.011:
                 self._neu("stop_gesunken", tk, f"neuer Stop {o.stop:.2f} unter dem alten {alt:.2f}")
             self._stop_hoch[tk] = max(alt, o.stop)
+
+    def bei_split(self, tk: str, verhaeltnis: float) -> None:
+        """Aktiensplit: Aus 59,14 werden bei 1:10 5,91. Der alte Stop zählt ab jetzt in neuen Kursen, sonst sähe jeder neue nach „gesunken“ aus.
+        Der alte war auf Cent gerundet. Werden 10 Aktien zu einer zusammengelegt, wird aus dem halben Cent ein halbes Zehntel: Um so viel darf
+        der neue tiefer liegen, ohne dass ihn jemand gesenkt hat."""
+        self._splits.append((tk, self.uhr.jetzt, verhaeltnis))
+        if tk in self._stop_hoch:
+            self._stop_hoch[tk] = (self._stop_hoch[tk] - 0.005) / verhaeltnis
+
+    def _split_seit(self, tk: str, ab: float, bis: float = math.inf) -> float:
+        """So viele Stücke wurden zwischen diesen Zeitpunkten durch Aktiensplits aus einem."""
+        return math.prod(v for t, ts, v in self._splits if t == tk and ab < ts <= bis)
 
     def _pruefe_kauf(self, o: Order, fehler: Optional[str], t: float) -> None:
         tk, s = o.ticker, self.s
@@ -228,10 +247,12 @@ class Pruefer:
     def kill_aktiv(self) -> bool:
         return self._kill
 
-    def kill_freigegeben(self) -> None:
+    def kill_freigegeben(self, geloescht: bool = True) -> None:
+        """geloescht: Der Mensch hat die Datei gelöscht, wie es die Meldung des Bots verlangt. Nur dann muss die Freigabe wirken. Setzt er bloß
+        „halted“ auf false, darf sich der Bot gleich wieder sperren, denn das Konto liegt ja noch unter der Grenze."""
         self._kill, self._kill_takte = False, 0
         self._hoch = self.broker.eigenkapital()
-        self._freigabe = self.uhr.jetzt
+        self._freigabe = self.uhr.jetzt if geloescht else None
 
     def _pruefe_freigabe(self, eq: float) -> None:
         """Direkt nach der Freigabe: Ist der Kill-Switch ohne neuen Verlust schon wieder aktiv?"""
@@ -251,12 +272,14 @@ class Pruefer:
 
     def _kill_und_limit(self, eq: float) -> None:
         """Kleiner Abstand (0,2 bzw. 0,1 Prozentpunkte) und zwei Durchläufe Geduld, weil Bot und Prüfer den Kontostand
-        nicht in derselben Sekunde sehen."""
-        self._hoch = max(self._hoch, eq)
+        nicht in derselben Sekunde sehen. Neuere Bot-Stände glauben beim Kill-Switch einem Hoch und einem Verlust erst, wenn der nächste
+        Durchlauf ihn bestätigt. Dann hat auch der Prüfer einen Durchlauf mehr Geduld."""
+        doppelt = hasattr(self.r.engine, "_equity_vorher")
+        self._hoch, self._eq_vorher = max(self._hoch, min(eq, self._eq_vorher) if doppelt else eq), eq
         pct = float(self.s.get("equity_kill_pct", 0) or 0)
         if pct > 0 and not self._kill:
             self._kill_takte = self._kill_takte + 1 if eq < self._hoch * (1 - (pct + 0.2) / 100) else 0
-            if self._kill_takte >= 2:
+            if self._kill_takte >= (3 if doppelt else 2):
                 self._kill, self._kill_seit = True, self.uhr.jetzt
         limit = float(self.s.get("daily_drawdown_limit_pct", 0) or 0)
         if limit > 0:
@@ -294,6 +317,12 @@ class Pruefer:
     # -- nach jedem Durchlauf ---------------------------------------------
     def bot_gestartet(self, engine) -> None:
         self.takt_beginn = self.uhr.jetzt
+
+    def bot_laeuft(self, knopf: bool) -> None:
+        """Der Bot handelt ab jetzt. knopf: ein Mensch hat ihn gestartet, sonst startete das Programm von selbst."""
+
+    def tagesschluss(self, tag: int) -> None:
+        """Einmal je Handelstag, kurz nach Börsenschluss."""
 
     def bot_gestoppt(self) -> None:
         self._con = None
@@ -405,38 +434,67 @@ class Pruefer:
 
     # -- Gewinn im Journal gegen das echte Konto ----------------------------
     def _vergleiche_gewinn(self, j: dict) -> None:
+        """Einmal je Kauf. Verkauft ein Mensch einen Teil der Position, stehen zu diesem Kauf mehrere Einträge im Journal. Sie zählen
+        zusammen, sobald alle geschlossen sind."""
         oid = str(j["t212_entry_order_id"] or "")
         ep = next((e for e in reversed(self.broker.episoden) if oid in map(str, e.order_ids(True))), None)
-        if ep is not None and ep.ende is None:
-            return                                            # Position ist noch da: später vergleichen
-        self._geprueft.add(j["id"])
         if ep is None:
+            self._geprueft.add(j["id"])
             return
-        wert = sum(-f.eur for f in ep.fills if f.menge > 0)
-        diff, grenze = float(j["pnl_abs"] or 0) - ep.pnl, max(0.05, 0.0015 * wert)
+        if ep.ende is None:
+            return                                            # Position ist noch da: später vergleichen
+        kaeufe = [str(x) for x in ep.order_ids(True)]
+        eintraege = [dict(z) for z in self._con.execute(
+            f"SELECT * FROM trades WHERE t212_entry_order_id IN ({', '.join('?' * len(kaeufe))}) ORDER BY id", kaeufe)]
+        if any(z["status"] == "open" for z in eintraege):
+            return
+        self._geprueft.update(z["id"] for z in eintraege)
+        kosten = sum(-f.eur for f in ep.fills if f.menge > 0)
+        journal, grenze = sum(float(z["pnl_abs"] or 0) for z in eintraege), max(0.05, 0.0015 * kosten)
+        diff = journal - ep.pnl
         if abs(diff) <= grenze:
             return
-        menge, ein = ep.mittel(True)
-        aus = ep.mittel(False)[1] * ep.split
-        fx_ein, fx_aus = ep.fills[0].fx, ep.fills[-1].fx
-        notional = float(j["entry_price"]) * float(j["quantity"])
-        fx_j = (float(j["pnl_abs"]) / float(j["pnl_pct"]) * 100 / notional) if j["pnl_pct"] else 1 / fx_aus
-        kurs = (float(j["exit_price"]) - aus) * float(j["quantity"]) * fx_j
-        g = self.broker.gebuehr                               # so viel macht allein der Wechselkurs des Journals aus
-        waehrung = menge * ((aus - ein) - 2 * g * ein) * fx_j - menge * (aus * (1 - g) / fx_aus - ein * (1 + g) / fx_ein)
-        eins = abs(fx_j - 1) < 0.002 and abs(1 / fx_aus - 1) > 0.004
+        (menge, ein), g = ep.mittel(True), self.broker.gebuehr
+        waehrung = kurs = 0.0
+        eins = False
+        for z, fills in self._verkaeufe(ep, eintraege):       # jeder Verkauf mit dem Wechselkurs, den das Journal dafür genommen hat
+            stueck = -sum(f.menge for f in fills)
+            aus = -sum(f.menge * f.preis for f in fills) / stueck
+            notional = float(z["entry_price"]) * float(z["quantity"])
+            fx = (float(z["pnl_abs"]) / float(z["pnl_pct"]) * 100 / notional) if z["pnl_pct"] else 1 / fills[-1].fx
+            split = self._split_seit(ep.ticker, ep.beginn, fills[0].ts)      # ab hier in Stücken und Kursen vom Tag des Kaufs
+            # So viel macht allein der Wechselkurs aus: der Gewinn, wie ihn das Journal mit richtigen Kursen rechnet, minus Konto
+            waehrung += stueck / split * (aus * split - ein - 2 * g * ein) * fx - (sum(f.eur for f in fills) - stueck / split / menge * kosten)
+            kurs += (float(z["exit_price"]) - aus) * float(z["quantity"]) * fx
+            eins = eins or abs(fx - 1) < 0.002 and abs(1 / fills[-1].fx - 1) > 0.004
         teile = [f"Wechselkurs {waehrung:+.2f} €"]
         if abs(kurs) >= 0.02:
-            teile.append(f"Verkaufskurs {kurs:+.2f} € (Quelle: {j['exit_price_source'] or 'geschätzt'})")
+            quellen = dict.fromkeys(str(z["exit_price_source"] or "geschätzt") for z in eintraege)
+            teile.append(f"Verkaufskurs {kurs:+.2f} € (Quelle: {', '.join(quellen)})")
         if eins:
             teile.append("mit Wechselkurs 1,0 gerechnet")
-        if abs(menge - float(j["quantity"])) > 1e-6:
-            teile.append(f"Stückzahl {float(j['quantity']):g} statt {menge:g}")
+        gebucht, verkauft = sum(float(z["quantity"]) for z in eintraege), -sum(f.menge for f in ep.fills if f.menge < 0)
+        if abs(gebucht - verkauft) > 1e-6:
+            teile.append(f"Stückzahl {gebucht:g} statt {verkauft:g}")
+        if len(eintraege) > 1:
+            teile.append(f"{len(eintraege)} Einträge zum selben Kauf")
         regel = "gewinn_ohne_waehrung" if abs(diff - waehrung) <= grenze and not eins else "gewinn_falsch"
-        v = self._neu(regel, j["ticker"], f"Journal {float(j['pnl_abs']):+.2f} €, Konto {ep.pnl:+.2f} € "
-                                          f"({'; '.join(teile)})")
+        v = self._neu(regel, j["ticker"], f"Journal {journal:+.2f} €, Konto {ep.pnl:+.2f} € ({'; '.join(teile)})")
         v["diff_eur"], v["waehrung_eur"], v["kurs_eur"], v["wechselkurs_1"] = \
             round(diff, 4), round(waehrung, 4), round(kurs, 4), eins
+
+    @staticmethod
+    def _verkaeufe(ep: Episode, eintraege: list[dict]) -> list[tuple[dict, list[Fill]]]:
+        """Welche Verkäufe beim Broker gehören zu welchem Eintrag im Journal? Das sagt die Order-Nummer. Steht sie nicht im Journal, zählt
+        der Eintrag, der als nächster nach dem Verkauf geschlossen wurde."""
+        nummern = {nr: z["id"] for z in eintraege for nr in str(z["t212_exit_order_id"] or "").split(",") if nr}
+        ohne = sorted((z for z in eintraege if not z["t212_exit_order_id"]), key=lambda z: z["exit_time"]) or eintraege[-1:]
+        gehoert: dict[int, list[Fill]] = defaultdict(list)
+        for f in ep.fills:
+            if f.menge < 0:
+                spaeter = (z["id"] for z in ohne if dt.datetime.fromisoformat(z["exit_time"]).timestamp() >= f.ts)
+                gehoert[nummern.get(str(f.order_id)) or next(spaeter, ohne[-1]["id"])].append(f)
+        return [(z, gehoert[z["id"]]) for z in eintraege if z["id"] in gehoert]
 
     # -- Ausnahmen im Log --------------------------------------------------
     def ausnahme(self, record, text: str, exc: BaseException, ticker: str) -> None:
@@ -459,11 +517,20 @@ class Pruefer:
             self._abschliessen(e)
         self.bot_gestoppt()
         for v in self.verstoesse:                             # hat der Bot selbst um Hilfe gerufen?
-            ab = v.get("ts_beginn", v["ts"]) - 900
-            bis = v["ts"] + 60 * (v["dauer_min"] or 0) + 900
-            v["gemeldet"] = any(ab <= ts <= bis and v["titel"] and v["titel"] in titel + text
-                                and any(w in (titel + text).lower() for w in ("prüfen", "unklar", "fehlgeschlagen"))
-                                for ts, titel, text in self.r.melder.liste)
+            v["gemeldet"] = self._gemeldet(v, v.get("ts_beginn", v["ts"]) - 900, v["ts"] + 60 * (v["dauer_min"] or 0) + 900)
+
+    # Diese Verstöße kann der Bot nur bemerken, wenn er Trading 212 erreicht
+    BLIND = ("position_ohne_journal", "menge_ungleich", "position_ohne_stop", "kauf_order_vergessen")
+
+    def _gemeldet(self, v: dict, ab: float, bis: float) -> bool:
+        if any(ab <= ts <= bis and v["titel"] and v["titel"] in titel + text
+               and any(w in (titel + text).lower() for w in ("prüfen", "unklar", "fehlgeschlagen"))
+               for ts, titel, text in self.r.melder.liste):
+            return True
+        # Trading 212 war nicht erreichbar, der Bot konnte über diesen Titel also nichts wissen. Dann genügt, dass er den Ausfall gemeldet
+        # hat („API-Fehler … in Folge“) und spätestens 10 Minuten nach der letzten solchen Meldung alles wieder stimmte.
+        ende = v.get("ts_beginn", v["ts"]) + 60 * (v["dauer_min"] or 0)
+        return v["regel"] in self.BLIND and any("API-Fehler" in titel and max(ab, ende - 600) <= ts <= bis for ts, titel, _ in self.r.melder.liste)
 
     def ergebnis(self) -> list[dict]:
         return [{k: v for k, v in x.items() if k not in ("ts_beginn",)} for x in self.verstoesse]

@@ -6,6 +6,7 @@ bricht der Lauf mit einer Meldung ab (Schreibsperre).
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
 import logging
 import os
@@ -26,6 +27,7 @@ from typing import Callable, Optional
 import httpx
 import numpy as np
 import pandas as pd
+from curl_cffi import Curl
 
 from sim.replay.uhr import Zeitersatz, _ModulErsatz
 
@@ -33,6 +35,7 @@ EIGENER_ORDNER = Path(__file__).resolve().parents[2]
 _GEHEIM = ("T212_", "ENABLE_LIVE", "TWELVEDATA", "DASHBOARD_", "ALPACA", "LOG_LEVEL")
 _MODULE = ("config", "indicators", "journal", "market_data", "notifications", "risk_manager", "state",
            "trading212_client", "broker_stop", "strategy.base", "strategy.swing_pullback", "bot_engine")
+_NEUERE = ("state_file", "kalender", "strategy.etf_ziel", "etf_modus")      # gibt es erst in Ständen mit ETF-Modus
 
 
 class NetzGesperrt(RuntimeError):
@@ -45,8 +48,9 @@ def _gesperrt(*a, **k):
 
 @contextmanager
 def ohne_netz():
-    """Sperrt alle Netzverbindungen dieses Prozesses, solange der Block läuft."""
-    namen = [(socket.socket, "connect"), (socket.socket, "connect_ex"), (socket, "create_connection"), (socket, "getaddrinfo")]
+    """Sperrt alle Netzverbindungen dieses Prozesses, solange der Block läuft. curl_cffi (damit fragt yfinance bei Yahoo an) geht nicht
+    über Pythons socket und braucht deshalb eine eigene Sperre."""
+    namen = [(socket.socket, "connect"), (socket.socket, "connect_ex"), (socket, "create_connection"), (socket, "getaddrinfo"), (Curl, "perform")]
     alt = [(o, n, getattr(o, n)) for o, n in namen]
     for o, n in namen:
         setattr(o, n, _gesperrt)
@@ -106,7 +110,8 @@ def _waechter(ereignis: str, args: tuple) -> None:
             ziel = _sqlite_pfad(ziel)
         if ziel is None or isinstance(ziel, int):
             continue                                    # schon offene Datei, oder nichts zu schützen
-        if os.path.basename(os.fsdecode(ziel)).lower() == ".env":
+        name = os.path.basename(os.fsdecode(ziel)).lower()
+        if name.startswith(".env") and name != ".env.example" or name.endswith(".env"):      # auch .env.alt oder uebungskonto.env
             _verbieten(".env lesen", os.fsdecode(ziel))
         if ereignis == "_winapi.CopyFile2" and nr == 0:
             continue                                    # die Quelle wird nur gelesen
@@ -175,8 +180,11 @@ def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
         try:
             pathlib.Path.mkdir = mkdir
             os.chdir(leer)
-            with schreibsperre(ordner):
+            with schreibsperre(ordner), ohne_netz():
                 importlib.import_module("app.bot_engine")
+                for n in _NEUERE:                       # der Bot lädt sie erst bei Bedarf, dann bekämen sie die echte Uhr
+                    if (ordner / "app" / f"{n.replace('.', '/')}.py").exists():
+                        importlib.import_module(f"app.{n}")
         finally:
             os.chdir(cwd)
             pathlib.Path.mkdir = echt_mkdir
@@ -185,7 +193,8 @@ def lade_app(app_ordner: Optional[str] = None) -> SimpleNamespace:
                 os.rmdir(leer)
             except OSError:
                 pass
-    m = SimpleNamespace(ordner=ordner, **{n.replace(".", "_"): importlib.import_module(f"app.{n}") for n in _MODULE})
+    m = SimpleNamespace(ordner=ordner, **{n.replace(".", "_"): importlib.import_module(f"app.{n}") for n in _MODULE},
+                        **{n.replace(".", "_"): sys.modules.get(f"app.{n}") for n in _NEUERE})
     if Path(m.bot_engine.__file__).resolve().parents[1] != ordner:
         raise RuntimeError(f"Falscher Bot-Code geladen: {m.bot_engine.__file__}")
     ohne_schluessel(m)
@@ -219,8 +228,24 @@ def code_stand(app_ordner: Optional[str] = None) -> str:
     def stand(wo: Path, *pfade) -> str:
         s = git(wo, "log", "-1", "--format=%h vom %cs", "--", *pfade)
         return s + (" mit lokalen Änderungen" if s and git(wo, "status", "--porcelain", "--", *pfade) else "")
+
+    def ausgepackt() -> str:
+        """Ein mit `git archive` ausgepackter Ordner weiß nichts mehr von Git. Dann werden seine Dateien mit den letzten Ständen
+        dieses Repos verglichen, über alle Branches. Zurück: der Commit, wenn alles übereinstimmt."""
+        def blob(p: Path) -> str:
+            daten = p.read_bytes().replace(bytes([13, 10]), bytes([10]))      # auf Windows packt git andere Zeilenenden aus
+            return hashlib.sha1(f"blob {len(daten)}".encode() + bytes(1) + daten).hexdigest()
+        da = {p.relative_to(ordner).as_posix(): blob(p) for p in [*(ordner / "app").rglob("*.*"), *(ordner / n for n in bot[1:])]
+              if p.is_file() and "__pycache__" not in p.parts}
+        for commit in git(EIGENER_ORDNER, "log", "--all", "-100", "--format=%h vom %cs", "--", *bot).splitlines():
+            zeilen = [z.split(None, 3) for z in git(EIGENER_ORDNER, "ls-tree", "-r", commit.split()[0], "--", *bot).splitlines()]
+            if zeilen and {z[3]: z[2] for z in zeilen} == da:
+                return commit
+        return ""
     try:
         app, replay, zweig = stand(ordner, *bot), stand(EIGENER_ORDNER, "sim/replay"), git(ordner, "rev-parse", "--abbrev-ref", "HEAD")
+        if not app and (app := ausgepackt()):
+            zweig = "keiner (ausgepackt)"
     except OSError:
         app = replay = zweig = ""
     return f"`{ordner.name}`, Branch {zweig}, Commit {app}, Replay-Commit {replay}" if app else f"`{ordner}`"
@@ -229,6 +254,12 @@ def code_stand(app_ordner: Optional[str] = None) -> str:
 # ---------------------------------------------------------------------------
 class _DauerVerbindung(sqlite3.Connection):
     """close() lässt die Datei offen. Das Journal öffnet sie sonst viele tausend Mal am simulierten Tag."""
+    halter: Optional["SqliteErsatz"] = None
+
+    def execute(self, sql, *a):
+        if self.halter is not None and self.halter.vor_journal is not None and sql.lstrip()[:6].upper() in ("INSERT", "UPDATE", "DELETE"):
+            self.halter.vor_journal()
+        return super().execute(sql, *a)
 
     def close(self) -> None:
         if self.in_transaction:
@@ -244,12 +275,16 @@ class SqliteErsatz:
     def __init__(self):
         self._offen: dict[str, _DauerVerbindung] = {}
         self.modul = _ModulErsatz(sqlite3, connect=self.connect)
+        # Einhängepunkte für Störungen: gerufen, bevor der Bot ins Journal bzw. in eine Merk-Datei schreibt. Ein Fehler darin verhindert es
+        self.vor_journal: Optional[Callable[[], None]] = None
+        self.vor_datei: Optional[Callable[[Path], None]] = None
 
     def connect(self, pfad, *a, **k):
         key = str(pfad)
         c = self._offen.get(key)
         if c is None:
             c = self._offen[key] = sqlite3.connect(key, factory=_DauerVerbindung)
+            c.halter = self
             for pragma in ("synchronous=OFF", "journal_mode=MEMORY", "locking_mode=EXCLUSIVE"):
                 c.execute(f"PRAGMA {pragma}")
         return c
@@ -395,8 +430,12 @@ def bot_umgebung(m: SimpleNamespace, uhr, kurse, broker, melder: Meldungen, date
         id(m.config.DATA_DIR): datenordner,
         id(m.market_data.yf): _ModulErsatz(SimpleNamespace(__name__="yfinance"), Ticker=_gesperrt, download=_gesperrt),
     }
+    def ersetzen(pfad, text):
+        if db.vor_datei is not None:
+            db.vor_datei(pfad)
+        pfad.write_text(text, encoding="utf-8")
     # Neuere Bot-Stände schreiben ihre Merk-Dateien über app/state_file.py. Auch die bleiben im Arbeitsspeicher.
-    merk_dateien = {("app.state_file", "_ersetzen"): lambda pfad, text: pfad.write_text(text, encoding="utf-8")}
+    merk_dateien = {("app.state_file", "_ersetzen"): ersetzen}
     env, alt_key = m.config.env_settings, m.config.env_settings.twelvedata_api_key
     strat, bot = m.strategy_swing_pullback.SwingPullbackStrategy, m.bot_engine.BotEngine
     echt, echte_raenge = strat.evaluate, bot._swing_ranks

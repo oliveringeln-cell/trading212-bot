@@ -12,19 +12,23 @@ Annahmen, wo weder Messung noch Doku etwas sagen: Verkaufs-Stops lösen am Geldk
 Marktorder ausgeführt. Rate-Limits für Konto, Portfolio und Instrumente stehen so im Bot-Code.
 Rutscher: Jede Ausführung ist 5 Basispunkte schlechter als Geld bzw. Brief. So liegen Verkäufe wie im echten Journal
 im Mittel rund 6 Basispunkte unter dem Signalkurs (23 Verkäufe, gemeinsam/wissen/journal-abgleich-2026-12-27.md).
+
+Titel in Euro (der ETF an Xetra) werden ohne Umrechnung und ohne Währungsgebühr gehandelt. Welche Währung ein Titel hat,
+sagt das Feld `market` der Watchlist: „US“ heißt Dollar, alles andere Euro.
 """
 from __future__ import annotations
 
 import datetime as dt
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from email.utils import formatdate
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
 import httpx
 
-from sim.replay.kurse import NY, UTC, Kurse
+from sim.replay.kurse import UTC, Kurse
 
 BASIS_URL = "https://replay.invalid/api/v0"      # .invalid kann es im Netz nie geben
 RATEN = {                                        # (Aufrufe, Sekunden)
@@ -36,6 +40,10 @@ RATEN = {                                        # (Aufrufe, Sekunden)
 }
 STELLEN = {"SXRVd_EQ": 5, "XNASd_EQ": 3, "AAPL_US_EQ": 4}      # erlaubte Nachkommastellen der Stückzahl
 STELLEN_SONST = 4
+# Der ETF des ETF-Modus, so wie ihn das Verzeichnis von Trading 212 nennt. Er steht nicht in der Watchlist des Bots.
+ETF = {"t212_ticker": "SXRVd_EQ", "yf_symbol": "SXRV.DE", "name": "iShares Nasdaq 100 (Acc)", "market": "XETRA",
+       "isin": "IE00B53SZB19", "type": "ETF"}
+KEINE_ISIN = "US0000000000"
 MINDESTWERT = 1.0                                # EUR je Order
 SOFIA = ZoneInfo("Europe/Sofia")                 # Antworten auf Orders tragen die Ortszeit von Trading 212, die Historie UTC
 TITEL = {"entity-not-found": "Requested entity not found"}
@@ -61,7 +69,7 @@ class Order:
     verfall: Optional[float] = None
     status: str = "NEW"
     gefuellt: float = 0.0
-    wert: float = 0.0                    # ausgeführter Wert in USD
+    wert: float = 0.0                    # ausgeführter Wert in der Währung des Titels
     blockiert: float = 0.0               # reserviertes Bargeld in EUR (Kauf)
     herkunft: str = "API"                # API = Bot, APP = Mensch, SYSTEM
     ausgeloest: Optional[float] = None   # Stop ausgelöst um
@@ -94,9 +102,9 @@ class Fill:
     order_id: int
     ticker: str
     menge: float                         # mit Vorzeichen
-    preis: float                         # USD
+    preis: float                         # in der Währung des Titels
     mitte: float                         # Mittelkurs im selben Moment (für die Spanne-Kosten)
-    fx: float                            # USD je EUR
+    fx: float                            # Währung des Titels je EUR (Titel in Euro: 1)
     eur: float                           # Kontobewegung in EUR nach Gebühr, mit Vorzeichen
     gebuehr: float
     sichtbar_ab: float = 0.0
@@ -107,7 +115,7 @@ class Position:
     ticker: str
     sym: str
     menge: float = 0.0
-    wert: float = 0.0                    # Einstandswert USD
+    wert: float = 0.0                    # Einstandswert in der Währung des Titels
     kosten: float = 0.0                  # Einstandswert EUR ohne Gebühr
     seit: float = 0.0
 
@@ -140,7 +148,7 @@ class Episode:
         return sum(abs(f.preis - f.mitte) * abs(f.menge) / f.fx for f in self.fills)
 
     def mittel(self, kauf: bool) -> tuple[float, float]:
-        """(Menge, Durchschnittskurs in USD) der Käufe bzw. Verkäufe."""
+        """(Menge, Durchschnittskurs in der Währung des Titels) der Käufe bzw. Verkäufe."""
         fs = [f for f in self.fills if (f.menge > 0) == kauf]
         m = sum(abs(f.menge) for f in fs)
         return m, (sum(abs(f.menge) * f.preis for f in fs) / m if m else 0.0)
@@ -170,6 +178,8 @@ class Broker:
         self.latenz_s, self.ausfuehrung_s = float(latenz_s), float(ausfuehrung_s)
         self.bruchteile = bool(bruchteile)
         self.symbol = {e["t212_ticker"]: e["yf_symbol"] for e in watchlist}
+        self.waehrung = {e["t212_ticker"]: "USD" if e.get("market", "US") == "US" else "EUR" for e in watchlist}
+        self.isin = {e["t212_ticker"]: e.get("isin", KEINE_ISIN) for e in watchlist}
         self.instrumente = self._instrumente(watchlist)
         self.pos: dict[str, Position] = {}
         self.offen: dict[int, Order] = {}
@@ -186,12 +196,15 @@ class Broker:
         self.ereignisse: list[dict] = []                        # nur benutzt, wenn kein Protokoll gesetzt ist
         self.protokoll: Optional[Callable] = None
         self.anfragen = 0
+        self.uhr_versatz = 0.0                                  # Störung: so viele Sekunden geht die Uhr des Brokers vor der des Rechners
+        self.historie_je_teil = ""                              # Störung, siehe _zeilen: "Summe" | "Teil", sonst eine Zeile je Order
         # Einhängepunkte
         self.stoerer = None                                     # stoerungen.Stoerer
         self.sicht_verzug: Callable[[Order], float] = lambda o: 0.0
         self.bei_order: list[Callable[[Order, Optional[str]], None]] = []
         self.bei_fill: list[Callable[[Order, Fill], None]] = []
         self.bei_kontostand: list[Callable[[float], None]] = []
+        self.bei_split: list[Callable[[str, float], None]] = []
 
     # -- Protokoll --------------------------------------------------------
     def log(self, wer: str, art: str, ticker: str = "", text: str = "", ts: Optional[float] = None, **mehr) -> None:
@@ -202,8 +215,16 @@ class Broker:
             self.ereignisse.append({"ts": ts, "wer": wer, "art": art, "ticker": ticker, "text": text, **mehr})
 
     # -- Kurse ------------------------------------------------------------
+    def fx(self, ticker: str, t: float) -> float:
+        """Währung des Titels je Euro. Titel in Euro: 1."""
+        return 1.0 if self.waehrung.get(ticker) == "EUR" else self.kurse.eurusd(t)
+
+    def gebuehr_von(self, ticker: str) -> float:
+        """Anteil, den Trading 212 für die Umrechnung nimmt. Titel in Euro: nichts."""
+        return 0.0 if self.waehrung.get(ticker) == "EUR" else self.gebuehr
+
     def _spanne(self, sym: str, t: float) -> float:
-        s = self.kurse.kalender.sitzung(t)
+        s = self.kurse.kalender_von(sym).sitzung(t)
         return self.spanne_weit if s and t < s[0] + self.anfang_s else self.spanne
 
     def geld(self, ticker: str, t: Optional[float] = None) -> float:
@@ -222,11 +243,12 @@ class Broker:
     def blockiert(self) -> float:
         return sum(o.blockiert for o in self.offen.values())
 
-    def eigenkapital(self, t: Optional[float] = None) -> float:
+    def eigenkapital(self, t: Optional[float] = None, mitte: bool = False) -> float:
+        """Bargeld und Positionen in Euro, bewertet zum Geldkurs oder (mitte) zum Mittelkurs wie in den Backtests."""
         t = self.uhr.jetzt if t is None else t
         wert = self.bargeld
         for p in self.pos.values():
-            wert += p.menge * self.geld(p.ticker, t) / self.kurse.eurusd(t)
+            wert += p.menge * (self.kurse.kurs(p.sym, t) if mitte else self.geld(p.ticker, t)) / self.fx(p.ticker, t)
         return wert
 
     def reserviert(self, ticker: str) -> float:
@@ -304,9 +326,9 @@ class Broker:
         preis = mitte * (1 + ab) if o.kauf else mitte * (1 - ab)
         if o.art == "LIMIT":
             preis = min(preis, o.limit) if o.kauf else max(preis, o.limit)
-        fx = self.kurse.eurusd(ts)
+        fx, satz = self.fx(o.ticker, ts), self.gebuehr_von(o.ticker)
         eur = menge * preis / fx
-        geb = eur * self.gebuehr
+        geb = eur * satz
         p = self.pos.get(o.ticker)
         if o.kauf:
             if eur + geb > self.bargeld + 1e-6:
@@ -330,7 +352,7 @@ class Broker:
                 self.log("Broker", "abgelehnt", o.ticker, f"{o.kurz()} bei Ausführung: keine Stücke", ts=ts)
                 return
             menge = min(menge, p.menge)
-            eur, geb = menge * preis / fx, menge * preis / fx * self.gebuehr
+            eur, geb = menge * preis / fx, menge * preis / fx * satz
             schnitt_vorher = p.schnitt
             f = Fill(ts, o.id, o.ticker, -menge, preis, mitte, fx, eur - geb, geb)
             self.bargeld += eur - geb
@@ -398,11 +420,12 @@ class Broker:
         self._nr += 1
         if o.kauf:
             preis = o.limit if o.limit else self.brief(ticker)
-            o.blockiert = abs(o.menge) * preis / self.kurse.eurusd(t) * (1 + self.gebuehr)
+            o.blockiert = abs(o.menge) * preis / self.fx(ticker, t) * (1 + self.gebuehr_von(ticker))
         if o.gueltig == "DAY" and o.art != "MARKET":
             handel = self.kurse.naechster_handel(o.sym, t) or t
-            d = dt.datetime.fromtimestamp(handel, NY).date() + dt.timedelta(days=1)
-            o.verfall = dt.datetime(d.year, d.month, d.day, tzinfo=NY).timestamp()
+            zone = self.kurse.kalender_von(o.sym).zone
+            d = dt.datetime.fromtimestamp(handel, zone).date() + dt.timedelta(days=1)
+            o.verfall = dt.datetime(d.year, d.month, d.day, tzinfo=zone).timestamp()
         if self.stoerer is not None:
             self.stoerer.neue_order(o)
         self.offen[o.id] = self.orders[o.id] = o
@@ -420,11 +443,11 @@ class Broker:
             if abs(m - round(m, stellen)) > EPS:
                 raise Abgelehnt(400, "quantity-precision-mismatch", f"invalid quantity precision {stellen}")
             preis = o.limit or o.stop or (self.brief(o.ticker) if o.kauf else self.geld(o.ticker))
-            if m * preis / self.kurse.eurusd(self.uhr.jetzt) < MINDESTWERT:
+            if m * preis / self.fx(o.ticker, self.uhr.jetzt) < MINDESTWERT:
                 raise Abgelehnt(400, "min-quantity-exceeded")
         if o.kauf:
             preis = o.limit if o.limit else self.brief(o.ticker)
-            bedarf = m * preis / self.kurse.eurusd(self.uhr.jetzt) * (1 + self.gebuehr)
+            bedarf = m * preis / self.fx(o.ticker, self.uhr.jetzt) * (1 + self.gebuehr_von(o.ticker))
             if bedarf > self.bargeld - self.blockiert + 1e-6:
                 raise Abgelehnt(400, "insufficient-free-for-stocks-buy")
         else:
@@ -464,6 +487,35 @@ class Broker:
         self.nimm_order("MARKET", ticker, -menge, herkunft="APP")
         return True
 
+    def mensch_kauft(self, ticker: str, anteil: float) -> bool:
+        """Jemand kauft in der App, für einen Teil des freien Bargelds."""
+        self.bis(self.uhr.jetzt)
+        preis = self.brief(ticker) / self.fx(ticker, self.uhr.jetzt) * (1 + self.gebuehr_von(ticker))
+        menge = self._runde(anteil * (self.bargeld - self.blockiert) / preis, ticker)
+        if menge * preis < MINDESTWERT:
+            return False
+        self.log("Mensch", "kauf_app", ticker, f"kauft {menge:g} Stk von Hand in der App")
+        self.nimm_order("MARKET", ticker, menge, herkunft="APP")
+        return True
+
+    def geld_bewegen(self, betrag: float) -> float:
+        """Jemand zahlt Geld ein oder hebt welches ab (höchstens das freie Bargeld). Zurück: der bewegte Betrag."""
+        self.bis(self.uhr.jetzt)
+        betrag = round(max(betrag, -(self.bargeld - self.blockiert)), 2)
+        self.bargeld += betrag
+        self.log("Mensch", "geld", "", f"{'zahlt' if betrag > 0 else 'hebt'} {abs(betrag):.2f} € {'ein' if betrag > 0 else 'ab'}")
+        return betrag
+
+    def verwirf_rest(self, oid: int, grund: str) -> bool:
+        """Der Broker selbst verwirft, was von einer Order noch offen ist. Schon Ausgeführtes bleibt."""
+        self.bis(self.uhr.jetzt)
+        o = self.offen.get(oid)
+        if o is None:
+            return False
+        self._beende(o, "CANCELLED", grund, self.uhr.jetzt)
+        self.log("Broker", "verworfen", o.ticker, f"{o.kurz()}: {grund}, ausgeführt sind {o.gefuellt:g} Stk")
+        return True
+
     def aktiensplit(self, ticker: str, verhaeltnis: float) -> None:
         """Aktiensplit bei geschlossener Börse: mehr Stücke, kleinerer Kurs, offene Orders des Titels verfallen."""
         self.bis(self.uhr.jetzt)
@@ -476,20 +528,22 @@ class Broker:
             p.menge = self._runde(p.menge * verhaeltnis, ticker)        # krumme Reste zahlt der Broker aus (hier vernachlässigt)
             self._offene_episode[ticker].split *= verhaeltnis
         self.kurse.split(self.symbol[ticker], verhaeltnis)
+        for fn in self.bei_split:
+            fn(ticker, verhaeltnis)
 
     # ------------------------------------------------------------------
     # HTTP-Schnittstelle
     # ------------------------------------------------------------------
     def _instrumente(self, watchlist: list[dict]) -> list[dict]:
-        def eintrag(ticker, name, waehrung):
-            e = {"ticker": ticker, "type": "STOCK", "workingScheduleId": 71, "isin": "US0000000000",
+        def eintrag(ticker, name, waehrung, isin=KEINE_ISIN, art="STOCK"):
+            e = {"ticker": ticker, "type": art, "workingScheduleId": 71, "isin": isin,
                  "currencyCode": waehrung, "name": name, "shortName": ticker.split("_")[0],
                  "maxOpenQuantity": 100000.0, "addedOn": "2018-07-12T07:10:11.000+03:00", "extendedHours": True}
             if self.bruchteile:                     # fehlt in der echten API: Der Bot kauft dann nur ganze Aktien
                 e["minTradeQuantity"] = self._schritt(ticker)
             return e
-        liste = [eintrag(e["t212_ticker"], e.get("name", ""), "USD" if e.get("market", "US") == "US" else "EUR")
-                 for e in watchlist]
+        liste = [eintrag(e["t212_ticker"], e.get("name", ""), self.waehrung[e["t212_ticker"]], self.isin[e["t212_ticker"]],
+                         e.get("type", "STOCK")) for e in watchlist]
         # Der Bot vertraut dem Verzeichnis erst ab 100 Einträgen, deshalb mit Platzhaltern auffüllen
         return liste + [eintrag(f"FUELL{i:03d}_US_EQ", f"Platzhalter {i}", "USD") for i in range(max(0, 130 - len(liste)))]
 
@@ -506,6 +560,7 @@ class Broker:
             if antwort is not None:
                 return antwort
         status, daten, kopf = self.bearbeite(methode, pfad, dict(request.url.params), koerper)
+        kopf = {**kopf, "date": formatdate(self.uhr.jetzt + self.uhr_versatz, usegmt=True)}
         if self.stoerer is not None:
             antwort = self.stoerer.nach_anfrage(methode, pfad, koerper, request, status, daten)
             if antwort is not None:
@@ -588,10 +643,10 @@ class Broker:
             if menge <= EPS:
                 continue
             kurs = self.geld(tk, t)
-            wert = menge * kurs / self.kurse.eurusd(t)
+            wert = menge * kurs / self.fx(tk, t)
             out.append({"ticker": tk, "quantity": round(menge, 6), "averagePrice": round(schnitt, 6),
                         "currentPrice": round(kurs, 6), "ppl": round(wert - kosten, 2), "fxPpl": 0.0,
-                        "initialFillDate": iso(seit), "frontend": "API", "maxBuy": 0.0,
+                        "initialFillDate": iso(seit + self.uhr_versatz), "frontend": "API", "maxBuy": 0.0,
                         "maxSell": round(max(menge - self.reserviert(tk), 0.0), 6), "pieQuantity": 0.0})
         return out
 
@@ -599,15 +654,17 @@ class Broker:
         return self.instrumente
 
     def order_json(self, o: Order, historie: bool = False) -> dict:
+        waehrung, erstellt = self.waehrung.get(o.ticker, "USD"), o.erstellt + self.uhr_versatz
         d = {"id": o.id, "ticker": o.ticker, "type": o.art, "side": "BUY" if o.kauf else "SELL", "quantity": round(o.menge, 6),
-             "filledQuantity": round(o.gefuellt, 6), "status": o.status, "strategy": "QUANTITY", "currency": "USD",
-             "createdAt": iso(math.floor(o.erstellt)) if historie else iso(o.erstellt, SOFIA),
+             "filledQuantity": round(o.gefuellt if o.kauf else -o.gefuellt, 6) or 0.0,      # Verkäufe mit Minus (gemessen 2026-12-28)
+             "status": o.status, "strategy": "QUANTITY", "currency": waehrung,
+             "createdAt": iso(math.floor(erstellt)) if historie else iso(erstellt, SOFIA),
              "extendedHours": False, "initiatedFrom": "API" if o.herkunft == "API" else "IOS",
-             "instrument": {"ticker": o.ticker, "name": o.sym, "currency": "USD", "isin": "US0000000000"}}
-        if not historie:
+             "instrument": {"ticker": o.ticker, "name": o.sym, "currency": waehrung, "isin": self.isin.get(o.ticker, KEINE_ISIN)}}
+        if not historie:                            # beides steht in der Historie nicht
             d["timeInForce"] = o.gueltig
-        if o.gefuellt:
-            d["filledValue"] = round(o.wert, 6)
+            if o.gefuellt:
+                d["filledValue"] = round(o.wert, 6)
         if o.limit:
             d["limitPrice"] = o.limit
         if o.stop:
@@ -628,18 +685,31 @@ class Broker:
                 continue
             if o.fills and o.fills[-1].sichtbar_ab > t:
                 continue                            # Störung: Historie hängt hinterher
-            it = {"order": self.order_json(o, historie=True)}
-            if o.fills:
-                netto = sum(f.eur for f in o.fills)
-                it["fill"] = {"id": o.id + 1, "price": round(o.schnitt, 6), "quantity": round(math.copysign(o.gefuellt, o.menge), 6),
-                              "filledAt": iso(o.fills[-1].ts), "type": "TRADE", "tradingMethod": "TOTV",
-                              "walletImpact": {"currency": "EUR", "netValue": round(netto, 2), "realisedProfitLoss": 0.0,
-                                               "fxRate": round(1 / o.fills[-1].fx, 6),
-                                               "taxes": [{"name": "CURRENCY_CONVERSION_FEE", "currency": "EUR",
-                                                          "quantity": round(-sum(f.gebuehr for f in o.fills), 2),
-                                                          "chargedAt": iso(o.fills[-1].ts)}]}}
-            items.append(it)
-        return {"items": items, "nextPagePath": None}
+            items += self._zeilen(o)
+        return {"items": items[:n], "nextPagePath": None}
+
+    def _zeilen(self, o: Order) -> list[dict]:
+        """Die Zeilen einer erledigten Order in der Historie. Gemessen am 2026-12-28 mit 50 Orders: eine Zeile je Order. Eine Order in
+        mehreren Teilen war nicht dabei. Falls die mehrere Zeilen bekommt, gibt es `historie_je_teil`: Jede Teilausführung steht in einer
+        eigenen Zeile, neueste zuerst. Als filledQuantity nennt jede die ganze Menge („Summe“) oder nur die dieses Teils („Teil“)."""
+        if not self.historie_je_teil or len(o.fills) < 2:
+            return [self._zeile(o, o, o.id + 1)]
+        teile = [replace(o, fills=[f], gefuellt=abs(f.menge), wert=abs(f.menge) * f.preis) for f in reversed(o.fills)]
+        return [self._zeile(o if self.historie_je_teil == "Summe" else teil, teil, o.id * 10 + i) for i, teil in enumerate(teile)]
+
+    def _zeile(self, order: Order, o: Order, nr: int) -> dict:
+        it = {"order": self.order_json(order, historie=True)}
+        if o.fills:
+            netto = sum(f.eur for f in o.fills)
+            it["fill"] = {"id": nr, "price": round(o.schnitt, 6), "quantity": round(math.copysign(o.gefuellt, o.menge), 6),
+                          "filledAt": iso(o.fills[-1].ts + self.uhr_versatz), "type": "TRADE", "tradingMethod": "TOTV",
+                          "walletImpact": {"currency": "EUR", "netValue": round(netto, 2), "fxRate": round(1 / o.fills[-1].fx, 6),
+                                           **({} if o.kauf else {"realisedProfitLoss": 0.0}),      # der Wert ist nicht nachgebaut, der Bot liest ihn nicht
+                                           "taxes": [] if self.waehrung.get(o.ticker) == "EUR" else [
+                                               {"name": "CURRENCY_CONVERSION_FEE", "currency": "EUR",
+                                                "quantity": round(-sum(f.gebuehr for f in o.fills), 2),
+                                                "chargedAt": iso(o.fills[-1].ts + self.uhr_versatz)}]}}
+        return it
 
     def _neu_market(self, params, k) -> dict:
         return self.order_json(self.nimm_order("MARKET", k["ticker"], float(k["quantity"])))

@@ -1,7 +1,7 @@
 """Ergebnisse eines Replay-Laufs: Trades, Kontoverlauf, Kennzahlen, Verstöße als Tabellen und kurzer Bericht.
 
 Die Trades kommen vom nachgebauten Broker (das, was wirklich auf dem Konto passiert ist), nicht aus dem Journal
-des Bots. Das Journal steht zum Vergleich daneben.
+des Bots. Das Journal steht zum Vergleich daneben. Was nur für den ETF-Modus gilt, steht in bericht_etf.py.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sim.metrics import fmt, summarize
+from sim.replay import bericht_etf
 
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -31,15 +32,15 @@ def trades_liste(r) -> list[dict]:
         j = next((nach_order[str(i)] for i in ep.order_ids(True) if str(i) in nach_order), None)
         menge, ein = ep.mittel(True)
         _, aus = ep.mittel(False)
-        fx = ep.fills[0].fx
+        fx, satz = ep.fills[0].fx, b.gebuehr_von(ep.ticker)
         pnl, gebuehr, spanne, ende, offen = ep.pnl, ep.gebuehren, ep.spanne_kosten, ep.ende, ep.ende is None
         if offen:                                   # am Laufende noch offen: zum letzten Kurs bewertet
             p = b.pos[ep.ticker]
-            kurs, fx_jetzt = b.geld(ep.ticker), r.kurse.eurusd(r.uhr.jetzt)
+            kurs, fx_jetzt = b.geld(ep.ticker), b.fx(ep.ticker, r.uhr.jetzt)
             wert = p.menge * kurs / fx_jetzt
-            pnl, gebuehr, aus, ende = pnl + wert * (1 - b.gebuehr), gebuehr + wert * b.gebuehr, kurs, r.uhr.jetzt
+            pnl, gebuehr, aus, ende = pnl + wert * (1 - satz), gebuehr + wert * satz, kurs, r.uhr.jetzt
         stop = float(j["initial_stop_loss"]) if j else None
-        risiko = (ein * (1 + b.gebuehr) - stop * (1 - b.gebuehr)) * menge / fx if stop and stop < ein else None
+        risiko = (ein * (1 + satz) - stop * (1 - satz)) * menge / fx if stop and stop < ein else None
         f = ep.faktor
         out.append(dict(
             titel=ep.sym, ticker=ep.ticker, einstieg=zeit(ep.beginn), ausstieg=zeit(ende),
@@ -71,10 +72,14 @@ def _grund(j, offen: bool) -> str:
 
 def auswerten(r) -> dict:
     trades = trades_liste(r)
-    return dict(name=r.plan.name, von=r.plan.von, bis=r.plan.bis, kapital=r.plan.kapital, trades=trades, konto=r.konto, orders=orders_liste(r),
-                kennzahlen=kennzahlen(trades, r.konto, r.plan.kapital), verstoesse=r.pruefer.ergebnis(),
-                fingerabdruck=r.fingerabdruck(), meldungen=len(r.melder.liste),
-                kill_aus=r.pruefer.kill_datum, stoerungen=r.stoerer.bilanz() if r.stoerer else None)
+    erg = dict(name=r.plan.name, von=r.plan.von, bis=r.plan.bis, kapital=r.plan.kapital, trades=trades, konto=r.konto, orders=orders_liste(r),
+               kennzahlen=kennzahlen(trades, r.konto, r.plan.kapital), verstoesse=r.pruefer.ergebnis(),
+               fingerabdruck=r.fingerabdruck(), meldungen=len(r.melder.liste),
+               kill_aus=r.pruefer.kill_datum, stoerungen=r.stoerer.bilanz() if r.stoerer else None)
+    if r.etf:
+        erg["etf"] = bericht_etf.daten(r)
+        erg["kennzahlen"] = bericht_etf.kennzahlen(r.konto, r.plan.kapital, erg["etf"])
+    return erg
 
 
 def kennzahlen(trades: list[dict], konto: list, kapital: float) -> dict:
@@ -88,9 +93,10 @@ def verkette(teile: list[dict]) -> dict:
     """Hängt Jahresläufe aneinander: Jedes Jahr startet mit dem Endstand des Vorjahres. Möglich, weil der Bot
     seine Positionsgröße immer in Prozent des Kontos rechnet."""
     stand = teile[0]["kapital"]
-    trades, konto, verst, orders = [], [], [], []
+    trades, konto, verst, orders, faktoren = [], [], [], [], []
     for t in teile:
         f = stand / t["kapital"]
+        faktoren.append(f)
         for x in t["trades"]:
             y = dict(x)
             for k in ("pnl_eur", "gebuehr_eur", "spanne_eur", "wert_eur", "journal_pnl"):
@@ -102,10 +108,14 @@ def verkette(teile: list[dict]) -> dict:
         orders += t["orders"]
         stand = konto[-1][1] if konto else stand
     finger = hashlib.sha256("|".join(t["fingerabdruck"] for t in teile).encode()).hexdigest()[:16]
-    return dict(name="verkettet", von=teile[0]["von"], bis=teile[-1]["bis"], kapital=teile[0]["kapital"], trades=trades,
-                konto=konto, verstoesse=verst, orders=orders, fingerabdruck=finger,
-                kennzahlen=kennzahlen(trades, konto, teile[0]["kapital"]),
-                kill_aus=[x for t in teile for x in (t["kill_aus"] or [])])
+    erg = dict(name="verkettet", von=teile[0]["von"], bis=teile[-1]["bis"], kapital=teile[0]["kapital"], trades=trades,
+               konto=konto, verstoesse=verst, orders=orders, fingerabdruck=finger,
+               kennzahlen=kennzahlen(trades, konto, teile[0]["kapital"]),
+               kill_aus=[x for t in teile for x in (t["kill_aus"] or [])])
+    if teile[0].get("etf"):
+        erg["etf"] = bericht_etf.verkette([t["etf"] for t in teile], faktoren)
+        erg["kennzahlen"] = bericht_etf.kennzahlen(konto, erg["kapital"], erg["etf"])
+    return erg
 
 
 def jahrestabelle(konto: list, trades: list[dict], kapital: float) -> list[dict]:
@@ -134,15 +144,19 @@ def schreibe_csv(pfad: Path, zeilen: list[dict], felder: list[str] | None = None
 
 
 def schreibe(ordner: Path, erg: dict, titel: str) -> Path:
-    """Schreibt trades.csv, orders.csv, konto.csv, verstoesse.csv/.json, kennzahlen.json, ergebnis.json und bericht.md."""
+    """Schreibt trades.csv, orders.csv, konto.csv, verstoesse.csv/.json, kennzahlen.json, ergebnis.json und bericht.md.
+    Im ETF-Modus dazu umschichtungen.csv und tage.csv (Ziel und Anteil je Tag)."""
     ordner.mkdir(parents=True, exist_ok=True)
     schreibe_csv(ordner / "trades.csv", [{k: v for k, v in t.items() if not k.startswith("ts_")} for t in erg["trades"]])
     schreibe_csv(ordner / "orders.csv", [{k: v for k, v in o.items() if k != "ts"} for o in erg["orders"]])
     schreibe_csv(ordner / "konto.csv", [dict(datum=d, wert_eur=v) for d, v in erg["konto"]])
+    if erg.get("etf"):
+        schreibe_csv(ordner / "umschichtungen.csv", [{k: v for k, v in u.items() if k != "ts"} for u in erg["etf"]["umschichtungen"]])
+        schreibe_csv(ordner / "tage.csv", erg["etf"]["tage"])
     vs = erg["verstoesse"]
     schreibe_csv(ordner / "verstoesse.csv", vs, ["lauf", "schwere", "regel", "zeit", "titel", "dauer_min", "gemeldet", "text"])
     (ordner / "verstoesse.json").write_text(json.dumps(vs, ensure_ascii=False, indent=1), encoding="utf-8")
-    kopf = {k: v for k, v in erg.items() if k not in ("trades", "konto", "verstoesse", "orders")}
+    kopf = {k: v for k, v in erg.items() if k not in ("trades", "konto", "verstoesse", "orders", "etf")}
     (ordner / "kennzahlen.json").write_text(json.dumps(kopf, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     (ordner / "ergebnis.json").write_text(json.dumps(erg, ensure_ascii=False, default=float), encoding="utf-8")
     pfad = ordner / "bericht.md"
@@ -151,6 +165,8 @@ def schreibe(ordner: Path, erg: dict, titel: str) -> Path:
 
 
 def kennzahl_zeile(k: dict) -> str:
+    if "umschichtungen" in k:
+        return bericht_etf.kennzahl_zeile(k)
     return (f"{k['trades']} Trades, Treffer {fmt(k.get('winrate_pct'), 0, ' %')}, PF {fmt(k.get('pf'))}, "
             f"Ø {fmt(k.get('avg_r'))} R, Rendite {fmt(k.get('return_pct'), 1, ' %')}, größter Rücksetzer "
             f"{fmt(k.get('max_dd_pct'), 1, ' %')}")
@@ -166,8 +182,10 @@ def herkunft(erg: dict) -> str:
 def bericht_text(erg: dict, titel: str) -> str:
     k = erg["kennzahlen"]
     z = [f"# {titel}", "", f"Zeitraum {erg['von']} bis {erg['bis']}, Start {erg['kapital']:.0f} €. "
-         f"Fingerabdruck `{erg['fingerabdruck']}` (gleicher Code = gleiche Orders).", herkunft(erg), "", f"**{kennzahl_zeile(k)}.**", "",
-         "| Jahr | Rendite | Trades | Gewinner |", "|---|---|---|---|"]
+         f"Fingerabdruck `{erg['fingerabdruck']}` (gleicher Code = gleiche Orders).", herkunft(erg), "", f"**{kennzahl_zeile(k)}.**", ""]
+    if erg.get("etf"):
+        return "\n".join(z + bericht_etf.text(erg) + ["", "## Verstöße", ""] + verstoss_tabelle(erg["verstoesse"])) + "\n"
+    z += ["| Jahr | Rendite | Trades | Gewinner |", "|---|---|---|---|"]
     z += [f"| {j['jahr']} | {fmt(j['rendite'], 1, ' %')} | {j['trades']} | {j['gewinner']} |"
           for j in jahrestabelle(erg["konto"], erg["trades"], erg["kapital"])]
     if erg.get("kill_aus"):
@@ -185,6 +203,8 @@ def streuung_text(ergebnisse: list[dict], titel: str) -> str:
     """Derselbe Zeitraum mit verschiedenen Startwerten: So stark hängt das Ergebnis von den erzeugten Tagesverläufen ab."""
     felder = [("Trades", "trades", 0, ""), ("Treffer", "winrate_pct", 0, " %"), ("PF", "pf", 2, ""), ("Ø R", "avg_r", 2, ""),
               ("Rendite", "return_pct", 1, " %"), ("größter Rücksetzer", "max_dd_pct", 1, " %")]
+    if ergebnisse[0].get("etf"):
+        felder = bericht_etf.FELDER
     z = [f"# {titel}: {len(ergebnisse)} Startwerte", "", herkunft(ergebnisse[0]), "",
          "| Startwert | " + " | ".join(f[0] for f in felder) + " | schwere Verstöße | Fingerabdruck |", "|---" * (len(felder) + 3) + "|"]
     for e in ergebnisse:
