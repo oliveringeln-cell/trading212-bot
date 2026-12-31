@@ -22,10 +22,10 @@ import pandas as pd
 
 from sim.etf_papier import tage_aus_5m, xetra_offen
 from sim.uebung import quellen
-from sim.uebung.pruefen import orders_pruefen, tage_pruefen
+from sim.uebung.pruefen import TAKTIK, orders_pruefen, tage_pruefen
 
 # Die Messlatte. Ein Vorschlag vom 2026-12-30, entscheiden wird Dilara
-TAGE, TAGE_SERVER, ORDERS, JE_SEITE = 20, 10, 8, 3
+TAGE, TAGE_SERVER, TAGE_TAKTIK, ORDERS, JE_SEITE = 20, 10, 10, 8, 3
 KOSTEN_BP = 10          # Basispunkte je Rundreise (Kauf und Verkauf zusammen), 10 = 0,1 %
 UNGEPLANT = 2           # an so vielen Tagen darf er ohne Absicht sein Ziel verfehlen oder stillstehen, auch wenn er es meldet
 STOERUNGEN = {"neustart": "Neustart", "netz": "Netz weg", "mensch": "Handel eines Menschen in der App", "kill": "Kill-Switch"}
@@ -34,7 +34,7 @@ STOERUNGEN = {"neustart": "Neustart", "netz": "Netz weg", "mensch": "Handel eine
 def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht: list[str], ab: date) -> list[tuple]:
     """Die Punkte des Zeugnisses: (Name, Ergebnis, Zahl, Verstöße)"""
     punkte, n, broker = [], len(tage), daten["broker"]
-    zettel = [z for z in daten["zettel"] if tage and ab <= z[0] <= tage[-1]["tag"] and not z[1].startswith(("server", "einsatz"))]
+    zettel = [z for z in daten["zettel"] if tage and ab <= z[0] <= tage[-1]["tag"] and not z[1].startswith(("server", "einsatz", "taktik"))]
     umzug = min((d for d, was, _ in daten["zettel"] if was.startswith("server")), default=date.max)
 
     def punkt(name: str, zahl: str, verstoesse=(), offen=False):
@@ -54,8 +54,9 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
         return f"Median {median(w):.0f} s, höchstens {max(w):.0f} s" if (w := werte(feld)) else "nicht gemessen"
 
     server, seiten = sum(t["tag"] >= umzug for t in tage), Counter(o["seite"] for o in orders)
-    punkt("Dauer", f"{n} Handelstage (mindestens {TAGE}), davon {server} auf dem Server (mindestens {TAGE_SERVER})",
-          offen=n < TAGE or server < TAGE_SERVER)
+    echt = sum(t["taktik"] == TAKTIK for t in tage)
+    punkt("Dauer", f"{n} Handelstage (mindestens {TAGE}), davon {server} auf dem Server (mindestens {TAGE_SERVER}) und {echt} mit der echten Taktik "
+          f"(mindestens {TAGE_TAKTIK})", offen=n < TAGE or server < TAGE_SERVER or echt < TAGE_TAKTIK)
     punkt("Genug Orders", f"{len(orders)} ausgeführt (mindestens {ORDERS}): {seiten['Kauf']} Käufe und {seiten['Verkauf']} Verkäufe (je mindestens "
           f"{JE_SEITE})", offen=len(orders) < ORDERS or min(seiten["Kauf"], seiten["Verkauf"]) < JE_SEITE)
     punkt("Buchhaltung", f"{len(orders)} Orders und das Depot verglichen, {len(falsch_gebucht)} Ausnahmen" if broker else

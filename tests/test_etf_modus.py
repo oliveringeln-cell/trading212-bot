@@ -18,7 +18,7 @@ from app.config import DEFAULT_SETTINGS
 from app.kalender import letzter_handelstag_vor, us_feiertage, us_offen, xetra_offen, xetra_schluss
 from app.market_data import MarketDataError
 from app.state import BotState
-from app.strategy.etf_ziel import H1Bremse, H1Drittel, ZuWenigDaten, ist_etf_trade
+from app.strategy.etf_ziel import TAKTIKEN, H1Bremse, H1Drittel, Halten, ZuWenigDaten, ist_etf_trade
 from app.trading212_client import (AccountCash, OrderNotSentError, OrderResult, OrderStatusUnknownError, Position,
                                    Trading212ApiError, Trading212Client)
 
@@ -1821,6 +1821,42 @@ def test_84_kauf_zu_einem_anderen_kurs():
         w = Welt(); w.b.aufschlag = aufschlag; w.tick(2)
         assert len(w.orders) == 1 and meldung("anderem Kurs") == soll, (aufschlag, MELDUNGEN)
     print("OK 84: Ausfuehrung mehr als 2 % neben dem Kurs von Yahoo -> Meldung")
+
+
+def test_85_halten_nur_im_uebungskonto():
+    """Die Uebungstaktik „Halten“ will immer den vollen Einsatz. So handelt der Bot im Uebungslauf auch, wenn der Nasdaq unter allen
+    drei Durchschnitten liegt. Am echten Konto verweigert er sie, auch mit Freigabe fuer echtes Geld."""
+    from sim import zielgewichte as papier
+    assert [k for k, t in TAKTIKEN.items() if getattr(t, "nur_uebung", False)] == ["halten_nasdaq"], "die echten Taktiken bleiben erlaubt"
+    for feld in ("key", "titel", "signale", "etfs", "historie", "schwelle"):
+        assert getattr(Halten(), feld) == getattr(papier.Halten(), feld), feld
+    assert Halten().ziel({NDX: pd.Series([5.0])}) == papier.Halten().ziel({NDX: pd.Series([5.0])}) == ({ETF: 1.0}, "immer investiert")
+
+    def einsatz(w, prozent, wann):
+        w.s["etf_einsatz_pct"] = prozent; w.am(wann, 3); w.gleich()
+    w = Welt(etf_taktik="halten_nasdaq"); Boerse.lage = "tief"; w.tick(3)
+    assert w.orders == [5.0], w.orders                       # 1000 € x 50 %, obwohl H1 hier 0 % will
+    einsatz(w, 10.0, "2027-01-13 10:00"); einsatz(w, 50.0, "2027-01-14 10:00")
+    assert w.orders == [5.0, -4.0, 4.0], w.orders
+    w.s["etf_taktik"] = "h1_bremse"; w.am("2027-01-15 10:00", 3)
+    assert w.orders == [5.0, -4.0, 4.0, -5.0] and w.broker == 0, "zurueck bei der echten Taktik geht er aus dem Markt"
+    Boerse.datenstand = date(2027, 1, 14); w.s["etf_taktik"] = "halten_nasdaq"; w.am("2027-01-18 10:00", 3)
+    assert len(w.orders) == 4, "auch hier gilt: ohne aktuelle Kurse kein Handel"
+
+    uebung = be.env_settings
+    try:
+        w = Welt(etf_taktik="halten_nasdaq", etf_echtgeld=True); w.tick(3)
+        assert w.orders == [5.0]
+        be.env_settings = types.SimpleNamespace(is_live=True, twelvedata_api_key="")
+        einsatz(w, 10.0, "2027-01-13 10:00")
+        assert w.orders == [5.0] and meldung("Einstellung falsch") and meldung("nur für das Übungskonto"), (w.orders, MELDUNGEN)
+        w.s["etf_taktik"] = "h1_nasdaq"; w.am("2027-01-14 10:00", 3)
+        assert len(w.orders) == 2, "mit einer echten Taktik geht es weiter"
+        w.s["etf_taktik"] = "halten_nasdaq"
+        assert w.e.kill()["closed_positions"] == [TK] and w.broker == 0, "der Kill-Switch fragt nicht nach der Taktik"
+    finally:
+        be.env_settings = uebung
+    print("OK 85: „Halten“ handelt im Uebungskonto in jeder Marktlage, am echten Konto nie")
 
 
 def test_53_order_nur_mit_sperre():

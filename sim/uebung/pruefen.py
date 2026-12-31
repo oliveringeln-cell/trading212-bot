@@ -14,6 +14,7 @@ from sim.uebung.quellen import zeit
 from sim.zielgewichte import NASDAQ_ETF
 
 TICKER = "SXRVd_EQ"     # so heißt der ETF bei Trading 212
+TAKTIK, HALTEN = "h1_bremse", "halten_nasdaq"       # die echte, und die nur für den Übungslauf: für Wochen, in denen die echte 0 % will
 NACH_ORDER = 1.0        # Prozentpunkte. So nah muss er nach einer eigenen Order am Ziel sein. Ein Zehntel des Einsatzes gilt nur für Tage ohne Order
 GENAU = 2e-5            # Stück. Kleinere Unterschiede kommen vom Runden
 SPIEL = 0.3             # Prozentpunkte. Die Anteile in der Tagesmeldung sind gerundet, und Yahoo trifft den Kurs nicht ganz genau
@@ -116,8 +117,11 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
     lose = [(zeit(t["entry_time"]).date(), zeit(t["exit_time"]).date() if t["exit_time"] else date.max, t["quantity"])
             for t in daten["journal"] if t["yf_symbol"] == NASDAQ_ETF]
     notiert = sorted((ab, float(e[1])) for ab, was, _ in daten["zettel"] if (e := re.match(r"einsatz (\d+)", was)))      # ab diesem Morgen gilt er
+    taktiken = sorted((ab, e[1]) for ab, was, _ in daten["zettel"] if (e := re.match(r"taktik (\w+)", was)))             # ebenso
     anteil, stueck, kurs, einsatz, gestern = 0.0, 0.0, 1.0, einsaetze[0], None
     for d, voll in zip(alle, zweite_rechnung):
+        taktik = next((t for ab, t in reversed(taktiken) if ab <= d), TAKTIK)
+        voll = 100.0 if taktik == HALTEN else voll                   # „Halten“ will immer den vollen Einsatz
         heute, handel = [m for m in daten["meldungen"] if m["zeit"].date() == d], [o for o in orders if o["zeit"].date() == d]
         bericht = next((m for m in heute if m["titel"].startswith("Tagesmeldung")), None)
         zahlen = IM_BERICHT.search(bericht["text"]) if bericht else None
@@ -136,7 +140,8 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
         elif ziel and voll > 0:                                      # geraten: Ist der Bot nach einer Umstellung stehen geblieben, fällt es so nicht auf
             einsatz = min(einsaetze, key=lambda e: abs(ziel - e * voll / 100))
         richtig, gruende = einsatz * voll / 100, [m for m in heute if erklaert(m)]
-        anders, nasdaq = einsatz * notenbank.get(d, voll) / 100, "gleich" if d in notenbank else "nur Yahoo"
+        anders = einsatz * (voll if taktik == HALTEN else notenbank.get(d, voll)) / 100              # „Halten“ braucht keine Kurse
+        nasdaq = "gleich" if d in notenbank else "nur Yahoo"
         if d in notenbank and abs(anders - richtig) > 0.15:           # Die beiden Quellen widersprechen sich. Richtig ist, was zum Bot passt
             wie_notenbank = ziel is not None and abs(ziel - anders) < abs(ziel - richtig)
             nasdaq, richtig = ("verschieden: Bot wie US-Notenbank", anders) if wie_notenbank else ("verschieden: Bot wie Yahoo", richtig)
@@ -160,8 +165,9 @@ def tage_pruefen(alle: list[date], daten: dict, orders: list[dict], einsaetze: l
         rest = kill and any(t["yf_symbol"] == NASDAQ_ETF and zeit(t["entry_time"]) < kill and (not t["exit_time"] or zeit(t["exit_time"]).date() > d)
                             for t in daten["journal"])
         stoerungen = sorted({m["titel"] for m in heute if m["stoerung"]})
-        aus.append(dict(tag=d, tagesmeldung="fehlt" if not bericht else "Warnung" if "WARNUNG" in bericht["titel"] else "ja", einsatz_pct=einsatz,
-                        ziel_bot_pct=ziel, ziel_zweite_rechnung_pct=richtig, ziel_stimmt="" if ziel is None else "ja" if abs(ziel - richtig) <= genau else "nein",
+        aus.append(dict(tag=d, tagesmeldung="fehlt" if not bericht else "Warnung" if "WARNUNG" in bericht["titel"] else "ja", taktik=taktik,
+                        einsatz_pct=einsatz, ziel_bot_pct=ziel, ziel_zweite_rechnung_pct=richtig,
+                        ziel_stimmt="" if ziel is None else "ja" if abs(ziel - richtig) <= genau else "nein",
                         anteil_pct=dabei, daneben_punkte=daneben, schwelle_punkte=schwelle,
                         orders=sum(o["anlass"] == "Ziel" and not (o["seite"] == "Verkauf" and o["menge"] < o.get("bestellt", 0.0) - GENAU) for o in handel),
                         ergebnis="Kill-Rest" if rest else "erreicht" if daneben <= schwelle + SPIEL else "gemeldet" if gruende else "still",

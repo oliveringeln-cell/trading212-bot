@@ -513,6 +513,8 @@ class EtfModus:
         # 3) Plan fuer heute
         try:
             tak = taktik(str(settings.get("etf_taktik", "h1_bremse")))
+            if getattr(tak, "nur_uebung", False) and be.env_settings.is_live:
+                raise ValueError(f"Die Taktik '{tak.key}' ist nur für das Übungskonto")
             minute = jetzt.hour * 60 + jetzt.minute
             bis = min(_zeit(settings.get("etf_handel_bis", "17:00")), xetra_schluss(heute) - VOR_SCHLUSS_MIN)
             offen = xetra_offen(heute) and max(_zeit(settings.get("etf_handel_von", "09:15")), XETRA_AUF) <= minute < bis
