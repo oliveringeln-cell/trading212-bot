@@ -44,6 +44,14 @@ def runter(n):
     while n > 0:
         n -= 1
     return n
+
+
+def doppelt(a, b):
+    if a < 0:
+        return 0
+    if b < 0:
+        return 0
+    return a + b
 '''
 STARK = '''import sys, os
 sys.path.insert(0, os.getcwd())
@@ -58,7 +66,7 @@ assert runter(3) == 0
 '''
 UMGEBUNG = '''import os, socket, tempfile
 voll = os.path.realpath               # auf dem Mac ist /var ein Verweis auf /private/var
-assert voll(tempfile.mkdtemp()).startswith(voll(os.getcwd())), "Temp-Dateien der Tests bleiben in der Kopie"
+assert voll(tempfile.mkdtemp()).startswith(voll(os.getcwd()) + "-temp"), "Temp-Dateien der Tests bleiben neben der Kopie und verschwinden mit ihr"
 assert not os.path.exists(".env") and not os.path.exists("settings.local.json") and "T212_API_KEY" not in os.environ
 try:
     socket.create_connection(("192.0.2.1", 80), 1)
@@ -148,6 +156,35 @@ for datei in ZIELE:
 assert len({m.kennung for m in echt}) == len(echt), "jede Kennung nur einmal"
 print(f"OK 3: {len(echt)} Stellen im echten Code gefunden, in jeder Ziel-Datei welche, keine davon ein Log-Text")
 
+# ---------------------------------------------------------------- 3b Die Ausnahmen: Jeder Eintrag meint genau eine Stelle
+zweimal = [m for m in baue("x.py", RECHNER.encode("utf-8"), [("Order", "doppelt")]) if m.nachher == "return 1"]
+assert [(m.vorher, m.nr, m.gleiche) for m in zweimal] == [("return 0", 0, 2), ("return 0", 1, 2)]
+DOPPELT = {"funktion": "doppelt", "vorher": "return 0", "nachher": "return 1", "grund": "Test"}
+
+
+def gilt(**felder) -> tuple[list, list]:
+    """Welche der beiden gleichen Stellen nimmt der Eintrag aus, und was stimmt an ihm nicht?"""
+    treffer, ungueltig = lauf.gleichwertige(zweimal, [{"datei": "x.py", **DOPPELT, **felder}])
+    return [m.nr for m in zweimal if m.kennung in treffer], [e["problem"] for e in ungueltig]
+
+
+assert gilt() == ([], ["die Stelle gibt es 2-mal, laut Eintrag 1-mal (siehe nr und von)"]), "ohne nr: welche ist gemeint?"
+assert gilt(nr=0) == ([], ["die Stelle gibt es 2-mal, laut Eintrag 1-mal (siehe nr und von)"]), "nr ohne von genügt nicht"
+assert gilt(nr=1, von=2) == ([1], []) and gilt(nr=[0, 1], von=2) == ([0, 1], [])
+assert gilt(nr=1, von=3) == ([], ["die Stelle gibt es 2-mal, laut Eintrag 3-mal (siehe nr und von)"]), "eine Zeile ist weggefallen: neu zählen"
+assert gilt(nr=2, von=2) == ([], ["nr 2 gibt es nicht, möglich ist 0 bis 1"])
+assert gilt(vorher="return 5") == ([], ["passt auf keine Stelle mehr"])
+
+ausnahmen = json.loads(befehl.LISTE.read_text(encoding="utf-8"))
+treffer, ungueltig = lauf.gleichwertige(echt, ausnahmen)
+assert not ungueltig, "sim/mutation/gleichwertig.json passt nicht zum Code. Wurde die Zeile geändert, den Eintrag löschen:\n" + "\n".join(
+    f"  {e['problem']}: {e['funktion']}: {e['vorher']}  ->  {e['nachher']}" for e in ungueltig)
+gemeint = [(e["datei"], e["funktion"], e["vorher"], n, nr) for e in ausnahmen for n in (e["nachher"] if isinstance(e["nachher"], list) else [e["nachher"]])
+           for nr in (e["nr"] if isinstance(e.get("nr"), list) else [e.get("nr", 0)])]
+assert len(set(gemeint)) == len(gemeint) == len(treffer), "genau die genannten Stellen zählen nicht, keine mehr, und jede steht nur einmal da"
+assert all(e["grund"].strip() for e in ausnahmen), "jede Ausnahme braucht eine Begründung"
+print(f"OK 3b: Alle {len(ausnahmen)} Einträge in gleichwertig.json treffen genau die gemeinte Stelle ({len(treffer)} Fehler). Ein mehrdeutiger fällt auf")
+
 # ---------------------------------------------------------------- 4 Lauf am Mini-Projekt
 os.environ["T212_API_KEY"] = "geheim"                               # darf bei den Tests nicht ankommen
 lauf.NIEDRIGE_PRIORITAET = False                                    # sonst kommt dieser Test auf einem vollen PC kaum dran
@@ -158,7 +195,8 @@ tests = lauf.finde_tests(mini)
 assert tests == ["tests/test_schwach.py", "tests/test_stark.py", "tests/test_umgebung.py"], tests
 egal = [{"datei": "app/rechner.py", "funktion": "obergrenze", "vorher": "return min(x, 100)", "nachher": ["return min(x, 200)"], "grund": "Test"},
         {"datei": "app/rechner.py", "funktion": "obergrenze", "vorher": "gibt es nicht mehr", "nachher": "*", "grund": "Test"},
-        {"datei": "app/rechner.py", "funktion": "rabatt", "vorher": "if menge >= 10:", "nachher": "if menge > 10:", "grund": "falsch"}]
+        {"datei": "app/rechner.py", "funktion": "rabatt", "vorher": "if menge >= 10:", "nachher": "if menge > 10:", "grund": "falsch"},
+        {"datei": "app/rechner.py", **DOPPELT}]
 ausgabe: list = []
 erg = lauf.pruefe(mini, mutanten, tests, prozesse=8, gleichwertig=egal, melde=ausgabe.append, zeitgrenze_min=1.0, ausnahmen_pruefen=True)
 status = {(m.funktion, m.nachher): erg.status[m.kennung] for m in mutanten}
@@ -175,7 +213,8 @@ print("OK 4: starker Test erwischt alles, schwacher laesst genau die fehlende Gr
 # ---------------------------------------------------------------- 5 Endlosschleife, gleichwertig, Original
 endlos = {k for k, t in durch.items() if "Zeitgrenze" in t}
 assert endlos == {("runter", "pass")} and any("1 davon erwischt (echte Endlosschleifen: 1)" in z for z in ausgabe), (endlos, ausgabe)
-assert status[("obergrenze", "return min(x, 200)")] == lauf.GLEICHWERTIG and [e["vorher"] for e in erg.veraltet] == ["gibt es nicht mehr"]
+assert status[("obergrenze", "return min(x, 200)")] == lauf.GLEICHWERTIG
+assert [e["vorher"] for e in erg.ungueltig] == ["gibt es nicht mehr", "return 0"] and status[("doppelt", "return 1")] == lauf.UNGETESTET, "mehrdeutig: gilt nicht"
 assert erg.fehlalarme == [] and "16 Läufe, 0 Fehlalarme" in ausgabe[-1], ausgabe[-1]
 assert [m.nachher for m in erg.falsch] == ["if menge > 10:"], "eine Ausnahme, die ein Test doch bemerkt, faellt auf"
 ungeprueft = lauf.pruefe(mini, erg.falsch, ["tests/test_stark.py"], prozesse=1, gleichwertig=egal, melde=ausgabe.append)
@@ -225,7 +264,16 @@ def zeile(text: str, *felder) -> bool:
     return any([x.strip() for x in z.strip("| ").split("|")] == list(felder) for z in text.splitlines())
 
 
-befehl.WURZEL, befehl.ZIELE = mini, MINI_ZIELE
+befehl.WURZEL, befehl.ZIELE, befehl.LISTE = mini, MINI_ZIELE, mini / "ausnahmen.json"
+befehl.LISTE.write_text(json.dumps([{"datei": "app/rechner.py", **DOPPELT}]), encoding="utf-8")
+nur_doppelt = ("--funktion", "doppelt", "--name", "doppelt", "--prozesse", "1", "--ohne-tests", "test_[!s]*.py")
+text = rufe(*nur_doppelt)
+assert "UNGÜLTIGER Eintrag in gleichwertig.json, die Stelle gibt es 2-mal, laut Eintrag 1-mal" in text, text
+assert not [z for z in bericht.lade(mini, "doppelt") if z["status"] == lauf.GLEICHWERTIG], "ein mehrdeutiger Eintrag nimmt nichts aus"
+befehl.LISTE.write_text(json.dumps([{"datei": "app/rechner.py", **DOPPELT, "nr": 1, "von": 2}]), encoding="utf-8")
+assert "UNGÜLTIG" not in (text := rufe(*nur_doppelt)), text
+assert [z["nr"] for z in bericht.lade(mini, "doppelt") if z["status"] == lauf.GLEICHWERTIG] == [1], "nur die zweite der beiden gleichen Zeilen"
+befehl.LISTE.write_text("[]", encoding="utf-8")
 text = rufe("--datei", "rechner.py", "--funktion", "obergrenze", "--funktion", "nie_getestet", "--name", "vorher", "--prozesse", "6")
 assert "Code 0" in text and "vorher:  return min(x, 100)\n    nachher: return min(x, 101)" in text, text
 assert zeile(text, "rechner.py", "obergrenze", "Größe", "8", "4", "4", "0", "50 %"), text
@@ -250,8 +298,8 @@ print("OK 6: Tabelle, Liste der Ueberlebenden, gezieltes Nachpruefen und Verglei
 
 # ---------------------------------------------------------------- 7 Das echte Git bleibt aussen vor
 with tempfile.TemporaryDirectory(prefix="mutation-git-", ignore_cleanup_errors=True) as tmp:
-    projekt, kopie = Path(tmp) / "projekt", Path(tmp) / "kopie"
-    projekt.mkdir(), kopie.mkdir()
+    projekt, kopie, nebenan = Path(tmp) / "projekt", Path(tmp) / "kopie", Path(tmp) / "nebenan"
+    projekt.mkdir(), nebenan.mkdir()
 
 
     def git(ordner: Path, *befehl, env=None) -> str:
@@ -268,11 +316,14 @@ with tempfile.TemporaryDirectory(prefix="mutation-git-", ignore_cleanup_errors=T
     vorher = git(projekt, "rev-parse", "HEAD"), git(projekt, "status", "--porcelain")
     os.environ["GIT_DIR"] = str(projekt / ".git")                  # so kaeme das echte Verzeichnis versehentlich herein
     try:
-        env = lauf.umgebung(lauf.eigenes_git(projekt, Path(tmp) / "git"))
+        env = lauf.umgebung()
+        lauf.kopiere(projekt, kopie, lauf.eigenes_git(projekt, Path(tmp) / "git"))
     finally:
         del os.environ["GIT_DIR"]
     assert json.loads(git(kopie, "show", "HEAD:settings.json", env=env)) == {"stand": "committet"}, "test_settings_split.py liest den letzten Commit"
     git(kopie, "commit", "-q", "--allow-empty", "-m", "ein Test committet", env=env)
+    git(nebenan, "init", "-q", env=env), git(nebenan, "checkout", "-q", "-b", "eigener", env=env)      # legt sich selbst eins an, wie test_suche.py
+    assert git(nebenan, "branch", "--show-current", env=env) == "eigener" != git(kopie, "branch", "--show-current", env=env)
     assert (git(projekt, "rev-parse", "HEAD"), git(projekt, "status", "--porcelain")) == vorher, "Commit eines Tests landet nicht im Projekt"
 print("OK 7: Die Tests bekommen ein eigenes kleines Git-Verzeichnis. Committet einer etwas, bleibt das Projekt unberuehrt")
 

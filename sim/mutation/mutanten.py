@@ -66,7 +66,8 @@ class Mutant:
     neu: str
     vorher: str
     nachher: str
-    nr: int = 0                 # bei gleichem Text: das wievielte Vorkommen in der Funktion
+    nr: int = 0                 # bei gleichem Text: das wievielte Vorkommen in der Funktion, gezaehlt ab 0
+    gleiche: int = 1            # so oft gibt es diesen Fehler mit gleichem Text in der Funktion
 
     @property
     def kennung(self) -> str:
@@ -525,10 +526,13 @@ def baue(datei: str, roh: bytes, ziele: list[tuple[str, str]], einstellungen: se
             s.spanne = (knoten.lineno, knoten.end_lineno)
             s.ausdruck(knoten.value)
         gezaehlt: Counter = Counter()
-        for m in _gueltige(q, knoten, s.mutanten):
+        neue = list(_gueltige(q, knoten, s.mutanten))
+        for m in neue:
             m.nr = gezaehlt[(m.vorher, m.nachher)]
             gezaehlt[(m.vorher, m.nachher)] += 1
-            alle.append(m)
+        for m in neue:
+            m.gleiche = gezaehlt[(m.vorher, m.nachher)]
+        alle.extend(neue)
 
     def gehe(koerper: list, vorne: str) -> None:
         for n in koerper:
