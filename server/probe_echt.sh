@@ -47,14 +47,14 @@ sauber()  { if grep -qE "$VERBOTEN" <<<"$1"; then echo "$1"; echo "GEHEIM: In di
 zeigt() {                                           # zeigt "Text" befehl ...: Das muss klappen, und der Text muss dastehen
   local text=$1 aus; shift
   aus=$("$@" 2>&1) || { echo "$aus"; echo "HÄTTE KLAPPEN MÜSSEN: $*"; return 1; }
-  sauber "$aus"
+  sauber "$aus" || return 1
   grep -qF -- "$text" <<<"$aus" || { echo "$aus"; echo "FALSCHE AUSGABE, erwartet: $text"; return 1; }
   echo "$aus"
 }
 darf_nicht() {                                      # darf_nicht "Text" befehl ...: Das muss scheitern, und zwar aus diesem Grund
   local text=$1 aus; shift
   if aus=$("$@" 2>&1); then echo "$aus"; echo "HÄTTE SCHEITERN MÜSSEN: $*"; return 1; fi
-  sauber "$aus"
+  sauber "$aus" || return 1
   grep -qF -- "$text" <<<"$aus" || { echo "$aus"; echo "FALSCHER GRUND, erwartet: $text"; return 1; }
   echo "abgelehnt wie gewollt: $text"
 }
@@ -92,7 +92,8 @@ aufbauen() {
   git checkout --quiet -B main "$kopf"
   fassung_bauen() { git add -A; git commit --quiet -m "$1"; git rev-parse HEAD; }
   von_start() { git checkout --quiet "$start" -- .; }                              # jede Fassung ändert nur eine Sache
-  sed -i 's/"poll_interval_seconds": 60/"poll_interval_seconds": 10/' settings.json;        start=$(fassung_bauen "Probe: Durchlauf alle 10 s")
+  # Alle 10 s ein Durchlauf, und das Handelsfenster ist nie offen. Sonst käme an einem Börsentag etwas anderes heraus als am Wochenende
+  sed -i 's/"poll_interval_seconds": 60/"poll_interval_seconds": 10, "etf_handel_bis": "00:01"/' settings.json;      start=$(fassung_bauen "Probe: Durchlauf alle 10 s")
   echo "probe" >> README.md;                                                                gut=$(fassung_bauen "nur Doku")
   von_start; echo "raise SystemExit(1)" > tests/test_swing.py;                              rot=$(fassung_bauen "Test ist rot")
   von_start; echo "raise SystemExit('kaputt')" > run.py;                                    kaputt=$(fassung_bauen "startet nicht")
@@ -655,7 +656,7 @@ p_update_rot() {        # Ein Test ist rot, oder jemand hat von Hand etwas geän
   laufen; scharf_gehen
   local alt; alt=$(prozess)
   darf_nicht "ist rot" bot aktualisieren "$ROT"
-  echo "von Hand" | sudo tee -a $ZIEL/watchlist.json >/dev/null
+  echo | sudo tee -a $ZIEL/watchlist.json >/dev/null
   darf_nicht "von Hand geändert" bot aktualisieren "$GUT"
   muss test "$(fassung) $(prozess) $(stufe)" = "$START $alt true"
 }

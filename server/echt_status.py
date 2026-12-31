@@ -236,7 +236,7 @@ def kill() -> int:
 def bericht(r: dict) -> int:
     """Antwort von BotEngine.kill() in Worten"""
     verkauft, offen = r.get("closed_positions") or [], r.get("errors") or []
-    print("Verkauft:", ", ".join(verkauft) or ("noch nichts" if offen else "nichts, dem Bot gehörte nichts"))
+    print("Verkauft:", ohne_zahlen(", ".join(verkauft)) or ("noch nichts" if offen else "nichts, dem Bot gehörte nichts"))
     for text in offen:
         print("NOCH OFFEN:", ohne_zahlen(text))
     return 2 if offen else 0
