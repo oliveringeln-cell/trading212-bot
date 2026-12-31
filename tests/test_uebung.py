@@ -253,6 +253,67 @@ def test_tage():
     print("OK 3: stille Tage, fehlende Tagesmeldungen und falsche Ziele fallen auf")
 
 
+def test_zweite_quelle():
+    """Die Schlusskurse der US-Notenbank neben denen von Yahoo. Sie entscheiden nichts, zeigen aber, ob Yahoo falsch lag."""
+    richtig, zeile = "Ziel richtig gerechnet", r"\| Nasdaq-Kurse \| nur berichtet \| (.*) \|"
+    tag = TAGE[12]
+    letzter = NDX.index[NDX.index < str(tag)][-1]                       # der Schluss, mit dem der Bot am Tag 13 rechnet
+    falsch = NDX.copy()
+    falsch[letzter] *= 1.03
+
+    def mit(l, yahoo, notenbank):
+        with mock.patch.dict(globals(), kurse=lambda ab: dict(ndx=yahoo, ndx_notenbank=notenbank, tage=KERZEN, minuten=MINUTEN)):
+            urteil, punkte, alles = zeugnis(l)
+        return urteil, punkte, re.search(zeile, alles)[1], [z.rsplit(",", 1)[1] for z in alles.splitlines() if re.match(r"2027-\d\d-\d\d,", z)]
+
+    urteil, _, text, je_tag = mit(GUT, NDX, NDX)
+    assert urteil == "SAUBER" and text == "Yahoo und US-Notenbank ergeben an 22 von 22 Tagen dasselbe Ziel" and je_tag == ["gleich"] * 22, (urteil, text, je_tag)
+    for ohne in (None, NDX[:0], NDX[:0].astype(float)):
+        urteil, _, text, je_tag = mit(GUT, NDX, ohne)
+        assert urteil == "SAUBER" and "nur von Yahoo" in text and je_tag == ["nur Yahoo"] * 22, (urteil, text, je_tag)
+    # Yahoo irrte sich an einem Tag, der Bot rechnete mit den richtigen Kursen: sauber, und die betroffenen Tage stehen da
+    urteil, _, text, je_tag = mit(GUT, falsch, NDX)
+    assert urteil == "SAUBER" and f"{tag} (Bot wie US-Notenbank)" in text and str(TAGE[11]) not in text, (urteil, text)
+    assert je_tag[:12] == ["gleich"] * 12 and je_tag[12] == "verschieden: Bot wie US-Notenbank" and "verschieden: Bot wie Yahoo" not in je_tag, je_tag
+    urteil, punkte, _, _ = mit(GUT, falsch, None)
+    assert punkte[richtig] == "verletzt", "ohne die zweite Quelle sieht es aus wie ein Rechenfehler des Bots"
+    # Umgekehrt: Der Bot nahm den falschen Kurs von Yahoo. Er hat richtig gerechnet, aber das Zeugnis nennt den Tag
+    with mock.patch.dict(globals(), NDX=falsch):
+        l = lauf()
+    urteil, punkte, text, je_tag = mit(l, falsch, NDX)
+    assert punkte[richtig] == "erfüllt" and f"{tag} (Bot wie Yahoo)" in text and "Bot wie US-Notenbank" not in text and je_tag[12] == "verschieden: Bot wie Yahoo", (punkte, text)
+    assert mit(l, NDX, NDX)[1][richtig] == "verletzt", "passt das Ziel zu keiner Quelle, ist es falsch"
+    # Hat die Notenbank den letzten Schluss noch nicht, wird dieser Tag nicht verglichen
+    urteil, _, text, je_tag = mit(GUT, NDX, NDX[NDX.index < NDX.index[NDX.index < str(TAGE[-1])][-1]])
+    assert urteil == "SAUBER" and "an 21 von 21 Tagen" in text and je_tag[-1] == "nur Yahoo" and set(je_tag[:-1]) == {"gleich"}, (text, je_tag)
+
+    # Meldet der Bot nur, dass eine der beiden Quellen fehlt oder sich irrt, erklärt das keinen stillen Tag: Dann handelt er mit der anderen
+    for titel, erwartet in ((None, "verletzt"), ("ETF-Modus: zwei Kursquellen widersprechen sich", "verletzt"), ("ETF-Modus: zweite Kursquelle fehlt", "verletzt"),
+                            ("ETF-Modus: heute nicht gehandelt", "erfüllt")):
+        l = lauf(still=[2])
+        if titel:
+            l["meldungen"].append({"ts": int(datetime.combine(TAGE[2], time(9, 16), BERLIN).timestamp()), "title": f"Trading212-Bot: {titel}", "message": "x"})
+        assert mit(l, NDX, NDX)[1]["Ziel erreicht oder gemeldet"] == erwartet, titel
+
+    # Der Abruf (Kurse erfunden): Feiertage stehen dort als Punkt oder leer. Steht am Feiertag doch ein Kurs, zählt er nicht. Die Reihenfolge ist
+    # egal, eine Zeile ohne Datum auch. Ist die Notenbank nicht zu erreichen, geht es ohne sie weiter
+    def antwort(inhalt, status=200):
+        return mock.patch.object(httpx, "get", side_effect=lambda adresse, **k: gefragt.append((adresse, k)) or httpx.Response(status, text=inhalt, request=httpx.Request("GET", adresse)))
+    gefragt = []
+    with antwort("observation_date,NASDAQ100\n2026-12-28,20200.750\n2026-12-24,20300.500\n2026-12-25,20300.500\n2026-12-26,\n2026-11-26,.\n,20400.000\n"):
+        k = quellen.notenbank(TAGE[0])
+    assert list(k.items()) == [(pd.Timestamp("2026-12-24"), 20300.5), (pd.Timestamp("2026-12-28"), 20200.75)], k
+    assert gefragt[0][0].startswith("https://fred.stlouisfed.org/") and gefragt[0][1]["params"] == {"id": "NASDAQ100", "cosd": str(TAGE[0] - timedelta(days=400))}, gefragt
+    with contextlib.redirect_stdout(io.StringIO()) as aus:
+        for inhalt, status in (("<html>Wartung</html>", 200), ("", 200), ("observation_date,NASDAQ100\nheute,1.0\n", 200), ("Fehler", 503)):
+            with antwort(inhalt, status):
+                assert quellen.notenbank(TAGE[0]) is None, inhalt
+        with mock.patch.object(httpx, "get", side_effect=httpx.ConnectTimeout("zu langsam")):
+            assert quellen.notenbank(TAGE[0]) is None
+    assert aus.getvalue().count("nur mit Yahoo") == 5, aus.getvalue()
+    print("OK 3b: Schlusskurse der US-Notenbank daneben: falsche Kurse bei Yahoo fallen auf und zählen nicht als Rechenfehler des Bots")
+
+
 def test_pruefung_pr42():
     """Diese Bots kamen in der ersten Fassung durch, oder ein richtiger Bot fiel durch"""
     ziel, tagesmeldung = "Ziel erreicht oder gemeldet", [i for i, m in enumerate(GUT["meldungen"]) if "Tagesmeldung" in m["title"]]
@@ -371,6 +432,7 @@ if __name__ == "__main__":
     test_sauber()
     test_buchhaltung()
     test_tage()
+    test_zweite_quelle()
     test_pruefung_pr42()
     test_rest()
     test_abbruch()
