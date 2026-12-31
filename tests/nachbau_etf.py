@@ -206,6 +206,8 @@ class Yahoo:
         self.luecke = None                                  # Tag, an dem der Bot nachmittags mit einer Luecke rechnen musste
 
     def __call__(self, symbol, timeframe, periode=None, timeout_seconds=20):
+        if symbol.startswith("fred:"):                      # zweite Quelle, siehe test_zweite_quelle.py. Hier nicht dabei, sonst liefen alle alten Saaten anders ab
+            raise MarketDataError("US-Notenbank: im Pruefstand nicht erreichbar")
         self.abrufe += 1
         Uhr.vor(1.2)
         wahr, z, p = berlin(), self.z, self.p
