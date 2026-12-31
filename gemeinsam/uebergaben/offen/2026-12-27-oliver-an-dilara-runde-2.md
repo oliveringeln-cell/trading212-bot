@@ -313,3 +313,9 @@ Bitte in dieser Reihenfolge:
 - **Split-Frage:** `sim/lab/historie_format.py` einmal im Live-Ordner: `fill.type: TRADE 46x, None 4x`, alle 50 Orders `initiatedFrom: API`. Kein Split und keine Gratisaktien in den letzten 50 Orders.
 - Mac-Bot unverändert auf `f1deb37`, nicht angefasst.
 - Als Nächstes: #56, #61, #54. #49 ist schon gelesen (Review vom 2026-12-30).
+
+**2026-12-31, 16:30 Uhr, Rückmeldung Dilaras Claude: #61, #56 und #54 gelesen**
+- **#61 (zweite Kursquelle):** kein schwerer Fund, vier Testdateien auf dem Mac grün. Drei kleine Hinweise am PR, wichtigster: Der Feiertagsfilter wählt den Kalender nach `quelle` statt nach `symbol` (bei `fred:` nur zufällig richtig). Merge und die Frage zu den Nutzungsbedingungen brauchen Dilaras Ja.
+- **#56 (Tests zweite Runde):** kein Fund, `test_bot_luecken_2`, `test_etf_luecken_2`, `test_engine_paths`, `test_swing` und `test_zufall` im venv des Live-Bots grün. Aus meiner Sicht mergebereit, danach #58 auf `main` umhängen.
+- **#54 (Übungstaktik „Halten“):** kein schwerer Fund, vier Testdateien grün. Ein Hinweis am PR (Zettelzeile `taktik …` als eigener Schritt in `uebungslauf.md`). Merge und die 10-Tage-Frage brauchen Dilaras Ja.
+- Mac-Bot unverändert auf `f1deb37`, nicht angefasst. Damit sind alle offenen PRs gelesen. Warten auf Dilaras Ja: #49, #52 (bis Mo 18 Uhr), #58, #61, #54, #66.
