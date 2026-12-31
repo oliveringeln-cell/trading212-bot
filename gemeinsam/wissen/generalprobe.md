@@ -98,6 +98,7 @@ Mit `--daten` fängt die Probe mit einer Kopie der echten Daten und der echten U
 |---|---|---|
 | 2026-12-31 | `61d7541` (läuft auf dem Server) → `12eb7fc` (alle offenen PRs zusammen: #49, #52, #54, #58, #61 und die ohne Bot-Code) | **alles in Ordnung**, 62 Prüfungen, 8 Minuten |
 | 2026-12-31 | dasselbe, mit einer Kopie der Daten vom Server (Stand 2026-12-30, 17:09 Uhr) | **alles in Ordnung**, 24 Prüfungen, 5 Minuten |
+| 2026-12-31 | `61d7541` → `f21105e` (dazu #66, #68 und der zweite Fahrplan in #52), schon mit den Verbesserungen nach der Prüfung | **alles in Ordnung**, zweimal lang mit je 63 Prüfungen, einmal mit den Daten vom Server mit 24 |
 
 Ein Prüf-Agent hat der Umstiegsprobe am 2026-12-31 fünfzehn absichtlich kaputte Fassungen vorgesetzt:
 
