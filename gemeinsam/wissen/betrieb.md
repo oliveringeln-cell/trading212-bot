@@ -166,7 +166,7 @@ Handelt die beste bisher bekannte Taktik (`strategy_mode: etf`, `h1_bremse`, hal
 | `schluessel < DATEI` | trägt die Zugangsdaten ein, nimmt nur Übungskonten an |
 | `einspielen < DATEI.tar` | übernimmt Journal und Zustand von einem anderen Rechner |
 | `starten`, `stoppen` | gilt auch nach einem Neustart des Servers. Beim Stoppen wartet der Bot bis zu 50 Sekunden auf eine laufende Order |
-| `aktualisieren COMMIT` | testet die neue Fassung neben dem laufenden Bot, schaltet dann um. Läuft sie nicht, geht es von selbst zurück zur alten, auch zu ihren Paketen. „Läuft“ heißt: ein Durchlauf ohne Fehler binnen 180 Sekunden. Sind Yahoo oder Trading 212 gerade dann gestört, schaltet es auch eine gute Fassung zurück. Dann noch einmal aufrufen |
+| `aktualisieren COMMIT` | Vorher auf dem PC die Umstiegsprobe laufen lassen (`generalprobe.md`). Testet die neue Fassung neben dem laufenden Bot, schaltet dann um. Läuft sie nicht, geht es von selbst zurück zur alten, auch zu ihren Paketen. „Läuft“ heißt: ein Durchlauf ohne Fehler binnen 180 Sekunden. Sind Yahoo oder Trading 212 gerade dann gestört, schaltet es auch eine gute Fassung zurück. Dann noch einmal aufrufen |
 | `entfernen` | verschiebt alles nach `/opt/tradebot/papierkorb`, löscht nichts |
 | `lesezugang < DATEI.pub`, `lesezugang_weg` | trägt einen eigenen SSH-Schlüssel ein, der nur nachsehen darf, oder nimmt ihn wieder heraus |
 | `plan < DATEI.csv`, `plan_weg` | richtet den Fahrplan des Übungslaufs ein oder stellt ihn ab |
