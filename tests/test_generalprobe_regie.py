@@ -366,6 +366,31 @@ def test_spieltage():
     # Fehlt bei Yahoo der Schluss vom 22., geht der 23. nicht
     ohne = etf[[t.day != 22 for t in etf.index]]
     assert [t.day for t in gp.Probe._kauftage(tage[1:], kal, taktik, {"X": ziel, gp.YAHOO: ohne}, 100.0)] == [n for n in erwartet if n != 23]
+    # Will die Taktik an weniger als drei Tagen kaufen, spielt die Probe mit der Ersatztaktik. Aber nur, wenn jede Fassung sie kennt und es hilft
+    def nimm(will, kennen, etf_kurse, von="alt"):
+        p = Regie()
+        (p.bot_ordner / "settings.local.json").write_text('{"etf_taktik": "h1_bremse", "etf_einsatz_pct": 50}')
+        p.a.von, p.a.stand, p.kurs = von, "neu", types.SimpleNamespace(wert=100.0)
+        taktiken = {k: types.SimpleNamespace(key=k, signale=("X",), schwelle=0.10, ziel=lambda schluss, z=z: ({gp.YAHOO: z(schluss)}, ""))
+                    for k, z in (("h1_bremse", lambda schluss: float(schluss["X"].iloc[-1])), (gp.ERSATZTAKTIK, lambda schluss: 1.0))}
+        p._letzte_handelstage, p._kennt = (lambda kal: tage[1:]), (lambda stand, taktik: taktik == gp.ERSATZTAKTIK and stand in kennen)
+        vorher, gp.tagesschluss = gp.tagesschluss, {"X": reihe(will), gp.YAHOO: etf_kurse}.get
+        try:
+            erg = p._waehle_tage(kal, types.SimpleNamespace(taktik=taktiken.get))
+        finally:
+            gp.tagesschluss = vorher
+        ersetzt = p.eingestellt() == {"etf_taktik": gp.ERSATZTAKTIK, "etf_einsatz_pct": 50}
+        assert ersetzt == bool(p.hinweis) and (ersetzt or p.eingestellt()["etf_taktik"] == "h1_bremse"), (p.eingestellt(), p.hinweis)
+        return [t.day for t in erg], ersetzt
+
+    nie, zweimal, fern = [0.0] * 10, [0.0] * 7 + [0.3, 0.3, 0.0], reihe([100.0] * 7 + [50, 50, 50])
+    assert nimm([0.3] * 10, ("alt", "neu"), etf) == ([23, 28, 29], False), "die eigentliche Taktik kauft oft genug"
+    assert nimm(zweimal, ("alt", "neu"), etf) == ([23, 28, 29], True), "zwei Tage sind zu wenig, sonst bliebe etwas ungeprüft"
+    assert nimm(nie, ("alt", "neu"), etf) == ([23, 28, 29], True) and nimm(nie, ("neu",), etf, von="") == ([23, 28, 29], True)
+    assert nimm(nie, ("neu",), etf) == ([], False) and nimm(zweimal, ("alt",), etf) == ([28, 29], False), "eine Fassung kennt sie nicht"
+    assert nimm(zweimal, ("alt", "neu"), reihe([50.0] * 7 + [100, 100, 100])) == ([28, 29], False), "hilft nicht: An den anderen Tagen liegt der Kurs zu weit weg"
+    assert nimm(nie, ("alt", "neu"), fern)[0] == [21, 22, 23], "auch die Ersatztaktik braucht Tage mit passendem Kurs"
+    assert gp.Probe._kennt("HEAD", "h1_bremse") and not gp.Probe._kennt("HEAD", "gibt_es_nicht") and not gp.Probe._kennt("gibt-es-nicht", "h1_bremse")
     p = Regie()
     p.spieltage, p.tag, getan = [1], 0, []                    # nur ein Handelstag taugt: Die beiden gestörten Käufe fallen aus und stehen im Bericht
     for name in ("starten", "erster_kauf", "absturz", "einstellungen_speichern", "pause_ueberlebt_absturz", "schlaf", "ausfall", "mensch_kauft",
@@ -383,7 +408,7 @@ def test_spieltage():
     p.plan_kurz()
     assert not p.ausgelassen and p.tag == 2 and [n for n, _ in getan].count("kill") == 3, getan
     assert [k for n, k in getan if n == "wieder_an"] == [{"kauf": True, "absturz": True}, {"kauf": True, "antwort_weg": True}, {"kauf": False}], getan
-    print("OK 12: Der Plan „kurz“ nimmt Handelstage, an denen die Taktik kaufen will. Fehlt einer, steht im Bericht, was nicht geprüft ist")
+    print("OK 12: Die Probe nimmt Handelstage, an denen die Taktik kaufen will, notfalls die Ersatztaktik. Fehlt ein Tag, steht das im Bericht")
 
 
 @contextlib.contextmanager
@@ -590,10 +615,14 @@ def test_rechnen_und_kaufen():
     p.schluss = {"X": pd.Series([0.1, 0.2, 0.3, 0.4], index=tage)}
     p.versatz = gp.dt.datetime(2026, 12, 31, 10, 2, tzinfo=gp.BERLIN).timestamp() - time.time()
     taktik = types.SimpleNamespace(signale=("X", "NEU"), ziel=lambda k: ({gp.YAHOO: float(k["X"].iloc[-1]) + len(k["NEU"])}, ""))
-    p._modul = lambda datei: types.SimpleNamespace(taktik=lambda key: taktik)
+    fest = types.SimpleNamespace(signale=("X",), ziel=lambda k: ({gp.YAHOO: 1.0}, ""))
+    p._modul = lambda datei: types.SimpleNamespace(taktik={"h1_bremse": taktik, gp.ERSATZTAKTIK: fest}.get)
+    (p.bot_ordner / "settings.local.json").write_text('{"etf_taktik": "h1_bremse"}')
     vorher, gp.tagesschluss = gp.tagesschluss, lambda symbol: pd.Series([1.0], index=tage[:1])
     try:
         assert abs(p.rechne_ziel(10) - 0.13) < 1e-9, "Schluss vom 30.12. (0,3) plus ein Kurs des neuen Signals, davon 10 %"
+        p.einstellen(etf_taktik=gp.ERSATZTAKTIK)
+        assert abs(p.rechne_ziel(10) - 0.10) < 1e-9, "immer investiert, davon 10 %"
     finally:
         gp.tagesschluss = vorher
 
@@ -669,13 +698,14 @@ def test_plan_umstieg():
         return tu
 
     p.weniger_einsatz, p.mehr_einsatz = neuer_tag("weniger_einsatz", 0.0), neuer_tag("mehr_einsatz", 0.5)
+    p.einstellen = lambda **werte: getan.append(("einstellen", werte))
     p.a.von, p.a.stand, p.a.daten = "alt", "neu", ""
     hin_und_her = [("wechsel", "neu", 240), ("wechsel", "alt"), ("wechsel", "neu")]
     aus = [("kill",), ("wechsel", "alt", "STOPPED"), ("wechsel", "neu", "STOPPED")]
     anfang, zurueck = [("starten",), ("erster_kauf",), *hin_und_her], [("weniger_einsatz", 10), *hin_und_her[1:]]
     ende, montag = [("preise_stimmen",), ("feierabend",)], gp.dt.datetime(2027, 1, 4, 10, 2, tzinfo=gp.BERLIN)
     for spieltage, morgen, erwartet, ausgelassen in (
-            ([1, 2, 3], montag, [*anfang, *zurueck, *aus, ("mehr_einsatz", 50), ("weniger_einsatz", 10), *ende], 0),
+            ([1, 2, 3], montag, [*anfang, *zurueck, *aus, ("mehr_einsatz", 50), ("einstellen", {"etf_taktik": "h1_bremse"}), ("weniger_einsatz", 10), *ende], 0),
             ([1, 2, 3], None, [*anfang, *zurueck, *aus, ("mehr_einsatz", 50), *ende], 0),                  # die Kurse von heute stehen noch nicht fest
             ([1, 2], montag, [*anfang, *zurueck, *aus, *ende], 1),                                          # Tage, an denen die Taktik kaufen will, fehlen
             ([1], montag, [*anfang, *aus, *ende], 2)):

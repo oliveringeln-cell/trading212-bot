@@ -41,7 +41,9 @@ EINSTELLUNGEN = {"strategy_mode": "etf", "etf_taktik": "h1_bremse", "etf_einsatz
 WINDOWS = os.name == "nt"
 TABU = {8000: "dem echten Bot", 8010: "dem Übungsbot"}        # Ports, auf denen ein Bot mit Konto laufen kann
 AUFGERAEUMT = "keine Order unterwegs"                         # das schreibt der Bot ins Log, wenn er sauber endet
-RUECKSCHAU = 15                                               # so viele Handelstage weit sucht der Plan „kurz“ nach Tagen, an denen gekauft wird
+RUECKSCHAU = 15                                               # so viele Handelstage weit sucht die Probe nach Tagen, an denen gekauft wird. Weiter geht
+                                                              # es nicht: Der Bot prüft den Kurs am letzten Schluss und fragt dafür nur einen Monat ab
+ERSATZTAKTIK = "halten_nasdaq"                                # kauft an jedem Tag, für Wochen, in denen die eigentliche Taktik nichts halten will
 
 
 class NichtSpielbar(Exception):
@@ -135,6 +137,7 @@ class Probe:
     soll = 0                                                  # so viele Orders darf der Bot bis jetzt abgeschickt haben, siehe stimmt
     nicht_spielbar = ""
     morgen = None                                             # der nächste echte Handelstag, siehe _naechster_tag
+    hinweis = ""                                              # steht gleich am Anfang im Bericht
 
     def __init__(self, a):
         if a.port in TABU:
@@ -150,15 +153,14 @@ class Probe:
         self.bot_ordner.mkdir(parents=True)                   # gibt es ihn schon, ist hier Schluss: _auspacken löscht darin
         (self.bot_ordner / "settings.local.json").write_text(json.dumps(EINSTELLUNGEN, indent=2), encoding="utf-8")
         self.stand = self._auspacken(a.von or a.stand)
-        kal, taktik = self._modul("app/kalender.py"), self._modul("app/strategy/etf_ziel.py").taktik(EINSTELLUNGEN["etf_taktik"])
+        kal, taktiken = self._modul("app/kalender.py"), self._modul("app/strategy/etf_ziel.py")
         if a.plan == "tag":
-            self._vorschau(taktik)
+            self._vorschau(taktiken.taktik(EINSTELLUNGEN["etf_taktik"]))
         self._startzeit(kal)
         self.kurs, self.tag, self.spieltage, self.schluss = Kurs(), 0, [], {}
         if a.plan == "kurz" or (a.plan == "umstieg" and not a.daten):
-            self.schluss = {s: tagesschluss(s) for s in {*taktik.signale, YAHOO}}
-            tage = self._kauftage(self._letzte_handelstage(kal), kal, taktik, self.schluss, self.kurs.wert)
-            self.spieltage = [dt.datetime.combine(tag, dt.time(10, 2), BERLIN) for tag in tage[-3:]]
+            tage = self._waehle_tage(kal, taktiken)
+            self.spieltage = [dt.datetime.combine(tag, dt.time(10, 2), BERLIN) for tag in tage]
             if a.plan == "umstieg" and (morgen := self._naechster_tag(kal, self.schluss)):
                 self.morgen = dt.datetime.combine(morgen, dt.time(10, 2), BERLIN)
             if not tage:
@@ -249,6 +251,29 @@ class Probe:
                 tage.insert(0, tag)
             tag -= dt.timedelta(days=1)
         return tage
+
+    def _waehle_tage(self, kal, taktiken) -> list[dt.date]:
+        """Die letzten drei Tage, an denen die Taktik kauft. Liegt der Nasdaq seit Wochen unter seinen Durchschnitten, findet sie keine. Dann spielt
+        die Probe mit der Ersatztaktik, die immer kauft. Sonst ginge gerade in einem langen Einbruch kein Update mehr."""
+        echte, zur_wahl = taktiken.taktik(EINSTELLUNGEN["etf_taktik"]), self._letzte_handelstage(kal)
+        self.schluss = {s: tagesschluss(s) for s in {*echte.signale, YAHOO}}
+        tage = self._kauftage(zur_wahl, kal, echte, self.schluss, self.kurs.wert)
+        if len(tage) < 3 and all(self._kennt(stand, ERSATZTAKTIK) for stand in (self.a.von, self.a.stand) if stand):
+            ersatz = taktiken.taktik(ERSATZTAKTIK)
+            self.schluss |= {s: tagesschluss(s) for s in ersatz.signale if s not in self.schluss}
+            mehr = self._kauftage(zur_wahl, kal, ersatz, self.schluss, self.kurs.wert)
+            if len(mehr) > len(tage):
+                self.hinweis = (f"die Taktik {echte.key} will an zu wenigen der letzten {RUECKSCHAU} Handelstage kaufen ({len(tage)}). Gespielt wird mit "
+                                f"{ERSATZTAKTIK}{f', erst der nächste echte Handelstag wieder mit {echte.key}' if self.a.plan == 'umstieg' else ''}")
+                self.einstellen(etf_taktik=ERSATZTAKTIK)
+                tage = mehr
+        return tage[-3:]
+
+    @staticmethod
+    def _kennt(stand: str, taktik: str) -> bool:
+        """Gibt es diese Taktik in dem Stand schon?"""
+        datei = subprocess.run(["git", "-C", str(WURZEL), "show", f"{stand}:app/strategy/etf_ziel.py"], capture_output=True)
+        return f'"{taktik}"'.encode() in datei.stdout
 
     @staticmethod
     def _kauftage(tage: list[dt.date], kal, taktik, kurse: dict, kurs: float) -> list[dt.date]:
@@ -430,9 +455,10 @@ class Probe:
         return self.konto.bot[TITEL] * self.kurs(TITEL) / self.gesamt()
 
     def rechne_ziel(self, prozent: float) -> float:
-        """Das Ziel für heute, von der Regie gerechnet: mit der Taktik der Fassung, die gerade im Ordner liegt, und den Schlusskursen bis gestern."""
+        """Das Ziel für heute, von der Regie gerechnet: mit der Taktik, die gerade eingestellt ist, aus der Fassung, die gerade im Ordner liegt, und
+        mit den Schlusskursen bis gestern."""
         heute = dt.datetime.fromtimestamp(self.uhr(), BERLIN).date()
-        taktik = self._modul("app/strategy/etf_ziel.py").taktik(EINSTELLUNGEN["etf_taktik"])
+        taktik = self._modul("app/strategy/etf_ziel.py").taktik(self.eingestellt()["etf_taktik"])
         for symbol in taktik.signale:
             if symbol not in self.schluss:                    # eine neue Fassung kann mehr Kurse brauchen als die alte
                 self.schluss[symbol] = tagesschluss(symbol)
@@ -695,14 +721,18 @@ class Probe:
         self.pruefe("nach dem Wechsel ist alles wie vorher", not anders, ", ".join(anders) or (nur_eine and f"Einstellungen, die nur eine Fassung kennt: {nur_eine}"))
         self.dashboard()
 
+    def eingestellt(self) -> dict:
+        return json.loads((self.bot_ordner / "settings.local.json").read_text(encoding="utf-8"))
+
+    def einstellen(self, **werte) -> None:
+        """Wie der Fahrplan auf dem Server: in settings.local.json. Das Dashboard nimmt Einsatz und Taktik mit Absicht nicht an."""
+        neu = self.bot_ordner / "settings.neu"                # erst daneben, dann tauschen: Der Bot liest gerade mit
+        neu.write_text(json.dumps(self.eingestellt() | werte, indent=2), encoding="utf-8")
+        neu.replace(self.bot_ordner / "settings.local.json")
+
     def stelle_einsatz(self, prozent: float) -> None:
-        """Wie der Fahrplan auf dem Server: in settings.local.json. Das Dashboard nimmt den Einsatz mit Absicht nicht an."""
         self.sage(f"REGIE  Der Einsatz wird auf {prozent:g} % gestellt")
-        datei = self.bot_ordner / "settings.local.json"
-        werte = json.loads(datei.read_text(encoding="utf-8")) | {"etf_einsatz_pct": prozent}
-        neu = datei.with_name("settings.neu")                 # erst daneben, dann tauschen: Der Bot liest gerade mit
-        neu.write_text(json.dumps(werte, indent=2), encoding="utf-8")
-        neu.replace(datei)
+        self.einstellen(etf_einsatz_pct=prozent)
 
     def weniger_einsatz(self, prozent: float) -> None:
         """Der Einsatz sinkt. Am nächsten Handelstag verkauft der Bot so viel, dass der Anteil wieder zum Ziel passt. So beginnt auch der
@@ -886,6 +916,7 @@ class Probe:
             elif self.konto.bot[TITEL] > 0:
                 self.spieltage.append(self.morgen)
                 self.sage(f"REGIE  Jetzt kommt der nächste echte Handelstag, {self.morgen:%d.%m.%Y}")
+                self.einstellen(etf_taktik=EINSTELLUNGEN["etf_taktik"])      # falls bis hierher die Ersatztaktik galt
                 self.weniger_einsatz(10)
             self.preise_stimmen()
         self.feierabend()
@@ -933,6 +964,8 @@ def main() -> int:
         p.stand += f" -> {kurzer_name(a.stand)}"
     p.beginn = time.monotonic()
     p.sage(f"Generalprobe {p.stand}, Plan {p.a.plan}, Uhr des Bots {p.versatz / 3600:+.1f} h, Kurs {p.kurs.wert:.2f}")
+    if p.hinweis:
+        p.sage(f"HINWEIS {p.hinweis}")
     try:
         if p.nicht_spielbar:
             raise NichtSpielbar(p.nicht_spielbar)
