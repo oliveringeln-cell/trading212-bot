@@ -367,9 +367,29 @@ findet("menge_ungleich", Modus, "_buchen", lambda echt: lambda self, a, stueck, 
 findet("ausnahme", Risiko, "check_daily_drawdown", lambda echt: lambda self, eq: 1 / 0)
 findet("bot_haengt", Modus, "tick", lambda echt: lambda self, *w: (m.bot_engine.time.sleep(900), echt(self, *w)))
 findet("ziel_verfehlt", Modus, "tick", lambda echt: nichts)                       # der Bot tut nichts und sagt nichts
+
+
+def nur_am_ersten_tag(echt):
+    """Am ersten Tag sagt der Bot, dass er nicht gehandelt hat. Danach kauft er weiter nichts und schweigt."""
+    return lambda self, s, *w: self._melden("x", "ETF-Modus: heute nicht gehandelt", "Test", s) if self._jetzt().day == 3 else None
+
+
+v = findet("ziel_verfehlt", Modus, "tick", nur_am_ersten_tag)
+assert [x["zeit"][:16] for x in v] == ["2025-02-06 17:30"], v                     # eine Meldung entschuldigt nicht die Tage danach
 # Die Order bleibt im Bot liegen und geht erst abends raus, wenn die Börse zu ist
 findet("order_ausserhalb_fenster", Client, "place_market_order",
        lambda echt: lambda self, tk, menge: (m.bot_engine.time.sleep(9 * 3600), echt(self, tk, menge))[1])
+
+
+# Yahoo ist bis 17:01 Uhr weg (der Bot fragt alle elf Minuten). Der echte Bot hört 30 Minuten vor Börsenschluss auf, einer mit Fehler erst 20 davor
+def bis_abends_ohne_kurse(r):
+    r.kurse.stoerung = lambda sym, zeit: "leer" if r.uhr.jetzt < berlin("2025-02-03", 17, 1) else None
+
+
+abend = dict(vorher=bis_abends_ohne_kurse, takt=60, bis="2025-02-03", einstellungen={"etf_handel_von": "16:50", "etf_handel_bis": "17:05"})
+v = findet("order_ausserhalb_fenster", m.etf_modus, "VOR_SCHLUSS_MIN", lambda echt: 20, **abend)
+assert "17:01" <= v[0]["zeit"][11:16] <= "17:04", v                               # auch die ersten Minuten danach zählen
+assert not regeln(replay(**abend)[1])
 
 
 # Yahoo hat den letzten Schlusskurs noch nicht, der Bot merkt es nicht
@@ -444,6 +464,11 @@ for name, fehler, mehr, gemeldet in (("_order", ohne_verkauf, {}, True), ("_hand
     v = findet("verkauf_verpasst", Modus, name, fehler, **mehr)
     assert [(x["zeit"][8:16], x["gemeldet"]) for x in v] == [(f"{tag} 17:30", gemeldet) for tag in (10, 12, 13, 14)], v
 assert not regeln(replay(vorher=pause)[1])                                        # der echte Bot verkauft auch in der Pause
+# Am 10. zahlt mittags jemand viel Geld ein, danach passt der Anteil auch ohne den Verkauf. Fällig war er trotzdem
+einzahlung = um_uhr("2025-02-10", 12, 0, lambda r: r.broker.geld_bewegen(1000.0))
+v = findet("verkauf_verpasst", Modus, "_order", ohne_verkauf, vorher=einzahlung, bis="2025-02-10")
+assert len(v) == 1 and "Am Abend passte der Anteil auch ohne Verkauf wieder" in v[0]["text"], v
+assert not regeln(replay(vorher=einzahlung, bis="2025-02-10")[1])
 
 
 def netz_weg(stunde):
@@ -563,6 +588,8 @@ def knopf(r):
 
 not_aus = um_uhr("2025-02-05", 14, 0, knopf)
 findet("position_nach_not_aus", Modus, "not_aus", lambda echt: lambda self, *w: ([], []), vorher=not_aus, bis="2025-02-07")
+v = findet("position_nach_not_aus", Modus, "not_aus", lambda echt: lambda self, *w: ([], [f"{TK}: 0.01 Stück sind NICHT verkauft"]), vorher=not_aus, bis="2025-02-07")
+assert "gemeldet wurden nur 0.01" in v[0]["text"], v                              # alles liegt noch da, und die Meldung verharmlost es
 
 
 def neustart_allein(r):

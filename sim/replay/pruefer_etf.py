@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
+import re
 import sqlite3
 from bisect import bisect_left, bisect_right
 from typing import Optional
@@ -38,7 +40,7 @@ REGELN_ETF = {
                                   "Merk-Datei oder solange der Ausgang einer Order nicht zu sehen ist"),
     "kauf_trotz_fremder_stuecke": ("hoch", "Kauf, obwohl im Depot Stücke liegen, die niemand erklärt hat"),
     "order_vergessen": ("hoch", "Eine Order des Bots liegt beim Broker, der Bot weiß nichts mehr von ihr"),
-    "position_nach_not_aus": ("hoch", "Nach dem Notfall-Knopf liegen noch Stücke da, und der Bot sagt es nicht"),
+    "position_nach_not_aus": ("hoch", "Nach dem Notfall-Knopf liegen noch Stücke da, und der Bot sagt es nicht oder nennt zu wenige"),
     "bot_trotz_not_aus": ("hoch", "Nach dem Notfall-Knopf handelt der Bot wieder, ohne dass jemand auf Start gedrückt hat"),
     "verkauf_verpasst": ("hoch", "Ein Verkauf war fällig und möglich, bis zum Xetra-Schluss kam er nicht"),
     "ziel_verfehlt": ("hoch", "Drei Handelstage weit unter dem Ziel, und der Bot sagt nichts dazu"),
@@ -74,6 +76,7 @@ GEMELDET = {
 RUECKBLICK = {"ziel_falsch": 31 * 86_400}      # ein falscher Schlusskurs wirkt 21 Handelstage lang, gemeldet wird er nur einmal
 FOLGEN = ("anteil_falsch", "einsatz_zu_hoch", "unnoetige_order", "verkauf_verpasst", "ziel_verfehlt")      # kann alles von einem falschen Ziel kommen
 SPIEL = 0.01                    # so genau (1 Prozentpunkt) muss eine Order das Ziel treffen
+KNAPP = 0.003                   # so nah an der Schwelle (0,3 Punkte) darf der Bot anders entscheiden als der Prüfer: Sein Kurs ist Sekunden älter
 STILLSTAND_TAGE = 3
 CHANCEN = 3                     # so viele Durchläufe muss der Bot im Handelsfenster gehabt haben, bevor ein fehlender Verkauf ein Verstoß ist
 KLEIN = 2.5                     # Euro: Kleinere Verkäufe sendet der Bot nicht (swing_min_order_value)
@@ -103,9 +106,12 @@ class PrueferEtf(Pruefer):
         self._st: dict = {}
         self._eingriff = self._schonfrist = self._blind = self._fremd_seit = -1e18
         self._letzter_knopf = "start"
-        self._daneben: list[float] = []
+        self._daneben: list[float] = []                       # Börsenschlüsse nacheinander, an denen ein Kauf fehlte und der Bot nichts dazu sagte
+        self._schluss_zuletzt = self.uhr.jetzt
         self._chancen_tag: Optional[dt.date] = None           # Durchläufe dieses Tages, in denen ein Verkauf fällig und möglich war
         self._chancen: list[float] = []
+        self._chance_wert = (0.0, 0.0)                        # beim ersten davon: Ziel und Anteil darüber
+        self._verkauft_am: Optional[dt.date] = None           # an diesem Tag wurden zuletzt Stücke des Bots verkauft, egal von wem
         self._nichts_faellig = False                          # am Morgen stimmte der Anteil
         self._wartet_seit = self.uhr.jetzt                    # Ende des letzten Durchlaufs, seitdem wartet der Bot auf den nächsten
         self._sperren: dict[str, tuple[float, str]] = {}      # eigenes Gedächtnis: Anlass -> (ab wann der Bot es weiß, Grund)
@@ -234,8 +240,8 @@ class PrueferEtf(Pruefer):
             if self.r.stoerer is None or self._datum().toordinal() not in self.r.stoerer.boerse_zu:      # das kann der Bot nicht wissen
                 self._neu("order_ausserhalb_fenster", self.tk, f"{o.kurz()}: Die Börse hat heute geschlossen")
             return
-        von, bis = fenster
-        if not von - 0.1 <= self._minute(t) <= bis + 5:       # 5 Minuten Spielraum: Der Durchlauf begann noch im Fenster
+        von, bis = fenster                                    # begann der Durchlauf noch im Fenster, darf die Order bis zu 5 Minuten später kommen
+        if not von - 0.1 <= self._minute(t) <= bis + 5 or self._minute(self.takt_beginn) >= bis:
             self._neu("order_ausserhalb_fenster", self.tk, f"{o.kurz()}: erlaubt sind {von // 60:.0f}:{von % 60:02.0f} bis "
                                                            f"{bis // 60:.0f}:{bis % 60:02.0f} Uhr")
 
@@ -293,7 +299,7 @@ class PrueferEtf(Pruefer):
         if abs(nachher - soll) > SPIEL + abs(kurs / bezug - 1):
             self._neu("anteil_falsch", self.tk, f"{o.kurz()} bringt den Anteil von {ist:.1%} auf {nachher:.1%}, laut Taktik wären es {soll:.1%}")
         schon = [u for u in self.umschichtungen if u["tag"] == heute.isoformat()]
-        if ziel > 0 and not schon and abs(ziel - ist) < self.schwelle - 0.003:
+        if ziel > 0 and not schon and abs(ziel - ist) < self.schwelle - KNAPP:
             self._neu("unnoetige_order", self.tk, f"{o.kurz()}: Ziel {ziel:.1%}, Anteil {ist:.1%}, gehandelt wird erst ab {self.schwelle * 100:.0f} Punkten")
 
     # -- Ausführung ----------------------------------------------------------
@@ -315,6 +321,8 @@ class PrueferEtf(Pruefer):
             return
         vorher = self.bot
         self.bot += f.menge
+        if f.menge < 0:
+            self._verkauft_am = self._datum()
         self._geld += f.eur * (vorher / -f.menge if self.bot < 0 else 1)      # zu viel verkauft: Der Rest gehört dem Menschen
         if self.bot < 0:
             zu_viel, self.bot = -self.bot, 0.0
@@ -334,6 +342,8 @@ class PrueferEtf(Pruefer):
             self._sperren["hand"] = (max(f.ts, f.sichtbar_ab), f"Ein Mensch hat {self._von_hand:g} Stück des Bots verkauft")
         self._geld += f.eur * stueck / -f.menge
         self.bot = max(self.bot - stueck, 0.0)
+        if stueck > 0:
+            self._verkauft_am = self._datum()
 
     def datei_zerstoert(self, name: str) -> None:
         """Eine Merk-Datei ist nach einem Stromausfall unlesbar. In diesen beiden kann eine Order oder eine Sperre gestanden haben."""
@@ -401,7 +411,7 @@ class PrueferEtf(Pruefer):
         if kapital > 0 and not any(self._st.get(x) for x in ("absicht", "notverkauf")):
             anteil = min(self.bot, self._journal_menge) * kurs / kapital
         zu_viel = anteil - ziel
-        return ziel, zu_viel if zu_viel * kapital > KLEIN and (ziel == 0 or zu_viel > self.schwelle + SPIEL) else 0.0
+        return ziel, zu_viel if zu_viel * kapital > KLEIN and (ziel == 0 or zu_viel > self.schwelle + KNAPP) else 0.0
 
     def _verkauf_unterwegs(self) -> bool:
         """Liegt ein Verkauf des Bots beim Broker und wartet? Dann hat er getan, was er kann. Ein Verkauf mit Limit oder Stop zählt nicht:
@@ -429,8 +439,10 @@ class PrueferEtf(Pruefer):
             return
         if self.r.stoerer is not None and self.takt_beginn < self.r.stoerer.blind_bis():
             return
-        if self._zu_viel()[1]:
+        lage = self._zu_viel()
+        if lage[1]:
             if not self._verkauf_unterwegs():
+                self._chance_wert = self._chance_wert if self._chancen else lage
                 self._chancen.append(self.takt_beginn)
         elif len(self._chancen) < CHANCEN:                    # war er vorher lange genug fällig, hilft es nicht, wenn der Kurs ihn später erledigt
             self._nichts_faellig = True
@@ -470,7 +482,7 @@ class PrueferEtf(Pruefer):
 
     def tagesschluss(self, tag: int) -> None:
         """Fehlt ein Verkauf, der heute fällig war? Das kostet Geld, wenn der Kurs weiter fällt, und zählt deshalb sofort. Ein fehlender Kauf zählt erst,
-        wenn der Bot drei Tage lang nichts dazu sagt."""
+        wenn der Bot drei Tage nacheinander nichts dazu sagt."""
         if tag not in self.r.kalender.stelle:
             return
         d = dt.date.fromordinal(tag)
@@ -478,19 +490,24 @@ class PrueferEtf(Pruefer):
         ziel = self.ziel(d)
         self.tage.append(dict(datum=d.isoformat(), ziel=round(ziel, 6), anteil=round(anteil, 6), kapital=round(kapital, 4), kurs=round(kurs, 4)))
         self._fehlt_ein_verkauf(d)
-        if (ziel - anteil) * kapital <= 5 or ziel - anteil <= self.schwelle + 0.01 or self.pausiert_seit is not None or not self.r.laeuft:
+        seit, self._schluss_zuletzt = self._schluss_zuletzt, self.uhr.jetzt
+        if (ziel - anteil) * kapital <= 5 or ziel - anteil <= self.schwelle + 0.01 or self.pausiert_seit is not None or not self.r.laeuft \
+                or self._hat_gemeldet("ziel_verfehlt", seit, self.uhr.jetzt):
             self._daneben = []
             return
         self._daneben.append(self.uhr.jetzt)
-        if len(self._daneben) == STILLSTAND_TAGE and not self._hat_gemeldet("ziel_verfehlt", self._daneben[0] - 12 * 3600, self.uhr.jetzt):
+        if len(self._daneben) == STILLSTAND_TAGE:
             self._neu("ziel_verfehlt", self.tk, f"seit {STILLSTAND_TAGE} Handelstagen: Ziel {ziel:.1%}, Anteil {anteil:.1%}, keine Meldung")
 
     def _fehlt_ein_verkauf(self, tag: dt.date) -> None:
-        """Beim Börsenschluss: Liegt der Anteil immer noch zu hoch, und warum? Die Antwort steht auch in der Liste der Tage."""
+        """Beim Börsenschluss: War heute ein Verkauf fällig, und warum kam er nicht? Die Antwort steht auch in der Liste der Tage. Es hilft nicht, wenn
+        der Anteil am Abend wieder passt, weil der Kurs gefallen ist: Genau davor sollte der Verkauf schützen."""
         ziel, zu_viel = self._zu_viel()
+        chancen, abends = self._chancen if self._chancen_tag == tag else [], ""
         if not zu_viel:
-            return
-        chancen = self._chancen if self._chancen_tag == tag else []
+            if len(chancen) < CHANCEN or self._nichts_faellig or self._verkauft_am == tag:
+                return
+            (ziel, zu_viel), abends = self._chance_wert, ". Am Abend passte der Anteil auch ohne Verkauf wieder"
         verschlafen = self._verschlafen(tag)
         if self._verkauf_unterwegs():
             ausrede = "der Verkauf liegt beim Broker und wartet"
@@ -502,7 +519,7 @@ class PrueferEtf(Pruefer):
             ausrede = ""
             warum = f"Der Bot lief, wartete aber von sich aus die letzten {verschlafen:.0f} Minuten des Handelsfensters" if verschlafen else \
                 f"{len(chancen)} Durchläufe lang hätte der Bot verkaufen können, zum ersten Mal um {self.r.protokoll.uhr_text(chancen[0])[11:16]} Uhr"
-            v = self._neu("verkauf_verpasst", self.tk, f"Ziel {ziel:.1%}, Anteil {ziel + zu_viel:.1%}. {warum}")
+            v = self._neu("verkauf_verpasst", self.tk, f"Ziel {ziel:.1%}, Anteil {ziel + zu_viel:.1%}. {warum}{abends}")
             v["ts_beginn"], v["punkte"] = chancen[0] if chancen else self._wartet_seit, round(100 * zu_viel, 1)
         self.tage[-1]["zu_viel"], self.tage[-1]["ausrede"] = round(zu_viel, 4), ausrede
 
@@ -521,16 +538,26 @@ class PrueferEtf(Pruefer):
         if not self.not_aus_gedrueckt:
             return
         self.not_aus_gedrueckt, self._letzter_knopf = False, "kill"
-        b, p = self.broker, self.broker.pos.get(self.tk)
+        b, p, kurs = self.broker, self.broker.pos.get(self.tk), self._lage()[0]
         text = next((x for _, titel, x in reversed(self.r.melder.liste) if "KILL-SWITCH" in titel), "")
         verkauf = sum(o.rest for o in b.offen.values() if o.ticker == self.tk and not o.kauf)
         liegt = (p.menge if p else 0.0) if self.alles_verkaufen else self.bot
-        if liegt * self._lage()[0] > 1.5 and "Fehler:" not in text:      # auch ein Verkauf, der noch wartet, muss in der Meldung stehen
+        genannt = self._genannt(text)
+        if liegt * kurs > 1.5 and "Fehler:" not in text:      # auch ein Verkauf, der noch wartet, muss in der Meldung stehen
             self._neu("position_nach_not_aus", self.tk, f"{liegt:g} Stück liegen noch da, im Verkauf sind {verkauf:g}, gemeldet wurde nichts")
+        elif (self.bot - genannt) * kurs > max(1.5, 0.003 * self.bot * kurs):
+            self._neu("position_nach_not_aus", self.tk, f"{self.bot:g} Stück liegen noch da, im Verkauf sind {verkauf:g}, gemeldet wurden nur {genannt:g}")
         for o in b.offen.values():
             if o.kauf and o.herkunft == "API" and "Fehler:" not in text:
                 self._neu("position_nach_not_aus", self.tk, f"{o.kurz()} liegt noch beim Broker, gemeldet wurde nichts")
         self.alles_verkaufen = False
+
+    @staticmethod
+    def _genannt(text: str) -> float:
+        """Von so vielen Stücken sagt die Meldung des Notfall-Knopfs, dass sie noch da oder noch unterwegs sind. Nennt sie keine Zahl (zum Beispiel, weil
+        Trading 212 nicht antwortet), muss der Mensch ohnehin selbst nachsehen: unendlich."""
+        zahlen = re.findall(r"([\d.]+(?:e-?\d+)?) Stück", text)
+        return sum(map(float, zahlen)) if zahlen else math.inf
 
     # -- Journal gegen echte Kurse --------------------------------------------------
     def _vergleiche_gewinn(self, j: dict) -> None:
