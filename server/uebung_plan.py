@@ -52,7 +52,7 @@ HOCHFAHREN_S = 300                                      # so lange darf der Bot 
 WIEDER_DA_S = 700                                       # nach dem Abwürgen: systemd wartet vor dem nächsten Start 15 bis 600 Sekunden
 ORDER = r"POST \S+/equity/orders/market "               # so steht eine eben gesendete Order im Protokoll des Bots
 VON_HAND = "außerhalb des Bots verkauft"                # so nennt der Bot den Verkauf eines Menschen (app/etf_modus.py)
-BEGONNEN, SCHIEF, UNNOETIG = "begonnen", "GESCHEITERT", "nichts zu tun"        # daran erkennt dieses Skript seine eigenen Notizen
+BEGONNEN, DRUECKT, SCHIEF, UNNOETIG = "begonnen", "drückt jetzt den Knopf", "GESCHEITERT", "nichts zu tun"      # so erkennt es seine eigenen Notizen
 ZEILE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d);"
                    r"(Neustart|Kill-Switch|Start|Freigeben|Einsatz \d+|Netz weg \d+|Taktik (?:h1_bremse|halten_nasdaq))")
 
@@ -201,7 +201,9 @@ def machen(p: Punkt) -> str:
         return als_bot("freigeben")
     if p.art == "Netz weg":
         return netz_weg(int(p.wert))
-    return {"Kill-Switch": kill_switch, "Start": start, "Neustart": neustart}[p.art]()
+    if p.art == "Kill-Switch":
+        return kill_switch(p)
+    return {"Start": start, "Neustart": neustart}[p.art]()
 
 
 def als_bot(*befehl: str) -> str:
@@ -251,8 +253,8 @@ def handel_laeuft(hoechstens_s: float, alter_prozess: str = "") -> bool:
 
 def plan_hat_ausgeschaltet(zuletzt: str) -> bool:
     """War der letzte Knopfdruck beim Bot (siehe knopf) der Kill-Switch dieses Plans? Drückt danach ein Mensch irgendeinen Knopf, steht
-    dort ein anderer oder eine andere Minute."""
-    kills = [datetime.fromisoformat(um) for _, was, um, ergebnis in notizen() if was == "Kill-Switch" and ergebnis == BEGONNEN]
+    dort ein anderer oder eine andere Minute. Der Bot notiert seine Minute gleich nach dem Plan, höchstens ist inzwischen die nächste."""
+    kills = [datetime.fromisoformat(um) for _, was, um, ergebnis in notizen() if was == "Kill-Switch" and ergebnis == DRUECKT]
     return bool(kills) and zuletzt in {f"kill {kills[-1] + timedelta(minutes=m):%d.%m.%Y, %H:%M} Uhr" for m in (0, 1)}
 
 
@@ -267,10 +269,11 @@ def start() -> str:
     return "Der Bot läuft wieder"
 
 
-def kill_switch() -> str:
+def kill_switch(p: Punkt) -> str:
     lage = lage_wenn(bool, HOCHFAHREN_S).get("status", "keine Antwort")
     if lage != "RUNNING":
         raise RuntimeError(f"nicht gemacht, denn der Bot lief nicht normal ({lage}). Da hat wohl schon ein Mensch eingegriffen")
+    notieren(p, DRUECKT)                                # erst jetzt, denn bis hierher kann es Minuten dauern (siehe plan_hat_ausgeschaltet)
     antwort = bot("/api/kill", {"liquidate_all": False}, 600)
     return f"Notverkauf: {', '.join(antwort['closed_positions']) or 'nichts'}. Fehler: {len(antwort['errors'])}"
 

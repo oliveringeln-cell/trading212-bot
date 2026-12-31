@@ -301,8 +301,9 @@ def test_8_kill_switch_und_start():
             stand["jetzt"] = um("2027-01-21 08:30")
             assert plan.faellig(punkte) == 1 and b.knoepfe == [kill] and b.lage == eingriff[-1][1], (eingriff, b.knoepfe)
 
-    for knopf, vorher in (("kill", "STOPPED"), ("pause", "PAUSED")):         # Da hatte schon ein Mensch eingegriffen: kein Kill, und kein Start
-        with server("2027-01-20 09:30") as stand:
+    # Da hatte schon ein Mensch eingegriffen, und sei es in derselben Minute: kein Kill, und kein Start
+    for knopf, vorher, wann in (("kill", "STOPPED", "09:30"), ("pause", "PAUSED", "09:30"), ("kill", "STOPPED", "11:00")):
+        with server(f"2027-01-20 {wann}") as stand:
             b = Bot(stand)
             b.druecke(knopf, vorher)
             stand["jetzt"] = um("2027-01-20 11:00")
@@ -318,8 +319,15 @@ def test_8_kill_switch_und_start():
         plan.bot = lambda weg, *rest: (b.schlafen(1) if rest else None, frage(weg, *rest))[1]
         with contextlib.suppress(KeyboardInterrupt):
             plan.faellig(punkte)
-        assert plan.erledigt()[punkte[0].name].endswith("begonnen") and "11:01" in plan.knopf()
+        assert plan.erledigt()[punkte[0].name].endswith(plan.DRUECKT) and "11:01" in plan.knopf()
         b.stirbt, stand["jetzt"] = False, um("2027-01-21 08:30")
+        assert plan.faellig(punkte) == 0 and b.knoepfe == [kill, start]
+
+    with server("2027-01-20 11:00") as stand:                 # Der Bot antwortet erst nach vier Minuten: Es war trotzdem der Plan
+        b = Bot(stand)
+        b.stumm = 120
+        assert plan.faellig(punkte) == 0 and "11:04" in plan.knopf(), plan.knopf()
+        stand["jetzt"] = um("2027-01-21 08:30")
         assert plan.faellig(punkte) == 0 and b.knoepfe == [kill, start]
     print("OK 8: Der Plan schaltet den Bot nur ein, wenn er ihn selbst ausgeschaltet hat und seitdem niemand einen Knopf gedrückt hat")
 
@@ -454,7 +462,7 @@ def test_10_wer_was_macht():
         for name in ("netz_weg", "kill_switch", "start", "neustart"):
             setattr(plan, name, lambda *mit, name=name: (name, *mit))
         assert [plan.machen(punkt(was)) for was in ("Netz weg 30", "Kill-Switch", "Start", "Neustart")] == [
-            ("netz_weg", 30), ("kill_switch",), ("start",), ("neustart",)] and not aufrufe
+            ("netz_weg", 30), ("kill_switch", punkt("Kill-Switch")), ("start",), ("neustart",)] and not aufrufe
     finally:
         plan.subprocess.run = run
         alles_wie_vorher()
