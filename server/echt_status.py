@@ -7,6 +7,7 @@ Aufruf aus dem Ordner des Bots. Das Passwort seines Dashboards kommt über die E
     python server/echt_status.py start   < ...                                  Knopf „Start“ (nötig nach einem Notverkauf)
     python server/echt_status.py kill    < ...                                  Kill-Switch: verkauft alles, was dem Bot gehört
     python server/echt_status.py gehoert                                        Titel, von denen dem Bot laut Journal etwas gehört
+    python server/echt_status.py neu_planen                                     verwirft seinen Plan für heute. Nur bei stehendem Dienst
     python server/echt_status.py filtern < LOG                                  gibt einen Text ohne Beträge und Stückzahlen wieder aus
 
 Rückgabewert bei status und gesund: 0 = der Bot arbeitet, 1 = er antwortet nicht oder steht, 2 = er läuft, meldet aber einen Fehler.
@@ -219,6 +220,18 @@ def daten() -> None:
             print("  ", datetime.fromtimestamp(m["ts"], BERLIN).strftime("%d.%m. %H:%M"), m["title"])
 
 
+def neu_planen() -> int:
+    """Der Bot plant einmal am Handelstag und führt diesen Plan zu Ende, auch wenn der Einsatz inzwischen ein anderer ist. Nach „scharf 10“ kaufte
+    er also noch für 50 %, wenn das am Morgen galt. Ohne Plan macht er gleich einen neuen, wie an seinem ersten Tag. Alles andere in der Datei
+    bleibt, vor allem eine Order, die noch unterwegs ist: Die klärt er immer zuerst. Ist die Datei unlesbar, sperrt sich der Bot selbst."""
+    from app import state_file
+    zustand, stand = state_file.lesen(DATEN / "etf_modus.json")
+    if zustand == state_file.OK:
+        plan = ("tag", "ziel", "grund", "schwelle", "schritte", "erledigt", "versuche", "unsicher")      # siehe EtfModus._planen
+        state_file.schreiben(DATEN / "etf_modus.json", {k: w for k, w in stand.items() if k not in plan}, mit_sicherung=False)
+    return 0
+
+
 # ---------------------------------------------------------------- Notverkauf
 def kill() -> int:
     """Der Kill-Switch des Bots. Er wartet auf eine laufende Order, verkauft und sieht danach im Depot nach. liquidate_all bleibt aus: Was einem
@@ -251,8 +264,10 @@ def main() -> int:
     if befehl == "gehoert":
         print(", ".join(sorted(stuecke_des_bots())))
         return 0
-    ZUGANG.update(zeile.strip().split("=", 1) for zeile in sys.stdin if "=" in zeile)
     sys.path.insert(0, str(BOT))
+    if befehl == "neu_planen":
+        return neu_planen()
+    ZUGANG.update(zeile.strip().split("=", 1) for zeile in sys.stdin if "=" in zeile)
     if befehl == "status":
         return status()
     if befehl == "gesund":

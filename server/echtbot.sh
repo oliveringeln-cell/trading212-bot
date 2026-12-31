@@ -344,10 +344,11 @@ scharf() {
   cp -p "$EINSTELLUNGEN" "$EINSTELLUNGEN.vorher.tmp"
   trap '' HUP INT TERM PIPE             # ab hier hält eine abgerissene Verbindung (SSH) das Skript nicht mehr an
   if [ $ergebnis = 3 ]; then date +%s > "$ETC/bestaetigt"; fi
-  if still einstellungen true "$1" && still systemctl stop "$DIENST" && still hochfahren; then
+  # Erst anhalten, dann umstellen, und den Plan von heute verwerfen: Sonst handelte er noch nach dem alten Einsatz (siehe echt_status.py)
+  if still systemctl stop "$DIENST" && still einstellungen true "$1" && still helfer echt_status.py neu_planen && still hochfahren; then
     [ -f "$ETC/erstmals-scharf" ] || date +%s > "$ETC/erstmals-scharf"
     rm -f "$EINSTELLUNGEN.vorher.tmp"
-    sag "SCHARF: Der Bot handelt ab jetzt mit höchstens $1 % des Kontos, an Handelstagen von 9:15 bis 17 Uhr. Zurück: entschaerfen, stoppen oder alles_verkaufen"
+    sag "SCHARF: Der Bot handelt ab jetzt mit höchstens $1 % des Kontos, an Handelstagen von 9:15 bis 17 Uhr. Ist die Börse gerade offen, geht es in ein paar Minuten los. Zurück: entschaerfen, stoppen oder alles_verkaufen"
     status || true
     return
   fi

@@ -32,7 +32,7 @@ jobs:
   echtbot:                    # der echte Bot, mit einem nachgebauten Konto
     if: ${{ !inputs.nur || inputs.nur == 'alle' || inputs.nur == 'echtbot' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -42,7 +42,7 @@ jobs:
   echtbot-fehler:             # findet die Probe eingebaute Fehler?
     if: ${{ !inputs.nur || inputs.nur == 'alle' || inputs.nur == 'echtbot-fehler' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:

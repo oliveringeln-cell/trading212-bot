@@ -80,6 +80,10 @@ fehler "Mehr als 10 % in der ersten Woche" echtbot.sh p_grenze "HÄTTE SCHEITERN
   'stop "Die erste Woche gelten höchstens 10 %. Sie begann' ': "Die erste Woche gelten höchstens 10 %. Sie begann'
 fehler "Zwei Befehle zugleich" echtbot.sh p_schloss "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
   'flock -n 9 || stop' 'true || stop'
+fehler "Schon in Stufe 1 wird gehandelt" echtbot.sh p_handel "FEHLT: test 2 = 0" \
+  'entwaffnen() { einstellungen false' 'entwaffnen() { einstellungen true'
+fehler "Nach einem neuen Einsatz gilt noch der alte Plan" echtbot.sh p_handel "VERGEBLICH GEWARTET: eval test" \
+  ' && still helfer echt_status.py neu_planen' ''
 
 schritt "Neue Fassung"
 fehler "Sie lief nicht beim Übungs-Bot" echtbot.sh p_fassung "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \

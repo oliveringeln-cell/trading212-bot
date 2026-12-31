@@ -11,16 +11,18 @@ import re
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(WURZEL), str(WURZEL / "server")]
 import nachbau_t212 as nachbau             # zuerst: hält .env, Einstellungen und data/ des echten Bots fern (abschirmen)
 import app.bot_engine as be
+import pandas as pd
 from app.config import DATA_DIR, DEFAULT_SETTINGS, LOCAL_SETTINGS_FILE, load_settings
 from app.journal import Journal
 from app.state import BotState
+from app.strategy.etf_ziel import taktik
 from app.trading212_client import Trading212ApiError
 import echt_konto
 import echt_status
@@ -330,6 +332,24 @@ def test_11_status():
     print("OK 11: Der Status nennt keinen Kontostand, keine Stückzahl und kein Passwort, und sein Rückgabewert stimmt")
 
 
+def test_12_neu_planen():
+    """Nach „scharf 10“ darf der Plan von heute früh mit 50 % nicht mehr gelten. Welche Felder zum Plan gehören, sagt der Bot selbst."""
+    b = broker()
+    s = {**load_settings(), "etf_einsatz_pct": 50}
+    m = be.BotEngine(client=b.client(), state=BotState(), settings_getter=lambda: s, watchlist_getter=lambda: [])._etf_modus()
+    m._schlusskurse = lambda *a: pd.Series([100.0 + i for i in range(300)], index=pd.bdate_range(end="2027-01-01", periods=300))
+    m.st.update(absicht={"ticker": ETF, "order_id": "9"}, bestand={ETF: 2.0})
+    vorher = json.loads(json.dumps(m.st))
+    assert m._planen(taktik("h1_bremse"), date(2027, 1, 4), s) and m.st["ziel"] == {"SXRV.DE": 0.5} and echt_status.lies("etf_modus.json") == m.st
+    assert echt_status.neu_planen() == 0 and echt_status.lies("etf_modus.json") == vorher, "nur der Plan ist weg, die offene Order bleibt vermerkt"
+    datei = DATA_DIR / "etf_modus.json"
+    datei.write_text("{halb", encoding="utf-8")                                      # unlesbar: Dann sperrt sich der Bot, und das soll so bleiben
+    assert echt_status.neu_planen() == 0 and datei.read_text(encoding="utf-8") == "{halb"
+    datei.unlink()
+    assert echt_status.neu_planen() == 0 and not datei.exists()
+    print("OK 12: Ein neuer Einsatz gilt sofort, und eine offene Order geht dabei nicht verloren")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -342,4 +362,5 @@ if __name__ == "__main__":
     test_9_schluessel_pruefen()
     test_10_notverkauf()
     test_11_status()
+    test_12_neu_planen()
     print("ALLE TESTS BESTANDEN")

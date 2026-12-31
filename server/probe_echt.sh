@@ -22,6 +22,7 @@ DIENSTDATEI=/etc/systemd/system/tradebot-echt.service
 UEBUNG=/opt/tradebot/uebungsbot
 ALT=/opt/tradebot/trading212-bot
 BROKER=10.123.0.1                                   # hier antwortet der Nachbau von Trading 212
+BOERSE=/opt/probe/boerse                            # hier steht, ob die Börse offen ist (siehe probe_boerse.py)
 JA=DILARA-HAT-JA-GESAGT
 MAC=MAC-SCHLUESSEL-GELOESCHT
 MEINE=ALLES-DAVON-GEHOERT-MIR
@@ -37,7 +38,7 @@ T212_API_SECRET=echt-geheim'
 if [ -f $W/merkzettel ]; then . $W/merkzettel; fi   # Fassungen, Passwort des Dashboards, Prozess des Übungs-Bots
 # Was in keiner Ausgabe stehen darf: Schlüssel, das Passwort, der Kontostand (5000) und die Stückzahlen, mit denen die Fälle arbeiten
 GEHEIM="echt-geheim|echt-name|uebung-geheim|${PASSWORT:-echt-geheim}"
-VERBOTEN="$GEHEIM|(^|[^0-9.,])(5000|2[.,]37|3[.,]71|6[.,]13|6[.,]08)([^0-9]|$)"
+VERBOTEN="$GEHEIM|(^|[^0-9.,])(5000|2[.,]37|3[.,]71|6[.,]13|6[.,]08|0[.,]4166[0-9]*|0[.,]2125[0-9]*)([^0-9]|$)"
 
 schritt() { echo; echo "=== $(date +%H:%M:%S) $*"; }
 bot()     { sudo env "${KURZ[@]}" bash "$ECHTBOT" "$@"; }
@@ -74,6 +75,7 @@ steuern()  { curl -fsS "http://127.0.0.1:8099/$1" && echo; }                    
 im_depot() { steuern depot | python3 -c 'import json, sys; print(*(f"{t} {q:g}" for t, q in sorted(json.load(sys.stdin)["depot"].items())))'; }
 orders()   { steuern depot | python3 -c "import json, sys; print(json.load(sys.stdin)['$1'])"; }     # „orders“ = alle, die kamen, „offen“ = noch nicht ausgeführt
 anfragen() { grep -c "^$1 " /tmp/t212.log || true; }                                                # demo oder live
+boerse()   { echo "$1" | sudo tee $BOERSE/stand >/dev/null; }                                       # auf oder zu, gilt sofort
 fern()     { ssh -n -i "$W/$1" "${SSH_WIE[@]}" "$USER@127.0.0.1" "${@:2}"; }
 lauscht()  { ss -Hltn "sport = :8011" | grep -q .; }
 
@@ -92,8 +94,7 @@ aufbauen() {
   git checkout --quiet -B main "$kopf"
   fassung_bauen() { git add -A; git commit --quiet -m "$1"; git rev-parse HEAD; }
   von_start() { git checkout --quiet "$start" -- .; }                              # jede Fassung ändert nur eine Sache
-  # Alle 10 s ein Durchlauf, und das Handelsfenster ist nie offen. Sonst käme an einem Börsentag etwas anderes heraus als am Wochenende
-  sed -i 's/"poll_interval_seconds": 60/"poll_interval_seconds": 10, "etf_handel_bis": "00:01"/' settings.json;      start=$(fassung_bauen "Probe: Durchlauf alle 10 s")
+  sed -i 's/"poll_interval_seconds": 60/"poll_interval_seconds": 10/' settings.json;        start=$(fassung_bauen "Probe: Durchlauf alle 10 s")
   echo "probe" >> README.md;                                                                gut=$(fassung_bauen "nur Doku")
   von_start; echo "raise SystemExit(1)" > tests/test_swing.py;                              rot=$(fassung_bauen "Test ist rot")
   von_start; echo "raise SystemExit('kaputt')" > run.py;                                    kaputt=$(fassung_bauen "startet nicht")
@@ -123,7 +124,9 @@ aufbauen() {
     sudo mkdir -p /etc/systemd/system/$dienst.service.d
     printf '[Service]\nEnvironment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n' | sudo tee /etc/systemd/system/$dienst.service.d/probe.conf >/dev/null
   done
-  echo "TimeoutStopSec=15" | sudo tee -a /etc/systemd/system/tradebot-echt.service.d/probe.conf >/dev/null     # sonst wartet die Probe 90 s auf einen Bot, der hängt
+  sudo install -D -m 644 "$HIER/server/probe_boerse.py" $BOERSE/sitecustomize.py; boerse zu
+  # Der echte Bot bekommt die Börse zum Üben. Und hängt er, soll die Probe nicht 90 s auf sein Ende warten
+  printf '%s\n' "Environment=PYTHONPATH=$BOERSE" "TimeoutStopSec=15" | sudo tee -a /etc/systemd/system/tradebot-echt.service.d/probe.conf >/dev/null
 
   schritt "SSH einschalten"
   [ -x /usr/sbin/sshd ] || { sudo apt-get update -qq; sudo apt-get install -y -qq openssh-server >/dev/null; }
@@ -215,7 +218,7 @@ einrichten() {                                      # $1 = Tests, die dabei lauf
   echo "PASSWORT=$(sudo sed -n 's/^DASHBOARD_PASSWORD=//p' $ETC/dashboard.env)" >> $W/merkzettel; . $W/merkzettel
 }
 
-grund() {                                           # eingerichtet, Dienst aus, leeres Journal, leeres Depot
+grund() {                                           # eingerichtet, Dienst aus, leeres Journal, leeres Depot, Börse zu
   sudo chattr -i $ZIEL/settings.local.json $DIENSTDATEI 2>/dev/null || true
   sudo systemctl disable --quiet --now tradebot-echt 2>/dev/null || true
   sudo systemctl reset-failed tradebot-echt 2>/dev/null || true
@@ -227,7 +230,7 @@ grund() {                                           # eingerichtet, Dienst aus, 
   sudo ln -sfn "$(sudo cat $W/gut/pakete)" $BASIS/pakete/aktuell
   if [ -n "$EINBAU" ] && [ "$EINBAU" != echtbot.sh ]; then sudo cp "$W/fehler/$EINBAU" "$ZIEL/server/$EINBAU"; fi
   sudo install -m 644 $ZIEL/server/tradebot-echt.service $DIENSTDATEI; sudo systemctl daemon-reload
-  steuern neu >/dev/null
+  steuern neu >/dev/null; boerse zu
 }
 starten()      { bot starten >$W/starten.txt 2>&1 || { cat $W/starten.txt; echo "HÄTTE KLAPPEN MÜSSEN: starten"; return 1; }; }
 laufen()       { grund; starten; }                  # Stufe 1
@@ -472,6 +475,24 @@ p_scharf() {            # Scharf schalten, überlebt Absturz und Neustart, Einsa
   muss test "$(zustand) $(stufe)" = "inactive disabled false"
   darf_nicht "Der Bot läuft nicht. Erst: starten" bot scharf 10 $JA $MAC
   muss test "$(orders orders)" = 0                           # nichts davon hat eine Order ausgelöst
+}
+
+p_handel() {            # Die Börse ist offen, und die Taktik will kaufen: In Stufe 1 geht keine Order raus, nach „scharf“ höchstens für den Einsatz
+  laufen; boerse auf; sleep 25
+  muss test "$(orders orders)" = 0
+  scharf_gehen
+  warten_bis 60 eval 'test -n "$(im_depot)"'
+  muss test "$(im_depot)" = "SXRVd_EQ 0.4166"                # 10 % von 5000 sind 500, ein Stück kostet 1200
+  warten_bis 60 status_sagt "SXRVd_EQ (gehört dem Bot)"
+  sudo kill -9 "$(prozess)"; warten_bis 90 bot status; sleep 15      # Absturz gleich nach dem Kauf: Er kauft nicht noch einmal
+  muss test "$(im_depot)" = "SXRVd_EQ 0.4166"
+  zeigt "höchstens 5 %" bot scharf 5 $JA                     # die eigene Order hält er nicht für die eines anderen Bots
+  warten_bis 60 eval 'test "$(im_depot)" != "SXRVd_EQ 0.4166"'      # der neue Einsatz gilt gleich, nicht erst ab morgen
+  muss test "$(im_depot)" = "SXRVd_EQ 0.2125"                # nicht genau die Hälfte: Der Nachbau rechnet in Dollar ab
+  zeigt "Erledigt. Der Bot ist aus" bot alles_verkaufen
+  muss test -z "$(im_depot)"
+  starten; sleep 25
+  muss test -z "$(im_depot)"                                 # und in Stufe 1 kauft er es nicht zurück
 }
 
 p_scharf_gescheitert() { # Nach dem Umschalten läuft er nicht sauber: zurück auf Stufe 1
