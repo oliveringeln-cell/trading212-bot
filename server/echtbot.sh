@@ -89,6 +89,7 @@ allein() {                              # nie zwei Befehle zugleich, die etwas �
   flock -n 9 || stop "Gerade läuft schon ein anderer Befehl von echtbot.sh. Bitte warten, bis er fertig ist."
 }
 
+belegt() { [ -n "$(ss -Hltn "sport = :$PORT")" ]; }                         # lauscht auf dem Port schon jemand?
 antwortet_der_bot() {                   # Lauscht auf dem Port wirklich der Bot? Sonst bekäme ein fremdes Programm sein Passwort
   local pid
   pid=$(systemctl show -p MainPID --value "$DIENST")
@@ -228,7 +229,7 @@ pruefen() {
   echo "Dienste:"
   systemctl list-units --all --plain --no-legend 'tradebot*' | sed 's/^/  /'
   if [ -d "$UEBUNG" ]; then echo "Übungs-Bot: $(uebung_git log -1 --format='%h %cs %s')"; else echo "Übungs-Bot: nicht eingerichtet"; fi
-  echo "Port $PORT: $(ss -Hltn "sport = :$PORT" | grep -q . && echo belegt || echo frei)"
+  echo "Port $PORT: $(belegt && echo belegt || echo frei)"
   if [ -d "$ZIEL" ]; then status || true; else echo "Echter Bot: nicht eingerichtet"; fi
 }
 
@@ -286,7 +287,7 @@ starten() {
   da
   [ -f "$SCHLUESSEL" ] || stop "Zugangsdaten fehlen. Erst: schluessel < DATEI"
   if laeuft; then stop "Der Dienst läuft schon oder versucht es gerade. Ansehen: status. Neu anfangen: erst stoppen"; fi
-  if ss -Hltn "sport = :$PORT" | grep -q .; then stop "Port $PORT ist belegt, dort läuft ein anderes Programm: $(ss -Hltnp "sport = :$PORT" | grep -o 'users:.*' || true). Nichts gestartet."; fi
+  if belegt; then stop "Port $PORT ist belegt, dort läuft ein anderes Programm: $(ss -Hltnp "sport = :$PORT" | grep -o 'users:.*' || true). Nichts gestartet."; fi
   if [ -f "$ALT/.env" ] && grep -qiE "^[[:space:]]*(export[[:space:]]+)?T212_ENVIRONMENT[[:space:]]*=[[:space:]]*[\"']?live" "$ALT/.env"; then
     stop "In $ALT/.env steht auch ein Zugang zum echten Konto. Nie zwei Bots auf einem Konto. Nichts gestartet."
   fi

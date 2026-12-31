@@ -77,7 +77,7 @@ orders()   { steuern depot | python3 -c "import json, sys; print(json.load(sys.s
 anfragen() { grep -c "^$1 " /tmp/t212.log || true; }                                                # demo oder live
 boerse()   { echo "$1" | sudo tee $BOERSE/stand >/dev/null; }                                       # auf oder zu, gilt sofort
 fern()     { ssh -n -i "$W/$1" "${SSH_WIE[@]}" "$USER@127.0.0.1" "${@:2}"; }
-lauscht()  { ss -Hltn "sport = :8011" | grep -q .; }
+lauscht()  { [ -n "$(ss -Hltn "sport = :8011")" ]; }
 
 # ---------------------------------------------------------------- Der Server
 aufbauen() {
@@ -243,7 +243,10 @@ from app.journal import Journal
 Journal('data/journal.db').log_entry(ticker='SXRVd_EQ', yf_symbol='SXRV.DE', quantity=2.37, entry_price=1200.0, entry_reason='ETF-Ziel 10%', stop_loss=0.0, take_profit=0.0, t212_entry_order_id='77')"
   zeigt "Eingetragen" bot meine_stuecke $MEINE
 }
-NUR_NOCH_MENSCH="SXRVd_EQ 3.71 TUI1d_EQ 6.13"
+nur_mensch() {                                      # Der Bot hat verkauft, mit genau einer Order. Die Stücke des Menschen liegen noch da, und auch sie sind nicht
+                                                    # bestellt: Eine Order braucht einen Moment, so lange sieht das Depot noch richtig aus
+  muss test "$(orders orders) $(orders offen) $(im_depot)" = "1 0 SXRVd_EQ 3.71 TUI1d_EQ 6.13"
+}
 haengt() {                                          # ab jetzt „hängt“ der Bot: Der Port ist offen, aber es kommt keine Antwort, und Beenden überhört er
   sudo tee $ZIEL/run.py >/dev/null <<'EOF'
 import signal, socket, time
@@ -520,8 +523,8 @@ p_stuecke_fremd() {     # Im Depot liegt etwas, mit dem der Bot nie handelt: ers
 p_stuecke_etf() {       # Ein Mensch hat Stücke desselben ETF: Der Bot sperrt sich, bis sie eingetragen sind
   laufen
   steuern "kauf?ticker=SXRVd_EQ&stueck=3.71"
-  warten_bis 90 status_sagt "Kaufsperre: Bei Trading 212"
-  darf_nicht "Letzter Fehler" bot status
+  warten_bis 90 status_sagt "Letzter Fehler: Keine neuen Käufe"
+  darf_nicht "Kaufsperre: Bei Trading 212" bot status
   darf_nicht "meldet einen Fehler" bot scharf 10 $JA $MAC
   zeigt "SXRVd_EQ: gehört einem Menschen" bot meine_stuecke $MEINE
   warten_bis 90 bot status                                   # die Sperre löst der Bot selbst
@@ -532,7 +535,7 @@ p_stuecke_etf() {       # Ein Mensch hat Stücke desselben ETF: Der Bot sperrt s
   darf_nicht "Liegen ungeklärte Stücke im Depot" bot starten
   zeigt "SXRVd_EQ: gehört einem Menschen" bot meine_stuecke $MEINE
   starten; scharf_gehen
-  muss test "$(im_depot)" = "SXRVd_EQ 6.08"
+  muss test "$(orders orders) $(im_depot)" = "0 SXRVd_EQ 6.08"      # der Bot hat nichts davon angefasst
 }
 
 p_zweiter_bot() {       # Ein anderes Programm handelt an diesem Konto: Es gibt kein „scharf“
@@ -587,7 +590,7 @@ p_verkauf() {           # NOTFALL: Die Stücke des Bots sind verkauft, die eines
   zeigt "Dem Bot gehört noch etwas in SXRVd_EQ" bot entschaerfen
   scharf_gehen
   zeigt "Erledigt. Der Bot ist aus" bot alles_verkaufen
-  muss test "$(im_depot)" = "$NUR_NOCH_MENSCH"
+  nur_mensch
   muss test "$(zustand) $(stufe)" = "inactive disabled false"
   zeigt "Bot: RUNNING" bot starten                           # der Kill-Switch hat „Stop“ gedrückt und gemerkt. „starten“ drückt „Start“
 }
@@ -598,7 +601,7 @@ p_haengt() {            # NOTFALL: Der Bot hängt. Verkaufen und anhalten gehen 
   darf_nicht "Bot antwortet nicht" bot status
   zeigt "Ein eigener Prozess verkauft an seiner Stelle" bot alles_verkaufen
   echo "gedauert: $((SECONDS - anfang)) s"
-  muss test "$(im_depot)" = "$NUR_NOCH_MENSCH"
+  nur_mensch
   muss test "$(zustand) $(stufe)" = "inactive disabled false"
   haengt
   zeigt "Der echte Bot ist aus" bot stoppen
@@ -727,7 +730,7 @@ p_abriss_ssh() {        # Dasselbe über eine echte SSH-Verbindung mit Terminal,
   bot status
   grund; bestand; haengt
   abgerissen "test \"\$(zustand)\" = 'active disabled'" alles_verkaufen
-  muss test "$(im_depot)" = "$NUR_NOCH_MENSCH"
+  nur_mensch
   muss test "$(zustand)" = "inactive disabled"
 }
 
