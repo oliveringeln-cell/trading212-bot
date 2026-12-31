@@ -37,6 +37,9 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (ORDER, "_historie"),
         (ORDER, "_angelegt"),              # [Haertung]
         (ORDER, "zahl"),                   # [Haertung]
+        (ORDER, "von_mensch"),
+        (ORDER, "HISTORIE_ANZAHL"),
+        (GROESSE, "_abrunden"),
         (ORDER, "Trading212Client.*"),
         (ORDER, "Trading212Client.ORDER_CHECK_WAIT_S"),
         (ORDER, "Trading212Client.ORDER_MATCH_WINDOW_S"),
@@ -88,8 +91,12 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (NOTAUS, "BotEngine._bot_stuecke_ohne_journal"),
         (NOTAUS, "BotEngine.herunterfahren"),
         (NOTAUS, "BotEngine._noch_unterwegs"),
+        (NOTAUS, "BotEngine._KILL_WARTEZEIT_S"),
         (NOTAUS, "BotEngine._konto_passt"),
+        (NOTAUS, "BotEngine._konto_lesen"),
+        (NOTAUS, "BotEngine._konto_schreiben"),
         (NOTAUS, "BotEngine._uhr_falsch"),
+        (NOTAUS, "UHR_FALSCH_AB_S"),
         (NOTAUS, "BotEngine.start"),
         (NOTAUS, "BotEngine.pause"),
         (NOTAUS, "BotEngine.resume"),
@@ -106,6 +113,10 @@ ZIELE: dict[str, list[tuple[str, str]]] = {
         (ORDER, "BotEngine._order_*"),
         (ORDER, "BotEngine._kauf*"),                       # [Haertung] bis _noch_im_depot
         (ORDER, "BotEngine._verkauf*"),
+        (ORDER, "BotEngine._stand_merken"),
+        (ORDER, "BotEngine._gerade_gehandelt"),
+        (ORDER, "BotEngine._MINDESTWERT"),
+        (ORDER, "BotEngine._FEHLT_DURCHLAEUFE"),
         (ORDER, "BotEngine._depot_frei"),
         (ORDER, "BotEngine._bestand_pruefen"),
         (ORDER, "BotEngine._unbekannter_bestand"),

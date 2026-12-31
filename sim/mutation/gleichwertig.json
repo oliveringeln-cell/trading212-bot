@@ -304,8 +304,8 @@
    "return ersatzkurs, \"\", 0.0, True, True",
    "return ersatzkurs, \"\", 0.0, False, False"
   ],
-  "grund": "Diesen Teil der Antwort liest der ETF-Modus nicht, und bei 0 Stück bucht er nichts.",
-  "gegengelesen": "2026-12-30: stimmt",
+  "grund": "Bei 0 Stück bucht der ETF-Modus nichts, was dahinter steht, ist dann egal.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -920,36 +920,11 @@
  },
  {
   "datei": "app/bot_engine.py",
-  "funktion": "BotEngine.start",
-  "vorher": "self._pause_event.clear()",
-  "nachher": "pass",
-  "grund": "Der Kill-Switch hat die Pause schon aufgehoben, und ohne Kill-Switch läuft der Bot noch und kommt nicht bis hierher.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine.start",
-  "vorher": "self._kill_fehler = None",
-  "nachher": "pass",
-  "grund": "Anzeige im Dashboard, der erste Durchlauf setzt sie neu.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
   "funktion": "BotEngine.resume",
   "vorher": "self.state.update(status=BotStatus.RUNNING)",
   "nachher": "pass",
   "grund": "Anzeige im Dashboard, der nächste Durchlauf setzt sie neu.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._kill_etf",
-  "vorher": "return None",
-  "nachher": "pass",
-  "grund": "Trockenlauf: Auch der ETF-Modus bucht dort nur und sendet nichts.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
   "datei": "app/bot_engine.py",
@@ -965,8 +940,13 @@
   "funktion": "BotEngine._tick",
   "vorher": "self._refresh_account_state()",
   "nachher": "pass",
-  "grund": "Anzeige im Dashboard.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nr": [
+   0,
+   1
+  ],
+  "von": 3,
+  "grund": "Nur Anzeige (Dashboard, Tagesmeldung), gehandelt wird mit diesen Zahlen nicht.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -1041,19 +1021,12 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._buy",
-  "vorher": "self.broker_stops.geklaert(t212_ticker)",
-  "nachher": "pass",
-  "grund": "Der Abgleich am Anfang jedes Durchlaufs räumt Vermerke zu Titeln ohne offenen Trade weg.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._buy",
   "vorher": "return None",
   "nachher": "pass",
-  "grund": "Ohne das return folgt ein NameError, den der Aufrufer eine Ebene höher genauso behandelt wie den Fehler davor.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nr": 6,
+  "von": 7,
+  "grund": "Gesperrt ist da schon. Ohne das return folgt ein Fehler, den _tick_swing abfängt. Gekauft wird in diesem Durchlauf nichts mehr.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -1111,23 +1084,12 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._kauf_klaeren",
-  "vorher": "if (trade is not None or gebucht) and not kauf.get(\"rest\"):",
-  "nachher": [
-   "if (gebucht) and not kauf.get(\"rest\"):",
-   "if (trade is not None and gebucht) and not kauf.get(\"rest\"):",
-   "if (trade is not None) and not kauf.get(\"rest\"):"
-  ],
-  "grund": "Die nächsten Schritte kommen zum selben Ergebnis: Es fehlt nichts, die Sperre wird gelöst.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._kauf_klaeren",
   "vorher": "return",
   "nachher": "pass",
-  "grund": "Die nächsten Schritte kommen zum selben Ergebnis: Es fehlt nichts, die Sperre wird gelöst.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nr": 3,
+  "von": 7,
+  "grund": "Die Historie hat nichts geliefert, ohne das return folgt also ein Fehler. _kauf_nachsehen fängt ihn ab, danach käme nichts mehr.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -1222,8 +1184,10 @@
   "funktion": "BotEngine._kauf_klaeren",
   "vorher": "self._kaufsperre_loesen()",
   "nachher": "pass",
-  "grund": "Die Sperre löst der nächste Durchlauf.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nr": 3,
+  "von": 4,
+  "grund": "Die Menge im Journal stimmt da schon. Der nächste Durchlauf sieht, dass nichts fehlt, und löst die Sperre.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -1258,27 +1222,6 @@
   "vorher": "self.broker_stops.cancel(tk)",
   "nachher": "pass",
   "grund": "Den Stop räumt _verwaiste_stops_stornieren im selben Durchlauf weg.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._kauf_nachrechnen",
-  "vorher": "except Exception: ...",
-  "nachher": "except Exception: raise",
-  "grund": "Entscheidet nur, ob eine Minute früher oder später gemeldet wird, dass Stücke fehlen.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._kauf_nachrechnen",
-  "vorher": "return False",
-  "nachher": [
-   "pass",
-   "return True"
-  ],
-  "grund": "Entscheidet nur, ob eine Minute früher oder später gemeldet wird, dass Stücke fehlen.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
@@ -1351,15 +1294,6 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._bestand_pruefen",
-  "vorher": "return True",
-  "nachher": "return False",
-  "grund": "_depot_frei macht vor jedem Kauf dieselbe Prüfung und kauft dann auch nicht.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._bestand_pruefen",
   "vorher": "bestaetigt = tk in eigene and self._eigene_gespeichert() >= seit and any(p.ticker == tk for p in positions)",
   "nachher": [
    "bestaetigt = self._eigene_gespeichert() >= seit and any(p.ticker == tk for p in positions)",
@@ -1417,8 +1351,10 @@
   "funktion": "BotEngine._depot_frei",
   "vorher": "return False",
   "nachher": "pass",
-  "grund": "Der nächste Schritt scheitert an den fehlenden Positionen: kein Kauf, vorgemerkt ist noch nichts.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nr": 0,
+  "von": 3,
+  "grund": "Der nächste Schritt scheitert an den fehlenden Positionen, und _tick_swing fängt den Fehler ab: kein Kauf, vorgemerkt ist noch nichts.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -1478,13 +1414,9 @@
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._buy_inner",
   "vorher": "if pos is not None and pos.quantity - eigene > 1e-4:",
-  "nachher": [
-   "if pos is not None and pos.quantity + eigene > 1e-4:",
-   "if pos is not None and pos.quantity - eigene >= 1e-4:",
-   "if pos is not None:"
-  ],
-  "grund": "Mit 0 Stück geht es denselben Weg weiter: Die Historie wird noch einmal gefragt.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
+  "nachher": "if pos is not None and pos.quantity - eigene >= 1e-4:",
+  "grund": "Ein Unterschied nur bei genau 0,0001 Stück.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/bot_engine.py",
@@ -1494,17 +1426,10 @@
    "pass",
    "storniert = False"
   ],
-  "grund": "Die Historie wird noch einmal gefragt und sagt dasselbe: nichts gekauft.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._buy_inner",
-  "vorher": "break",
-  "nachher": "continue",
-  "grund": "Die Historie wird noch einmal gefragt und sagt dasselbe: nichts gekauft.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nr": 1,
+  "von": 2,
+  "grund": "Die Historie wird noch einmal gefragt und sagt dasselbe: nichts gekauft. Schweigt sie diesmal, bleibt gesperrt, und der nächste Durchlauf klärt es.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -1517,8 +1442,8 @@
    "if laut_historie is None or menge >= quantity * 0.999:",
    "if laut_historie is None:"
   ],
-  "grund": "Eine Order, die laut Historie ganz ausgeführt ist, wird zusätzlich noch einmal nachgesehen.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
+  "grund": "Steht die Order in der Historie, ist sie fertig, vom Rest kommt nichts mehr. Nachgesehen wird nur einmal mehr oder weniger.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/bot_engine.py",
@@ -1560,15 +1485,6 @@
  },
  {
   "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._vermerk_erledigt",
-  "vorher": "except Exception: ...",
-  "nachher": "except Exception: raise",
-  "grund": "Der zweite Versuch in _close_in_journal fängt den Fehler ab.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
   "funktion": "BotEngine._sell_fill_price",
   "vorher": "time.sleep(1.0)",
   "nachher": "pass",
@@ -1596,18 +1512,6 @@
   "vorher": "if not self._broker_stop_on(settings) or not stop or self._stop_event.is_set():",
   "nachher": "if not self._broker_stop_on(settings) or self._stop_event.is_set():",
   "grund": "Ohne Stop-Kurs legt sync selbst keinen Stop.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._broker_stop_sync",
-  "vorher": "fehlt = depot is not None and depot - eigene < menge * 0.999 and ticker not in self._stand",
-  "nachher": [
-   "fehlt = depot is not None and depot - eigene < menge * 0.999",
-   "fehlt = depot is not None and depot - eigene < menge * 0.999 and ticker in self._stand"
-  ],
-  "grund": "Der Stop im Markt wird später nachgezogen, bis dahin gilt der höhere Stop im Bot.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
@@ -1732,24 +1636,6 @@
  },
  {
   "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._stop_stornieren",
-  "vorher": "if zahlen and stop[\"qty\"] >= zahlen[2] - 1e-6 and not (frisch and zahlen[0] >= zahlen[1] - 1e-4):",
-  "nachher": "if zahlen and stop[\"qty\"] >= zahlen[2] - 1e-6 and not (frisch and zahlen[0] >= zahlen[1] - 0.0):",
-  "grund": "Gleiche Zahlen bleiben gleich.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._stop_stornieren",
-  "vorher": "if zahlen and stop[\"qty\"] >= zahlen[2] - 1e-6 and not (frisch and zahlen[0] >= zahlen[1] - 1e-4):",
-  "nachher": "if zahlen and stop[\"qty\"] >= zahlen[2] - 1e-6 and not (frisch and zahlen[0] >= zahlen[1] - 0.0002):",
-  "grund": "Ein Unterschied von 0,0001 bis 0,0002 Stück kommt nicht vor.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
   "funktion": "BotEngine._ausgang_unklar",
   "vorher": "return eigene > 0 and time.time() - max(self._gestartet, self._eigene_gespeichert()) < self.broker_stops.UNGEKLAERT_S",
   "nachher": "return eigene >= 0 and time.time() - max(self._gestartet, self._eigene_gespeichert()) < self.broker_stops.UNGEKLAERT_S",
@@ -1821,8 +1707,8 @@
   "funktion": "BotEngine._verkaufen",
   "vorher": "def _verkaufen(self, t212_ticker: str, quantity: float, eigene: float = 0.0, unklar: bool = False,",
   "nachher": "def _verkaufen(self, t212_ticker: str, quantity: float, eigene: float = 0.0, unklar: bool = True,",
-  "grund": "Alle Aufrufer geben den Wert an.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "grund": "Zwei Aufrufer geben den Wert an, beim dritten („Alles verkaufen“) wird er gleich überschrieben.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -1860,19 +1746,10 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._verkaufen",
-  "vorher": "if da < ganz * 0.999 and not alles and (self._abwarten(t212_ticker) or self._teil_fehlt.get(t212_ticker, 0) < self._FEHLT_DURCHLAEUFE):",
-  "nachher": "if da < ganz * 0.999 and not alles and (self._teil_fehlt.get(t212_ticker, 0) < self._FEHLT_DURCHLAEUFE):",
-  "grund": "Gezählt wird auch so zehn Durchläufe lang, erst danach geht der Rest raus.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._verkaufen",
   "vorher": "if da < ganz * 0.999 and not alles and (self._abwarten(t212_ticker)",
   "nachher": "if da <= ganz * 0.999 and not alles and (self._abwarten(t212_ticker)",
-  "grund": "Gezählt wird auch so zehn Durchläufe lang, erst danach geht der Rest raus.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
+  "grund": "Es müssten auf den Punkt genau 0,1 % der Stücke fehlen. Bei einer Position von 200 Euro geht es dann um 20 Cent.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/bot_engine.py",
@@ -1887,22 +1764,11 @@
   "funktion": "BotEngine._verkaufen",
   "vorher": "self.broker_stops.release(t212_ticker, quantity, mensch=not alles and (eigene > 0 or t212_ticker in self._fremd_zaehler))",
   "nachher": [
-   "self.broker_stops.release(t212_ticker, quantity, mensch=(eigene > 0 or t212_ticker in self._fremd_zaehler))",
    "self.broker_stops.release(t212_ticker, quantity, mensch=not alles and (eigene >= 0 or t212_ticker in self._fremd_zaehler))",
-   "self.broker_stops.release(t212_ticker, quantity, mensch=not alles or (eigene > 0 or t212_ticker in self._fremd_zaehler))",
    "self.broker_stops.release(t212_ticker, quantity, mensch=not alles)"
   ],
   "grund": "_adopt_open_stop fragt selbst nach, ob die Stücke des Menschen für seinen Stop reichen.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._verkaufen",
-  "vorher": "menge, rest = min(menge, round(da - eigene, 6)), 0.0",
-  "nachher": "menge, rest = (round(da - eigene, 6)), 0.0",
-  "grund": "Hier liegt schon weniger im Depot, als dem Bot gehört. Die kleinere der beiden Zahlen ist dann immer diese.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/bot_engine.py",
@@ -1924,32 +1790,39 @@
    "if lage == \"frei\" and not nur_klaeren and self._mensch_dabei(t212_ticker, settings):",
    "if lage == \"frei\" and not self.dry_run and self._mensch_dabei(t212_ticker, settings):"
   ],
-  "grund": "Beim Nachsehen bucht der Bot einen Verkauf dann höchstens eine Minute früher. Im Trockenlauf findet er nichts zu buchen.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "grund": "Beim Nachsehen bucht der Bot einen Verkauf dann höchstens eine Minute früher. Den Trockenlauf startet niemand, dort ginge es nur um einen Eintrag im Journal.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, Unterschiede angesehen und ohne Folgen"
  },
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._exit_position",
   "vorher": "return True",
-  "nachher": [
-   "pass",
-   "return False"
-  ],
-  "grund": "Der Trade ist da schon geschlossen.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nachher": "pass",
+  "grund": "Der Trade ist da schon geschlossen. Ohne das return folgt ein Fehler, den _swing_offene_verwalten nur protokolliert.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
+  "zufallsvergleich": "160 Abläufe, kein Unterschied"
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._exit_position",
+  "vorher": "return True",
+  "nachher": "return False",
+  "nr": 0,
+  "von": 2,
+  "grund": "Der Trade ist da schon geschlossen. Der Trend-Ausstieg gilt für ihn dann als nicht geprüft, das ist egal.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._exit_position",
   "vorher": "return False",
-  "nachher": [
-   "pass",
-   "return True"
-  ],
-  "grund": "Der Vermerk bleibt, der nächste Durchlauf klärt es.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nachher": "return True",
+  "nr": 8,
+  "von": 9,
+  "grund": "Verkauft ist da schon, nur das Journal war nicht beschreibbar. Der nächste Abgleich trägt es ein.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -1971,36 +1844,9 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._reconcile_journal",
-  "vorher": "if tk not in open_tickers or tk in depot:",
-  "nachher": "if tk in depot:",
-  "grund": "Der Zähler fängt von vorn an, sobald der Titel im Depot zu sehen ist.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._reconcile_journal",
-  "vorher": "zaehler.pop(tk)",
-  "nachher": "pass",
-  "grund": "Der nächste Abgleich, bei dem alles da ist, setzt den Zähler zurück.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._reconcile_journal",
   "vorher": "self._nicht_gebucht &= open_tickers",
   "nachher": "pass",
   "grund": "_close_in_journal räumt den Vermerk selbst weg.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._reconcile_journal",
-  "vorher": "self._verkauf_unklar.pop(tk)",
-  "nachher": "pass",
-  "grund": "Jeder Weg, einen Trade zu schließen, räumt seinen Vermerk selbst weg (_vermerk_erledigt). Diese Zeile ist nur ein zweites Netz.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
@@ -2016,12 +1862,9 @@
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._reconcile_journal",
   "vorher": "if tk in depot and tk not in eigene and vom_bot == abs(trade[\"quantity\"]) and self._split_buchen(trade, depot[tk], settings):",
-  "nachher": [
-   "if tk in depot and tk not in eigene and self._split_buchen(trade, depot[tk], settings):",
-   "if tk in depot and vom_bot == abs(trade[\"quantity\"]) and self._split_buchen(trade, depot[tk], settings):"
-  ],
-  "grund": "_split_buchen verlangt denselben Einsatz, und im Swing-Modus gibt es nur einen Trade je Titel.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nachher": "if tk in depot and tk not in eigene and self._split_buchen(trade, depot[tk], settings):",
+  "grund": "Im Swing-Modus gibt es nur einen Trade je Titel.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -2032,8 +1875,21 @@
    "break",
    "pass"
   ],
-  "grund": "Die übrigen Trades kommen eine Minute später dran, und zu diesem findet sich kein Verkauf.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nr": 0,
+  "von": 7,
+  "grund": "Nach einem gebuchten Aktiensplit: Die übrigen Trades kommen eine Minute später dran, und zu diesem findet sich kein Verkauf.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
+  "zufallsvergleich": "160 Abläufe, kein Unterschied"
+ },
+ {
+  "datei": "app/bot_engine.py",
+  "funktion": "BotEngine._reconcile_journal",
+  "vorher": "continue",
+  "nachher": "pass",
+  "nr": 3,
+  "von": 7,
+  "grund": "Solange etwas im Depot liegt, beginnt der Zähler in jedem Durchlauf von vorn. Fehlt danach alles, ist er höchstens einen Durchlauf weiter.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -2043,15 +1899,6 @@
   "nachher": "if fehlt < 1e-4:",
   "grund": "Genau ein Zehntausendstel Stück, das sind höchstens ein paar Cent.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._reconcile_journal",
-  "vorher": "self._teil_fehlt.pop(tk, None)",
-  "nachher": "pass",
-  "grund": "Zählt nur bei einem zweiten Vorfall im selben Trade: Er würde sofort gemeldet statt nach ein paar Minuten.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
   "datei": "app/bot_engine.py",
@@ -2083,12 +1930,9 @@
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._reconcile_journal",
   "vorher": "if not verkauf_laeuft and not (gebucht is not None and self._kauf_nachrechnen(trade, settings)):",
-  "nachher": [
-   "if not (gebucht is not None and self._kauf_nachrechnen(trade, settings)):",
-   "if not verkauf_laeuft and not (self._kauf_nachrechnen(trade, settings)):"
-  ],
-  "grund": "Fragt die Historie einmal öfter. Eine falsche Meldung gäbe es nur, wenn die Historie einen Verkauf zehn Minuten lang nicht zeigt.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nachher": "if not verkauf_laeuft and not (self._kauf_nachrechnen(trade, settings)):",
+  "grund": "Fragt die Historie nur einmal öfter.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, Unterschiede angesehen und ohne Folgen"
  },
  {
@@ -2120,13 +1964,9 @@
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._stop_liegt_noch",
   "vorher": "return any(isinstance(o, dict) and str(o.get(\"id\")) == str(rec[\"id\"]) for o in self.client.get_open_orders() or [])",
-  "nachher": [
-   "return any(isinstance(o, dict) for o in self.client.get_open_orders() or [])",
-   "return any(isinstance(o, dict) or str(o.get(\"id\")) == str(rec[\"id\"]) for o in self.client.get_open_orders() or [])",
-   "return any(str(o.get(\"id\")) == str(rec[\"id\"]) for o in self.client.get_open_orders() or [])"
-  ],
-  "grund": "Den gemerkten Stop vergisst _verify nach höchstens zehn Minuten, dann ist das Ergebnis wieder richtig.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nachher": "return any(str(o.get(\"id\")) == str(rec[\"id\"]) for o in self.client.get_open_orders() or [])",
+  "grund": "Trading 212 liefert nur Wörterbücher. Käme etwas anderes, hieße es „nicht abrufbar“, und dann gilt im Zweifel ja.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -2217,15 +2057,6 @@
  },
  {
   "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._handverkauf_buchen",
-  "vorher": "self._teil_fehlt.pop(tk, None)",
-  "nachher": "pass",
-  "grund": "Nur der Zähler für die Meldung, dass Stücke fehlen. Der nächste Abgleich setzt ihn zurück.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
   "funktion": "BotEngine._verkauf_aus_historie_buchen",
   "vorher": "return self._teil_buchen(trade, tk, ausgang.menge, kurs, reason, ausgang.order_id, settings, None, \"broker\") is not None",
   "nachher": "return self._teil_buchen(trade, tk, ausgang.menge, kurs, reason, ausgang.order_id, settings, None, \"broker\") is None",
@@ -2262,27 +2093,9 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._liquidate_positions",
-  "vorher": "letzter = max(trades, key=lambda t: t[\"entry_time\"])",
-  "nachher": "letzter = min(trades, key=lambda t: t[\"entry_time\"])",
-  "grund": "Zählt nur, wenn der Notverkauf des ETF-Modus abstürzt und der Bot zwischen zwei Käufen schon einmal genau dieselbe Stückzahl verkauft hat.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._liquidate_positions",
   "vorher": "if letzter[\"id\"] is None and gemerkt and stop_weg[0] == str(gemerkt[\"id\"]) and stop_weg[1]:",
   "nachher": "if letzter[\"id\"] is None and gemerkt and stop_weg[1]:",
   "grund": "Einen gemerkten Stop und einen älteren Vermerk zu demselben Titel gibt es nie zugleich.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._liquidate_positions",
-  "vorher": "if self._stop_hat_verkauft(ticker, da, eigene, menge - schon_weg, settings):",
-  "nachher": "if self._stop_hat_verkauft(ticker, da, eigene, menge + schon_weg, settings):",
-  "grund": "Zählt nur, wenn vorher schon ein Teil verkauft ist und danach auch noch der Stop verschwindet.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
@@ -2361,15 +2174,6 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._liquidate_positions",
-  "vorher": "fehlt = menge - schon_weg - gesendet - rest",
-  "nachher": "fehlt = menge + schon_weg - gesendet - rest",
-  "grund": "Mehr als offen ist trägt der Kill-Switch nie aus.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._liquidate_positions",
   "vorher": "if fehlt <= menge * 0.001:",
   "nachher": "if fehlt < menge * 0.001:",
   "grund": "Es müssten auf den Punkt genau 0,1 % der Stücke fehlen. Bei einer Position von 200 Euro geht es dann um 20 Cent.",
@@ -2426,24 +2230,6 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._liquidate_positions",
-  "vorher": "continue",
-  "nachher": "break",
-  "grund": "Der Rest ist auch für alle folgenden Trades 0.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._liquidate_positions",
-  "vorher": "trade[\"quantity\"], menge = abs(trade[\"quantity\"]) - stueck, menge - stueck",
-  "nachher": "trade[\"quantity\"], menge = abs(trade[\"quantity\"]) - stueck, menge + stueck",
-  "grund": "Zählt nur, wenn der Notverkauf des ETF-Modus abstürzt und die Order, die ihn ersetzt, nur zum Teil durchgeht.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._liquidate_positions",
   "vorher": "if offen > ganz * 0.001:",
   "nachher": "if offen >= ganz * 0.001:",
   "grund": "Es müssten auf den Punkt genau 0,1 % der Stücke fehlen. Bei einer Position von 200 Euro geht es dann um 20 Cent.",
@@ -2454,16 +2240,23 @@
   "funktion": "BotEngine._tick_swing",
   "vorher": "return",
   "nachher": "pass",
-  "grund": "Mit leerer Liste tut der Rest nichts.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
+  "nr": 1,
+  "von": 4,
+  "grund": "Ohne Titel tut der Rest nichts.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._tick_swing",
   "vorher": "break",
   "nachher": "continue",
+  "nr": [
+   0,
+   1
+  ],
+  "von": 2,
   "grund": "Die Bedingung gilt dann auch für alle folgenden Titel.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/bot_engine.py",
@@ -2683,8 +2476,15 @@
   "funktion": "BrokerStopGuard.sync",
   "vorher": "return \"skip\"",
   "nachher": "return None",
+  "nr": [
+   0,
+   2,
+   4,
+   5
+  ],
+  "von": 7,
   "grund": "Der Aufrufer unterscheidet nur „error“ und „placed“/„replaced“ von allem anderen.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -2719,15 +2519,6 @@
   "vorher": "raise",
   "nachher": "pass",
   "grund": "Danach fehlt das Ergebnis der Order, und dieser Fehler landet an derselben Stelle: „error“, kein zweiter Versuch.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/broker_stop.py",
-  "funktion": "BrokerStopGuard.sync",
-  "vorher": "self.verschwunden.pop(ticker, None)",
-  "nachher": "pass",
-  "grund": "Der alte Vermerk zählt nur, wenn auch der neue Stop verschwindet, und nach zehn Minuten gar nicht mehr.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
@@ -3763,8 +3554,13 @@
   "funktion": "EtfModus._kurs",
   "vorher": "if kurs <= 0:",
   "nachher": "if kurs <= 1:",
+  "nr": [
+   0,
+   1
+  ],
+  "von": 2,
   "grund": "Kurse oder Beträge unter 1 Euro gibt es hier nicht.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
@@ -3895,8 +3691,8 @@
   "funktion": "EtfModus._neue_absicht",
   "vorher": "journal = stueck - sum(x[\"ausgefuehrt\"][0] for x in fertig if x[\"art\"] == \"KAUF\")",
   "nachher": "journal = stueck - sum(x[\"ausgefuehrt\"][1] for x in fertig if x[\"art\"] == \"KAUF\")",
-  "grund": "Wirkt nur, wenn erst das Journal unlesbar ist und danach auch noch die Order-Historie ausfällt.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "grund": "Wirkt nur, wenn der Kill-Switch das Journal nicht lesen kann und danach auch noch die Order-Historie ausfällt. Dann meldet er den Verkauf als ungeklärt, statt ihn zu bestätigen.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
@@ -4625,20 +4421,19 @@
   "datei": "app/risk_manager.py",
   "funktion": "RiskManager.register_equity_snapshot",
   "vorher": "if current_equity <= 0 or (today == self._day and self._equity_at_day_start is not None):",
-  "nachher": [
-   "if current_equity < 0 or (today == self._day and self._equity_at_day_start is not None):",
-   "if current_equity <= 0 or (today == self._day):"
-  ],
+  "nachher": "if current_equity <= 0 or (today == self._day):",
   "grund": "Tag und Startwert werden immer zusammen gesetzt.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/risk_manager.py",
   "funktion": "RiskManager.register_equity_snapshot",
   "vorher": "return",
   "nachher": "pass",
+  "nr": 1,
+  "von": 2,
   "grund": "Schreibt dieselben Werte noch einmal in die Datei.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -4647,11 +4442,10 @@
   "vorher": "if self._equity_at_day_start is None or self._equity_at_day_start <= 0 or current_equity <= 0:",
   "nachher": [
    "if self._equity_at_day_start is None or current_equity <= 0:",
-   "if self._equity_at_day_start is None or self._equity_at_day_start < 0 or current_equity <= 0:",
-   "if self._equity_at_day_start is None or self._equity_at_day_start <= 0 or current_equity < 0:"
+   "if self._equity_at_day_start is None or self._equity_at_day_start < 0 or current_equity <= 0:"
   ],
   "grund": "Der Startwert ist nie 0: register_equity_snapshot nimmt nur Werte darüber.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/risk_manager.py",
@@ -4756,18 +4550,6 @@
  },
  {
   "datei": "app/trading212_client.py",
-  "funktion": "Trading212Client._request",
-  "vorher": "time.sleep(1.5 * (attempt + 1))",
-  "nachher": [
-   "pass",
-   "time.sleep(1.5 / (attempt + 1))"
-  ],
-  "grund": "Nur die Pause zwischen zwei Versuchen einer Abfrage.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/trading212_client.py",
   "funktion": "Trading212Client._uhr_vergleichen",
   "vorher": "except (KeyError, TypeError, ValueError):",
   "nachher": "except (KeyError, ValueError,):",
@@ -4792,38 +4574,6 @@
    "if self._instruments_cache is None:"
   ],
   "grund": "Fragt die Liste der Titel öfter oder seltener ab. Währung und Schrittweite ändern sich kaum.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/trading212_client.py",
-  "funktion": "Trading212Client.get_instrument_metadata",
-  "vorher": "except Trading212ApiError: ...",
-  "nachher": "except Trading212ApiError: raise",
-  "grund": "Ohne die Liste kauft der Bot in diesem Durchlauf so oder so nichts, nur die Meldung ist eine andere.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/trading212_client.py",
-  "funktion": "Trading212Client.get_instrument_metadata",
-  "vorher": "if self._instruments_cache is None:",
-  "nachher": "if self._instruments_cache is not None:",
-  "grund": "Ohne die Liste kauft der Bot in diesem Durchlauf so oder so nichts, nur die Meldung ist eine andere.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/trading212_client.py",
-  "funktion": "Trading212Client.get_instrument_metadata",
-  "vorher": "return None",
-  "nachher": "pass",
-  "grund": "Ohne die Liste kauft der Bot in diesem Durchlauf so oder so nichts, nur die Meldung ist eine andere.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/trading212_client.py",
-  "funktion": "Trading212Client.known_tickers",
-  "vorher": "return None",
-  "nachher": "pass",
-  "grund": "Ohne die Liste kauft der Bot in diesem Durchlauf so oder so nichts, nur die Meldung ist eine andere.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
  },
  {
@@ -4862,14 +4612,6 @@
   "grund": "Die Sicherungskopie liest niemand.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/trading212_client.py",
-  "funktion": "Trading212Client.get_min_trade_quantity",
-  "vorher": "wert = zahl((self.get_instrument_metadata(ticker) or {}).get(\"minTradeQuantity\"))",
-  "nachher": "wert = zahl((self.get_instrument_metadata(ticker) and {}).get(\"minTradeQuantity\"))",
-  "grund": "Das Feld minTradeQuantity schickt Trading 212 seit Dezember 2026 nicht mehr, es gelten die gelernten Stellen.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
  },
  {
   "datei": "app/trading212_client.py",

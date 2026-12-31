@@ -32,7 +32,7 @@ from typing import Callable, Optional
 
 from sim.mutation.mutanten import Mutant, baue, einstellungen_lesen
 
-ORDNER = ("app", "sim", "tests", "datahub", "server")       # was die Tests brauchen
+ORDNER = ("app", "sim", "tests", "datahub", "server", "gemeinsam")     # was die Tests brauchen
 NIE_KOPIEREN = ("__pycache__", "data", ".env*", "*.db", "*.log", "settings.local.json", ".git")
 # Schluessel und Pfade zu echten Daten: nicht an die Tests geben
 GEHEIM = ("T212_", "TWELVEDATA_", "ALPACA_", "DASHBOARD_", "ENABLE_LIVE_TRADING", "PUSH_", "KERZEN_")
@@ -55,7 +55,7 @@ class Ergebnis:
     durch: dict[str, str] = field(default_factory=dict)         # Kennung -> Test, der ihn erwischt hat
     tests: dict[str, float] = field(default_factory=dict)       # Test -> Sekunden Rechenzeit im Grundlauf
     fehlalarme: list[str] = field(default_factory=list)         # Tests, die ohne Fehler im Code rot waren
-    veraltet: list[dict] = field(default_factory=list)          # Eintraege in gleichwertig.json ohne Treffer
+    ungueltig: list[dict] = field(default_factory=list)         # Eintraege in gleichwertig.json, die nicht gelten, Grund in "problem"
     falsch: list[Mutant] = field(default_factory=list)          # laut gleichwertig.json egal, aber ein Test merkt es
     sekunden: float = 0.0
 
@@ -68,7 +68,7 @@ class Ergebnis:
 # ---------------------------------------------------------------------------
 # Kopien und Umgebung
 # ---------------------------------------------------------------------------
-def kopiere(wurzel: Path, ziel: Path) -> None:
+def kopiere(wurzel: Path, ziel: Path, git_ordner: Optional[Path] = None) -> None:
     if ziel.resolve() == wurzel.resolve():
         raise RuntimeError("Nie im echten Arbeitsordner mutieren")
     ziel.mkdir(parents=True)
@@ -77,13 +77,18 @@ def kopiere(wurzel: Path, ziel: Path) -> None:
         if (wurzel / name).is_dir():
             shutil.copytree(wurzel / name, ziel / name, ignore=ignorieren)
     for p in wurzel.iterdir():
-        if p.is_file() and p.suffix in (".py", ".json") and p.name != "settings.local.json":
+        # .env.example ist nur die Vorlage ohne Schluessel, test_uebung.py liest sie
+        if p.is_file() and (p.suffix in (".py", ".json") and p.name != "settings.local.json" or p.name == ".env.example"):
             shutil.copy2(p, ziel / p.name)
+    if git_ordner:
+        shutil.copytree(git_ordner, ziel / ".git")       # siehe eigenes_git()
 
 
 def eigenes_git(wurzel: Path, ordner: Path) -> Optional[Path]:
     """Kleines Git-Verzeichnis nur fuer die Kopien, mit settings.json aus dem letzten Commit (test_settings_split.py liest sie dort).
-    Das echte .git bekommen die Tests nie: Ein Test, der selbst etwas committet, wuerde sonst ins Projekt schreiben."""
+    Das echte .git bekommen die Tests nie: Ein Test, der selbst etwas committet, wuerde sonst ins Projekt schreiben.
+    Jede Kopie bekommt es als .git, so wie im Projekt. Ueber GIT_DIR ginge es auch, dann landete aber ein Test im falschen, der sich im
+    Temp-Ordner selbst eines anlegt (test_suche.py)."""
     r = subprocess.run(["git", "show", "HEAD:settings.json"], cwd=wurzel, capture_output=True)
     if r.returncode != 0:
         return None                                # kein Git-Projekt oder keine settings.json
@@ -95,15 +100,13 @@ def eigenes_git(wurzel: Path, ordner: Path) -> Optional[Path]:
     return ordner / ".git"
 
 
-def umgebung(git_ordner: Optional[Path] = None) -> dict[str, str]:
+def umgebung() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith((*GEHEIM, "GIT_"))}
     # Ohne diesen Schalter koennte Python eine alte uebersetzte Fassung (.pyc) statt des Mutanten laden.
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8", GIT_OPTIONAL_LOCKS="0")
     # numpy legt sonst je Prozess fuer jeden Kern einen Puffer an (850 statt 80 MB): Bei 24 Prozessen geht dem PC der Speicher aus.
     env.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
     env.pop("PYTHONPATH", None)
-    if git_ordner:
-        env["GIT_DIR"] = str(git_ordner)           # siehe eigenes_git()
     return env
 
 
@@ -119,7 +122,8 @@ def starte(kopie: Path, test: str, sekunden: float, env: dict, zeilen: Optional[
         flags = subprocess.CREATE_NO_WINDOW | (subprocess.BELOW_NORMAL_PRIORITY_CLASS if NIEDRIGE_PRIORITAET else 0)
     elif NIEDRIGE_PRIORITAET:
         befehl = ["nice", "-n", "10", *befehl]
-    temp = kopie / "temp"                      # eigener Temp-Ordner je Lauf: Viele Tests lassen dort Dateien liegen
+    # Eigener Temp-Ordner je Lauf: Viele Tests lassen dort Dateien liegen. Neben der Kopie, denn im Ordner des Bots darf der Replay-Test nichts schreiben
+    temp = kopie.with_name(f"{kopie.name}-temp")
     temp.mkdir(exist_ok=True)
     env = {**env, "TEMP": str(temp), "TMP": str(temp), "TMPDIR": str(temp)}
     try:
@@ -158,19 +162,32 @@ def alle_mutanten(wurzel: Path, ziele: dict, dateien: tuple = (), funktionen: tu
 
 
 def gleichwertige(mutanten: list[Mutant], liste: list[dict]) -> tuple[set[str], list[dict]]:
-    """Kennungen der Mutanten, die laut Liste nichts am Verhalten aendern, und Eintraege, die auf nichts mehr passen.
-    "nachher" ist eine Zeile, eine Liste von Zeilen oder "*" fuer jeden Fehler an dieser Stelle."""
+    """Kennungen der Mutanten, die laut Liste nichts am Verhalten aendern, und Eintraege, die nicht gelten (Grund in "problem").
+    "nachher" ist eine Zeile, eine Liste von Zeilen oder "*" fuer jeden Fehler an dieser Stelle.
+
+    Ein Eintrag gilt fuer eine Stelle. Steht dieselbe Zeile mehrmals in der Funktion, kann ein Fehler an der einen egal sein und an
+    der anderen Geld kosten. Dann sagt "nr", welche gemeint ist (Zahl oder Liste, von oben gezaehlt ab 0), und "von", wie viele es
+    gibt. Kommt spaeter eine gleiche Zeile dazu, stimmt "von" nicht mehr. Der Eintrag gilt dann nicht, bis jemand nachsieht."""
     treffer: set[str] = set()
-    veraltet = []
+    ungueltig = []
     da = {(m.datei, m.funktion) for m in mutanten}
     for e in [{**e, "nachher": n} for e in liste for n in (e["nachher"] if isinstance(e["nachher"], list) else [e["nachher"]])]:
-        passend = [m.kennung for m in mutanten
+        passend = [m for m in mutanten
                    if m.datei == e["datei"] and m.funktion == e["funktion"] and m.vorher == e["vorher"]
                    and e["nachher"] in ("*", m.nachher)]
-        treffer.update(passend)
-        if not passend and (e["datei"], e["funktion"]) in da:
-            veraltet.append(e)
-    return treffer, veraltet
+        nummern, von = e.get("nr", 0), e.get("von", 1)
+        nummern = nummern if isinstance(nummern, list) else [nummern]
+        anders = {m.gleiche for m in passend} - {von}
+        if not passend:
+            if (e["datei"], e["funktion"]) in da:
+                ungueltig.append({**e, "problem": "passt auf keine Stelle mehr"})
+        elif anders:
+            ungueltig.append({**e, "problem": f"die Stelle gibt es {max(anders)}-mal, laut Eintrag {von}-mal (siehe nr und von)"})
+        elif not nummern or not all(0 <= nr < von for nr in nummern):
+            ungueltig.append({**e, "problem": f"nr {e.get('nr')} gibt es nicht, möglich ist 0 bis {von - 1}"})
+        else:
+            treffer.update(m.kennung for m in passend if m.nr in nummern)
+    return treffer, ungueltig
 
 
 # ---------------------------------------------------------------------------
@@ -184,14 +201,14 @@ def pruefe(wurzel: Path, mutanten: list[Mutant], tests: list[str], prozesse: int
     start = time.time()
     erg = Ergebnis(mutanten)
     prozesse = max(1, min(prozesse, MAX_PROZESSE))
-    egal, erg.veraltet = gleichwertige(mutanten, gleichwertig or [])
+    egal, erg.ungueltig = gleichwertige(mutanten, gleichwertig or [])
     dateien = sorted({m.datei for m in mutanten})
     original = {d: (wurzel / d).read_bytes() for d in dateien}
     with tempfile.TemporaryDirectory(prefix="mutation-", ignore_cleanup_errors=True) as tmp:
-        env = umgebung(eigenes_git(wurzel, Path(tmp) / "git"))
+        env, git_ordner = umgebung(), eigenes_git(wurzel, Path(tmp) / "git")
         kopien: queue.Queue = queue.Queue()
         for i in range(prozesse):
-            kopiere(wurzel, Path(tmp) / f"k{i}")
+            kopiere(wurzel, Path(tmp) / f"k{i}", git_ordner)
             kopien.put(Path(tmp) / f"k{i}")
 
         def mit_kopie(arbeit, *a):

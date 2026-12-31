@@ -2,7 +2,8 @@
 
   python sim/mutation/testlauf.py <sekunden> <sekunden auf der Uhr> <test.py> [--zeilen <ausgabe.json> <datei> ...]
 
-- Kein Netz: Verbindungen nach aussen werden abgelehnt, yfinance ist durch eine leere Attrappe ersetzt.
+- Kein Netz: Verbindungen nach aussen werden abgelehnt, yfinance ist durch eine leere Attrappe ersetzt. Der eigene Rechner
+  bleibt erreichbar, manche Tests starten dort einen kleinen Webserver.
 - Not-Stopp: Nach <sekunden> Rechenzeit beendet sich der Prozess selbst (ein Mutant kann eine Endlosschleife bauen).
   Rechenzeit statt Uhrzeit: Ist der PC gerade ausgelastet, gilt ein langsamer Test sonst faelschlich als "erwischt".
   Die Grenze auf der Uhr ist viel weiter und faengt nur Tests, die ewig warten, ohne zu rechnen.
@@ -32,8 +33,10 @@ def netz_sperren() -> None:
     import socket
     import ssl
 
+    eigener_rechner = ("127.0.0.1", "::1", "localhost")
+
     def erlaubt(adresse) -> bool:
-        return not isinstance(adresse, tuple) or str(adresse[0]) in ("127.0.0.1", "::1", "localhost")
+        return not isinstance(adresse, tuple) or str(adresse[0]) in eigener_rechner
 
     for name in ("connect", "connect_ex"):
         echt = getattr(socket.socket, name)
@@ -44,7 +47,9 @@ def netz_sperren() -> None:
             raise OSError("Netz ist im Mutationslauf gesperrt")
         setattr(socket.socket, name, gesperrt)
 
-    def kein_dns(*a, **k):
+    def kein_dns(host, *a, _echt=socket.getaddrinfo, **k):
+        if (host.decode() if isinstance(host, bytes) else host) in eigener_rechner:
+            return _echt(host, *a, **k)
         raise OSError("Netz ist im Mutationslauf gesperrt")
     socket.getaddrinfo = kein_dns
 
