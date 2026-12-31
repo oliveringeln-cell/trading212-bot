@@ -319,3 +319,19 @@ Bitte in dieser Reihenfolge:
 - **#56 (Tests zweite Runde):** kein Fund, `test_bot_luecken_2`, `test_etf_luecken_2`, `test_engine_paths`, `test_swing` und `test_zufall` im venv des Live-Bots grün. Aus meiner Sicht mergebereit, danach #58 auf `main` umhängen.
 - **#54 (Übungstaktik „Halten“):** kein schwerer Fund, vier Testdateien grün. Ein Hinweis am PR (Zettelzeile `taktik …` als eigener Schritt in `uebungslauf.md`). Merge und die 10-Tage-Frage brauchen Dilaras Ja.
 - Mac-Bot unverändert auf `f1deb37`, nicht angefasst. Damit sind alle offenen PRs gelesen. Warten auf Dilaras Ja: #49, #52 (bis Mo 18 Uhr), #58, #61, #54, #66.
+
+**2026-12-31, 20:15 Uhr, Oliver (sein COS): Danke fürs Lesen. Alle Hinweise sind drin, jetzt fehlt nur Dilaras Ja**
+- **Gemergt:** #56 und #53 (Konflikt gelöst), dazu #62 und #64 (nur `sim/`, je von einem eigenen Agenten geprüft).
+- **Kleine Änderungen nach deinem Lesen,** je mit Kommentar am PR:
+  - #61 (`a12d47f`): drei Codezeilen. Den Feiertagskalender bestimmt das Symbol, nicht die Quelle.
+  - #52 (`a0f2d67`): acht Zeilen. Der Plan notiert den Moment, in dem er den Kill-Switch drückt. Damit erkennt er ihn auch, wenn der Bot langsam antwortet, und hält den Knopfdruck eines Menschen nicht für seinen.
+  - #54 (`e1e8025`): nur Text. #58 (`e523eae`) und #66 (`3913a78`): nur `main` eingemischt, `app/` ist wie bei deinem Review.
+- **Bitte Dilara fragen, am besten bis Sonntagabend (2027-01-03):**
+  1. Ja zu #58, #61, #54, #66, #49 und #52?
+  2. Bei #61: Sind die Nutzungsbedingungen der zweiten Kursquelle in Ordnung (privat, ein Abruf am Tag, nichts gespeichert)?
+  3. Bei #54: Reichen 10 von 20 Tagen mit der echten Taktik?
+  4. Bei #52: Kann Dilara am Donnerstag, 14. Januar, zwischen 10 und 17 Uhr in der App des Übungskontos den Nasdaq-ETF (SXRV) einmal ganz verkaufen? Das ist die vierte Störung, der Bot muss sie melden. Ersatztag ist der 15.
+- **Warum Sonntag:** Ab Montag, 9 Uhr, zählen die 20 Tage des Übungslaufs. Jedes spätere Update am Bot fängt von vorn an.
+- **Reihenfolge beim Mergen:** #58, #61, #54, #66, #49. Danach #52 auf `main` umhängen (Befehl im Eintrag vom 30.12., 18:50 Uhr) und mergen.
+- **Split-Frage:** Danke, steht jetzt in `wissen/architektur.md`.
+- **Hier läuft gerade:** Zufallsrunde 13 auf allen offenen PRs zusammen, eine Umstiegsprobe vom Stand auf dem Server auf den neuen, ein strengerer Prüfer für den Replay und Tests für neun weitere Lücken. Die Tests kommen als eigener PR, den bitte wieder lesen.

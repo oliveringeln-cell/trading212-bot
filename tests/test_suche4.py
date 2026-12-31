@@ -24,7 +24,7 @@ from sim.suche.daten import Reihe, datum, kalender, tag
 from sim.suche.welten import Korb
 
 assert "app.trading212_client" not in sys.modules
-siegel.ORDNER, siegel._committet = TMP / "siegel", lambda p: True            # eigener Ordner: Das echte Siegel im Repo geht die Tests nichts an
+siegel.ORDNER, siegel._committet, siegel._auf_github = TMP / "siegel", lambda p: True, lambda p: True      # eigener Ordner: Das echte Siegel im Repo geht die Tests nichts an
 J = suche.lade_familie("branchen_rotation")
 ALLE = [t for r in J.raeume for t in mu.raster(r)]
 TEIL = ALLE if GRUENDLICH else ALLE[::7]                                    # schnell: 13 der 90 Varianten, jeder Wert jeder Einstellung kommt vor
