@@ -336,6 +336,17 @@ def test_19_split_nachdem_der_mensch_seine_eigenen_verkauft_hat():
     print("OK 19: ein alter Verkauf eines Menschen verdeckt keinen Aktiensplit")
 
 
+def test_20_das_depot_hinkt_nach_und_es_sieht_aus_wie_ein_split():
+    """Wie 17, aber das Depot zeigt Handel erst 90 Sekunden spaeter. In dieser Zeit passt es noch zum Journal, obwohl der Mensch die 5 Stueck des Bots schon verkauft und
+    3,125 eigene gekauft hat. Der Bot sieht deshalb auch nach, was kurz davor gehandelt wurde, und haelt die 3,125 nicht fuer seine"""
+    w = halten(); w.tick(3)
+    w.b.depot_nach = 90.0
+    Boerse.kurs = 160.0; mensch(w, -5.0); mensch(w, 3.125); Uhr.weiter(5)
+    w.tick(8)
+    assert not meldung("Aktiensplit") and w.verkauft() == [(5.0, 160.0)] and w.journal == 0 and w.sperre.exists(), (w.journal, w.verkauft(), MELDUNGEN)
+    print("OK 20: das Depot hinkt nach -> kein Split")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()

@@ -2299,7 +2299,8 @@ def nach_split(**mehr):
 
 def test_122_von_hand_verkauft_bis_auf_einen_rest():
     """Wie 121, aber ein Mensch verkauft die 0,82 in der App. Der Trade ist damit zu. Frueher verwaltete der Bot die uebrigen 0,005 weiter: Er versuchte jede Minute, sie zu
-    verkaufen oder einen Stop dafuer zu setzen, und Trading 212 lehnte jedes Mal ab"""
+    verkaufen oder einen Stop dafuer zu setzen, und Trading 212 lehnte jedes Mal ab. Weiss der Bot nicht, wie viele Stellen erlaubt sind, versucht er es aber: Hier sind
+    es drei, und die 0,005 gehen raus"""
     b, e = nach_split()
     b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
     mensch(b, -0.82)
@@ -2307,6 +2308,14 @@ def test_122_von_hand_verkauft_bis_auf_einen_rest():
     minuten(e, 12)
     assert trade(e, AAA) is None and [(round(t["quantity"], 6), t["exit_price"]) for t in geschlossen(e)] == [(0.825, 66.67)], (geschlossen(e), MELDUNGEN)
     assert not b.gesendet and gemeldet("unbekannte Stücke") == 1 and gemeldet("von Hand verkauft") == 1 and not gemeldet("klappt nicht"), (b.gesendet, MELDUNGEN)
+
+    b, e = nach_split()
+    b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+    mensch(b, -0.82)
+    e.client._stellen.clear()
+    b.titel[AAA].update(schritt=0.001, kurs=55.0)                # unter dem Stop, der Bot will verkaufen
+    minuten(e, 12)
+    assert trade(e, AAA) is None and not b.menge(AAA) and not gemeldet("unbekannte Stücke"), (b.depot, geschlossen(e), MELDUNGEN)
 
 
 def test_123_ein_rest_steht_noch_im_journal():
@@ -2326,6 +2335,9 @@ def test_123_ein_rest_steht_noch_im_journal():
         versuche = [k["quantity"] for art, k in b.gesendet if art == "market"]
         assert trade(e, AAA) is None and len(versuche) <= 2 and not gemeldet("klappt nicht"), (liegt, b.gesendet, geschlossen(e), MELDUNGEN)
         assert nah(b.menge(AAA), 0.005) and gemeldet("unbekannte Stücke") == 1, (liegt, b.depot, MELDUNGEN)
+        if liegt == 0.005:
+            grund = geschlossen(e)[-1]["exit_reason"]
+            assert "0.005 Stück sind zu wenig für eine Order und liegen noch im Depot" in grund and "bereits geschlossen" not in grund, grund
 
 
 def test_124_kill_switch_nennt_den_rest():
@@ -2335,6 +2347,25 @@ def test_124_kill_switch_nennt_den_rest():
     r = e.kill()
     assert r["closed_positions"] == [AAA] and nah(b.menge(AAA), 0.005) and trade(e, AAA) is None, (r, b.depot)
     assert len(r["errors"]) == 1 and "0.005 Stück liegen noch im Depot" in r["errors"][0], r
+    for eigene, liegt in ((0.0, 0.82), (5.0, 5.825)):            # der Rest ist gar nicht mehr da. Oder er liegt neben 5 eigenen des Menschen, und die bleiben liegen
+        b, e = nach_split()
+        b.depot[AAA] = [liegt, 66.67]
+        eintragen(e, {AAA: eigene} if eigene else {})
+        r = e.kill()
+        rest = liegt - eigene - 0.82
+        assert r["closed_positions"] == [AAA] and nah(b.menge(AAA), eigene + rest) and trade(e, AAA) is None, (eigene, r, b.depot)
+        assert ["0.005 Stück liegen noch im Depot" in x for x in r["errors"]] == ([True] if eigene else []), (eigene, r)
+
+
+def test_125_welche_reste_keine_order_verkaufen_kann():
+    """Der Bot haelt einen Rest nur fuer unverkaeuflich, wenn die erlaubten Stellen feststehen: gemessen (AAPL: vier) oder aus einer Ablehnung gelernt. Sonst lohnt ein Versuch"""
+    b, e = nach_split()
+    c = e.client
+    c._stellen.clear()
+    assert c.unverkaeuflich("AAPL_US_EQ", 0.00009) and c.unverkaeuflich("AAPL_US_EQ", -0.00009) and not c.unverkaeuflich("AAPL_US_EQ", 0.0001)
+    assert not c.unverkaeuflich(AAA, 0.00009)
+    c._stellen[AAA] = 0
+    assert c.unverkaeuflich(AAA, 0.9) and not c.unverkaeuflich(AAA, 1.0) and not c.unverkaeuflich(AAA, -1.5)
 
 
 if __name__ == "__main__":
