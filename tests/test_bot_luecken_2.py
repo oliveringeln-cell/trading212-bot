@@ -13,7 +13,7 @@ from email.utils import format_datetime
 from types import SimpleNamespace
 
 import httpx
-from bot_hilfen import MELDUNGEN, S, UHR, Broker, Kurse, alle, be, bot, fehler, gemeldet, geschlossen, kaufe, kaufsignal, kerzen, nah, trade
+from bot_hilfen import MELDUNGEN, S, UHR, Broker, Kurse, alle, be, bot, fehler, frisch, gemeldet, geschlossen, kaufe, kaufsignal, kerzen, nah, trade
 from test_bot_luecken import AAA, DEPOT, ETF, beide, depot_hinkt, eintragen, mensch, minuten, position, verkauft, verschwindet
 from test_bot_stop import BRUCH, trend_position
 
@@ -1080,7 +1080,7 @@ def test_56_etf_modus_und_eine_alte_swing_position():
     wenn ein Kaufsignal da ist. Im Swing-Modus haette er gekauft"""
     for modus in ("swing", "etf"):
         x = kaufsignal({"strategy_mode": modus, "swing_max_open_positions": 3})
-        x.e._etf_modus = lambda: SimpleNamespace(tick=lambda *a: None, unterwegs=lambda: [], gemerkter_bestand=dict, offene_order_text=list)
+        x.e._etf_modus = lambda: SimpleNamespace(tick=lambda *a: None, freigabe_merken=lambda *a: None, unterwegs=lambda: [], gemerkter_bestand=dict, offene_order_text=list)
         kaufe(x.e, x.b, CCC, 1.0, 100.0, 95.0)
         minuten(x.e, 1, x.st)
         assert len(x.b.kaeufe()) == (1 if modus == "swing" else 0) and trade(x.e, CCC), (modus, x.b.kaeufe())
@@ -1987,6 +1987,385 @@ def test_103_absturz_nach_dem_eintrag_eines_teilverkaufs():
     b.titel[AAA]["kurs"] = 94.9
     minuten(bot(b, ordner=e.ordner), 1)
     assert verkauft(b) == [0.8] and not b.depot and sorted(t["quantity"] for t in geschlossen(e)) == [0.8, 1.2], (verkauft(b), b.depot, geschlossen(e))
+
+
+
+# ================================================================ Der Stop hat verkauft, und im Depot fehlt trotzdem nichts
+def stop_hat_verkauft(menschen: float):
+    """Der Bot haelt 2 Aktien, ein Mensch `menschen` desselben Titels, nicht eingetragen. Der Kurs rutscht kurz ab, der Stop im Markt verkauft die 2 des Bots.
+    Im selben Moment will auch der Bot verkaufen. Beim Storno heisst es, den Stop gibt es nicht mehr, und die Order-Historie zeigt den Verkauf erst nach 4
+    Sekunden. Eine Minute spaeter steht der Kurs wieder ueber dem Stop"""
+    frisch()
+    b, e = position(2.0)
+    b.depot[AAA][0] += menschen
+    minuten(e, 12)
+    b.historie_nach_s = 4.0
+    b.kurs(AAA, 94.5)
+    e._tick(S)
+    b.titel[AAA]["kurs"] = 96.0
+    UHR.vor(minutes=1)
+    assert trade(e, AAA) and AAA in e.broker_stops.verschwunden and not b.stops(AAA)
+    return b, e
+
+
+def test_105_kein_neuer_stop_auf_aktien_eines_menschen():
+    """Sein Stop hat verkauft, im Depot liegen aber noch 2 oder 3 Aktien eines Menschen. Eine Minute spaeter zeigt die Order-Historie den Verkauf, und der
+    Trade ist zu, mit dem echten Kurs. Frueher sah der Bot nicht nach, denn es fehlte ja nichts. Nach zehn Minuten setzte er einen neuen Stop, und der
+    verkaufte beim naechsten Rutsch die Aktien des Menschen"""
+    for menschen in (2.0, 3.0):
+        b, e = stop_hat_verkauft(menschen)
+        minuten(e, 1)
+        assert trade(e, AAA) is None and [(t["quantity"], t["exit_price"], t["exit_price_source"]) for t in geschlossen(e)] == [(2.0, 94.5, "broker")], geschlossen(e)
+        assert geschlossen(e)[0]["exit_reason"].startswith("Stop-Loss im Markt ausgelöst"), geschlossen(e)
+        minuten(e, 15)
+        assert not b.stops(AAA), b.stops(AAA)
+        b.kurs(AAA, 90.0)
+        minuten(e, 3)
+        assert b.menge(AAA) == menschen and not verkauft(b), (b.depot, verkauft(b))
+
+
+def test_106_stop_hat_verkauft_und_der_kurs_ist_wieder_oben():
+    """Wie eben, nur steht der Kurs beim naechsten Durchlauf schon wieder ueber dem Stop, der Bot will also gar nicht verkaufen. Alle fuenf Minuten sieht er nach
+    seinem Stop, danach ist der Trade zu. Frueher blieb er offen und belegte den einzigen Platz, bis der Kurs wieder fiel"""
+    b, e = position(2.0)
+    b.depot[AAA][0] += 2.0
+    minuten(e, 12)
+    b.kurs(AAA, 94.5)
+    b.titel[AAA]["kurs"] = 96.0
+    minuten(e, 7)
+    assert trade(e, AAA) is None and geschlossen(e)[0]["exit_price"] == 94.5 and b.menge(AAA) == 2.0 and not b.stops(AAA), (geschlossen(e), b.depot)
+
+
+def test_107_stop_hat_nur_einen_teil_verkauft():
+    """Der Stop verkauft nur 1,2 von 2 Aktien, den Rest der Order verwirft Trading 212. Daneben liegen 3 eines Menschen, nicht eingetragen, es fehlt also nichts.
+    Ausgetragen werden genau die 1,2. Die uebrigen 0,8 bekommen einen neuen Stop, sobald sich das Depot zehn Minuten nicht geaendert hat"""
+    b, e = position(2.0)
+    b.depot[AAA][0] += 3.0
+    minuten(e, 12)
+    b._fuehre_aus(b.stops(AAA)[0], 94.72, 0.6)
+    minuten(e, 16)
+    assert nah(trade(e, AAA)["quantity"], 0.8) and [t["quantity"] for t in geschlossen(e)] == [1.2], (dict(trade(e, AAA)), geschlossen(e))
+    assert [o["quantity"] for o in b.stops(AAA)] == [-0.8] and not verkauft(b), b.stops(AAA)
+
+
+def test_108_stornierter_stop_ist_kein_verkauf():
+    """Ein Mensch hat in der App den Stop des Bots storniert, er selbst haelt 2 Aktien desselben Titels. In der Order-Historie steht „storniert“. Der Trade bleibt
+    offen und bekommt einen neuen Stop. Gaelte der alte als ausgeloest, blieben die 2 des Bots ohne Schutz liegen"""
+    b, e = position(2.0)
+    b.depot[AAA][0] += 2.0
+    minuten(e, 1)
+    stop = b.stops(AAA)[0]
+    stop.update(status="CANCELLED", um=UHR.jetzt)
+    e.broker_stops.cancel(AAA)                                  # der Bot wollte gerade verkaufen: „gibt es nicht mehr“
+    assert e.broker_stops.verschwunden[AAA][0] == str(stop["id"])
+    minuten(e, 12)
+    assert trade(e, AAA)["quantity"] == 2.0 and [o["quantity"] for o in b.stops(AAA)] == [-2.0] and not verkauft(b), (geschlossen(e), b.stops(AAA))
+
+
+def test_109_stop_hat_verkauft_und_die_historie_schweigt():
+    """Wie bei 105, nur antwortet die Order-Historie fuenf Minuten lang nicht. So lange bleibt der Trade offen, und es kommt kein neuer Stop. Sobald sie antwortet,
+    traegt der Bot den Verkauf ein"""
+    b, e = stop_hat_verkauft(2.0)
+    b.stoere("GET", HISTORIE, 500, mal=999)
+    minuten(e, 5)
+    assert trade(e, AAA) and not b.stops(AAA) and not geschlossen(e)
+    b.stoerungen.clear()
+    minuten(e, 1)
+    assert trade(e, AAA) is None and geschlossen(e)[0]["exit_price"] == 94.5 and b.menge(AAA) == 2.0, geschlossen(e)
+
+
+def test_110_der_stop_eines_frueheren_trades():
+    """Der Stop hat verkauft, und das steht im Journal. Danach kauft der Bot dieselbe Aktie wieder. Aus dem alten Stop darf er nicht schliessen, auch der neue
+    Trade sei schon verkauft: Sonst laege die Aktie ohne Stop und ohne Eintrag im Depot"""
+    b, e = stop_hat_verkauft(2.0)
+    alter_stop = e.broker_stops.verschwunden[AAA][0]
+    minuten(e, 1)
+    assert geschlossen(e)[0]["t212_exit_order_id"] == alter_stop
+    b.titel[AAA]["kurs"] = 100.0
+    kaufe(e, b, AAA, 1.0, 100.0, 95.0)
+    e.broker_stops.unklar_merken(AAA, alter_stop)
+    minuten(e, 12)
+    assert trade(e, AAA)["quantity"] == 1.0 and len(geschlossen(e)) == 1 and [o["quantity"] for o in b.stops(AAA)] == [-1.0], (geschlossen(e), b.stops(AAA))
+
+
+def test_111_kill_switch_waehrend_der_bot_nach_dem_stop_sieht():
+    """Der Stop hat verkauft. Waehrend der Bot in der Order-Historie nachsieht, drueckt jemand den Kill-Switch. Ab da traegt nur noch der ein: Sonst hielte er die
+    Order fuer eine fremde und verkaufte die 2 Aktien des Menschen"""
+    b, e = stop_hat_verkauft(2.0)
+    kurz_davor(e.client, "get_order_history", e._stop_event.set)
+    e._tick(S)
+    assert trade(e, AAA) and not geschlossen(e), geschlossen(e)
+    r = e.kill()
+    assert not verkauft(b) and b.menge(AAA) == 2.0 and trade(e, AAA) is None and geschlossen(e)[0]["exit_price"] == 94.5, (r, b.depot, geschlossen(e))
+
+
+# ================================================================ Kleine Aktiensplits
+def test_112_auch_kleine_aktiensplits():
+    """Aus 0,55 Aktien werden bei einem Split 3 zu 2 genau 0,825. Der Rechner macht daraus aber den Faktor 1,4999999999999998, und das war dem Bot zu wenig. Auch 5
+    zu 4, 4 zu 3, 6 zu 5, 11 zu 10 und das Zusammenlegen sind Splits: Journal und Stop ziehen mit, verkauft wird nichts. Sonst laege der Kurs unter dem
+    alten Stop, der Bot verkaufte die alte Stueckzahl, und der Rest bliebe ohne Stop liegen. Der Einstand bei Trading 212 darf dabei etwas anders sein als der
+    im Journal, hier bis 1,5 %"""
+    assert 0.825 / 0.55 < 1.5
+    for menge, neu, alt, mal in ((0.55, 3, 2, 1), (2.0, 5, 4, 1.015), (3.0, 4, 3, 1), (2.0, 6, 5, 1.015), (2.0, 11, 10, 1.015), (3.0, 2, 3, 1), (2.0, 4, 5, 0.985)):
+        frisch()
+        b, e = position(menge)
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        danach, kurs = round(menge * neu / alt, 6), round(100.0 * alt / neu, 2)
+        b.depot[AAA], b.titel[AAA]["kurs"] = [danach, kurs * mal], kurs
+        minuten(e, 3)
+        t = trade(e, AAA)
+        assert t and nah(t["quantity"], danach) and nah(t["stop_loss"], 95.0 * alt / neu) and not verkauft(b), (neu, alt, t, verkauft(b))
+        assert [int(danach * 100 + 1e-6) / 100] == [-o["quantity"] for o in b.stops(AAA)], (neu, alt, b.stops(AAA))      # Trading 212 nimmt zwei Stellen
+        assert gemeldet("Aktiensplit") == 1 and not gemeldet("fehlen"), (neu, alt, MELDUNGEN)
+
+
+def test_113_kauf_und_verkauf_von_hand_sind_kein_aktiensplit():
+    """Ein Mensch kauft in der App einen kleinen oder groesseren Teil dazu, auch weit unter dem Einstand, oder er verkauft einen Teil. Dabei aendert sich der
+    eingesetzte Betrag, also ist es kein Split: Das Journal bleibt bei 2. Sonst hielte der Bot die Aktien des Menschen fuer seine und verkaufte sie mit. Zuletzt
+    ein Split 10 zu 1, und am selben Tag kauft der Mensch 10 Stueck zu 10: Auch die gehoeren nicht dem Bot"""
+    for dazu, zu in ((0.2, 100.0), (0.2, 45.0), (0.5, 60.0), (1.2, 60.0), (2.0, 80.0), (-0.2, 100.0), (-0.5, 100.0), (-1.0, 100.0), (28.0, 100.0 / 28)):
+        frisch()
+        b, e = position(2.0)
+        b.depot[AAA] = [2.0 + dazu, (200.0 + dazu * zu) / (2.0 + dazu) if dazu > 0 else 100.0]
+        minuten(e, 3)
+        assert trade(e, AAA)["quantity"] == 2.0 and not gemeldet("Aktiensplit") and not verkauft(b), (dazu, zu, dict(trade(e, AAA)), MELDUNGEN)
+
+
+def test_114_kleiner_aktiensplit_und_danach_fehlt_ein_stueck():
+    """Wie bei 77, nur mit kleinen Splits: Aus 2 Aktien werden 2,5, 2,4 oder 2,2. Danach fehlen im Depot 0,3, niemand weiss warum. In der Historie steht der Kauf noch mit
+    2 Stueck zu 100. Daraus darf der Bot nicht schliessen, dass er nur 2 gekauft hat"""
+    for neu, alt in ((5, 4), (6, 5), (11, 10)):
+        frisch()
+        b, e = position(2.0)
+        assert b._neue_order("MARKET", {"ticker": AAA, "quantity": 2.0}).status_code == 200
+        b.orders[-1]["id"] = int(trade(e, AAA)["t212_entry_order_id"])      # so steht der Kauf des Bots in der Historie
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        danach, kurs = round(2.0 * neu / alt, 6), round(100.0 * alt / neu, 2)
+        b.depot[AAA], b.titel[AAA]["kurs"] = [danach, kurs], kurs
+        minuten(e, 1)
+        assert nah(trade(e, AAA)["quantity"], danach), (neu, alt, dict(trade(e, AAA)))
+        b.depot[AAA][0] = round(danach - 0.3, 6)
+        minuten(e, 12)
+        assert nah(trade(e, AAA)["quantity"], danach) and not gemeldet("berichtigt") and gemeldet("davon fehlen im Depot 0.3") == 1, (neu, alt, dict(trade(e, AAA)), MELDUNGEN)
+
+
+def test_115_kauf_von_hand_gleich_nach_dem_stop_ist_kein_aktiensplit():
+    """Der Stop verkauft die 2 Aktien des Bots, oder ein Mensch verkauft sie in der App. Bevor der Bot es merkt, kauft der Mensch 2,2 oder 1,8 davon fuer fast
+    denselben Betrag, den der Bot eingesetzt hatte. Im Depot sieht das aus wie ein kleiner Split. In der Order-Historie stehen aber ein Verkauf und ein Kauf,
+    also war es keiner: Der Trade ist zu, und was im Depot liegt, gehoert dem Menschen. Sonst hielte der Bot einen Teil davon fuer seinen und setzte einen Stop
+    darauf (Zufallsrunde 11, Saat 23000275)"""
+    for stop, menge, zu in ((True, 2.2, 90.0), (True, 1.8, 111.0), (False, 2.2, 91.0), (False, 1.8, 110.5)):
+        frisch()
+        b, e = position(2.0)
+        b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": "API" if o["type"] == "STOP" else "IOS"}
+        minuten(e, 1)
+        if stop:
+            b.kurs(AAA, 94.5)
+        else:
+            for o in b.stops(AAA):
+                o.update(status="CANCELLED", um=UHR.jetzt)
+            assert b._neue_order("MARKET", {"ticker": AAA, "quantity": -2.0}).status_code == 200
+        b.titel[AAA]["kurs"] = zu
+        UHR.vor(seconds=5)
+        assert b._neue_order("MARKET", {"ticker": AAA, "quantity": menge}).status_code == 200 and b.menge(AAA) == menge
+        minuten(e, 30)
+        assert not gemeldet("Aktiensplit") and trade(e, AAA) is None, (stop, menge, MELDUNGEN)
+        assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 94.5 if stop else 100.0)], (stop, menge, geschlossen(e))
+        assert b.menge(AAA) == menge and not b.stops(AAA) and not verkauft(b), (stop, menge, b.depot, b.stops(AAA))
+
+
+def test_116_aktiensplit_waehrend_die_historie_schweigt():
+    """Aus 2 Aktien zu 100 werden 2,2 zu 90,91. Der Bot fragt in der Order-Historie nach, ob nur gehandelt wurde, und die antwortet nicht. Dann gilt es trotzdem als
+    Split: Bliebe es beim alten Stop von 95, verkaufte er sofort"""
+    b, e = position(2.0)
+    for o in b.stops(AAA):
+        o.update(status="CANCELLED", um=UHR.jetzt)
+    b.depot[AAA], b.titel[AAA]["kurs"] = [2.2, 90.91], 90.91
+    b.stoere("GET", HISTORIE, 500, mal=999)
+    minuten(e, 3)
+    assert nah(trade(e, AAA)["quantity"], 2.2) and gemeldet("Aktiensplit") == 1 and not b.verkaeufe(), (dict(trade(e, AAA)), MELDUNGEN)
+
+
+def test_117_aktiensplit_und_andere_orders_in_der_historie():
+    """Aus 2 Aktien zu 100 werden 2,2 zu 90,91. In der Order-Historie steht noch etwas, das mit der neuen Stueckzahl nichts zu tun hat: der Kauf des Bots, dessen Nummer
+    er nie erfahren hat. Ein Verkauf eines Menschen von vor dem Kauf des Bots. Eine Aktie, die er danach gekauft und wieder verkauft hat. Oder ein Verkauf, der
+    schon im Journal steht, denn der Bot hatte 2,5, und 0,5 davon hat der Mensch in der App verkauft. Jedes Mal ist es ein Split"""
+    for was, orders in (("Kauf ohne Nummer", [(0, 2.0, "API")]), ("alter Verkauf", [(-86400, -1.0, "IOS")]),
+                        ("hin und her", [(3600, 1.0, "IOS"), (7200, -1.0, "IOS")]), ("gebuchter Verkauf", [(3600, -0.5, "IOS")])):
+        frisch()
+        b, e = position(2.5 if was == "gebuchter Verkauf" else 2.0)
+        gekauft = datetime.fromisoformat(trade(e, AAA)["entry_time"]).timestamp()
+        for nr, (danach, menge, von) in enumerate(orders):
+            wann = datetime.fromtimestamp(gekauft + danach, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
+            b.orders.insert(nr, {"id": 4000 + nr, "ticker": AAA, "type": "MARKET", "side": "BUY" if menge > 0 else "SELL", "status": "FILLED", "quantity": menge,
+                                 "filledQuantity": menge, "fillPrice": 100.0, "um": gekauft + danach, "createdAt": wann, "von": von})
+        b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+        if was == "gebuchter Verkauf":
+            b.depot[AAA][0] = 2.0
+            minuten(e, 3)
+            assert trade(e, AAA)["quantity"] == 2.0 and geschlossen(e)[0]["t212_exit_order_id"] == "4000", (dict(trade(e, AAA)), geschlossen(e))
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        b.depot[AAA], b.titel[AAA]["kurs"] = [2.2, 90.91], 90.91
+        minuten(e, 3)
+        assert nah(trade(e, AAA)["quantity"], 2.2) and gemeldet("Aktiensplit") == 1 and not verkauft(b), (was, dict(trade(e, AAA)), MELDUNGEN)
+
+
+def test_118_der_aktiensplit_steht_selbst_in_der_historie():
+    """Aus 2 Aktien zu 100 werden 2,2 zu 90,91. Laut Doku stehen Aktiensplits mit in der Order-Historie, gemessen hat es noch niemand. Vermutlich als Verkauf der
+    alten 2 und Kauf der neuen 2,2, vielleicht auch nur mit den 0,2, die dazukamen. Vielleicht heisst die Art auch nicht "Aktiensplit", und nur der Absender verraet,
+    dass Trading 212 selbst gebucht hat. Jedes Mal bleibt es ein Split, und der Bot verkauft nichts. Verkauft danach ein Mensch 0,5 in der App, traegt der Bot genau
+    die aus: Die Zeilen des Splits sind kein Handel. Sonst hielte er die alten 2 fuer von Hand verkauft"""
+    for art, von, zeilen in (("STOCK_SPLIT", "SYSTEM", (-2.0, 2.2)), ("STOCK_SPLIT", None, (-2.0, 2.2)), ("STOCK_SPLIT", "SYSTEM", (0.2,)),
+                             ("STOCK_DISTRIBUTION", None, (0.2,)), ("TRADE", "SYSTEM", (-2.0, 2.2))):
+        frisch()
+        b, e = position(2.0)
+        b._zeige = lambda o: {**Broker._zeige(o), **({"initiatedFrom": o.get("von", "API")} if o.get("von", "API") else {})}
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        for menge in zeilen:
+            b.orders.append({"id": 5000 + len(b.orders), "ticker": AAA, "type": "MARKET", "side": "BUY" if menge > 0 else "SELL", "status": "FILLED", "quantity": menge,
+                             "filledQuantity": menge, "fillPrice": 100.0 if menge < 0 else 90.91, "um": UHR.jetzt, "von": von, "art": art,
+                             "createdAt": UHR.wann().strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"})
+        b.depot[AAA], b.titel[AAA]["kurs"] = [2.2, 90.91], 90.91
+        minuten(e, 5)
+        assert nah(trade(e, AAA)["quantity"], 2.2) and gemeldet("Aktiensplit") == 1 and not verkauft(b), (art, von, zeilen, dict(trade(e, AAA)), MELDUNGEN)
+        assert [-o["quantity"] for o in b.stops(AAA)] == [2.2] and not geschlossen(e), (art, von, zeilen, b.stops(AAA))
+        if art != "TRADE":
+            mensch(b, -0.5)
+            minuten(e, 5)
+            assert [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(0.5, 90.91)] and nah(trade(e, AAA)["quantity"], 1.7), (art, von, zeilen, geschlossen(e))
+            assert [-o["quantity"] for o in b.stops(AAA)] == [1.7] and not verkauft(b), (art, von, zeilen, b.stops(AAA))
+
+
+def test_119_firma_uebernommen():
+    """Die Firma wird uebernommen: Die 2 Aktien sind weg, Trading 212 zahlt 130 Dollar je Stueck und schreibt eine eigene Art in die Order-Historie. Das zaehlt wie ein
+    Verkauf, mit diesem Kurs. Sonst schloesse der Bot den Trade erst nach zehn Minuten, und zum geschaetzten Kurs von 94,72"""
+    b, e = position(2.0)
+    b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+    mensch(b, -2.0, von="SYSTEM").update(art="CASH_AND_STOCK_ACQUISITION", fillPrice=130.0)
+    minuten(e, 2)
+    assert trade(e, AAA) is None and [(t["quantity"], t["exit_price"]) for t in geschlossen(e)] == [(2.0, 130.0)] and not verkauft(b), (geschlossen(e), MELDUNGEN)
+
+
+def test_120_kruemel_nach_einem_aktiensplit():
+    """Der Bot hatte 16,929 Aktien, nach einem Split 5 zu 4 sind es 21,16125. Orders nimmt Trading 212 bei vielen Titeln nur mit vier Stellen an, also bleiben nach dem
+    Verkauf 0,00005 liegen. So ein Kruemel sperrt den Titel nicht: Beim naechsten Signal kauft der Bot wieder und setzt seinen Stop. Liegt mehr da, fragt er weiter,
+    wem es gehoert"""
+    for liegt in (0.00005, 0.01):
+        frisch()
+        x = kaufsignal()
+        x.b.titel[AAA]["schritt"], x.b.depot[AAA] = 0.0001, [liegt, 100.0]
+        x.e._tick(x.st)
+        gekauft = [b["quantity"] for art, b in x.b.gesendet if art != "stop" and b["quantity"] > 0]
+        assert len(gekauft) == (1 if liegt < 1e-4 else 0), (liegt, x.b.gesendet, MELDUNGEN)
+        if gekauft:
+            assert nah(trade(x.e, AAA)["quantity"], gekauft[0], 1e-4) and [-o["quantity"] for o in x.b.stops(AAA)] == gekauft, (trade(x.e, AAA), x.b.stops(AAA))
+
+
+def test_121_rest_den_keine_order_verkaufen_kann():
+    """Aus 0,55 Aktien werden bei einem Split 3 zu 2 genau 0,825. Trading 212 nimmt hier nur zwei Nachkommastellen an, der Stop im Markt verkauft also 0,82. Damit ist
+    der Trade zu, ob der Bot es im naechsten Durchlauf merkt oder gerade selbst verkaufen will. Frueher blieb er mit 0,005 offen: Der Bot versuchte jede Minute, sie zu
+    verkaufen, Trading 212 lehnte ab, und der Platz blieb belegt. Jetzt meldet er die 0,005 als unbekannte Stuecke, und ein Mensch verkauft sie in der App"""
+    for danach in (60.0, 66.0):                                  # der Kurs steht unter dem Stop, oder schon wieder darueber
+        frisch()
+        b, e = position(0.55, watchlist=[{"yf_symbol": "AAA", "t212_ticker": AAA, "name": "AAA", "market": "US"}])
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        b.depot[AAA], b.titel[AAA]["kurs"] = [0.825, 66.67], 66.67
+        minuten(e, 3)
+        assert nah(trade(e, AAA)["quantity"], 0.825) and [-o["quantity"] for o in b.stops(AAA)] == [0.82], (danach, dict(trade(e, AAA)), b.stops(AAA))
+        b.kurs(AAA, 60.0)
+        b.titel[AAA]["kurs"] = danach
+        minuten(e, 8)
+        assert trade(e, AAA) is None and [(round(t["quantity"], 6), t["exit_price"]) for t in geschlossen(e)] == [(0.825, 60.0)], (danach, geschlossen(e))
+        assert nah(b.menge(AAA), 0.005) and not b.verkaeufe() and not gemeldet("klappt nicht"), (danach, b.depot, b.verkaeufe(), MELDUNGEN)
+        assert gemeldet("unbekannte Stücke") == 1, (danach, MELDUNGEN)
+
+
+def nach_split(**mehr):
+    """Der Bot hat 0,55 Aktien, dann kommt ein Split 3 zu 2. Er hat jetzt 0,825, sein Stop liegt mit 0,82 im Markt: Trading 212 nimmt hier zwei Nachkommastellen an"""
+    frisch()
+    b, e = position(0.55, watchlist=[{"yf_symbol": "AAA", "t212_ticker": AAA, "name": "AAA", "market": "US"}], **mehr)
+    for o in b.stops(AAA):
+        o.update(status="CANCELLED", um=UHR.jetzt)
+    b.depot[AAA], b.titel[AAA]["kurs"] = [0.825, 66.67], 66.67
+    minuten(e, 3)
+    assert nah(trade(e, AAA)["quantity"], 0.825) and [-o["quantity"] for o in b.stops(AAA)] == [0.82], (dict(trade(e, AAA)), b.stops(AAA))
+    return b, e
+
+
+def test_122_von_hand_verkauft_bis_auf_einen_rest():
+    """Wie 121, aber ein Mensch verkauft die 0,82 in der App. Der Trade ist damit zu. Frueher verwaltete der Bot die uebrigen 0,005 weiter: Er versuchte jede Minute, sie zu
+    verkaufen oder einen Stop dafuer zu setzen, und Trading 212 lehnte jedes Mal ab. Weiss der Bot nicht, wie viele Stellen erlaubt sind, versucht er es aber: Hier sind
+    es drei, und die 0,005 gehen raus"""
+    b, e = nach_split()
+    b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+    mensch(b, -0.82)
+    b.gesendet.clear()
+    minuten(e, 12)
+    assert trade(e, AAA) is None and [(round(t["quantity"], 6), t["exit_price"]) for t in geschlossen(e)] == [(0.825, 66.67)], (geschlossen(e), MELDUNGEN)
+    assert not b.gesendet and gemeldet("unbekannte Stücke") == 1 and gemeldet("von Hand verkauft") == 1 and not gemeldet("klappt nicht"), (b.gesendet, MELDUNGEN)
+
+    b, e = nach_split()
+    b._zeige = lambda o: {**Broker._zeige(o), "initiatedFrom": o.get("von", "API")}
+    mensch(b, -0.82)
+    e.client._stellen.clear()
+    b.titel[AAA].update(schritt=0.001, kurs=55.0)                # unter dem Stop, der Bot will verkaufen
+    minuten(e, 12)
+    assert trade(e, AAA) is None and not b.menge(AAA) and not gemeldet("unbekannte Stücke"), (b.depot, geschlossen(e), MELDUNGEN)
+
+
+def test_123_ein_rest_steht_noch_im_journal():
+    """Steht so ein Rest von 0,005 noch als offener Trade im Journal, etwa von einem aelteren Stand des Bots, und der Kurs liegt unter dem Stop: Der Bot versucht den Verkauf
+    einmal, Trading 212 lehnt ab und nennt die erlaubten Stellen. Dann traegt er ihn aus und meldet die Stuecke, statt es jede Minute wieder zu versuchen. 0,015 Aktien
+    verkauft er dagegen bis auf den Rest"""
+    for liegt in (0.005, 0.015):
+        b, e = nach_split()
+        e.journal.scale_trade(trade(e, AAA)["id"], liegt / 0.825)
+        for o in b.stops(AAA):
+            o.update(status="CANCELLED", um=UHR.jetzt)
+        e.broker_stops.forget(AAA)
+        e.client._stellen.clear()                                # nach einem Neustart ohne data/stueckelung.json
+        b.depot[AAA], b.titel[AAA]["kurs"] = [liegt, 66.67], 55.0
+        b.gesendet.clear()
+        minuten(e, 12)
+        versuche = [k["quantity"] for art, k in b.gesendet if art == "market"]
+        assert trade(e, AAA) is None and len(versuche) <= 2 and not gemeldet("klappt nicht"), (liegt, b.gesendet, geschlossen(e), MELDUNGEN)
+        assert nah(b.menge(AAA), 0.005) and gemeldet("unbekannte Stücke") == 1, (liegt, b.depot, MELDUNGEN)
+        if liegt == 0.005:
+            grund = geschlossen(e)[-1]["exit_reason"]
+            assert "0.005 Stück sind zu wenig für eine Order und liegen noch im Depot" in grund and "bereits geschlossen" not in grund, grund
+
+
+def test_124_kill_switch_nennt_den_rest():
+    """Der Kill-Switch verkauft 0,82 von 0,825. Was liegen bleibt, steht in seiner Antwort: Bei einem teuren Titel sind das schnell ein paar Euro, und danach laeuft kein Bot
+    mehr, der es meldet. Frueher hiess es nur „Geschlossen“"""
+    b, e = nach_split()
+    r = e.kill()
+    assert r["closed_positions"] == [AAA] and nah(b.menge(AAA), 0.005) and trade(e, AAA) is None, (r, b.depot)
+    assert len(r["errors"]) == 1 and "0.005 Stück liegen noch im Depot" in r["errors"][0], r
+    for eigene, liegt in ((0.0, 0.82), (5.0, 5.825)):            # der Rest ist gar nicht mehr da. Oder er liegt neben 5 eigenen des Menschen, und die bleiben liegen
+        b, e = nach_split()
+        b.depot[AAA] = [liegt, 66.67]
+        eintragen(e, {AAA: eigene} if eigene else {})
+        r = e.kill()
+        rest = liegt - eigene - 0.82
+        assert r["closed_positions"] == [AAA] and nah(b.menge(AAA), eigene + rest) and trade(e, AAA) is None, (eigene, r, b.depot)
+        assert ["0.005 Stück liegen noch im Depot" in x for x in r["errors"]] == ([True] if eigene else []), (eigene, r)
+
+
+def test_125_welche_reste_keine_order_verkaufen_kann():
+    """Der Bot haelt einen Rest nur fuer unverkaeuflich, wenn die erlaubten Stellen feststehen: gemessen (AAPL: vier) oder aus einer Ablehnung gelernt. Sonst lohnt ein Versuch"""
+    b, e = nach_split()
+    c = e.client
+    c._stellen.clear()
+    assert c.unverkaeuflich("AAPL_US_EQ", 0.00009) and c.unverkaeuflich("AAPL_US_EQ", -0.00009) and not c.unverkaeuflich("AAPL_US_EQ", 0.0001)
+    assert not c.unverkaeuflich(AAA, 0.00009)
+    c._stellen[AAA] = 0
+    assert c.unverkaeuflich(AAA, 0.9) and not c.unverkaeuflich(AAA, 1.0) and not c.unverkaeuflich(AAA, -1.5)
 
 
 if __name__ == "__main__":
