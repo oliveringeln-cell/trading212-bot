@@ -445,6 +445,7 @@ def test_wechsel():
               ("Einstellung verstellt", lambda p: p.verhalten(raeumt_auf=True, einstellungen={"a": 5}), 1, "Einstellungen"),
               ("Kaufkurs verändert", sql("UPDATE trades SET entry_price = 90"), 1, "Journal"),
               ("Zustand vergessen", schreib("etf_modus.json", "{}"), 1, "Zustand"), ("Höchststand vergessen", wache(peak=900.0), 1, "Höchststand"),
+              ("Not-Aus verschwunden", lambda p: (p.daten / "equity_guard.json").unlink(), 1, "Höchststand"),
               ("Not-Aus", wache(halted=True), 1, "Not-Aus"), ("Kaufsperre", schreib("order_unklar.json", "{}"), 1, "Kaufsperre"),
               ("Fehler im Log", schreib("bot.log", "2026-12-30 13:00:00,000 [ERROR] etf_modus: neu\n"), 1, "Fehler im Log"), ("eine Order", bestellt, 1, "1 statt 0"),
               ("bleibt stehen", lambda p: p.verhalten(raeumt_auf=True, einstellungen={"a": 1}, status="STOPPED"), 2, "STOPPED")]
@@ -501,6 +502,22 @@ def test_kopie_der_daten():
     db.close()
     p.dashboard()
     assert p.fehler == 1, "Noch nie gehandelt, da gibt es auch nichts herunterzuladen"
+    # Ungewöhnliche Daten: ein Kauf ohne Order-Nummer, dazu kein Not-Aus (so ist es gleich nach einer Freigabe) oder einer ohne letzten Kontostand
+    db = sqlite3.connect(quelle.daten / "journal.db")
+    db.execute("UPDATE trades SET t212_entry_order_id = NULL")
+    db.commit()
+    db.close()
+    for wache, gesamt in ((None, 1080.0), ({"peak": 1005.0, "halted": False}, 1005.0)):
+        (quelle.daten / "equity_guard.json").unlink(missing_ok=True)
+        if wache:
+            (quelle.daten / "equity_guard.json").write_text(json.dumps(wache))
+        p = Regie()
+        shutil.rmtree(p.daten)
+        p.kurs = p.konto.kurs = lambda titel: 200.0
+        p._uebernehmen(quelle.daten)
+        assert p.konto.get("/equity/account/cash", {})["total"] == gesamt, (wache, p.konto.get("/equity/account/cash", {}))
+        assert p.konto.get("/equity/portfolio", {})[0]["quantity"] == 0.4 and p.stimmt("Journal und Konto passen zusammen")
+        assert [z["order"]["id"] for z in p.konto.get("/equity/history/orders", {"limit": ["50"]})["items"]] == [900_000_000]
     print("OK 15: Mit einer Kopie von data/ hat das nachgebaute Konto denselben Bestand und genauso viel Geld")
 
 
@@ -510,18 +527,21 @@ def test_weniger_einsatz():
     p.kurs, p.konto.kurs = (lambda titel: 100.0), (lambda titel: 100.0)
     p.konto.bar = 950.0                                       # 0,5 Stück zu 100 Euro von zusammen 1.000 sind 5 %
     heute = f"{gp.dt.datetime.now(gp.BERLIN):%Y-%m-%d}"
-    for ziel, bleibt, fehler, ausgelassen, verstellt in ((0.01, 0.1, 0, 0, False), (0.01, 0.5, 2, 0, False), (0.045, 0.5, 0, 1, False), (0.045, 0.5, 1, 1, True)):
+    faelle = [(0.01, 0.1, 0, 0, ""), (0.01, 0.1, 0, 0, "schnell"),               # schnell: verkauft, bevor die Regie zum ersten Mal nachsieht
+              (0.01, 0.5, 2, 0, ""), (0.045, 0.5, 0, 1, ""), (0.045, 0.5, 1, 1, "verstellt"),
+              (0.25, 0.5, 1, 1, "rechnet mit dem alten Einsatz weiter")]
+    for ziel, bleibt, fehler, ausgelassen, wie in faelle:
         p.konto.bot[T], p.konto.bar, p.fehler, p.ausgelassen, p.soll = 0.5, 950.0, 0, (), p.bestellt()
         einst = p.bot_ordner / "settings.local.json"
         einst.write_text('{"strategy_mode": "etf", "etf_einsatz_pct": 50}')
-        p.http = lambda pfad: {"etf_einsatz_pct": 50} if verstellt else json.loads(einst.read_text())
+        p.http = lambda pfad: {"etf_einsatz_pct": 50} if wie == "verstellt" else json.loads(einst.read_text())
 
         def neuer_tag(soll, naechster_tag):
             assert soll == "RUNNING" and naechster_tag
+            (p.daten / "etf_modus.json").write_text(json.dumps({"tag": heute, "ziel": {gp.YAHOO: ziel}, "schwelle": 0.01, "erledigt": bleibt == 0.5}))
             if bleibt != 0.5:
                 p.konto.aufrufe["POST /equity/orders/market"] += 1
-                threading.Timer(1.0, verkauft).start()
-            (p.daten / "etf_modus.json").write_text(json.dumps({"tag": heute, "ziel": {gp.YAHOO: ziel}, "schwelle": 0.01, "erledigt": bleibt == 0.5}))
+                threading.Timer(1.0, verkauft).start() if wie != "schnell" else verkauft()
 
         def verkauft():
             p.konto.bar += (0.5 - bleibt) * 100
@@ -540,8 +560,8 @@ def test_weniger_einsatz():
         with flott():
             p.weniger_einsatz(10)
         assert json.loads(einst.read_text()) == {"strategy_mode": "etf", "etf_einsatz_pct": 10} and [x.name for x in p.bot_ordner.iterdir() if "neu" in x.name] == []
-        assert p.fehler == fehler and len(p.ausgelassen) == ausgelassen, (ziel, bleibt, p.fehler, p.zeilen)
-    print("OK 16: Nach dem Senken des Einsatzes muss er gelten, genau ein Verkauf muss kommen, und der Anteil muss passen")
+        assert p.fehler == fehler and len(p.ausgelassen) == ausgelassen, (ziel, bleibt, wie, p.fehler, p.zeilen)
+    print("OK 16: Nach dem Senken des Einsatzes muss er gelten, auch beim Ziel. Genau ein Verkauf muss kommen, und der Anteil muss passen")
 
 
 def test_plan_umstieg():
