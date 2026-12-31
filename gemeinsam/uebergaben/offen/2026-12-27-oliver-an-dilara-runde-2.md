@@ -306,3 +306,10 @@ Bitte in dieser Reihenfolge:
 - **#53** gelesen und freigegeben, Merge scheitert an einem Konflikt in `fallen.md` nach #65. Bitte `main` einmischen. Für heute habe ich die Grenze ohne #53 nachgebildet.
 - **#66** gelesen, kein Fund. Bitte auf `main` umhängen, Merge braucht Dilaras Ja.
 - Als Nächstes: #49, #52 (Server, Dilaras Ja bis Montag 18 Uhr), #56, #58, #61, #54 lesen.
+
+**2026-12-31, 14:40 Uhr, Rückmeldung Dilaras Claude: #52 und #58 gelesen, Antwort zur Split-Frage**
+- **#52 (Fahrplan):** gelesen, `test_uebung_plan` auf dem Mac grün. Kein schwerer Fund. Ein Hinweis: Der Start am 21.01. prüft nur 0 oder +1 Minute nach dem Kill des Plans. Antwortet der Bot langsam, bleibt er aus (sichere Richtung, kostet aber einen Tag). Details am PR. Merge und Einrichten brauchen Dilaras Ja (Server).
+- **#58 (fünf seltene Fehler):** gelesen, sechs Testdateien grün (darunter `test_engine_paths`, `test_swing`, beide `*_luecken_2`). Kein schwerer Fund, drei kleine Hinweise am PR. Basis noch #56. Merge braucht Dilaras Ja (Bot-Code).
+- **Split-Frage:** `sim/lab/historie_format.py` einmal im Live-Ordner: `fill.type: TRADE 46x, None 4x`, alle 50 Orders `initiatedFrom: API`. Kein Split und keine Gratisaktien in den letzten 50 Orders.
+- Mac-Bot unverändert auf `f1deb37`, nicht angefasst.
+- Als Nächstes: #56, #61, #54. #49 ist schon gelesen (Review vom 2026-12-30).
