@@ -1,13 +1,15 @@
 """Tests für die Regie der Generalprobe (sim/generalprobe/__main__.py und bot.py): Merkt sie, wenn etwas nicht stimmt, und räumt sie auf?
 Statt des Bots startet ein kleines Ersatzprogramm. Kein Netz, kein Konto, nur 127.0.0.1.
-Start:  python tests/test_generalprobe_regie.py   (aus dem Projektordner, rund eine Minute)"""
+Start:  python tests/test_generalprobe_regie.py   (aus dem Projektordner, rund zwei Minuten)"""
 import argparse
 import atexit
+import contextlib
 import json
 import os
 import pathlib
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -41,7 +43,8 @@ v = lambda: json.loads(pathlib.Path("data/verhalten.json").read_text())
 class A(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
-        b = json.dumps(dict(status=v().get("status", "RUNNING"), last_loop_at="2026-01-01" if v().get("steht") else repr(time.time()),
+        b = json.dumps(v().get("einstellungen", {{}}) if self.path == "/api/settings" else
+                       dict(status=v().get("status", "RUNNING"), last_loop_at="2026-01-01" if v().get("steht") else repr(time.time()),
                             last_error=v().get("fehler"))).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 def ende(*a):
@@ -381,6 +384,183 @@ def test_spieltage():
     assert not p.ausgelassen and p.tag == 2 and [n for n, _ in getan].count("kill") == 3, getan
     assert [k for n, k in getan if n == "wieder_an"] == [{"kauf": True, "absturz": True}, {"kauf": True, "antwort_weg": True}, {"kauf": False}], getan
     print("OK 12: Der Plan „kurz“ nimmt Handelstage, an denen die Taktik kaufen will. Fehlt einer, steht im Bericht, was nicht geprüft ist")
+
+
+@contextlib.contextmanager
+def flott():
+    """Die Regie sieht alle zwei Sekunden nach. Hier genügt ein Zehntel davon."""
+    zeit, gp.time = gp.time, types.SimpleNamespace(**{n: getattr(time, n) for n in dir(time) if n[0] != "_"} | {"sleep": lambda s: time.sleep(min(s, 0.2))})
+    try:
+        yield
+    finally:
+        gp.time = zeit
+
+
+def halter(p: Regie, stueck: float = 0.5, hoch: float = 1000.0) -> None:
+    """Der Bot hält Stücke: Journal, Zustand, Not-Aus und Log, wie sie nach dem ersten Kauf aussehen"""
+    db = sqlite3.connect(p.daten / "journal.db")
+    db.execute("CREATE TABLE trades (id INTEGER PRIMARY KEY, ticker, quantity, entry_price, status, exit_price, pnl_abs, t212_entry_order_id)")
+    db.execute("INSERT INTO trades VALUES (1, ?, ?, 100.0, 'open', NULL, NULL, '60300458162')", (T, stueck))
+    db.commit()
+    db.close()
+    (p.daten / "etf_modus.json").write_text(json.dumps({"bestand": {T: stueck}, "tag": "2026-12-30", "ziel": {gp.YAHOO: 0.05}, "schwelle": 0.01, "erledigt": True}))
+    (p.daten / "equity_guard.json").write_text(json.dumps({"peak": hoch, "halted": False, "last_equity": 1000.0}))
+    (p.daten / "bot.log").write_text("2026-12-30 12:58:00,000 [WARNING] etf_modus: kommt vor\n")
+
+
+def test_fassung_tauschen():
+    p = Regie()
+    (p.bot_ordner / "settings.local.json").write_text('{"etf_einsatz_pct": 10}')
+    (p.bot_ordner / "app" / "alt").mkdir(parents=True)
+    for alt in ("app/alt/weg.py", "weg.txt"):
+        (p.bot_ordner / alt).write_text("gibt es im neuen Stand nicht mehr")
+    name = p._auspacken("HEAD")
+    assert name and "HEAD" not in name and (p.bot_ordner / "app" / "etf_modus.py").exists() and (p.bot_ordner / "run.py").exists()
+    assert not (p.bot_ordner / "app" / "alt").exists() and not (p.bot_ordner / "weg.txt").exists(), "Vom alten Stand ist etwas übrig"
+    assert (p.daten / "verhalten.json").exists() and (p.bot_ordner / "settings.local.json").read_text() == '{"etf_einsatz_pct": 10}'
+    print("OK 13: Beim Wechsel der Fassung verschwindet der alte Code, data/ und die Einstellungen bleiben")
+
+
+def test_wechsel():
+    """Der Bot „nach dem Wechsel“ macht jeweils etwas falsch. Die Regie muss es merken."""
+    def sql(befehl):
+        def tu(p):
+            db = sqlite3.connect(p.daten / "journal.db")
+            db.execute(befehl)
+            db.commit()
+            db.close()
+        return tu
+
+    def schreib(name, text):
+        return lambda p: (p.daten / name).write_text(text)
+
+    def wache(**anders):
+        return schreib("equity_guard.json", json.dumps({"peak": 1000.0, "halted": False, "last_equity": 1000.0} | anders))
+
+    def bestellt(p):
+        p.konto.aufrufe["POST /equity/orders/market"] += 1
+
+    faelle = [("nichts", lambda p: None, 0, ""), ("eine neue Einstellung", lambda p: p.verhalten(raeumt_auf=True, einstellungen={"a": 1, "neu": 2}), 0, "kennt: neu"),
+              ("der Kurs steigt", wache(peak=1003.0), 0, ""),
+              ("Einstellung verstellt", lambda p: p.verhalten(raeumt_auf=True, einstellungen={"a": 5}), 1, "Einstellungen"),
+              ("Kaufkurs verändert", sql("UPDATE trades SET entry_price = 90"), 1, "Journal"),
+              ("Zustand vergessen", schreib("etf_modus.json", "{}"), 1, "Zustand"), ("Höchststand vergessen", wache(peak=900.0), 1, "Höchststand"),
+              ("Not-Aus", wache(halted=True), 1, "Not-Aus"), ("Kaufsperre", schreib("order_unklar.json", "{}"), 1, "Kaufsperre"),
+              ("Fehler im Log", schreib("bot.log", "2026-12-30 13:00:00,000 [ERROR] etf_modus: neu\n"), 1, "Fehler im Log"), ("eine Order", bestellt, 1, "1 statt 0"),
+              ("bleibt stehen", lambda p: p.verhalten(raeumt_auf=True, einstellungen={"a": 1}, status="STOPPED"), 2, "STOPPED")]
+    p = Regie()
+    warten, p.warte = p.warte, lambda was, bed, s, *w: warten(was, bed, min(s, 6), *w)
+    p.konto.bot[T] = 0.5
+    p._auspacken, p._port_frei = (lambda stand: (tu(p), stand)[1]), lambda: None      # Windows braucht zwei Sekunden, um „der Port ist frei“ zu sagen
+    for name, tu, fehler, wort in faelle:
+        for x in ("journal.db", "order_unklar.json"):
+            (p.daten / x).unlink(missing_ok=True)
+        halter(p)
+        p.verhalten(raeumt_auf=True, einstellungen={"a": 1})
+        p.fehler, p.soll, p.zeilen[:] = 0, 0, []
+        p.konto.aufrufe.clear()
+        p.starten()
+        assert p.laeuft(), name
+        with flott():
+            p.wechsel("neu", sekunden=0.2)
+        text = "\n".join(p.zeilen)
+        assert p.fehler == fehler and wort in text, (name, p.fehler, text)
+        p.beenden()
+    p.verhalten(raeumt_auf=True, einstellungen={"a": 1})
+    p.starten()                                               # Nach dem Kill-Switch muss er aus bleiben, auch in der anderen Fassung
+    assert p.laeuft()
+    tu, p.fehler, p.soll = (lambda p: None), 0, p.bestellt()
+    with flott():
+        p.wechsel("neu", "STOPPED", 0.2)
+    assert p.fehler == 2, "Er läuft, obwohl er aus bleiben muss: " + str(p.zeilen)
+    p.schluss()
+    print(f"OK 14: Nach dem Wechsel der Fassung muss alles sein wie vorher: {len(faelle) - 3} Fehler gemerkt, 3 erlaubte Änderungen nicht")
+
+
+def test_kopie_der_daten():
+    quelle, p = Regie(), Regie()
+    halter(quelle, 0.4)
+    for name in ("konto.json", "konto.json.bak", "bot.log", "notifications.jsonl"):
+        (quelle.daten / name).write_text("{}")
+    shutil.rmtree(p.daten)
+    p.kurs = p.konto.kurs = lambda titel: 200.0
+    p._uebernehmen(quelle.daten)
+    assert sorted(x.name for x in p.daten.iterdir()) == ["equity_guard.json", "etf_modus.json", "journal.db", "notifications.jsonl", "verhalten.json"]
+    depot, geld = p.konto.get("/equity/portfolio", {}), p.konto.get("/equity/account/cash", {})
+    assert [(z["ticker"], z["quantity"], z["averagePrice"]) for z in depot] == [(T, 0.4, 100.0)] and p.konto.mensch[T] == 0
+    assert geld["total"] == 1000.0 and geld["free"] == 920.0, geld
+    letzte = p.konto.get("/equity/history/orders", {"limit": ["50"]})["items"]
+    assert [(z["order"]["id"], z["order"]["initiatedFrom"], z["fill"]["quantity"]) for z in letzte] == [(60300458162, "API", 0.4)]
+    assert p.stimmt("Journal und Konto passen zusammen") and not p.bestellt()
+    print("OK 15: Mit einer Kopie von data/ hat das nachgebaute Konto denselben Bestand und genauso viel Geld")
+
+
+def test_weniger_einsatz():
+    p = Regie()
+    halter(p)
+    p.kurs, p.konto.kurs = (lambda titel: 100.0), (lambda titel: 100.0)
+    p.konto.bar = 950.0                                       # 0,5 Stück zu 100 Euro von zusammen 1.000 sind 5 %
+    heute = f"{gp.dt.datetime.now(gp.BERLIN):%Y-%m-%d}"
+    for ziel, bleibt, fehler, ausgelassen, verstellt in ((0.01, 0.1, 0, 0, False), (0.01, 0.5, 2, 0, False), (0.045, 0.5, 0, 1, False), (0.045, 0.5, 1, 1, True)):
+        p.konto.bot[T], p.konto.bar, p.fehler, p.ausgelassen, p.soll = 0.5, 950.0, 0, (), p.bestellt()
+        einst = p.bot_ordner / "settings.local.json"
+        einst.write_text('{"strategy_mode": "etf", "etf_einsatz_pct": 50}')
+        p.http = lambda pfad: {"etf_einsatz_pct": 50} if verstellt else json.loads(einst.read_text())
+
+        def neuer_tag(soll, naechster_tag):
+            assert soll == "RUNNING" and naechster_tag
+            if bleibt != 0.5:
+                p.konto.aufrufe["POST /equity/orders/market"] += 1
+                threading.Timer(1.0, verkauft).start()
+            (p.daten / "etf_modus.json").write_text(json.dumps({"tag": heute, "ziel": {gp.YAHOO: ziel}, "schwelle": 0.01, "erledigt": bleibt == 0.5}))
+
+        def verkauft():
+            p.konto.bar += (0.5 - bleibt) * 100
+            p.konto.bot[T] = bleibt
+            db = sqlite3.connect(p.daten / "journal.db")
+            db.execute("UPDATE trades SET quantity = ?", (bleibt,))
+            db.commit()
+            db.close()
+            (p.daten / "etf_modus.json").write_text(json.dumps({"tag": heute, "ziel": {gp.YAHOO: ziel}, "schwelle": 0.01, "erledigt": True}))
+
+        p.sauber_beenden_und_neu = neuer_tag
+        db = sqlite3.connect(p.daten / "journal.db")
+        db.execute("UPDATE trades SET quantity = 0.5")
+        db.commit()
+        db.close()
+        with flott():
+            p.weniger_einsatz(10)
+        assert json.loads(einst.read_text()) == {"strategy_mode": "etf", "etf_einsatz_pct": 10} and [x.name for x in p.bot_ordner.iterdir() if "neu" in x.name] == []
+        assert p.fehler == fehler and len(p.ausgelassen) == ausgelassen, (ziel, bleibt, p.fehler, p.zeilen)
+    print("OK 16: Nach dem Senken des Einsatzes muss er gelten, genau ein Verkauf muss kommen, und der Anteil muss passen")
+
+
+def test_plan_umstieg():
+    p, getan = Regie(), []
+    for name in ("starten", "erster_kauf", "kein_handel", "wechsel", "weniger_einsatz", "kill", "feierabend", "warte"):
+        setattr(p, name, lambda *a, _name=name, **k: getan.append((_name, *a[:2]) if _name == "wechsel" else (_name,)))
+    p.a.von, p.a.stand, p.a.daten, p.spieltage, p.tag = "alt", "neu", "", [1, 2], 0
+    p.plan_umstieg()
+    hin_und_her = [("wechsel", "neu"), ("wechsel", "alt"), ("wechsel", "neu")]
+    aus = [("kill",), ("wechsel", "alt", "STOPPED"), ("wechsel", "neu", "STOPPED"), ("feierabend",)]
+    assert getan == [("starten",), ("erster_kauf",), *hin_und_her, ("weniger_einsatz",), *hin_und_her[1:], *aus] and not p.ausgelassen, getan
+    getan[:], p.spieltage = [], [1]                           # nur ein Tag, an dem die Taktik kaufen will
+    p.plan_umstieg()
+    assert getan == [("starten",), ("erster_kauf",), *hin_und_her, *aus] and len(p.ausgelassen) == 1, getan
+    getan[:], p.a.daten, p.ausgelassen = [], "ordner", ()
+    p.plan_umstieg()
+    assert getan == [("starten",), ("warte",), ("kein_handel",), *hin_und_her, ("feierabend",)] and not p.ausgelassen, getan
+    vorher = sys.argv
+    for falsch in (["--plan", "umstieg"], ["--von", "HEAD"], ["--plan", "kurz", "--daten", "x"], ["--plan", "tag", "--von", "HEAD", "--daten", "x"]):
+        sys.argv = ["generalprobe", *falsch]
+        try:
+            gp.main()
+            raise AssertionError(f"{falsch} darf nicht loslaufen")
+        except SystemExit as exc:
+            assert exc.code == 2, exc
+        finally:
+            sys.argv = vorher
+    print("OK 17: Der Plan „umstieg“ geht vor, zurück und wieder vor, auch einen Tag später und nach dem Kill-Switch")
 
 
 if __name__ == "__main__":

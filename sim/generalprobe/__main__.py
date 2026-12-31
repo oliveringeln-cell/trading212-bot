@@ -3,6 +3,8 @@
     python -m sim.generalprobe --stand HEAD --plan kurz      rund 50 Minuten, geht zu jeder Tageszeit (die Uhr des Bots wird verstellt)
     python -m sim.generalprobe --stand HEAD --plan tag       ein ganzer Handelstag in echter Zeit, morgens vor 9 Uhr starten
                                                              (oder am Abend davor mit --ab 08:50, dann wartet er so lange)
+    python -m sim.generalprobe --von ALT --stand NEU --plan umstieg      rund 35 Minuten: ein Update wie auf dem Server, der Bot hält gerade Stücke
+    (dazu --daten ORDNER: mit einer Kopie von data/ des echten Übungs-Bots und der echten Uhrzeit, rund 12 Minuten)
 
 Was die Zufallstests nicht prüfen, prüft diese Probe: Programmstart, Dashboard, echte Verbindungen und Zeitgrenzen, der Kursabruf im
 eigenen Prozess, Abbruch und Neustart des Programms. Sie braucht kein Konto und keinen Schlüssel, Trading 212 ist dabei gesperrt.
@@ -110,6 +112,10 @@ class Formular(html.parser.HTMLParser):
             self._auswahl = ""
 
 
+def kurzer_name(stand: str) -> str:
+    return subprocess.run(["git", "-C", str(WURZEL), "rev-parse", "--short", stand], capture_output=True, text=True, check=True).stdout.strip()
+
+
 def voller_pfad(python: str) -> str:
     """Der Bot startet in einem anderen Ordner. Ein Pfad wie „venv/bin/python“ ginge dort ins Leere."""
     pfad = os.path.abspath(shutil.which(python) or python)    # ohne Verknüpfungen aufzulösen, sonst wäre die venv weg
@@ -140,32 +146,57 @@ class Probe:
         self.daten = self.bot_ordner / "data"
         self.zeilen, self.fehler, self.starts, self.prozess = [], 0, 0, None
         self.soll_laufen = False
-        self._auspacken()
+        self.bot_ordner.mkdir(parents=True)                   # gibt es ihn schon, ist hier Schluss: _auspacken löscht darin
+        (self.bot_ordner / "settings.local.json").write_text(json.dumps(EINSTELLUNGEN, indent=2), encoding="utf-8")
+        self.stand = self._auspacken(a.von or a.stand)
         kal, taktik = self._modul("app/kalender.py"), self._modul("app/strategy/etf_ziel.py").taktik(EINSTELLUNGEN["etf_taktik"])
         if a.plan == "tag":
             self._vorschau(taktik)
         self._startzeit(kal)
         self.kurs, self.tag, self.spieltage = Kurs(), 0, []
-        if a.plan == "kurz":
+        if a.plan == "kurz" or (a.plan == "umstieg" and not a.daten):
             tage = self._kauftage(self._letzte_handelstage(kal), kal, taktik, {s: tagesschluss(s) for s in {*taktik.signale, YAHOO}}, self.kurs.wert)
             self.spieltage = [dt.datetime.combine(tag, dt.time(10, 2), BERLIN) for tag in tage[-3:]]
             if not tage:
                 self.nicht_spielbar = f"An keinem der letzten {RUECKSCHAU} Handelstage will die Taktik kaufen."
         self.versatz = self.spieltage[0].timestamp() - time.time() if self.spieltage else 0.0
         self.konto = broker.Konto(a.bar, self.kurs, self.uhr, lambda t: self._boerse_offen(kal, t))
+        if a.daten:
+            self._uebernehmen(pathlib.Path(a.daten))
         self.server, self.adresse = broker.starte(self.konto)
         threading.Thread(target=self._aufpassen, daemon=True).start()
 
     # ---- Vorbereiten
-    def _auspacken(self) -> None:
-        """Der Bot bekommt einen eigenen Ordner mit genau dem Stand, der geprüft wird. Keine .env, kein altes Journal."""
-        self.bot_ordner.mkdir(parents=True)
-        self.stand = subprocess.run(["git", "-C", str(WURZEL), "rev-parse", "--short", self.a.stand], capture_output=True, text=True, check=True).stdout.strip()
-        archiv = subprocess.run(["git", "-C", str(WURZEL), "archive", "--format=zip", self.a.stand], capture_output=True, check=True).stdout
+    def _auspacken(self, stand: str) -> str:
+        """Legt genau diesen Stand in den Ordner des Bots, keine .env. Liegt dort schon einer, geht es wie bei einem Update auf dem Server: Der
+        alte ist danach weg, nur data/ und die Einstellungen dieses Rechners bleiben. Gibt den kurzen Namen des Standes zurück."""
+        for x in self.bot_ordner.iterdir():
+            if x.name not in ("data", "settings.local.json"):
+                shutil.rmtree(x) if x.is_dir() else x.unlink()
+        kurz = kurzer_name(stand)
+        archiv = subprocess.run(["git", "-C", str(WURZEL), "archive", "--format=zip", stand], capture_output=True, check=True).stdout
         zipfile.ZipFile(io.BytesIO(archiv)).extractall(self.bot_ordner)
-        (self.bot_ordner / "settings.local.json").write_text(json.dumps(EINSTELLUNGEN, indent=2), encoding="utf-8")
         if (self.bot_ordner / ".env").exists() or not (self.bot_ordner / "app" / "etf_modus.py").exists():
             raise SystemExit("Der Stand kennt den ETF-Modus nicht, oder eine .env liegt darin. Abgebrochen.")
+        return kurz
+
+    def _uebernehmen(self, quelle: pathlib.Path) -> None:
+        """Fängt mit einer Kopie von data/ des echten Übungs-Bots an. Das nachgebaute Konto bekommt denselben Bestand und genauso viel Geld, sonst
+        spräche der Not-Aus an. konto.json bleibt weg: Darin steht der Fingerabdruck des echten Kontos, der Bot hielte dieses für ein fremdes."""
+        shutil.copytree(quelle, self.daten, ignore=shutil.ignore_patterns("konto.json*", "*.log", "*.log.*", "cache"))
+        db = sqlite3.connect(self.daten / "journal.db")
+        offen = db.execute("SELECT ticker, quantity, entry_price, t212_entry_order_id FROM trades WHERE status = 'open'").fetchall()
+        db.close()
+        k = self.konto
+        geld = float(json.loads((self.daten / "equity_guard.json").read_text(encoding="utf-8"))["last_equity"])
+        with k.schloss:
+            for titel, stueck, kurs, nr in offen:
+                k.bot[titel] += stueck
+                k.einstand[titel] = kurs
+                k.orders.append(dict(id=int(nr), titel=titel, menge=stueck, art="MARKET", herkunft="API", preis=None, status="FILLED", voll=stueck, kurs=kurs,
+                                     erstellt=self.uhr() - 86400, faellig=0.0, fertig=time.monotonic() - 3600, bargeld=-stueck * kurs))
+            k.bar = geld - sum(stueck * self.kurs(titel) for titel, stueck, _, _ in offen)
+            k.staende.append((time.monotonic() - 3600, {t: (q, k.einstand[t]) for t, q in k.bot.items()}, k.bar))
 
     def _modul(self, datei: str):
         """Lädt eine einzelne Datei des Bots. Nur für solche, die nichts vom Rest des Bots brauchen."""
@@ -341,13 +372,19 @@ class Probe:
         except (OSError, ValueError):
             return "", "keine Antwort"
 
+    def _im_journal(self, frage: str) -> list[tuple]:
+        """Liest im Journal des Bots. Die Verbindung geht gleich wieder zu, sonst hielte sie die Datei fest."""
+        db = sqlite3.connect(f"file:{(self.daten / 'journal.db').as_posix()}?mode=ro", uri=True, timeout=5)
+        try:
+            return db.execute(frage).fetchall()
+        finally:
+            db.close()
+
     def journal(self) -> float:
         """So viele Stück hält der Bot laut seinem Journal."""
-        datei = self.daten / "journal.db"
-        if not datei.exists():
+        if not (self.daten / "journal.db").exists():
             return 0.0
-        with sqlite3.connect(f"file:{datei.as_posix()}?mode=ro", uri=True, timeout=5) as db:
-            return float(db.execute("SELECT COALESCE(SUM(quantity), 0) FROM trades WHERE status = 'open'").fetchone()[0])
+        return float(self._im_journal("SELECT COALESCE(SUM(quantity), 0) FROM trades WHERE status = 'open'")[0][0])
 
     def bestellt(self) -> int:
         """So oft hat der Bot eine Order abgeschickt. Es zählen auch die, die nicht ankamen oder abgelehnt wurden."""
@@ -358,6 +395,20 @@ class Probe:
             return json.loads((self.daten / "etf_modus.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
+
+    def anteil(self) -> float:
+        """So viel vom Geld im Konto steckt in den Stücken des Bots."""
+        wert = self.konto.bot[TITEL] * self.kurs(TITEL)
+        return wert / (self.konto.bar + wert)
+
+    def bild(self) -> dict:
+        """Was bei einem Wechsel der Fassung gleich bleiben muss."""
+        journal = self._im_journal("SELECT id, ticker, quantity, entry_price, status, exit_price, pnl_abs FROM trades ORDER BY id")
+        z, wache = self.zustand(), json.loads((self.daten / "equity_guard.json").read_text(encoding="utf-8"))
+        log = (self.daten / "bot.log").read_text(encoding="utf-8", errors="replace")
+        return {"Journal": journal, "Zustand": {n: z.get(n) for n in ("bestand", "eigene", "tag", "ziel", "schritte", "erledigt")},
+                "Höchststand für den Not-Aus": wache.get("peak"), "Not-Aus": wache.get("halted"), "Einstellungen": self.http("/api/settings"),
+                "Kaufsperre": (self.daten / "order_unklar.json").exists(), "Fehler im Log": log.count("[ERROR]") + log.count("[CRITICAL]")}
 
     def will_kaufen(self) -> bool:
         """Liegt das Ziel für heute so hoch, dass der Bot aus dem leeren Depot heraus kauft? Bis zur Schwelle der Taktik lässt er es."""
@@ -425,9 +476,7 @@ class Probe:
         if not self.warte("erster Kauf ausgeführt", lambda: self.konto.bot[TITEL] > 0, geduld):
             raise RuntimeError("ohne Kauf ist der Rest der Probe sinnlos")
         self.stimmt("genau eine Order, Journal nach dem ersten Kauf")
-        wert = self.konto.bot[TITEL] * self.kurs(TITEL)
-        anteil = wert / (self.konto.bar + wert)
-        self.pruefe("Anteil trifft das Ziel", abs(anteil - ziel) < 0.01, f"{anteil:.1%} gekauft, Ziel {ziel:.1%}, {grund}")
+        self.pruefe("Anteil trifft das Ziel", abs(self.anteil() - ziel) < 0.01, f"{self.anteil():.1%} gekauft, Ziel {ziel:.1%}, {grund}")
         self.dashboard()
 
     def kein_handel(self, sekunden: float, was: str) -> None:
@@ -575,6 +624,60 @@ class Probe:
         if soll == "STOPPED":
             self.pruefe("Bot bleibt aus und sagt es", any("bleibt nach dem Neustart aus" in t for t in neu), str(neu))
 
+    def wechsel(self, stand: str, soll: str = "RUNNING", sekunden: float = 75) -> None:
+        """Wie „aktualisieren“ auf dem Server (server/uebungsbot.sh): Bot sauber beenden, eine andere Fassung in denselben Ordner, wieder starten.
+        Danach ist alles wie vorher, und keine Order ging hinaus. Neue Einstellungen darf eine Fassung mitbringen, sie stehen nur im Bericht."""
+        vorher = self.bild()
+        self.sauber_beenden()
+        name = self._auspacken(stand)
+        self.sage(f"REGIE  Im Ordner liegt jetzt {name}")
+        self.starten()
+        self.warte(f"{name} läuft, Status {soll}", lambda: self.status() == soll, 120)
+        if soll == "RUNNING":
+            self.kein_handel(sekunden, f"{name} läuft normal weiter")
+        else:
+            time.sleep(sekunden)
+            self.pruefe(f"{name} bleibt aus", self.status() == soll, self.status())
+            self.stimmt("keine neue Order, Journal danach")
+        nachher = self.bild()
+        alt, neu, hoch = vorher["Einstellungen"], nachher["Einstellungen"], "Höchststand für den Not-Aus"
+        nachher["Einstellungen"] = {**alt, **{k: v for k, v in neu.items() if k in alt}}
+        nachher[hoch] = min(nachher[hoch], vorher[hoch])      # steigen darf er, der Kurs läuft ja weiter
+        anders = [f"{was}: {vorher[was]} -> {nachher[was]}" for was in vorher if vorher[was] != nachher[was]]
+        nur_eine = ", ".join(sorted({*alt} ^ {*neu}))
+        self.pruefe("nach dem Wechsel ist alles wie vorher", not anders, ", ".join(anders) or (nur_eine and f"Einstellungen, die nur eine Fassung kennt: {nur_eine}"))
+        self.dashboard()
+
+    def weniger_einsatz(self, prozent: float) -> None:
+        """Der Einsatz sinkt. Am nächsten Handelstag verkauft der Bot so viel, dass der Anteil wieder zum Ziel passt. So beginnt auch der
+        Übungslauf auf dem Server. Umgestellt wird wie dort in settings.local.json, das Dashboard nimmt den Einsatz mit Absicht nicht an."""
+        self.sage(f"REGIE  Der Einsatz wird auf {prozent:g} % gestellt")
+        datei = self.bot_ordner / "settings.local.json"
+        werte = json.loads(datei.read_text(encoding="utf-8")) | {"etf_einsatz_pct": prozent}
+        neu = datei.with_name("settings.neu")                 # erst daneben, dann tauschen: Der Bot liest gerade mit
+        neu.write_text(json.dumps(werte, indent=2), encoding="utf-8")
+        neu.replace(datei)
+        self.sauber_beenden_und_neu("RUNNING", naechster_tag=True)
+        gilt = self.http("/api/settings").get("etf_einsatz_pct")
+        self.pruefe("der neue Einsatz gilt", gilt == prozent, f"{gilt} %")
+        heute, vorher = f"{dt.datetime.fromtimestamp(self.uhr(), BERLIN):%Y-%m-%d}", self.anteil()
+
+        def ziel_von_heute() -> float | None:
+            z = self.zustand()
+            return (z.get("ziel") or {}).get(YAHOO) if z.get("tag") == heute else None
+
+        if not self.warte("Ziel für den neuen Tag steht fest", lambda: ziel_von_heute() is not None, 600):
+            raise RuntimeError("ohne neues Ziel gibt es nichts zu vergleichen")
+        ziel = ziel_von_heute()
+        if vorher - ziel <= float(self.zustand().get("schwelle") or 0.0):
+            self.auslassen(f"der Verkauf nach dem Senken des Einsatzes ({vorher:.1%} liegen nah genug am neuen Ziel {ziel:.1%})")
+        else:
+            self.soll += 1
+            self.warte("für heute fertig", lambda: self.zustand().get("erledigt"), 300)
+            self.pruefe("ein Teil ist verkauft, der Anteil trifft das neue Ziel", abs(self.anteil() - ziel) < 0.003,
+                        f"vorher {vorher:.2%}, jetzt {self.anteil():.2%}, Ziel {ziel:.2%}")
+        self.stimmt("Orders und Journal danach")
+
     def wieder_an(self, sekunden: float, kauf: bool, antwort_weg: bool = False, absturz: bool = False) -> None:
         """Start im Dashboard. kauf: Heute ist noch nichts gehandelt, also genau ein Kauf. Sonst keiner, der nächste kommt erst morgen.
         antwort_weg: Die Order kommt an, aber die Antwort geht verloren. absturz: Das Programm stirbt, während es auf die Antwort wartet.
@@ -677,6 +780,31 @@ class Probe:
         self.kein_handel(120, "am Abend läuft er noch")
         self.feierabend()
 
+    def plan_umstieg(self) -> None:
+        """Ein Update wie auf dem Server: Der Bot hält Stücke und bekommt eine neue Fassung. Dann zurück auf die alte (das macht das Skript auf dem
+        Server von selbst, wenn die neue nicht läuft) und wieder vor. Mit einer Kopie der echten Daten bleibt es dabei, denn an einem Tag, der schon
+        gehandelt ist, gibt es nichts zu handeln. Sonst folgt noch ein Handelstag mit der neuen Fassung."""
+        alt, neu = self.a.von, self.a.stand
+        self.starten()
+        if self.a.daten:
+            self.warte("Programm läuft, Dashboard antwortet", lambda: self.status() == "RUNNING", 120)
+            self.kein_handel(75, "die alte Fassung läuft mit der Kopie der Daten")
+        else:
+            self.erster_kauf(600)
+        for stand in (neu, alt, neu):
+            self.wechsel(stand)
+        if not self.a.daten:
+            if self.tag + 1 < len(self.spieltage):
+                self.weniger_einsatz(10)
+                self.wechsel(alt)                             # auch einen Tag später muss der Rückweg noch gehen
+                self.wechsel(neu)
+            else:
+                self.auslassen("ein Handelstag mit der neuen Fassung (dafür fehlt ein zweiter Tag, an dem die Taktik kaufen will)")
+            self.kill()
+            self.wechsel(alt, "STOPPED", 20)
+            self.wechsel(neu, "STOPPED", 20)
+        self.feierabend()
+
     # ---- Schluss
     def abschluss(self) -> int:
         self.soll_laufen = False
@@ -703,14 +831,21 @@ class Probe:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--stand", default="HEAD", help="Commit oder Branch des Bots, der geprüft wird")
-    ap.add_argument("--plan", choices=("kurz", "tag"), default="kurz")
+    ap.add_argument("--plan", choices=("kurz", "tag", "umstieg"), default="kurz")
+    ap.add_argument("--von", default="", help="Plan umstieg: der Stand, der bisher läuft. --stand ist der neue")
+    ap.add_argument("--daten", default="", help="Plan umstieg: Kopie von data/ des echten Übungs-Bots, mit der es losgeht")
     ap.add_argument("--bar", type=float, default=1000.0, help="Startgeld im nachgebauten Konto")
     ap.add_argument("--port", type=int, default=8020, help="Port für das Dashboard des Probe-Bots")
     ap.add_argument("--python", default=sys.executable, help="Python-Umgebung für den Bot, am besten dieselbe wie im Einsatz")
     ap.add_argument("--ziel", default="", help="Ordner für das Ergebnis")
     ap.add_argument("--bis-abend", action="store_true", help="Plan tag: bis nach Handelsschluss laufen lassen")
     ap.add_argument("--ab", default="", help="Uhrzeit, zu der es losgeht, zum Beispiel 08:50 (ist sie heute vorbei: morgen)")
-    p = Probe(ap.parse_args())
+    a = ap.parse_args()
+    if (a.plan == "umstieg") != bool(a.von) or (a.daten and not a.von):
+        ap.error("--plan umstieg und --von gehören zusammen, --daten geht nur damit")
+    p = Probe(a)
+    if a.von:
+        p.stand += f" -> {kurzer_name(a.stand)}"
     p.beginn = time.monotonic()
     p.sage(f"Generalprobe {p.stand}, Plan {p.a.plan}, Uhr des Bots {p.versatz / 3600:+.1f} h, Kurs {p.kurs.wert:.2f}")
     try:
