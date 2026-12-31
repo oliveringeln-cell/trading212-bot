@@ -125,7 +125,7 @@ Ob ein früherer Kauf besser wäre, könnte der Replay messen. Das wäre eine ne
   - Ein **Verkauf** gilt nur als verpasst, wenn er schon am Morgen fällig war und der Bot im Handelsfenster mindestens drei Durchläufe lang handeln konnte. Steigt der Anteil erst am Tag über die Schwelle, ist der nächste Morgen dran, so will es die Taktik. Ein verpasster **Kauf** zählt erst nach drei Tagen ohne Meldung, er kostet kein Geld.
   - Das **Journal** vergleicht er mit dem Konto, sobald der Bot nichts mehr hält, und am Ende des Laufs. In 28 von 1.500 Läufen des Kandidaten ging das am Ende nicht, weil noch eine Order oder eine Frage an den Menschen offen war.
   - Welche **Meldung** zu welchem Verstoß passt, steht von Hand in `pruefer_etf.py` (`GEMELDET`). Bekommt eine Meldung im Bot einen anderen Titel, gehört er auch dorthin.
-  - Fehlt bei Yahoo ein älterer **Schlusskurs**, gilt das Ziel ohne ihn als richtig, außer die Notenbank hat ihn geliefert. Was das ausmacht, steht bei E13.
+  - Fehlt bei Yahoo ein älterer **Schlusskurs**, gilt das Ziel ohne ihn als richtig, außer die Notenbank hat ihn geliefert. Nur ein verpasster Verkauf zählt trotzdem. Was das ausmacht, steht bei E13.
   - Ein Bot, der **gar nichts mehr meldet**, fällt nur auf, wenn dabei noch etwas anderes schiefgeht. Dafür gibt es die Tagesmeldung.
   - Die **US-Notenbank** liefert im Replay genau die Schlusskurse aus dem Yahoo-Archiv, ab 5:40 Uhr. Kleine echte Unterschiede zwischen beiden kommen nicht vor.
 - **„Gemeldet“ heißt:** Der Bot hat eine Meldung erzeugt, im ETF-Modus eine, die zu dem Verstoß passt. Aufs Handy kommt sie nur, wenn `PUSH_URL` gesetzt ist.
