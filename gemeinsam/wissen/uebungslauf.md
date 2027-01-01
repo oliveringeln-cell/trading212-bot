@@ -72,8 +72,32 @@ Ein kleines Programm auf dem Server stellt den Einsatz um und macht drei der vie
 | bis Fr 29. | normaler Betrieb |
 
 - Die Tabelle gilt nur, wenn die Taktik genug vom Nasdaq will (siehe oben). Will sie 0 %, passiert an diesen Tagen nichts.
+- **Der Verkauf durch einen Menschen (vorgeschlagen):** Das macht, wer das Übungskonto in der App hat, also Dilara. Am besten Donnerstag, 14. Januar, zwischen 10 und 17 Uhr, Ersatztag ist Freitag, der 15. In der App auf das Übungskonto umschalten, den Nasdaq-ETF (SXRV) öffnen und alles verkaufen. Sonst nichts. Der Bot muss es melden und darf an diesem Tag nicht nachkaufen. Olivers COS sieht am Abend nach.
 - **Was der Fahrplan nicht probt:** Beim Neustart würgt er den Bot ab, sobald Trading 212 die Order bestätigt hat. „Order abgeschickt, Antwort verloren“ kommt im Übungslauf also nicht vor. Das prüfen nur die Zufallstests und die Generalprobe.
 - Ob der Bot jedes Mal richtig reagiert hat, beurteilt der Fahrplan nicht. Olivers COS sieht am selben Tag nach und trägt das Ergebnis in `data/stoerungen.csv` ein.
+
+### Der zweite Fahrplan, mit Ersatztaktik (Vorschlag vom 2026-12-31, nicht entschieden)
+**Am Montag, dem 4. Januar, will die echte Taktik 0 %.** Der Nasdaq schloss am 31. Dezember bei 27.264 Punkten, 0,9 % unter seinem 50-Tage-Schnitt und damit unter allen dreien. Der Bot verkauft am Montag, was er hat, und handelt danach nicht mehr, bis der Nasdaq zurückkommt. Das kann schnell gehen oder dauern: Von 151 solchen Strecken seit 1986 war die Hälfte nach drei Handelstagen vorbei, jede sechste dauerte länger als zwanzig.
+
+**Vorschlag: nicht eine Woche abwarten,** sondern gleich den zweiten Plan `server/uebung_plan_halten.csv` einspielen. Dann hängen Orders und Störungen nicht mehr vom Markt ab, und Fehler im neuen Stand zeigen sich in der ersten Woche.
+
+| Handelstag | Taktik | Was der Bot tun soll |
+|---|---|---|
+| Mo 4. Januar | echte | alles verkaufen |
+| Di 5. | Halten | kaufen (50 %) |
+| Mi 6. | Halten | verkaufen (10 %) |
+| Do 7. | Halten | kaufen (50 %), dabei **Neustart** |
+| Fr 8. | Halten | verkaufen (10 %) |
+| Mo 11. | Halten | kaufen (50 %), vorher bis 9:35 Uhr **kein Netz** |
+| Di 12. | Halten | verkaufen (10 %) |
+| Mi 13. | Halten | kaufen (50 %), das ist die achte Order. Um 11 Uhr **Kill-Switch**, er verkauft alles |
+| Do 14. | Halten | 8:30 Uhr Start, wieder kaufen (50 %) |
+| Do 14., Fr 15. oder Mo 18. | Halten | **Ein Mensch verkauft** in der App, sonst wie oben. Am nächsten Morgen löst der Fahrplan die Sperre |
+| Di 19. bis Fr 29. | echte | normaler Betrieb. Mit dem 4. Januar sind das zehn Tage |
+
+- **Was es dafür braucht:** #54 und #52 gemergt, Dilaras Ja zu „zehn von zwanzig Tagen mit der echten Taktik reichen“ (Frage 4 unten) und Olivers Ansage.
+- Kennt der Bot auf dem Server die Ersatztaktik nicht, lehnt der Fahrplan diese Datei ab. Dann gilt der erste.
+- Fällt einer der zehn Tage mit der echten Taktik aus, dauert der Lauf einen Tag länger.
 
 ### Wenn die Taktik wochenlang 0 % will (Vorschlag, PR #54)
 Der Nasdaq steht nur knapp über seinem 50-Tage-Schnitt (am 2026-12-30 rund 0,6 %). Fällt er darunter, will die Taktik weniger oder gar nichts. Aus alten Kursen geschätzt kommen die 8 Orders bis Ende Januar in 72 bis 84 von 100 Fällen zusammen.

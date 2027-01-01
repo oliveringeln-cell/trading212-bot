@@ -1,0 +1,19 @@
+# Fahrplan des Übungslaufs (Spielgeld): macht, was gerade dran ist (uebung_plan.py). Geweckt wird dieser Dienst von
+# tradebot-uebung-plan.timer. Beides richtet server/uebungsbot.sh plan ein, nicht von Hand kopieren.
+[Unit]
+Description=Fahrplan des Uebungslaufs (Spielgeld)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -X utf8 /usr/local/sbin/uebungsbot-plan faellig
+# Endet „Netz weg“ mittendrin, darf der Bot trotzdem wieder ins Internet.
+ExecStopPost=/usr/bin/python3 -I -X utf8 /usr/local/sbin/uebungsbot-plan netz_da
+TimeoutStartSec=3h
+StateDirectory=tradebot-uebung-plan
+
+# root, weil nur root den Dienst des Bots abwürgen und ihm das Netz nehmen darf. Schreiben darf er nur in den Ordner des Bots.
+ProtectSystem=strict
+ReadWritePaths=/opt/tradebot
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
