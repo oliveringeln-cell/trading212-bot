@@ -457,6 +457,26 @@ def test_26_kill_verkauft_mehr_als_bei_der_frage_da_war():
     print("OK 26: nach dem Kill-Switch gilt die Antwort des Menschen sofort")
 
 
+def test_27_antwort_auf_eine_frage_von_vor_dem_update():
+    """Dem Bot fehlen 2 von 5 Stück, daneben liegen 4 eines Menschen. Gefragt hat danach noch eine ältere Fassung des Bots. Die hat sich nicht
+    gemerkt, wie viele damals im Depot lagen. Nach dem Update soll alles raus, und er verkauft die 3, die sicher ihm gehören. Gleich darauf löscht der
+    Mensch die Sperrdatei. Das gilt: Nach drei Durchläufen trägt der Bot die 2 aus. Sonst rechnete er, als hätte damals gar nichts dagelegen, und
+    fragte noch einmal."""
+    w = gefragt(halten())
+    alt = w.zustand
+    del alt["frage_depot"]
+    (w.ordner / "etf_modus.json").write_text(json.dumps(alt), encoding="utf-8")
+    w.neustart()
+    Boerse.lage = "tief"
+    Uhr.stelle("2027-01-14 10:00")
+    w.tick(10)
+    assert vom_bot(w) == 2.0 and w.broker == 4.0, (w.orders, w.zustand)
+    w.sperre.unlink()
+    w.tick(4)
+    assert not w.journal and not w.sperre.exists() and meldung(f"{TK} angepasst"), (w.journal, w.zustand, MELDUNGEN)
+    print("OK 27: eine Frage von vor dem Update -> die Antwort des Menschen gilt trotzdem")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith(tuple(sys.argv[1:]) or "test_")):
         test()
