@@ -32,6 +32,7 @@ IM_PROTOKOLL = "Orders von A timen"
 SAAT, ZIEHUNGEN, FASSUNGEN, PAKET, ERLAUBT = 14, 2000, 400, 25, 0.05
 LERNEN_BIS = "2012-12-31"
 CORONA = ("2020-02-01", "2020-06-30")                            # ein einziger Absturz darf das Ergebnis nicht tragen
+ABSTURZ = ("2020-02-01", "2020-04-30")                           # Pflichtangabe aus suchregeln.md: In dieser Zeit gilt dasselbe wie bei A
 
 # ---------------------------------------------------------------------------
 # 1 Die Regel
@@ -574,13 +575,14 @@ def gleich_tief(k: SimpleNamespace, regeln: list[dict], v: int, ziel: float) -> 
 def an_einem_ort(o: Ort, wer: dict) -> dict:
     """Alle Zahlen für den Bericht. wer: Name -> Regel, A und Halten kommen immer dazu."""
     regeln, k, schluss, spaeter = list(wer.values()), echt(o), echt(Ort(o.name, vergleich.zum_schluss(o.korb), o.s)), echt(o, 1)
-    x = {n: rechne(q, regeln, f * rechner.KOSTEN, konto=True) for n, q, f in (("einfach", k, 1), ("doppelt", k, 2), ("schluss", schluss, 1), ("tag_spaeter", spaeter, 1))}
+    wie_a = SimpleNamespace(**{**vars(k), "z": np.where(np.logical_and(k.tage >= daten.tag(ABSTURZ[0]), k.tage <= daten.tag(ABSTURZ[1]))[:, None, None], np.nan, k.z)})     # ohne Maß wartet niemand
+    x = {n: rechne(q, regeln, f * rechner.KOSTEN, konto=True) for n, q, f in (("einfach", k, 1), ("doppelt", k, 2), ("schluss", schluss, 1), ("tag_spaeter", spaeter, 1), ("absturz_wie_a", wie_a, 1))}
     ruhig = np.logical_not(np.logical_and(k.tage >= daten.tag(CORONA[0]), k.tage <= daten.tag(CORONA[1])))
     e, ziel, d = ertrag(k, x["einfach"]), kennzahlen(k, rechne(k, [], einsatz=0.5, konto=True), -1)["dd"], {}
     voll, ohne = vorsprung(e)[:, 0], vorsprung(e[ruhig])[:, 0]
     for v, n in enumerate([*wer, "A"]):
         v = -1 if n == "A" else v
-        d[n] = dict(kennzahlen(k, x["einfach"], v), **{z: kennzahlen(k, x[z], v) for z in ("doppelt", "schluss", "tag_spaeter")}, gleich_tief=gleich_tief(k, regeln, v, ziel))
+        d[n] = dict(kennzahlen(k, x["einfach"], v), **{z: kennzahlen(k, x[z], v) for z in ("doppelt", "schluss", "tag_spaeter", "absturz_wie_a")}, gleich_tief=gleich_tief(k, regeln, v, ziel))
         if v >= 0:
             f = faelle(k, x["einfach"], v)
             mehr = 2100 * (e[:, v, 0] - e[:, -1, 0]).astype(float)
@@ -639,8 +641,8 @@ def pruefen(R: dict, null: dict, wahl: dict, n: int = ZIEHUNGEN) -> dict:
              maerkte={o.name: float(w) for o, w in zip(zehn, x.neu[:, k, 0])}, schlimmste_welt={o.name: sorted(faelle(m, rechne(m, [VARIANTEN[k]]), 0), key=lambda q: q["wirkung"])[:3] for o, m in zip(zehn, maerkte)},
              startmonate=startmonate(etf.korb, wer), zeiten=je_zeit(maerkte, x))
     e = orte[etf.name]["Kandidat"]
-    d["bedingungen"] = {"1 beide Hälften, 7 von 10 Märkten": wahl["breit"], "2 Probe 1, falsche Zeit": wahl["probe1"]["Kandidat"]["falsche_zeit"] <= ERLAUBT,
-                        "2 Probe 1, ohne Umkehr": wahl["probe1"]["Kandidat"]["ohne_umkehr"] <= ERLAUBT, "2 Probe 2, falsche Zeit": bool(p2["Kandidat"]["falsche_zeit"] <= ERLAUBT),
+    d["bedingungen"] = {"1 beide Hälften, 7 von 10 Märkten": wahl["breit"], "2 Probe 1, falsche Zeit": bool(wahl["probe1"]["Kandidat"]["falsche_zeit"] <= ERLAUBT),
+                        "2 Probe 1, ohne Umkehr": bool(wahl["probe1"]["Kandidat"]["ohne_umkehr"] <= ERLAUBT), "2 Probe 2, falsche Zeit": bool(p2["Kandidat"]["falsche_zeit"] <= ERLAUBT),
                         "2 Probe 2, ohne Umkehr": bool(p2["Kandidat"]["ohne_umkehr"] <= ERLAUBT), "3 alle Gates": tor["Kandidat"]["bestanden"], "4 besser als A in beiden Zeiträumen": besser[k],
                         "5 auch ohne Februar bis Juni 2020": bool(min(e["ohne_corona"], d["depot_ohne_corona"]) > 0)}
     d["besser_als_a"] = all(d["bedingungen"].values())
