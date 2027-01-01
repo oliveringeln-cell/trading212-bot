@@ -25,7 +25,7 @@ Gegliedert nach den Abteilungen aus `organisation.md`. Ziel, OKRs, Organisation,
 - noch nichts
 
 ## Nachrichten
-- 2026-12-28 COS (Oliver): Meldungen des Bots aufs Handy über ntfy.sh (PR #16, aus, solange `PUSH_URL` fehlt). Auf dem Server gibt es sonst keinen Weg, von einem Kauf oder einer Sperre zu erfahren. Verschickt wird nur die Überschrift, nie Beträge. Entscheidet jeder für sein Handy.
+- 2026-12-28 COS (Oliver): Meldungen des Bots aufs Handy über ntfy.sh (PR #16, aus, solange `PUSH_URL` fehlt). Auf dem Server gibt es sonst keinen Weg, von einem Kauf oder einer Sperre zu erfahren. Verschickt wird nur die Überschrift, nie Beträge. Entscheidet jeder für sein Handy. **Stand 2027-01-01:** ntfy.sh verliert zurzeit Meldungen aus der ersten Hälfte jeder Stunde, auf iPhones und auf Android ohne „Sofortnachrichten“ ([Fehlerbericht](https://github.com/binwiederhier/ntfy/issues/2249)). Auf Android hilft es, in der App „Sofortnachrichten“ einzuschalten. Fürs iPhone ist eine neue Fassung der App in Arbeit.
 
 ## Betrieb
 - 2027-01-01 COS (Oliver): **Backups für den Server bei Hetzner einschalten, vor echtem Geld.** Jeden Tag eine Kopie des ganzen Servers, sieben werden aufgehoben. Kostet 20 % des Serverpreises. Bisher ist keine vermerkt: Geht der Server kaputt, wären Journal, Einstellungen und Schlüssel weg, und alles müsste neu aufgesetzt werden. Einschalten kann es Oliver in der Hetzner-Konsole (Server → Backups). **Dilara entscheidet** (Ausgabe). Was danach zu tun ist: `wissen/server-verloren.md`

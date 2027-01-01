@@ -31,6 +31,6 @@ Beides ist auf dem Zweig behoben. Das kommt nach dem Update auf Sonntag als eige
 
 ## Was noch fehlt
 - **Eine Sicherung des Servers ist nirgends vermerkt** (Oliver sieht es in der Hetzner-Konsole: Server → Backups). Vorschlag: einschalten (`vorschlaege.md`, Dilara entscheidet, weil es Geld kostet). Dann kommt alles zurück, auch Schlüssel, Dienste und Einstellungen. Zwei Dinge dazu: Hetzner kopiert im laufenden Betrieb und zu einer Uhrzeit, die man nicht wählen kann. Und die Sicherungen verschwinden, wenn man den Server löscht, vorher also einen „Snapshot“ machen ([Hetzner](https://docs.hetzner.com/cloud/servers/backups-snapshots/faq/)).
-- **Jede Nacht eine Kopie von `data/` auf Olivers PC,** sobald es den Schlüssel gibt, der nur lesen darf (PR #49).
+- **Jede Nacht eine Kopie von `data/` auf Olivers PC,** sobald es den Schlüssel gibt, der nur lesen darf (PR #49). Das Zeugnis des Übungslaufs holt den Ordner ohnehin jeden Abend und hebt jede Kopie auf.
 - **Offen:** Ob ein zurückgespielter Server seine Adresse behält, steht nicht in der Anleitung. Der API-Schlüssel kann an die Adresse gebunden sein, dann braucht es einen neuen.
 - **Einmal üben,** nach dem Übungslauf, mit dem Übungsbot.
