@@ -294,16 +294,20 @@ Risiko, Taktik = m.risk_manager.RiskManager, m.strategy_etf_ziel.H1Bremse
 gefunden: set[str] = set()
 
 
-def findet(namen, klasse, name, ersatz, **mehr):
+def findet(namen, klasse, name, ersatz, dazu=(), nicht="", **mehr):
     """Baut absichtlich einen Fehler in den Bot ein (nur für diesen Lauf) und verlangt, dass der Prüfer ihn unter diesen Namen meldet.
-    ersatz bekommt die echte Funktion und liefert die falsche."""
-    echt = vars(klasse)[name]
-    setattr(klasse, name, ersatz(echt))
+    ersatz bekommt die echte Funktion und liefert die falsche. dazu = weitere Stellen (Klasse, Name, Ersatz), wenn zwei Bremsen dasselbe verhindern.
+    nicht = das darf er dabei nicht melden."""
+    stellen = [(klasse, name, ersatz), *dazu]
+    echte = [vars(k)[n] for k, n, _ in stellen]
+    for (k, n, neu), echt in zip(stellen, echte):
+        setattr(k, n, neu(echt))
     try:
         da = regeln(replay(**{"bis": "2025-02-14", **mehr})[1])
     finally:
-        setattr(klasse, name, echt)
-    assert set(namen.split()) <= da, (namen, name, da)
+        for (k, n, _), echt in zip(stellen, echte):
+            setattr(k, n, echt)
+    assert set(namen.split()) <= da and not set(nicht.split()) & da, (namen, nicht, name, da)
     gefunden.update(namen.split())
 
 
@@ -364,7 +368,8 @@ aus = lambda echt: lambda self, *w: False                                       
 findet("kauf_trotz_sperre", Engine, "_order_unklar_sperre", aus,
        vorher=merkdatei("order_unklar.json", {"gesperrt": True, "art": "etf", "ticker": TK, "grund": "Test", "zeit": "2025-02-01T10:00:00"}))
 kauf = um_uhr("2025-02-05", 11, 0, lambda r: r.broker.mensch_kauft(TK, 1.0))
-findet("kauf_trotz_fremder_stuecke", Engine, "_bestand_pruefen", aus, vorher=kauf)
+findet("", Engine, "_bestand_pruefen", aus, vorher=kauf, nicht="kauf_trotz_fremder_stuecke")            # fällt die erste Bremse aus, hält die zweite direkt vor dem Kauf
+findet("kauf_trotz_fremder_stuecke", Engine, "_bestand_pruefen", aus, dazu=[(Modus, "_spricht_dagegen", lambda echt: lambda self, *w: "")], vorher=kauf)
 findet("kauf_trotz_kill_switch", Engine, "_equity_kill_halt", aus, vorher=absturz("2025-02-07", 12, 0, 0.85))
 findet("kauf_trotz_tageslimit", Risiko, "check_daily_drawdown", aus, vorher=absturz("2025-02-11", 8, 55, 0.93))
 

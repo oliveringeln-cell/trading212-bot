@@ -53,7 +53,8 @@ def test_03_vergessener_verkauf_und_zwei_neustarts():
 def test_04_kill_waehrend_der_bot_auf_antwort_wartet():
     """Der Mensch hat die 5 Stueck des Bots verkauft, seine eigenen (4 oder nur 0,8) liegen noch da. Der Bot hat danach gefragt und noch keine Antwort.
     Inzwischen hat der Mensch 5 fuer sich gekauft und nicht eingetragen. Beim Kill-Switch kommt das Depot fuenf Sekunden lang leer an. Damals lag vom Bot
-    nichts mehr da: Er ist sofort fertig und sagt, was fehlt. Wartete er auf das Depot, hielte er die neuen 5 des Menschen fuer seine und verkaufte sie"""
+    nichts mehr da: Er verkauft nichts, sieht nach fuenf Sekunden nur noch einmal nach (_was_bleibt) und sagt, was fehlt. Wartete er mit dem Verkaufen auf
+    das Depot, hielte er die neuen 5 des Menschen fuer seine und verkaufte sie"""
     for eigene in (4.0, 0.8):
         w = halten(); w.b.pos[TK] = (5.0 + eigene, 100.0); w.eigene(eigene); mensch(w, -5.0); w.tick(12)
         assert w.zustand["frage"] == TK and w.zustand["frage_depot"] == eigene, w.zustand
@@ -61,7 +62,7 @@ def test_04_kill_waehrend_der_bot_auf_antwort_wartet():
         depot, bis = w.b.get_portfolio, Uhr.jetzt + timedelta(seconds=5)
         w.b.get_portfolio = lambda: depot() if Uhr.jetzt >= bis else []
         zu, fehler, dauer = druecken(w)
-        assert w.b.nr == 1 and w.broker == 5.0 + eigene and not zu and dauer < 5 and "5 Stück sind NICHT verkauft" in str(fehler), (
+        assert w.b.nr == 1 and w.broker == 5.0 + eigene and not zu and dauer <= 5 and "5 Stück sind NICHT verkauft" in str(fehler), (
             eigene, w.orders, zu, fehler, dauer)
     print("OK 04: Kill-Switch bei offener Frage -> neue Stuecke des Menschen bleiben")
 

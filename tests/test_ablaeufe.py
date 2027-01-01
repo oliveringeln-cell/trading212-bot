@@ -380,6 +380,8 @@ def test_n03c_unbekannte_stuecke_sperren_und_werden_gemeldet():
     assert not b.posts, "die Sperre gilt auch nach einem Neustart"
     eigene(o, {B: 2.0})                               # der Mensch: "gehoert mir"
     tick(e)
+    assert not gesperrt(o) and not b.posts, "einen Durchlauf lang nur schauen: Erst zwei ohne unbekannte Stuecke zaehlen"
+    tick(e)
     assert not gesperrt(o) and im_journal(e) == b.bestand(A) > 0, "danach handelt der Bot normal weiter"
     b.von_hand_kaufen(B, 1.0)                         # es kommt noch etwas dazu: Jetzt zaehlt nur, was darueber hinausgeht
     tick(e); tick(e)
@@ -408,7 +410,7 @@ def test_n03e_liste_der_eigenen_bestaende_unlesbar():
         assert not b.posts and gesperrt(o), f"{inhalt!r}: im Zweifel gilt nichts als bestaetigt"
         assert titel_der_meldungen().count("Trading212-Bot: eigene_bestaende.json unlesbar") == 1, MELDUNGEN
         eigene(o, {A: 2})
-        tick(e)
+        tick(e); tick(e)                              # erst zwei Durchlaeufe ohne unbekannte Stuecke zaehlen
         assert not gesperrt(o) and b.hat() == [A, B]
     print("OK N3e: Liste der eigenen Bestaende unlesbar -> gilt nicht, eine Meldung")
 
@@ -449,7 +451,7 @@ def test_n06_position_behalten_und_sperre_geloescht():
     assert gesperrt(o) and "eigene_bestaende.json" in MELDUNGEN[-1][1], "die Meldung sagt, was jetzt zu tun ist"
     eigene(o, {A: b.bestand(A)})
     b.bei_get = lambda pfad, n: None
-    tick(e)
+    tick(e); tick(e)                                  # erst zwei Durchlaeufe ohne unbekannte Stuecke zaehlen
     assert not gesperrt(o) and im_journal(e, B) == b.bestand(B) > 0 and im_journal(e, A) == 0
     print("OK N6: Position behalten -> kein Doppelkauf, nach 'gehoert mir' geht es mit dem naechsten Titel weiter")
 
