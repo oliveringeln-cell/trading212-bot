@@ -251,6 +251,12 @@ Gilt erst nach Merge, Update und Neustart, der Übungsbot auf dem Server (`61d75
 Nur im Swing-Modus. Das Skript zum Nachstellen liegt bei Oliver in `trading212-daten/pruefungen/testluecken-2/`.
 - **Zweiter Verkauf nach gut einer Minute:** Geht die Antwort auf einen Verkauf verloren und zeigen ihn weder Depot noch Historie länger als 70 Sekunden, hält der Bot ihn für nie angekommen und sendet ihn noch einmal. Hält ein Mensch im selben Titel eigene Stücke, trifft es die, auch eingetragene. Am Übungskonto dauerte es 4 Sekunden. Der ETF-Modus wartet hier zehn Minuten (`grenze1_zweiter_verkauf_nach_einer_minute.py`).
 
+### Bekannt, nicht behoben (gefunden 2027-01-01, Zufallsrunde 15)
+Beide nur im Swing-Modus, zusammen 2 von 48.000 Läufen. Immer trifft ein Aktiensplit auf einen Menschen, der im selben Titel handelt. Nachstellen auf dem Zweig `oliver/zufall-klein`: `python tests/nachbau_swing.py --saat 1110006277` und `--saat 1111003086`.
+- **Der Bot verkauft Stücke eines Menschen, obwohl sie eingetragen sind:** Über Nacht werden aus fünf Aktien eine. Bevor der Bot das sieht, steht das Programm, der Mensch verkauft die Stücke des Bots selbst, kauft eigene und trägt sie ein. Der Bot hält die Stücke, die es seit dem Split nicht mehr gibt, für noch da. Er meldet das, und nach gut zehn Minuten verkauft er so viele von denen des Menschen.
+- **Der Bot hängt an einem Rest fest und kauft nichts mehr:** Der Mensch verkauft einen Teil der Stücke des Bots und kauft und verkauft kurz danach noch eigene. Kommt später ein Split dazu, erkennt der Bot ihn nicht. Er verkauft, was da ist, und im Journal bleibt ein Rest offen, den es nicht gibt. Er meldet es jede Stunde.
+- **Bis das behoben ist:** Steht bei einem Titel des Bots ein Split an, dort ein paar Tage nicht selbst handeln.
+
 ### Bekannt, nicht behoben (gefunden 2026-12-28)
 Alles selten, alles nur, wenn ein Mensch im selben Titel handelt oder etwas gestört ist:
 - Unbestätigte Stücke schützt der Bot, so gut er kann, aber nicht immer. Sicher ist nur, was in `data/eigene_bestaende.json` steht. Beispiel: Der Stop ist weg, die Order-Historie antwortet gar nicht, und jemand drückt den Kill-Switch. Er verkauft dann nach 15 Sekunden trotzdem. In seiner Antwort steht, dass es zu viel gewesen sein kann (A30).

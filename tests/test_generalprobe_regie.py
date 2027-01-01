@@ -366,6 +366,31 @@ def test_spieltage():
     # Fehlt bei Yahoo der Schluss vom 22., geht der 23. nicht
     ohne = etf[[t.day != 22 for t in etf.index]]
     assert [t.day for t in gp.Probe._kauftage(tage[1:], kal, taktik, {"X": ziel, gp.YAHOO: ohne}, 100.0)] == [n for n in erwartet if n != 23]
+    # Will die Taktik an weniger als drei Tagen kaufen, spielt die Probe mit der Ersatztaktik. Aber nur, wenn jede Fassung sie kennt und es hilft
+    def nimm(will, kennen, etf_kurse, von="alt"):
+        p = Regie()
+        (p.bot_ordner / "settings.local.json").write_text('{"etf_taktik": "h1_bremse", "etf_einsatz_pct": 50}')
+        p.a.von, p.a.stand, p.kurs = von, "neu", types.SimpleNamespace(wert=100.0)
+        taktiken = {k: types.SimpleNamespace(key=k, signale=("X",), schwelle=0.10, ziel=lambda schluss, z=z: ({gp.YAHOO: z(schluss)}, ""))
+                    for k, z in (("h1_bremse", lambda schluss: float(schluss["X"].iloc[-1])), (gp.ERSATZTAKTIK, lambda schluss: 1.0))}
+        p._letzte_handelstage, p._kennt = (lambda kal: tage[1:]), (lambda stand, taktik: taktik == gp.ERSATZTAKTIK and stand in kennen)
+        vorher, gp.tagesschluss = gp.tagesschluss, {"X": reihe(will), gp.YAHOO: etf_kurse}.get
+        try:
+            erg = p._waehle_tage(kal, types.SimpleNamespace(taktik=taktiken.get))
+        finally:
+            gp.tagesschluss = vorher
+        ersetzt = p.eingestellt() == {"etf_taktik": gp.ERSATZTAKTIK, "etf_einsatz_pct": 50}
+        assert ersetzt == bool(p.hinweis) and (ersetzt or p.eingestellt()["etf_taktik"] == "h1_bremse"), (p.eingestellt(), p.hinweis)
+        return [t.day for t in erg], ersetzt
+
+    nie, zweimal, fern = [0.0] * 10, [0.0] * 7 + [0.3, 0.3, 0.0], reihe([100.0] * 7 + [50, 50, 50])
+    assert nimm([0.3] * 10, ("alt", "neu"), etf) == ([23, 28, 29], False), "die eigentliche Taktik kauft oft genug"
+    assert nimm(zweimal, ("alt", "neu"), etf) == ([23, 28, 29], True), "zwei Tage sind zu wenig, sonst bliebe etwas ungeprüft"
+    assert nimm(nie, ("alt", "neu"), etf) == ([23, 28, 29], True) and nimm(nie, ("neu",), etf, von="") == ([23, 28, 29], True)
+    assert nimm(nie, ("neu",), etf) == ([], False) and nimm(zweimal, ("alt",), etf) == ([28, 29], False), "eine Fassung kennt sie nicht"
+    assert nimm(zweimal, ("alt", "neu"), reihe([50.0] * 7 + [100, 100, 100])) == ([28, 29], False), "hilft nicht: An den anderen Tagen liegt der Kurs zu weit weg"
+    assert nimm(nie, ("alt", "neu"), fern)[0] == [21, 22, 23], "auch die Ersatztaktik braucht Tage mit passendem Kurs"
+    assert gp.Probe._kennt("HEAD", "h1_bremse") and not gp.Probe._kennt("HEAD", "gibt_es_nicht") and not gp.Probe._kennt("gibt-es-nicht", "h1_bremse")
     p = Regie()
     p.spieltage, p.tag, getan = [1], 0, []                    # nur ein Handelstag taugt: Die beiden gestörten Käufe fallen aus und stehen im Bericht
     for name in ("starten", "erster_kauf", "absturz", "einstellungen_speichern", "pause_ueberlebt_absturz", "schlaf", "ausfall", "mensch_kauft",
@@ -383,7 +408,7 @@ def test_spieltage():
     p.plan_kurz()
     assert not p.ausgelassen and p.tag == 2 and [n for n, _ in getan].count("kill") == 3, getan
     assert [k for n, k in getan if n == "wieder_an"] == [{"kauf": True, "absturz": True}, {"kauf": True, "antwort_weg": True}, {"kauf": False}], getan
-    print("OK 12: Der Plan „kurz“ nimmt Handelstage, an denen die Taktik kaufen will. Fehlt einer, steht im Bericht, was nicht geprüft ist")
+    print("OK 12: Die Probe nimmt Handelstage, an denen die Taktik kaufen will, notfalls die Ersatztaktik. Fehlt ein Tag, steht das im Bericht")
 
 
 @contextlib.contextmanager
@@ -445,17 +470,23 @@ def test_wechsel():
               ("Einstellung verstellt", lambda p: p.verhalten(raeumt_auf=True, einstellungen={"a": 5}), 1, "Einstellungen"),
               ("Kaufkurs verändert", sql("UPDATE trades SET entry_price = 90"), 1, "Journal"),
               ("Zustand vergessen", schreib("etf_modus.json", "{}"), 1, "Zustand"), ("Höchststand vergessen", wache(peak=900.0), 1, "Höchststand"),
+              ("Not-Aus verschwunden", lambda p: (p.daten / "equity_guard.json").unlink(), 1, "Höchststand"),
+              ("Höchststand höher als das Konto", wache(peak=1100.0), 1, "Höchststand"),
+              ("das Prüfprogramm sagt nein", lambda p: pruefprogramm.write_text("import sys; sys.exit(1)"), 1, "Prüfprogramm"),
               ("Not-Aus", wache(halted=True), 1, "Not-Aus"), ("Kaufsperre", schreib("order_unklar.json", "{}"), 1, "Kaufsperre"),
               ("Fehler im Log", schreib("bot.log", "2026-12-30 13:00:00,000 [ERROR] etf_modus: neu\n"), 1, "Fehler im Log"), ("eine Order", bestellt, 1, "1 statt 0"),
               ("bleibt stehen", lambda p: p.verhalten(raeumt_auf=True, einstellungen={"a": 1}, status="STOPPED"), 2, "STOPPED")]
     p = Regie()
     warten, p.warte = p.warte, lambda was, bed, s, *w: warten(was, bed, min(s, 6), *w)
-    p.konto.bot[T] = 0.5
+    p.konto.bot[T], p.kurs = 0.5, lambda titel: 100.0         # 1.000 Euro und ein halbes Stück zu 100
+    pruefprogramm = p.bot_ordner / "server" / "uebung_status.py"
+    pruefprogramm.parent.mkdir()
     p._auspacken, p._port_frei = (lambda stand: (tu(p), stand)[1]), lambda: None      # Windows braucht zwei Sekunden, um „der Port ist frei“ zu sagen
     for name, tu, fehler, wort in faelle:
         for x in ("journal.db", "order_unklar.json"):
             (p.daten / x).unlink(missing_ok=True)
         halter(p)
+        pruefprogramm.write_text("import sys; sys.exit(0)")
         p.verhalten(raeumt_auf=True, einstellungen={"a": 1})
         p.fehler, p.soll, p.zeilen[:] = 0, 0, []
         p.konto.aufrufe.clear()
@@ -467,6 +498,17 @@ def test_wechsel():
         assert p.fehler == fehler and wort in text, (name, p.fehler, text)
         p.beenden()
     p.verhalten(raeumt_auf=True, einstellungen={"a": 1})
+    pruefprogramm.write_text("import sys; sys.exit(0)")
+    p.starten()                                               # Vier Minuten geht alles gut, dann bleibt er stehen
+    assert p.laeuft()
+    tu, p.fehler, p.soll, stimmt = (lambda p: None), 0, p.bestellt(), p.stimmt
+    p.stimmt = lambda was: (p.verhalten(raeumt_auf=True, einstellungen={"a": 1}, steht=True), stimmt(was))[1]
+    with flott():
+        p.wechsel("neu", sekunden=240)
+    p.stimmt = stimmt
+    assert p.fehler == 1 and "auch nach 240 Sekunden" in "\n".join(z for z in p.zeilen if "FEHLER" in z), p.zeilen
+    p.beenden()
+    p.verhalten(raeumt_auf=True, einstellungen={"a": 1})
     p.starten()                                               # Nach dem Kill-Switch muss er aus bleiben, auch in der anderen Fassung
     assert p.laeuft()
     tu, p.fehler, p.soll = (lambda p: None), 0, p.bestellt()
@@ -474,7 +516,7 @@ def test_wechsel():
         p.wechsel("neu", "STOPPED", 0.2)
     assert p.fehler == 2, "Er läuft, obwohl er aus bleiben muss: " + str(p.zeilen)
     p.schluss()
-    print(f"OK 14: Nach dem Wechsel der Fassung muss alles sein wie vorher: {len(faelle) - 3} Fehler gemerkt, 3 erlaubte Änderungen nicht")
+    print(f"OK 14: Nach dem Wechsel der Fassung muss alles sein wie vorher: {len(faelle) - 2} Fehler gemerkt, 3 erlaubte Änderungen nicht")
 
 
 def test_kopie_der_daten():
@@ -501,6 +543,22 @@ def test_kopie_der_daten():
     db.close()
     p.dashboard()
     assert p.fehler == 1, "Noch nie gehandelt, da gibt es auch nichts herunterzuladen"
+    # Ungewöhnliche Daten: ein Kauf ohne Order-Nummer, dazu kein Not-Aus (so ist es gleich nach einer Freigabe) oder einer ohne letzten Kontostand
+    db = sqlite3.connect(quelle.daten / "journal.db")
+    db.execute("UPDATE trades SET t212_entry_order_id = NULL")
+    db.commit()
+    db.close()
+    for wache, gesamt in ((None, 1080.0), ({"peak": 1005.0, "halted": False}, 1005.0)):
+        (quelle.daten / "equity_guard.json").unlink(missing_ok=True)
+        if wache:
+            (quelle.daten / "equity_guard.json").write_text(json.dumps(wache))
+        p = Regie()
+        shutil.rmtree(p.daten)
+        p.kurs = p.konto.kurs = lambda titel: 200.0
+        p._uebernehmen(quelle.daten)
+        assert p.konto.get("/equity/account/cash", {})["total"] == gesamt, (wache, p.konto.get("/equity/account/cash", {}))
+        assert p.konto.get("/equity/portfolio", {})[0]["quantity"] == 0.4 and p.stimmt("Journal und Konto passen zusammen")
+        assert [z["order"]["id"] for z in p.konto.get("/equity/history/orders", {"limit": ["50"]})["items"]] == [900_000_000]
     print("OK 15: Mit einer Kopie von data/ hat das nachgebaute Konto denselben Bestand und genauso viel Geld")
 
 
@@ -510,18 +568,22 @@ def test_weniger_einsatz():
     p.kurs, p.konto.kurs = (lambda titel: 100.0), (lambda titel: 100.0)
     p.konto.bar = 950.0                                       # 0,5 Stück zu 100 Euro von zusammen 1.000 sind 5 %
     heute = f"{gp.dt.datetime.now(gp.BERLIN):%Y-%m-%d}"
-    for ziel, bleibt, fehler, ausgelassen, verstellt in ((0.01, 0.1, 0, 0, False), (0.01, 0.5, 2, 0, False), (0.045, 0.5, 0, 1, False), (0.045, 0.5, 1, 1, True)):
+    faelle = [(0.01, 0.01, 0.1, 0, 0, ""), (0.01, 0.01, 0.1, 0, 0, "schnell"),   # schnell: verkauft, bevor die Regie zum ersten Mal nachsieht
+              (0.01, 0.01, 0.5, 2, 0, ""), (0.045, 0.045, 0.5, 0, 1, ""), (0.045, 0.045, 0.5, 1, 1, "verstellt"),
+              (0.25, 0.05, 0.5, 1, 1, "rechnet mit dem alten Einsatz weiter"), (0.0, 0.0, 0.0, 0, 0, "will nichts mehr halten"),
+              (0.0, 0.0, 0.001, 1, 0, "lässt einen Krümel liegen"), (0.0, 0.0, 0.5, 2, 0, "müsste alles verkaufen und tut nichts")]
+    for ziel, gerechnet, bleibt, fehler, ausgelassen, wie in faelle:
         p.konto.bot[T], p.konto.bar, p.fehler, p.ausgelassen, p.soll = 0.5, 950.0, 0, (), p.bestellt()
         einst = p.bot_ordner / "settings.local.json"
         einst.write_text('{"strategy_mode": "etf", "etf_einsatz_pct": 50}')
-        p.http = lambda pfad: {"etf_einsatz_pct": 50} if verstellt else json.loads(einst.read_text())
+        p.rechne_ziel = lambda prozent: gerechnet if prozent == 10 else 1.0
+        p.http = lambda pfad: {"etf_einsatz_pct": 50} if wie == "verstellt" else json.loads(einst.read_text())
 
-        def neuer_tag(soll, naechster_tag):
-            assert soll == "RUNNING" and naechster_tag
+        def neuer_tag():
+            (p.daten / "etf_modus.json").write_text(json.dumps({"tag": heute, "ziel": {gp.YAHOO: ziel}, "schwelle": 0.01, "erledigt": bleibt == 0.5}))
             if bleibt != 0.5:
                 p.konto.aufrufe["POST /equity/orders/market"] += 1
-                threading.Timer(1.0, verkauft).start()
-            (p.daten / "etf_modus.json").write_text(json.dumps({"tag": heute, "ziel": {gp.YAHOO: ziel}, "schwelle": 0.01, "erledigt": bleibt == 0.5}))
+                threading.Timer(1.0, verkauft).start() if wie != "schnell" else verkauft()
 
         def verkauft():
             p.konto.bar += (0.5 - bleibt) * 100
@@ -532,7 +594,7 @@ def test_weniger_einsatz():
             db.close()
             (p.daten / "etf_modus.json").write_text(json.dumps({"tag": heute, "ziel": {gp.YAHOO: ziel}, "schwelle": 0.01, "erledigt": True}))
 
-        p.sauber_beenden_und_neu = neuer_tag
+        p.ueber_nacht = neuer_tag                             # ohne Neustart, wie auf dem Server
         db = sqlite3.connect(p.daten / "journal.db")
         db.execute("UPDATE trades SET quantity = 0.5")
         db.commit()
@@ -540,22 +602,184 @@ def test_weniger_einsatz():
         with flott():
             p.weniger_einsatz(10)
         assert json.loads(einst.read_text()) == {"strategy_mode": "etf", "etf_einsatz_pct": 10} and [x.name for x in p.bot_ordner.iterdir() if "neu" in x.name] == []
-        assert p.fehler == fehler and len(p.ausgelassen) == ausgelassen, (ziel, bleibt, p.fehler, p.zeilen)
-    print("OK 16: Nach dem Senken des Einsatzes muss er gelten, genau ein Verkauf muss kommen, und der Anteil muss passen")
+        assert p.fehler == fehler and len(p.ausgelassen) == ausgelassen, (ziel, bleibt, wie, p.fehler, p.zeilen)
+    print("OK 16: Nach dem Senken des Einsatzes muss er gelten, auch beim Ziel. Genau ein Verkauf muss kommen, und der Anteil muss passen")
+
+
+def test_rechnen_und_kaufen():
+    """Was die Regie selbst rechnet: das Ziel für heute, den nächsten echten Handelstag, den Kauf nach dem Kill-Switch und die Preise im Journal"""
+    import pandas as pd
+    p = Regie()
+    tage = pd.DatetimeIndex([pd.Timestamp(2026, 12, n, tz="America/New_York") for n in (28, 29, 30, 31)])
+    p.schluss = {"X": pd.Series([0.1, 0.2, 0.3, 0.4], index=tage)}
+    p.versatz = gp.dt.datetime(2026, 12, 31, 10, 2, tzinfo=gp.BERLIN).timestamp() - time.time()
+    taktik = types.SimpleNamespace(signale=("X", "NEU"), ziel=lambda k: ({gp.YAHOO: float(k["X"].iloc[-1]) + len(k["NEU"])}, ""))
+    fest = types.SimpleNamespace(signale=("X",), ziel=lambda k: ({gp.YAHOO: 1.0}, ""))
+    frueher = types.SimpleNamespace(signale=("X",), ziel=lambda k: ({gp.YAHOO: 0.5}, ""))
+    p._modul = lambda datei, stand="": types.SimpleNamespace(taktik={"h1_bremse": frueher if stand else taktik, gp.ERSATZTAKTIK: fest}.get)
+    (p.bot_ordner / "settings.local.json").write_text('{"etf_taktik": "h1_bremse"}')
+    vorher, gp.tagesschluss = gp.tagesschluss, lambda symbol: pd.Series([1.0], index=tage[:1])
+    try:
+        assert abs(p.rechne_ziel(10) - 0.13) < 1e-9, "Schluss vom 30.12. (0,3) plus ein Kurs des neuen Signals, davon 10 %"
+        p.einstellen(etf_taktik=gp.ERSATZTAKTIK)
+        assert abs(p.rechne_ziel(10) - 0.10) < 1e-9, "immer investiert, davon 10 %"
+
+        # Die alte Fassung rechnet mit. Kommt sie auf etwas anderes, ist das ein Hinweis, kein Fehler. Kennt sie die Taktik nicht, geht es nicht
+        def hinweise(taktik_jetzt, neu, plan="umstieg", kennt=True):
+            p.a.plan, p.a.von, p._kennt, p.zeilen[:] = plan, "alt", (lambda stand, t: kennt and stand == "alt"), []
+            p.einstellen(etf_taktik=taktik_jetzt)
+            p.alte_formel(10, neu)
+            return " ".join(p.zeilen)
+
+        assert "käme für diesen Tag auf 5.00% statt 13.00%" in hinweise("h1_bremse", 0.13), p.zeilen
+        assert not hinweise("h1_bremse", 0.05) and not hinweise(gp.ERSATZTAKTIK, 0.10), "beide gleich: kein Wort"
+        assert not hinweise("h1_bremse", 0.13, kennt=False) and not hinweise("h1_bremse", 0.13, plan="kurz")
+        assert "lässt sich nicht vergleichen" in hinweise("gibt_es_nicht", 0.13) and p.fehler == 0
+    finally:
+        gp.tagesschluss = vorher
+    alt = gp.Probe._modul(types.SimpleNamespace(bot_ordner=p.bot_ordner, ordner=p.ordner), "app/strategy/etf_ziel.py", "HEAD")      # aus Git, im Ordner liegt nichts
+    assert alt.taktik("h1_bremse").key == "h1_bremse" and not (p.bot_ordner / "app").exists()
+
+    # Der nächste echte Handelstag: nur wenn gerade nirgends gehandelt wird und alle Schlusskurse da sind
+    kal = gp.Probe._modul(types.SimpleNamespace(bot_ordner=WURZEL), "app/kalender.py")
+    jetzt = {}
+
+    class Datum(gp.dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return jetzt["zeit"].astimezone(tz)
+
+    def kurse(xetra, usa):
+        return {gp.YAHOO: pd.Series([1.0], index=[pd.Timestamp(xetra, tz="Europe/Berlin")]), "^NDX": pd.Series([1.0], index=[pd.Timestamp(usa, tz="America/New_York")])}
+
+    gp_dt = gp.dt
+    try:
+        gp.dt = types.SimpleNamespace(datetime=Datum, date=gp_dt.date, time=gp_dt.time, timedelta=gp_dt.timedelta)
+        for zeit, xetra, usa, tag in (("2026-12-31 23:10", "2026-12-30", "2026-12-31", "2027-01-04"),       # Xetra zu, USA fertig
+                                      ("2026-12-31 21:00", "2026-12-30", "2026-12-31", None),               # in den USA läuft es noch
+                                      ("2027-01-03 20:00", "2026-12-30", "2026-12-31", "2027-01-04"),       # Sonntagabend
+                                      ("2027-01-04 07:00", "2026-12-30", "2026-12-31", "2027-01-04"),       # Montag früh: heute
+                                      ("2027-01-04 10:00", "2027-01-04", "2026-12-31", None),
+                                      ("2027-01-04 17:40", "2027-01-04", "2027-01-04", None),
+                                      ("2027-01-04 22:20", "2027-01-04", "2027-01-04", "2027-01-05"),
+                                      ("2027-01-04 22:20", "2027-01-04", "2026-12-31", None),               # Yahoo hat den Schluss aus den USA noch nicht
+                                      ("2027-01-18 22:20", "2027-01-18", "2027-01-15", "2027-01-19")):      # Feiertag in den USA
+            jetzt["zeit"] = gp_dt.datetime.fromisoformat(zeit).replace(tzinfo=gp.BERLIN)
+            erg = gp.Probe._naechster_tag(kal, kurse(xetra, usa))
+            assert str(erg) == str(tag), (zeit, erg, tag)
+    finally:
+        gp.dt = gp_dt
+
+    # Der Kauf am Tag nach dem Kill-Switch trifft das Ziel, das die Regie gerechnet hat
+    p = Regie()
+    (p.bot_ordner / "settings.local.json").write_text('{"etf_einsatz_pct": 10}')
+    p.kurs, p.rechne_ziel, getan = (lambda titel: 100.0), (lambda prozent: prozent / 1000), []
+    p.sauber_beenden_und_neu = lambda soll, naechster_tag: getan.append((soll, naechster_tag, json.loads((p.bot_ordner / "settings.local.json").read_text())))
+    p.wieder_an = lambda sekunden, kauf: getan.append(kauf)
+    for stueck, bar, fehler in ((0.5, 950.0, 0), (0.0, 1000.0, 1), (0.6, 940.0, 1)):
+        p.konto.bot[T], p.konto.bar, p.fehler, getan[:] = stueck, bar, 0, []
+        p.mehr_einsatz(50)
+        assert p.fehler == fehler and getan == [("STOPPED", True, {"etf_einsatz_pct": 50}), True], (stueck, p.fehler, getan)
+
+    # Preise im Journal: ein Kauf in zwei Teilen verkauft. Ein halber Preis und ein vergessener Verkauf fallen auf
+    def order(menge, kurs):
+        return dict(herkunft="API", status="FILLED", menge=menge, voll=abs(menge), kurs=kurs)
+
+    halter(p)
+    p.konto.orders[:] = [order(0.5, 100.0), order(-0.2, 110.0), order(-0.3, 120.0), dict(order(5.0, 1.0), herkunft="IOS"), dict(order(7.0, 1.0), status="REJECTED")]
+    for preise, fehler in (((110.0, 120.0), 0), ((110.05, 120.05), 0), ((110.0, 60.0), 1), ((110.0, None), 1)):
+        db = sqlite3.connect(p.daten / "journal.db")
+        db.execute("DELETE FROM trades")
+        for i, (stueck, preis) in enumerate(zip((0.2, 0.3), preise)):
+            db.execute("INSERT INTO trades VALUES (?, ?, ?, 100.0, ?, ?, NULL, '1')", (i, T, stueck, "closed" if preis else "open", preis))
+        db.commit()
+        db.close()
+        p.fehler = 0
+        p.preise_stimmen()
+        assert p.fehler == fehler, (preise, p.zeilen[-1])
+    print("OK 18: Die Regie rechnet Ziel, Kauf und Preise selbst nach und kennt den nächsten echten Handelstag")
+
+
+UHRPROBE = """
+import datetime, pathlib, sys, time, types
+sys.path.insert(0, sys.argv[1])
+from sim.generalprobe import bot
+app = types.ModuleType("app")
+app.time, app.datetime = time, datetime.datetime
+sys.modules["app"] = app
+datei = pathlib.Path(sys.argv[2])
+vor = lambda: (app.time.time() - time.time(), app.datetime.now().timestamp() - time.time())
+stimmt = lambda soll: all(abs(v - soll) < 1 for v in vor())
+bot.verstelle_uhr(3600.0, str(datei))
+assert stimmt(3600), vor()
+datei.write_text("90000")
+ende = time.monotonic() + 10
+while not stimmt(90000) and time.monotonic() < ende:
+    time.sleep(0.1)
+assert stimmt(90000), vor()
+datei.write_text("halb geschr")
+time.sleep(1.2)
+assert stimmt(90000), "Eine halb geschriebene Datei darf die Uhr nicht ändern"
+"""
+
+
+def test_tag_ohne_neustart():
+    p = Regie()
+    jetzt = gp.dt.datetime.now(gp.BERLIN)
+    try:
+        p.starten()
+        assert p.laeuft() and float((p.ordner / "uhr.txt").read_text()) == 0.0
+        p.spieltage, p.tag, starts = [jetzt, jetzt + gp.dt.timedelta(days=1)], 0, p.starts
+        p.ueber_nacht()
+        assert p.tag == 1 and p.starts == starts and p.status() == "RUNNING", "Der Bot läuft durch"
+        assert abs(float((p.ordner / "uhr.txt").read_text()) - 86400) < 60 and abs(p.versatz - 86400) < 60
+    finally:
+        p.schluss()
+    subprocess.run([sys.executable, "-c", UHRPROBE, str(WURZEL), str(p.ordner / "probe.txt")], check=True, timeout=60)
+    print("OK 19: Der nächste Tag kommt auch ohne Neustart: Die Uhr des Bots springt, während er läuft")
 
 
 def test_plan_umstieg():
     p, getan = Regie(), []
-    for name in ("starten", "erster_kauf", "kein_handel", "wechsel", "weniger_einsatz", "kill", "feierabend", "warte"):
-        setattr(p, name, lambda *a, _name=name, **k: getan.append((_name, *a[:2]) if _name == "wechsel" else (_name,)))
-    p.a.von, p.a.stand, p.a.daten, p.spieltage, p.tag = "alt", "neu", "", [1, 2], 0
+    for name in ("starten", "erster_kauf", "kein_handel", "wechsel", "kill", "preise_stimmen", "feierabend", "warte"):
+        setattr(p, name, lambda *a, _name=name, **k: getan.append((_name, *a[:2], *k.values()) if _name == "wechsel" else (_name,)))
+
+    def neuer_tag(name, bestand):
+        def tu(prozent):
+            getan.append((name, prozent))
+            p.tag, p.konto.bot[T] = p.tag + 1, bestand
+        return tu
+
+    p.weniger_einsatz, p.mehr_einsatz = neuer_tag("weniger_einsatz", 0.0), neuer_tag("mehr_einsatz", 0.5)
+    p.einstellen = lambda **werte: getan.append(("einstellen", werte))
+    p.a.von, p.a.stand, p.a.daten = "alt", "neu", ""
+    hin_und_her = [("wechsel", "neu", 240), ("wechsel", "alt"), ("wechsel", "neu")]
+    aus = [("kill",), ("wechsel", "alt", "STOPPED"), ("wechsel", "neu", "STOPPED")]
+    anfang, zurueck = [("starten",), ("erster_kauf",), *hin_und_her], [("weniger_einsatz", 10), *hin_und_her[1:]]
+    ende, montag = [("preise_stimmen",), ("feierabend",)], gp.dt.datetime(2027, 1, 4, 10, 2, tzinfo=gp.BERLIN)
+    for spieltage, morgen, erwartet, ausgelassen in (
+            ([1, 2, 3], montag, [*anfang, *zurueck, *aus, ("mehr_einsatz", 50), ("einstellen", {"etf_taktik": "h1_bremse"}), ("weniger_einsatz", 10), ("kein_handel",), *ende], 0),
+            ([1, 2, 3], None, [*anfang, *zurueck, *aus, ("mehr_einsatz", 50), *ende], 0),                  # die Kurse von heute stehen noch nicht fest
+            ([1, 2], montag, [*anfang, *zurueck, *aus, *ende], 1),                                          # Tage, an denen die Taktik kaufen will, fehlen
+            ([1], montag, [*anfang, *aus, *ende], 2)):
+        getan[:], p.spieltage, p.tag, p.morgen, p.ausgelassen, p.konto.bot[T] = [], list(spieltage), 0, morgen, (), 0.0
+        p.zeilen[:] = []
+        p.plan_umstieg()
+        assert getan == erwartet and len(p.ausgelassen) == ausgelassen, (spieltage, morgen, getan, p.ausgelassen)
+        # update.sh sucht genau diesen Hinweis: Dann gilt ein grüner Lauf nicht für später
+        hinweis = [z.split("| HINWEIS ")[1] for z in p.zeilen if "| HINWEIS " in z]
+        assert [h.split(":")[0] for h in hinweis] == ["den nächsten echten Handelstag spielt die Probe diesmal nicht vor"] * (("weniger_einsatz", 10) not in erwartet[-4:]), hinweis
+        assert not hinweis or ("hält gerade nichts" in hinweis[0]) == bool(morgen), hinweis
+        assert p.spieltage == spieltage + [montag] * (("weniger_einsatz", 10) in erwartet[-4:]), p.spieltage
+    for morgen, fehlt in ((montag, 0), (None, 1)):                # bis zum nächsten echten Handelstag galt die Ersatztaktik. Fehlt der, kam die eigentliche nie dran
+        getan[:], p.spieltage, p.tag, p.morgen, p.ausgelassen, p.konto.bot[T], p.hinweis = [], [1, 2, 3], 0, morgen, (), 0.0, "Gespielt wird mit der Ersatztaktik"
+        p.plan_umstieg()
+        assert len(p.ausgelassen) == fehlt and all("h1_bremse" in was for was in p.ausgelassen), p.ausgelassen
+    getan[:], p.spieltage, p.tag, p.morgen, p.ausgelassen, p.konto.bot[T], p.hinweis = [], [1, 2, 3], 0, montag, (), 0.0, ""
+    p._kennt = lambda stand, taktik: (stand, taktik) == ("neu", gp.ERSATZTAKTIK)                            # kennt die neue Fassung „Halten“, gilt es einen Tag lang
     p.plan_umstieg()
-    hin_und_her = [("wechsel", "neu"), ("wechsel", "alt"), ("wechsel", "neu")]
-    aus = [("kill",), ("wechsel", "alt", "STOPPED"), ("wechsel", "neu", "STOPPED"), ("feierabend",)]
-    assert getan == [("starten",), ("erster_kauf",), *hin_und_her, ("weniger_einsatz",), *hin_und_her[1:], *aus] and not p.ausgelassen, getan
-    getan[:], p.spieltage = [], [1]                           # nur ein Tag, an dem die Taktik kaufen will
-    p.plan_umstieg()
-    assert getan == [("starten",), ("erster_kauf",), *hin_und_her, *aus] and len(p.ausgelassen) == 1, getan
+    assert getan == [*anfang, *zurueck, *aus, ("einstellen", {"etf_taktik": gp.ERSATZTAKTIK}), ("mehr_einsatz", 50), ("einstellen", {"etf_taktik": "h1_bremse"}),
+                     ("weniger_einsatz", 10), ("kein_handel",), *ende], getan
     getan[:], p.a.daten, p.ausgelassen = [], "ordner", ()
     p.plan_umstieg()
     assert getan == [("starten",), ("warte",), ("kein_handel",), *hin_und_her, ("feierabend",)] and not p.ausgelassen, getan

@@ -46,6 +46,11 @@ _STUFEN = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000)
 # Falsche Schlusskurse, wie Yahoo sie manchmal liefert: aus dem echten Schluss c und dem vom Vortag v
 UNSINN = {"leer": lambda c, v: float("nan"), "null": lambda c, v: 0.0, "zehnmal zu hoch": lambda c, v: c * 10,
           "zehnmal zu tief": lambda c, v: c / 10, "der vom Vortag": lambda c, v: v}
+# Zweite Quelle für die Schlusskurse des Nasdaq-100 (Bot ab PR #61): die US-Notenbank. Hier ein Nachbau aus dem eigenen Archiv, denn ihre Kurse
+# dürfen wir nicht speichern. Name beim Bot -> Titel im Archiv
+NOTENBANK = {"fred:NASDAQ100": "^NDX"}
+NOTENBANK_UM = dt.timedelta(hours=5, minutes=40)      # so spät (deutsche Zeit) steht dort der Schluss des Tages davor
+NOTENBANK_TAGE = 740                                  # so weit fragt der Bot zurück
 
 
 # ---------------------------------------------------------------------------
@@ -403,6 +408,7 @@ class Kurse:
         self.geliefert: dict[str, tuple[float, dt.date]] = {}      # Titel -> (wann, Datum der letzten Tageskerze), für den Prüfer
         self.fehlt: dict[str, set[dt.date]] = {}                   # Störung: Tage, die der Kursabruf bei diesem Titel gerade auslässt
         self.unsinn: dict[str, dict[dt.date, str]] = {}            # Störung: Tage mit falschem Schlusskurs und was dort steht, siehe UNSINN
+        self.falsch: dict[str, dict[dt.date, float]] = {}          # Störung: Tage, deren Schlusskurs um diesen Faktor danebenliegt
         self.schief: dict[str, float] = {}                         # Störung: Um diesen Faktor sind die 5-Minuten-Kerzen falsch
 
     # -- Aufbau -----------------------------------------------------------
@@ -687,6 +693,18 @@ class Kurse:
             w[-1, 4] = float(int(T.werte[k, 4] * (t - T.auf[k]) / (T.zu[k] - T.auf[k])))
         return pd.DataFrame(w, index=T.idx[i0:ende], columns=SPALTEN)
 
+    def notenbankkurse(self, name: str) -> pd.DataFrame:
+        """Schlusskurse, wie sie der Bot von der US-Notenbank bekommt: dieselben Tage und Zahlen wie bei Yahoo, Index ohne Zeitzone, sonst nichts
+        (open, high und low wiederholen den Schluss, Volumen 0). Der Schluss von gestern steht dort erst um 5:40 Uhr."""
+        T = self._bekannter_titel(NOTENBANK[name])
+        jetzt = dt.datetime.fromtimestamp(self.uhr.jetzt, BERLIN)
+        k = bisect_left(T.tage, (jetzt - NOTENBANK_UM).date().toordinal())
+        i0 = bisect_left(T.tage, (jetzt.date() - dt.timedelta(days=NOTENBANK_TAGE)).toordinal())
+        if k <= i0:
+            raise self.Fehler(f"US-Notenbank: Reihe {name} ist leer")
+        w = np.column_stack([T.werte[i0:k, 3]] * 4 + [np.zeros(k - i0)])
+        return pd.DataFrame(w, index=pd.DatetimeIndex([dt.date.fromordinal(t) for t in T.tage[i0:k]]), columns=SPALTEN)
+
     def minutenkerzen(self, sym: str, zeitraum: str = "1d") -> pd.DataFrame:
         """5-Minuten-Kerzen der letzten Sitzung(en), die laufende Kerze mit dem bisherigen Verlauf."""
         T = self._bekannter_titel(sym)
@@ -724,11 +742,14 @@ class Kurse:
         if art == "leer":
             raise self.Fehler(f"Keine Kursdaten für {symbol} erhalten (Symbol/Timeframe prüfen).")
         if timeframe == "1d":
-            df = self.tageskerzen(symbol, lookback_period or "2y")
+            df = self.notenbankkurse(symbol) if symbol in NOTENBANK else self.tageskerzen(symbol, lookback_period or "2y")
             if art == "veraltet" and len(df) > 2:              # Yahoo hat den letzten Tag noch nicht eingetragen
                 df = df.iloc[:-1]
             if self.fehlt.get(symbol):
                 df = df[[t.date() not in self.fehlt[symbol] for t in df.index]]
+            if self.falsch.get(symbol):
+                df = df.copy()
+                df["close"] *= [self.falsch[symbol].get(t.date(), 1.0) for t in df.index]
             letzter = df.index[-1]
             if self.unsinn.get(symbol):
                 df = self._mit_unsinn(df, self.unsinn[symbol])

@@ -289,6 +289,7 @@ class Stoerer:
         text = pfad.read_text()
         pfad.write_text("" if self.rng.random() < 0.5 else text[:len(text) // 2])
         self._melde("datei_kaputt", f"{name} ist nach dem Ausfall {'leer' if not pfad.read_text() else 'abgeschnitten'}")
+        self.r.pruefer.datei_zerstoert(name)
 
     # -- Broker ---------------------------------------------------------------
     def _verzug(self, o: Order) -> float:

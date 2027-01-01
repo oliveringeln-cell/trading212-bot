@@ -1,6 +1,6 @@
 # Entwurf: echtes Geld auf dem Server
 
-Stand: 2026-12-30 · Vorschlag von Olivers COS, **nicht entschieden** · Entscheiden wird Dilara, und zwar erst nach einem sauberen Übungslauf und auf eigene Ansage im Chat (`../entscheidungen.md`, 2026-12-27)
+Stand: 2027-01-01 · Vorschlag von Olivers COS, **nicht entschieden** · Entscheiden wird Dilara, und zwar erst nach einem sauberen Übungslauf und auf eigene Ansage im Chat (`../entscheidungen.md`, 2026-12-27)
 
 **Kurz:** Was bis dahin noch fehlt und wie der Umschalttag abläuft. Frühester Termin ist Anfang Februar, denn der Übungslauf braucht 20 Handelstage ab dem 4. Januar. Nichts hier passiert von selbst.
 
@@ -15,6 +15,7 @@ Stand: 2026-12-30 · Vorschlag von Olivers COS, **nicht entschieden** · Entsche
 | Meldungen aufs Handy (steckt in #43, aus). Bei echtem Geld sollte niemand erst auf dem Server nachsehen müssen | Dilara und Oliver, je eine App | offen |
 | Freistellungsauftrag und Zinsen auf freies Geld einschalten (`../vorschlaege.md`, Leitung) | Dilara, zwei Klicks | offen |
 | Notfall einmal geübt: Schlüssel des Übungskontos in der App löschen (`../wissen/notfall.md`) | Dilara oder Oliver, am letzten Übungstag | offen |
+| Zeugnis für das echte Konto. Das heutige nimmt mit Absicht nur das Übungskonto an. Dazu die Tagesmeldung einschalten, sie ist ab Werk aus | Olivers Claude baut, Dilaras Claude prüft | offen |
 
 ## Der Umschalttag
 Am besten an einem Abend nach 17:30 Uhr oder am Wochenende, dann handelt niemand.
@@ -32,8 +33,40 @@ Am besten an einem Abend nach 17:30 Uhr oder am Wochenende, dann handelt niemand
 
 ## Was man wissen muss
 - Mit halbem Einsatz brachte die Taktik seit 2013 rund 0,6 % im Monat, der größte Rücksetzer war 8 %. Im Nachbau bis 1972 zurück gab es auch 15 %. Dann hätte der Not-Aus bei 10 % alle neuen Käufe gesperrt (verkaufen darf der Bot weiter), und jemand hätte entscheiden müssen, wie es weitergeht.
+- **Der Not-Aus wird irgendwann auslösen, auch wenn der Bot alles richtig macht:** bei 50 % Einsatz im Schnitt etwa alle sechs Jahre. Gibt Dilara ihn innerhalb eines Monats frei, kostet das höchstens 0,2 Prozentpunkte im Jahr. Gibt ihn niemand frei, ist das Geld nicht weg, aber der Bot kauft nie wieder, und fast der ganze Gewinn fehlt (0,4 statt 5,4 % im Jahr). Nach der Freigabe kann das Konto weiter fallen, im Nachbau bis 18 % unter das Hoch (`../wissen/a-auf-branchen.md`).
 - Von 2000 bis 2012 brachte sie fast nichts. Ein paar schlechte Jahre am Stück sind möglich.
 - Der Bot hat in dieser Taktik keinen Stop im Markt. Fällt der Nasdaq über Nacht um 10 %, verliert ein Konto mit 50 % Einsatz 5 %.
+
+## Was ist normal?
+Damit niemand die Taktik nach ein paar schlechten Wochen für kaputt hält und nach ein paar guten für sicher. Gerechnet mit 50 % Einsatz und dem Nasdaq in Euro, 1972 bis 2020 nachgebaut, von jedem Handelstag aus. Nach Kosten, vor Steuern, ohne Zinsen auf freies Geld und ohne Not-Aus (`python -m sim.suche.normal`, 2027-01-01, von einem zweiten Agenten mit eigenem Programm nachgerechnet).
+
+| Nach | im Minus | in der Mitte | jedes 20. Mal schlechter als | bisher schlimmster Fall |
+|---|---|---|---|---|
+| 1 Woche | 38 % | 0,0 % | −1,6 % | −5,6 % |
+| 1 Monat | 41 % | 0,0 % | −2,8 % | −9,0 % |
+| 3 Monate | 41 % | +0,6 % | −4,8 % | −11,1 % |
+| 6 Monate | 37 % | +1,6 % | −5,2 % | −11,4 % |
+| 1 Jahr | 29 % | +4,0 % | −4,4 % | −12,9 % |
+| 3 Jahre | 13 % | +17,3 % | −4,1 % | −13,8 % |
+
+So liest man das: Nach drei Monaten stand man in 41 von 100 Fällen im Minus. In 5 von 100 Fällen war das Minus größer als 4,8 %. Verglichen wird der Kontowert in der App mit dem von vor einer Woche, einem Monat und so weiter, ohne Ein- und Auszahlungen.
+
+- **Die Tabelle gilt nur für 50 % Einsatz.** In der ersten Woche mit 10 % sind die Verluste ein Fünftel so groß: jedes 20. Mal schlechter als −0,3 %, bisher schlimmster Fall −1,1 %.
+- **Ein Minus bis etwa 5 % sagt nach drei Monaten fast nichts.** Im Minus stand man da auch in den guten Jahren 2013 bis 2020 (echter ETF) in 29 % der Fälle.
+- **In schlechten Zeiten ist ein Minus viel häufiger als in der Tabelle.** In den Jahren 2000 bis 2012 stand man in rund der Hälfte der Fälle im Minus, egal ob nach drei Monaten, einem Jahr oder drei Jahren.
+- **Zwischendurch geht es tiefer.** Mehr als 5 % unter dem Einstieg lag das Konto am Ende des ersten Jahres in 4 von 100 Fällen, irgendwann im Lauf des Jahres in 18 von 100.
+- **Unter dem Höchststand ist das Konto fast immer** (an 94 % der Tage). An 62 % der Tage sind es mehr als 3 %, an 13 % mehr als 10 %. Einmal dauerte es zehn Jahre bis zum nächsten Hoch (März 2000 bis März 2010), sechsmal anderthalb bis knapp drei Jahre.
+- **Gar nichts zu halten ist auch normal:** an 20 % der Tage will die Taktik 0 %. Meist nur für ein paar Tage, aber etwa dreimal in vier Jahren für mindestens vier Wochen am Stück, am längsten ein halbes Jahr.
+
+**Ab wann nachsehen?**
+
+| Was passiert | Was tun |
+|---|---|
+| Die Tagesmeldung fehlt oder warnt. Oder der Bot hält etwas anderes, als die Taktik will, und nennt keinen Grund (bis zu 5 Punkte daneben sind bei 50 % Einsatz Absicht) | Sofort nachsehen, auch wenn das Konto im Plus ist |
+| Das Minus ist größer als „jedes 20. Mal“. Wer einmal in der Woche auf die Woche zurückschaut, sieht das zwei- bis dreimal im Jahr | Im Zeugnis von diesem Abend nachsehen. Hält der Bot das Richtige, ist nichts zu tun |
+| Das Minus ist größer als der „bisher schlimmste Fall“. Oder der Not-Aus löst aus (10 % unter dem Hoch) | Zeugnis ansehen, dann entscheidet Dilara, wie es weitergeht. Auch wenn der Bot alles richtig macht: Normal heißt nicht, dass wir so viel verlieren wollen |
+
+Der bisher schlimmste Fall ist keine Grenze. Es kann auch schlimmer kommen.
 
 ## Fragen an Dilara (erst, wenn der Übungslauf fertig ist)
 1. Echtes Geld für diese Taktik, ja oder nein? Den Betrag bitte nicht ins Repo schreiben, es ist öffentlich.

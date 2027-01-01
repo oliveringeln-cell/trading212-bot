@@ -28,6 +28,7 @@ Gegliedert nach den Abteilungen aus `organisation.md`. Ziel, OKRs, Organisation,
 - 2026-12-28 COS (Oliver): Meldungen des Bots aufs Handy über ntfy.sh (PR #16, aus, solange `PUSH_URL` fehlt). Auf dem Server gibt es sonst keinen Weg, von einem Kauf oder einer Sperre zu erfahren. Verschickt wird nur die Überschrift, nie Beträge. Entscheidet jeder für sein Handy.
 
 ## Betrieb
+- 2027-01-01 COS (Oliver): **Backups für den Server bei Hetzner einschalten, vor echtem Geld.** Jeden Tag eine Kopie des ganzen Servers, sieben werden aufgehoben. Kostet 20 % des Serverpreises. Bisher ist keine vermerkt: Geht der Server kaputt, wären Journal, Einstellungen und Schlüssel weg, und alles müsste neu aufgesetzt werden. Einschalten kann es Oliver in der Hetzner-Konsole (Server → Backups). **Dilara entscheidet** (Ausgabe). Was danach zu tun ist: `wissen/server-verloren.md`
 - 2026-12-12 Claude: Dauerhaft nur eine Live-Maschine, und zwar der Server. Mac und Windows-PC nur für Entwicklung mit `ENABLE_LIVE_TRADING=false`. Dilaras Übergabe schlug dafür noch den Windows-PC vor, da gab es den Server nicht.
 - 2026-12-19 Oliver: Der Bot soll künftig auf dem Server laufen, auf Dilaras Mac wird nichts mehr getestet. Umschaltung entscheidet Dilara (Live), Übergabe wie oben.
 - 2026-12-27 Olivers Claude: Vor jedem Neustart mit neuem Bot-Code Störungsläufe rechnen (`wissen/replay.md`). Kein Neustart, solange ein schwerer Verstoß ungemeldet bleibt. Entscheidet Dilara.

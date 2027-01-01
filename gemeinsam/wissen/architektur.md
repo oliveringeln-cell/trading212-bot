@@ -39,6 +39,7 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
   backtest.py, metrics.py   historischer Backtest, Kennzahlen, Gates
   suche/                Taktik-Suche mit Index-ETFs: python -m sim.suche daten | suche | pruefen | zufall | siegel | bericht. Regeln: suchregeln.md,
                         Berichte: taktik-suche-1.md bis -10.md. Ab Suche 3 hat jede ihr eigenes Programm (runde3.py bis runde6.py, runde8.py bis runde10.py)
+                        Welcher Verlust nach Wochen, Monaten und Jahren bei Kandidat A normal ist: python -m sim.suche.normal
   aktien/               Suche mit Einzelaktien (backtest-aktien-2026-12-27.md), gegen/: Gegenrechnungen mit eigenem Code (gegenrechnung-*.md)
   uebung/               Zeugnis für den Übungslauf: rechnet jeden Tag und jede Order nach (uebungslauf.md)
   zeitraffer/           Der ganze Übungslauf auf alten Kursen: echter Bot, echter Fahrplan, jeden Abend das Zeugnis, auch mit eingebauten Fehlern:

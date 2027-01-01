@@ -6,7 +6,7 @@ Stand: 2026-12-30 · Wo der Bot gerade läuft: `../stand.md`
 1. Vor einem Start woanders den laufenden Bot beenden und prüfen, dass kein Python-Prozess mehr läuft.
 2. Auf jedem Rechner, der nicht handeln soll: `ENABLE_LIVE_TRADING=false` in der `.env` und `auto_start=false`.
 3. Neustarts möglichst ohne offene Position. Der Software-Stop wirkt nur, solange der Bot läuft.
-4. Beenden mit Strg+C oder über den Dienst, nicht über den Task-Manager. Das Programm wartet dann bis zu 50 Sekunden, bis eine laufende Order fertig ist. Einmal drücken genügt.
+4. Beenden mit Strg+C oder über den Dienst, nicht über den Task-Manager. Das Programm wartet dann bis zu 50 Sekunden, bis eine laufende Order fertig ist. Einmal drücken genügt. **Nicht auf dem Mac:** Dort startet `Bot-starten.command` den Bot nach 15 Sekunden neu. Sobald im Fenster „Bot beendet“ steht, noch einmal drücken.
 
 ## Neues Konto: `data/` umbenennen
 Journal, Stops und Zustand in `data/` gehören zu genau einem Konto. Vor dem Wechsel (z. B. Übungskonto → echtes Konto): Bot beenden, den Ordner `data/` umbenennen, z. B. in `data-uebung-2027-01`, nichts löschen. Dann die neuen Schlüssel eintragen und starten. Der Bot legt `data/` neu an.
@@ -27,7 +27,7 @@ Offene Trades verwaltet der Bot in allen Fällen weiter, er kauft nur nichts Neu
 Auszahlungen zählen beim Not-Aus und bei der Tagesgrenze wie ein Verlust, der Bot kann das nicht unterscheiden.
 
 ### Eigene Stücke im selben Konto: `data/eigene_bestaende.json`
-Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Trage deine Stückzahl ein, nur deine eigenen, nicht die Gesamtzahl aus der App. Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt). Danach verkauft der Bot deine Stücke nicht, und in diesem Titel kauft er nichts dazu. Alle anderen Titel handelt er normal.
+Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Trage deine Stückzahl ein, nur deine eigenen, nicht die Gesamtzahl aus der App, und mit allen Nachkommastellen: Eine aufgerundete Zahl kann dich im Swing-Modus Stücke kosten. Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt). Danach verkauft der Bot deine Stücke nicht, und in diesem Titel kauft er nichts dazu. Alle anderen Titel handelt er normal.
 
 Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der Bot läuft. Sonst gilt:
 - **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Solange ein Titel der Watchlist dort steht, kauft der Bot ihn nicht, auch wenn du keine Stücke mehr hast. Die Datei zu löschen wirkt genauso wie `{}`. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
@@ -183,6 +183,8 @@ Handelt die beste bisher bekannte Taktik (`strategy_mode: etf`, `h1_bremse`, hal
 - Eingerichtet und geändert wird er nur auf Olivers Ansage. Neuer Plan: Datei ändern, `plan` noch einmal aufrufen. Nach `aktualisieren` läuft weiter die alte Fassung des Skripts, bis `plan` noch einmal aufgerufen wird.
 
 Den Dienst `tradebot`, seinen Klon und die Papier-Simulation fasst das Skript nicht an, es hat einen eigenen Klon (`uebungsbot-klon`). `server/probe.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch die Fälle, die scheitern müssen (rote Tests, fehlendes Paket, kaputte Fassung, Absturz, abgerissene Verbindung, falsche oder doppelte Schlüssel).
+
+**Zurück auf eine ältere Fassung** (gemessen am 2027-01-01): Kennt sie die eingestellte Taktik nicht, handelt der Bot danach gar nicht mehr, auch keinen Verkauf, und `aktualisieren` meldet trotzdem „Läuft“. `61d7541` kennt die Übungstaktik „Halten“ (`halten_nasdaq`, PR #54) nicht. Gilt die gerade, also zuerst den Fahrplan abstellen und in `settings.local.json` `etf_taktik` auf `h1_bremse` stellen, dann zurück. Dasselbe beim Wechsel vom zweiten Fahrplan auf den ersten: Der erste stellt keine Taktik ein.
 
 ## Umstieg auf `settings.local.json` (einmalig je Rechner, Stand 2026-12-12)
 Erst nach dem Merge des PR „settings.json trennen“. Nur auf ausdrückliche Ansage der Person am Rechner. Der Pull selbst ändert `settings.json` nicht, lokale Werte bleiben also erhalten, auch wenn man den Umstieg vergisst. Solange er fehlt, schreibt das Dashboard nach `settings.local.json`, und die alten Abweichungen bleiben in `settings.json` liegen.
