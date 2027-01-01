@@ -1510,12 +1510,21 @@ class BotEngine:
             break
         return self._fremd_da
 
+    def _depot_geprueft(self) -> list:
+        """Das Depot, noch einmal frisch abgefragt: direkt vor einem Kauf, und bevor der ETF-Modus einen Verkauf von Hand austraegt. Kommt es leer an,
+        obwohl laut Kontostand Geld in Wertpapieren steckt, gibt es einen Fehler statt einer leeren Liste. Nach dem Einspielen einer aelteren
+        Sicherung kaufte der Bot sonst ein zweites Mal, was schon da liegt."""
+        positions = self.client.get_portfolio()
+        if not positions and self.client.get_account_cash().invested > self._MINDESTWERT:
+            raise Trading212ApiError("es kam leer an, laut Kontostand steckt aber Geld in Wertpapieren")
+        return positions
+
     def _depot_frei(self, t212_ticker: str, settings: dict) -> bool:
         """Letzter Blick ins Depot direkt vor dem Kauf (der Stand vom Beginn des Durchlaufs ist bis zu einer Minute alt).
         Liegt im Titel schon etwas, wird nicht gekauft: Sonst hielte der Bot fremde Stuecke fuer seinen Kauf. Kruemel bis 0,0001 Stueck zaehlen
         nicht: Nach einem Aktiensplit bleiben sie liegen, weil Trading 212 Orders nur mit wenigen Nachkommastellen annimmt."""
         try:
-            positions = self.client.get_portfolio()
+            positions = self._depot_geprueft()
             fremd = self._unbekannter_bestand(positions, settings)
         except Exception as exc:
             logger.warning("Kauf %s: Depot nicht abrufbar (%s) - jetzt kein Kauf.", t212_ticker, exc)

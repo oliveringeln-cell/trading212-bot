@@ -6,6 +6,7 @@ Start:  python tests/test_ablaeufe.py             alle Tests
 import contextlib, json, os, sqlite3, sys, threading, time
 from types import SimpleNamespace
 
+import httpx
 import pandas as pd
 
 from nachbau_t212 import (A, B, ECHTES_SLEEP, KURS, MELDUNGEN, SET, WL, Absturz, Uhr, be, bot, broker, gesperrt, im_journal, iso,
@@ -433,7 +434,16 @@ def test_n03f_von_hand_gekauft_waehrend_der_bot_rechnet():
     assert not b.posts and not gesperrt(o)
     tick(e)
     assert im_journal(e) == b.bestand(A) > 0
-    print("OK N3f: Depot wird direkt vor dem Kauf noch einmal geprueft")
+    # Im Depot liegen Stuecke, von denen der Bot nichts weiss, und es kommt jedes Mal leer an. Der Kontostand verraet sie: nicht kaufen
+    b = broker(); b.von_hand_kaufen(A, 1.0); e, o = bot(b, wl=NUR_A)
+    b.bei_get = lambda pfad, n: httpx.Response(200, json=[]) if pfad == "/equity/portfolio" else None
+    for _ in range(4):
+        tick(e)
+    assert not b.posts and not gesperrt(o), b.posts
+    b.bei_get = lambda pfad, n: None
+    tick(e); tick(e)
+    assert not b.posts and gesperrt(o), (b.posts, MELDUNGEN)
+    print("OK N3f: Depot wird direkt vor dem Kauf noch einmal geprueft, auch gegen den Kontostand")
 
 
 # ================================================================ N6) "Bewusst behalten" fuehrte zum Doppelkauf

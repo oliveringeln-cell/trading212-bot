@@ -3771,6 +3771,64 @@ def test_237_kill_switch_und_ein_vergessener_kauf_wartet_noch():
     print("OK 237: Kill-Switch, und ein vergessener Kauf wartet noch -> storniert und gesagt")
 
 
+def test_238_das_depot_kommt_zweimal_leer_an():
+    """Nach einem Ausfall weiss der Bot nichts mehr von seinen 1,66 Stueck, und das Depot kommt leer an, auch beim letzten Blick vor dem Kauf. Laut
+    Kontostand steckt aber Geld in Wertpapieren. Dann kauft er nicht, auch ueber viele Durchlaeufe, und nennt am Abend den Grund. Kommt das Depot wieder
+    richtig an, fragt er nach den Stuecken. Ist nur der Kontostand nicht abrufbar, wartet er auch. Ein Rest unter 1 Euro haelt ihn nicht auf, und ein
+    Depot, das wirklich leer ist, erst recht nicht."""
+    w = Welt(); w.tick(); ohne_daten(w); blicke(w, "leer"); w.tick(12)
+    hindernis = w.e._etf_modus().stand(w.s)["hindernis"] or ""
+    assert w.orders == [1.66] and "es kam leer an, laut Kontostand steckt aber Geld in Wertpapieren" in hindernis, (w.orders, hindernis)
+    w.am("2027-01-12 17:05", 2)
+    assert w.orders == [1.66] and meldung("nicht gehandelt") and "es kam leer an" in str(MELDUNGEN), (w.orders, MELDUNGEN)
+    w = Welt(); w.tick(); ohne_daten(w); blicke(w, *["leer"] * 8, "da"); w.tick(4)
+    assert w.orders == [1.66] and not meldung("unbekannte Stücke"), (w.orders, MELDUNGEN)
+    w.tick(3)
+    assert w.orders == [1.66] and meldung("unbekannte Stücke"), (w.orders, MELDUNGEN)
+    for invested, kauft in ((0.0, True), (0.99, True), (1.01, False), (None, False)):
+        w = Welt(); echt = w.b.get_account_cash
+        # Der Durchlauf selbst bekommt den richtigen Kontostand, nur die Frage direkt vor dem Kauf diesen hier. Sie kommt gleich nach dem Depot.
+        letzte = []
+        w.b.get_portfolio = lambda b=w.b, depot=w.b.get_portfolio: letzte.append("depot") or depot()
+
+        def kontostand():
+            if letzte.count("depot") < 2:
+                return echt()
+            if invested is None:
+                nicht_erreichbar()
+            konto = echt(); konto.invested = invested
+            return konto
+        w.b.get_account_cash = kontostand; w.tick()
+        assert w.orders == ([1.66] if kauft else []), (invested, w.orders)
+    print("OK 238: das Depot kommt zweimal leer an, laut Kontostand steckt aber Geld darin -> kein zweiter Kauf")
+
+
+def test_239_leeres_depot_ist_kein_verkauf_von_hand():
+    """Nach dem Einspielen einer aelteren Sicherung weiss der Bot von 5 Stueck, aber nicht mehr von 5 weiteren. Die verkauft der Mensch in der App,
+    danach passt alles wieder. Spaeter kommt das Depot ein paar Minuten leer an, und in der Historie steht dieser Verkauf von Hand. Der Bot traegt
+    seine 5 deshalb nicht aus, sondern fragt nach zehn Durchlaeufen. Die Frage erledigt sich, sobald das Depot wieder da ist. Fehlen sie nur in drei
+    Durchlaeufen und sind beim frischen Blick wieder da, passiert gar nichts. In einem anderen Modus gilt dasselbe. Verkauft der Mensch wirklich
+    alles, ist es nach drei Durchlaeufen ausgetragen, wie bisher."""
+    def nach_der_sicherung(modus="etf"):
+        w = halten(); w.b.place_market_order(TK, 5.0); w.b.mensch(TK, -5.0); w.s["strategy_mode"] = modus      # der Kauf steht in keiner Datei
+        w.am("2027-01-13 12:00", 2)
+        assert w.journal == w.broker == 5.0 and not w.sperre.exists(), (w.journal, w.broker, MELDUNGEN)
+        return w
+    for modus in ("etf", "swing"):
+        w = nach_der_sicherung(modus); blicke(w, "leer"); w.tick(8)
+        assert w.journal == 5.0 and not meldung(f"{TK} von Hand verkauft") and not w.sperre.exists(), (modus, w.journal, MELDUNGEN)
+        w.tick(6)
+        assert w.journal == 5.0 and w.sperre.exists() and meldung("unklar"), (modus, w.journal, MELDUNGEN)
+        del w.b.get_portfolio; w.tick(2)                # ab jetzt wieder das richtige Depot
+        assert w.journal == w.broker == 5.0 and not w.sperre.exists(), (modus, w.journal, MELDUNGEN)
+        w = nach_der_sicherung(modus); w.b.mensch(TK, -5.0); w.tick(4)
+        assert w.journal == 0.0 and meldung(f"{TK} von Hand verkauft"), (modus, w.journal, MELDUNGEN)
+    w = nach_der_sicherung(); blicke(w, *["leer"] * 5, "da"); w.tick(2)
+    w.tick()                                                          # der dritte Durchlauf beginnt leer, der frische Blick nicht
+    assert w.journal == 5.0 and not MELDUNGEN, (w.journal, MELDUNGEN)
+    print("OK 239: das Depot kommt leer an, und in der Historie steht ein alter Verkauf von Hand -> nichts austragen")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()

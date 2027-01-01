@@ -951,7 +951,8 @@ class EtfModus:
                 self._melden(f"uebernommen-{tk}", f"ETF-Modus: {tk} angepasst", f"{fehlt:g} Stück sind aus dem Journal ausgetragen, wie "
                              f"freigegeben. Der Kurs dazu ist geschätzt.", settings)
             return
-        beleg = None if eigene else self._handverkauf(tk, journal, depot, settings)      # mit eigenen: Wessen verkauft wurden, weiss nur der Mensch
+        # mit eigenen: Wessen verkauft wurden, weiss nur der Mensch
+        beleg = None if eigene or (not depot and self._kam_nur_leer_an(tk)) else self._handverkauf(tk, journal, depot, settings)
         sofort = frei and depot > 0                # Ein leeres Depot ist meist nur ein Aussetzer: Dann nicht schon nach drei Durchlaeufen fragen
         if beleg and beleg[2] and beleg[3]:        # evtl. mehr als fehlt (er hat danach selbst welche gekauft). Zeigt die Historie erst einen Teil: warten
             self._handverkauf_buchen(tk, *beleg[:3], settings, aktiv)
@@ -982,6 +983,15 @@ class EtfModus:
                 self._speichern()
                 self._melden(f"weg-{tk}-{depot:g}-{eigene:g}", f"ETF-Modus: Bestand in {tk} unklar", f"{text} Bis dahin kauft der Bot nichts. Steht ein "
                              f"Verkauf an, verkauft er nur, was sicher ihm gehört.", settings)
+
+    def _kam_nur_leer_an(self, tk: str) -> bool:
+        """Der Titel fehlt ganz im Depot. Liegt er beim frischen Blick doch da, oder steckt laut Kontostand noch Geld in Wertpapieren, war es ein
+        Aussetzer und kein Verkauf. Ein Verkauf in der Order-Historie ist dann kein Beleg: Nach dem Einspielen einer aelteren Sicherung hat ein
+        Mensch vielleicht nur die Stuecke verkauft, von denen der Bot nichts mehr wusste."""
+        try:
+            return any(p.ticker == tk for p in self.e._depot_geprueft())
+        except Exception:
+            return True
 
     def _mehr_da(self, tk: str, journal: float, depot: float, eigene: float, settings: dict, aktiv: bool) -> bool:
         """Beim Broker liegt MEHR als erwartet. Vielleicht hat ein Mensch erst Stuecke des Bots verkauft und dann selbst welche gekauft, bevor der
@@ -1385,7 +1395,7 @@ class EtfModus:
         if warum := self._wartet_schon(tk):
             return warum
         try:
-            fremd = self.e._unbekannter_bestand(self.e.client.get_portfolio(), settings)
+            fremd = self.e._unbekannter_bestand(self.e._depot_geprueft(), settings)
         except Exception as exc:
             return f"Das Depot ist gerade nicht abrufbar ({exc})"
         return next((f"Bei Trading 212 liegen {da:g} Stück {x}, der Bot kennt {vom_bot:g}" for x, (da, vom_bot) in fremd.items()), "")
