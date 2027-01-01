@@ -285,8 +285,14 @@ assert fund["probe1"]["Kandidat"] == dict(falsche_zeit=1 / 41, ohne_umkehr=1 / 2
 assert fund["probe1"]["A unverändert"]["ohne_umkehr"] > 0.5 and fund["varianten"][fund["kandidat"]]["umkehr"] > 0.1
 ende = r.pruefen(R2, null2, fund, 40)
 assert ende["probe2"]["Kandidat"] == dict(falsche_zeit=1 / 41, ohne_umkehr=1 / 21) and ende["bedingungen"]["4 besser als A in beiden Zeiträumen"] and ende["bedingungen"]["5 auch ohne Februar bis Juni 2020"]
+assert list(ende["wer"]) == ["Kandidat", "nur Verkäufe", "nur Käufe"] and all(len(ende["orte"][o]) == 5 for o in ende["orte"])                 # dazu je die bis 2012 beste Fassung der anderen Seiten
 e, z = ende["orte"]["ETF 2013–2020"], ende["varianten"][fund["kandidat"]]
 assert nah(e["Kandidat"]["calmar"], z["calmar"][0]) and nah(e["Kandidat"]["monat"], z["monat"][0]) and nah(e["Kandidat"]["doppelt"]["calmar"], z["calmar_doppelt"][0]) and nah(e["A"]["calmar"], ende["calmar_a"][0])
+assert list(ende["probe2"]) == ["Kandidat", "A unverändert", "Halten"] and np.allclose([ende["maerkte"]["Kandidat"][o.name] for o in vier], r.messen([r.echt(o) for o in r.zehn_maerkte(R2)], [fund["regel"]]).neu[:, 0, 0], atol=1e-4)
+k = r.echt(vier[0])                                                                                                          # Halten in einem einzigen Markt von Hand
+x = r.messen([k], r.VARIANTEN[:1], teile=False)
+a = x.summe[:, -1, 0].astype(float)
+assert nah(r.halten_im_depot([k], x, slice(0, 900)), 2100 * (k.weg[:900, 0].mean() * a[:900].std() / k.weg[:900, 0].std() - a[:900].mean()), 1e-6)
 assert ende["startmonate"]["zahl"] == 85 and ende["startmonate"]["A"]["ueber_a"] == 0 and ende["besser_als_a"] == all(ende["bedingungen"].values())
 k = r.echt(r.pruef_orte(R2)[0])
 y = r.rechne(k, [fund["regel"]], konto=True)
@@ -300,6 +306,26 @@ assert abs(ziel["einsatz"] - 0.5) < 0.01 and abs(ziel["dd"] - runde10.gleich_tie
 assert e["Kandidat"]["schlimmste"][0]["wirkung"] == min(q["wirkung"] for q in f) and {q["wartet"] for q in f} == {"Verkauf", "Kauf"}
 print(f"OK 6: Ohne Umkehr fällt die Suche durch (p {nichts['probe1']['Kandidat']['ohne_umkehr']:.2f}), eine eingebaute Umkehr findet sie ({r.name(fund['regel'])}). Ausgewählt wird ohne die Zeit ab 2013 ({time.time() - T0:.0f} s)")
 print("   ", ende["bedingungen"])
+
+maerkte = [r.echt(o) for o in r.zehn_maerkte(R2)]                                                                            # Erklärung für den Bericht: was nach einer starken Bewegung geschah
+k, H, bar, order = maerkte[0], 0.0, 1.0, []
+for t in range(len(k.tage)):
+    H *= k.on[t, 0]
+    d = k.soll[t, 0] * (bar + H) - H
+    order.append(np.sign(d) if abs(d) > 0.1 * (bar + H) or (k.soll[t, 0] == 0 and H > 0) else 0.0)
+    if order[-1]:
+        d = min(d, bar / 1.0005)
+        H, bar = H + d, bar - d - abs(d) * 0.0005
+    H *= k.idt[t, 0]
+assert np.array_equal(r.orders_von(k), order)
+q = (k.tage >= tag("2013-01-01")) & (np.arange(len(k.tage)) < len(k.tage) - 2)
+w = np.log1p(k.weg[:-1, 0]) + np.log1p(k.weg[1:, 0])
+ja = np.flatnonzero(q & (k.z[:, 0, 0] < -1) & (np.array(order) < 0))
+eins = r.danach([k], 1, 1.0)["2013–2020"]
+assert eins["Rückgang, A verkauft"][2] in (len(ja), len(ja) + 1) and abs(eins["Rückgang, A verkauft"][0] - 100 * (w[ja].mean() - w[q[:-1]].mean())) < 0.02
+mit, ohne = r.danach(maerkte)["2013–2020"], r.ein_vergleich(0)["2013–2020"]
+assert mit["Rückgang"][0] > 0.05 and mit["Anstieg"][0] < -0.05 and mit["gleichlauf_usa"] < -0.05                             # die eingebaute Umkehr ist zu sehen
+assert ohne["umkehr"].shape == ohne["vorsprung"].shape == (24, 20) and ende["zeiten"]["2013–2020"]["umkehr"][20] > np.quantile(ohne["umkehr"][20], 0.95)
 
 # ------------------------------------------------------------------ 7 Eichung und Reihenfolge der Schritte, Siegel
 r.PAKET = 4
