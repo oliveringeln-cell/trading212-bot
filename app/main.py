@@ -7,13 +7,14 @@ Start (siehe README.md für vollständige Anleitung):
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import logging
 import secrets
 import threading
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
@@ -47,7 +48,28 @@ except Exception:
     pass
 logger = logging.getLogger("main")
 
-app = FastAPI(title="Trading212 Daytrading-Bot")
+
+def _nur_eigene_seite(request: Request) -> None:
+    """Jede Webseite, die im selben Browser offen ist, kann Anfragen an 127.0.0.1 schicken. Die Antwort sieht sie nicht, aber „Start“ oder „Pause“
+    wäre gedrückt, und niemand merkte es. Der Browser schreibt dazu, von welcher Seite eine Anfrage kommt (Origin). Programme wie curl und die
+    Skripte auf dem Server schicken das nicht mit, für sie ändert sich nichts.
+
+    Es gibt noch einen zweiten Weg: Der Name einer fremden Seite zeigt auf einmal auf 127.0.0.1, dann hält der Browser sie für das Dashboard, und sie
+    dürfte alles. Deshalb muss die Adresse eine Zahl sein (127.0.0.1), „localhost“ oder ein Name aus dem eigenen Netz (ohne Punkt oder mit .local)."""
+    name = (request.url.hostname or "").lower().rstrip(".")
+    try:
+        ipaddress.ip_address(name)
+        eigener_name = True
+    except ValueError:
+        eigener_name = "." not in name or name.endswith(".local")
+    herkunft = request.headers.get("origin")
+    fremd = request.method not in ("GET", "HEAD") and herkunft is not None and herkunft.split("://")[-1].lower() != request.headers.get("host", "").lower()
+    if fremd or not eigener_name:
+        logger.warning("Abgelehnt, kommt nicht vom Dashboard: %s %s, Adresse %.80s, Seite %.80s", request.method, request.url.path, name, herkunft)
+        raise HTTPException(status_code=403, detail="Abgelehnt: Diese Anfrage kommt nicht vom Dashboard des Bots. Bitte über http://127.0.0.1 und den Port des Bots öffnen.")
+
+
+app = FastAPI(title="Trading212 Daytrading-Bot", dependencies=[Depends(_nur_eigene_seite)])      # gilt für jede Adresse unter /api
 
 state = BotState()
 
