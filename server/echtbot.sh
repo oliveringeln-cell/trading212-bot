@@ -546,6 +546,8 @@ shift || true
 case "$befehl" in
   status)                                       trap - ERR; status ;;      # sein Rückgabewert ist ein Ergebnis und kein Absturz
   pruefen|entschaerfen|stoppen|alles_verkaufen) "$befehl" ;;
+  alles-verkaufen|allesverkaufen|notverkauf)    alles_verkaufen ;;         # im Notfall vertippt man sich
   einrichten|schluessel|starten|meine_stuecke|scharf|grenze|aktualisieren|entfernen) allein; "$befehl" "$@" ;;
-  *) sed -n '2,/^set /p' "$SKRIPT" | sed '$d; s/^# \{0,1\}//' ;;
+  hilfe) sed -n '2,/^set /p' "$SKRIPT" | sed '$d; s/^# \{0,1\}//' ;;
+  *) stop "Den Befehl „$befehl“ gibt es nicht. NICHTS getan. Im Notfall: sudo echtbot alles_verkaufen. Alle Befehle zeigt: sudo echtbot" ;;
 esac

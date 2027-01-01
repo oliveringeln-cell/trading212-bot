@@ -194,7 +194,8 @@ einrichten() {                                      # $1 = Tests, die dabei lauf
   darf_nicht "nicht eingerichtet" env SSH_ORIGINAL_COMMAND=status-echt bash "$HIER/server/nur_lesen.sh"
   zeigt "Der echte Bot ist aus" bot stoppen         # anhalten geht immer, auch wenn nichts da ist
   zeigt "Den echten Bot auf dem Server einrichten" bot
-  zeigt "Den echten Bot auf dem Server einrichten" bot unsinn
+  darf_nicht "NICHTS getan. Im Notfall: sudo echtbot alles_verkaufen" bot unsinn
+  darf_nicht "nicht eingerichtet" bot alles-verkaufen
   darf_nicht "Aufruf: einrichten COMMIT" bot einrichten
 
   schritt "einrichten: nur eine Fassung, die in main steht und 7 Tage beim Übungs-Bot lief"
