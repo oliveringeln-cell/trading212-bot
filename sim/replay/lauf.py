@@ -348,6 +348,7 @@ class Replay:
                         if self.uhr.jetzt >= self.ende:
                             break
                         # Der Bot wurde gestoppt (Notfall-Knopf): ein Mensch startet ihn später wieder
+                        self.broker.bis(self.uhr.jetzt)      # was inzwischen ausgeführt ist, zählt schon
                         self.pruefer.bot_gestoppt()
                     db.alle_zu()
                     pause = self.stoerer.pause_nach_stopp() if self.stoerer else 3600.0

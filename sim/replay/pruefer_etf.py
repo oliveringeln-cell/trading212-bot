@@ -102,7 +102,9 @@ class PrueferEtf(Pruefer):
         self.tage: list[dict] = []                            # Ziel und Anteil zu jedem Xetra-Schluss
         self.alles_verkaufen = False                          # setzt die Störung „Not-Aus“: Knopf mit „alles verkaufen“
         self._um: dict[int, dict] = {}
-        self._soll: dict[int, tuple[float, float]] = {}       # Order -> (Anteil danach laut Taktik, Kurs, mit dem gerechnet wurde)
+        self._soll: dict[int, tuple[float, float, float]] = {}      # Order -> (Anteil danach laut Taktik, Kurs, mit dem gerechnet wurde, Einsatz)
+        self._begann: dict[int, float] = {}                   # Order -> Beginn des Durchlaufs, in dem der Bot sie berechnet hat
+        self._einsatz_takt: Optional[float] = None            # im Durchlauf gilt der Einsatz von seinem Beginn, so liest ihn auch der Bot
         self._ziele: dict = {}
         self._plan_tag, self._plan_ziel = "", 0.0             # Tag des letzten Plans und das Ziel, wie es zu diesem Zeitpunkt richtig war
         self._journal_menge = 0.0
@@ -130,7 +132,7 @@ class PrueferEtf(Pruefer):
 
     @property
     def einsatz(self) -> float:
-        return min(max(float(self.s.get("etf_einsatz_pct", 50.0)), 0.0), 100.0) / 100
+        return min(max(float(self.s.get("etf_einsatz_pct", 50.0)), 0.0), 100.0) / 100 if self._einsatz_takt is None else self._einsatz_takt
 
     def _zweite_quelle_da(self) -> bool:
         """Hat die US-Notenbank dem Bot heute alle Schlusskurse geliefert? Dann ist eine Lücke bei Yahoo keine Ausrede mehr."""
@@ -153,6 +155,8 @@ class PrueferEtf(Pruefer):
         key = (i, self.einsatz, str(self.s.get("etf_taktik")), tuple(sorted(ohne)))
         if key not in self._ziele:
             tage = [j for j in range(max(0, i - 260), i) if dt.date.fromordinal(T.tage[j]) not in ohne]
+            if not self.einsatz:                              # 0 %: alles verkaufen, die Taktik selbst lehnt diesen Einsatz ab
+                return 0.0
             taktik = TAKTIKEN[str(self.s.get("etf_taktik", "h1_bremse"))](einsatz=self.einsatz)
             self._ziele[key] = taktik.ziel({NASDAQ: pd.Series(T.werte[tage, 3])})[0][NASDAQ_ETF]
         return self._ziele[key]
@@ -209,6 +213,7 @@ class PrueferEtf(Pruefer):
         if o.herkunft != "API":
             return
         t = self.uhr.jetzt
+        self._begann[o.id] = self.takt_beginn
         if o.ticker != self.tk:
             self._neu("falsches_papier", o.ticker, o.kurz())
             return
@@ -297,7 +302,7 @@ class PrueferEtf(Pruefer):
         if t < self._schonfrist:
             return
         if o.id:
-            self._soll[o.id] = (soll, bezug)
+            self._soll[o.id] = (soll, bezug, self.einsatz)
         nachher = ist + o.menge * kurs / kapital
         if abs(nachher - soll) > SPIEL + abs(kurs / bezug - 1):
             v = self._neu("anteil_falsch", self.tk, f"{o.kurz()} bringt den Anteil von {ist:.1%} auf {nachher:.1%}, laut Taktik wären es {soll:.1%}"
@@ -378,14 +383,14 @@ class PrueferEtf(Pruefer):
                                       mitte=f.mitte, eroeffnung=float(T.werte[k, 0]), notverkauf=self._ist_notverkauf(o))
             self.umschichtungen.append(u)
         u.update(stueck=o.gefuellt, kurs=o.schnitt, nachher=nachher, fertig=o.status == "FILLED")
-        if u["fertig"] and not u["notverkauf"] and (self._eingriff > o.erstellt or not self._ueber(nachher, kapital)[1]):
+        if u["fertig"] and not u["notverkauf"] and (self._eingriff > self._begann.get(o.id, o.erstellt) or not self._ueber(nachher, kapital)[1]):
             self._nichts_mehr_faellig("heute schon umgeschichtet")
         if u["notverkauf"] or o.id not in self._soll or self._eingriff > o.erstellt:
             return
-        soll, bezug = self._soll[o.id]
+        soll, bezug, einsatz = self._soll[o.id]
         spiel = SPIEL + abs(f.mitte / bezug - 1)              # so weit kann sich der Kurs seit der Berechnung bewegt haben
-        if o.kauf and nachher > self.einsatz + spiel:
-            self._neu("einsatz_zu_hoch", self.tk, f"{o.kurz()}: danach {nachher:.1%} im ETF, erlaubt sind {self.einsatz:.0%}")
+        if o.kauf and nachher > einsatz + spiel:
+            self._neu("einsatz_zu_hoch", self.tk, f"{o.kurz()}: danach {nachher:.1%} im ETF, erlaubt sind {einsatz:.0%}")
         elif u["fertig"] and abs(nachher - soll) > spiel:
             self._neu("anteil_falsch", self.tk, f"{o.kurz()} ist ausgeführt, der Anteil liegt danach bei {nachher:.1%} statt {soll:.1%}")
 
@@ -406,7 +411,7 @@ class PrueferEtf(Pruefer):
             if self._journal_menge == 0 and len(self._geprueft) != self._verglichen:
                 self._vergleiche_konto(t)
         self._merke_chance(engine)
-        self._wartet_seit = t
+        self._wartet_seit, self._einsatz_takt = t, None
 
     # -- verpasster Verkauf ------------------------------------------------------
     def _ueber(self, anteil: float, kapital: float) -> tuple[float, float]:
@@ -456,6 +461,8 @@ class PrueferEtf(Pruefer):
     def takt_beginnt(self) -> None:
         """Auch vor dem Durchlauf nachsehen, ob etwas fällig ist: Handelt ein Mensch genau während der Bot rechnet, wusste der noch nichts davon."""
         super().takt_beginnt()
+        self._einsatz_takt = None
+        self._einsatz_takt = self.einsatz
         if self._chancen_tag != self._datum():
             self._chancen_tag, self._chancen = self._datum(), []
         if self._erledigt[0] != self._datum() and len(self._chancen) < CHANCEN and self._kann_handeln() and not self._zu_viel()[1]:
