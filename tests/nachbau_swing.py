@@ -334,8 +334,8 @@ class ZBroker(n.T212MitBuch):
         if o["quantity"] > 0:
             self.groesste[o["ticker"]] = max(self.groesste[o["ticker"]], q)
         o["_plan"] = plan
-        # was der Bot da wissen konnte, siehe fuelle: Schwieg die Historie, oder war das Journal im Kill-Switch nicht lesbar?
-        o["_gesendet"] = Uhr.mono, S.kill_laeuft, Uhr.mono - S.historie_weg < 5 or S.kill_laeuft and S.journal_weg
+        # was der Bot da wissen konnte, siehe fuelle: Schwieg die Historie, oder war das Journal im Kill-Switch nicht lesbar? Was hatte der Mensch eingetragen?
+        o["_gesendet"] = (Uhr.mono, S.kill_laeuft, Uhr.mono - S.historie_weg < 5 or S.kill_laeuft and S.journal_weg, S.bestaetigt.get(o["ticker"], 0.0))
         teil = round(q * 0.4, 2)
         for s, m in {"normal": [(0.4, q)], "zwei_teile": [(0.3, teil), (0.6, q - teil)], "langsam": [(12, q)], "sehr_langsam": [(45, q)], "teil": [(1, teil), (25, q - teil)],
                      "teil_spaet": [(1, teil), (150, q - teil)], "teil_nie": [(1, teil)], "teil_verworfen": [(1, teil)],
@@ -402,15 +402,15 @@ class ZBroker(n.T212MitBuch):
                 davor = o["id"] <= letzte or o["_gestellt"] - wann < 30
                 zu_schnell = o["type"] == "STOP" and davor and Uhr.mono < max(wann, S.gestoert_bis) + 300
                 # Bei Marktorders zaehlt der Moment des Sendens, ausgefuehrt wird manchmal erst Minuten spaeter
-                gesendet, im_kill, stumm = o.get("_gesendet") or (Uhr.mono, False, False)
+                gesendet, im_kill, stumm, eingetragen = o.get("_gesendet") or (Uhr.mono, False, False, float("inf"))
                 gesendet = Uhr.mono if o["type"] == "STOP" else gesendet
                 # Auch das nicht: Er verkauft Stuecke des Bots und kauft gleich selbst welche, waehrend der Bot gerade verkauft.
                 getauscht = gesendet - wann < 120 and gesendet - S.hand_gekauft[t] < 60
                 # Im Notfall schuetzt er nur die bestaetigten: Beim Kill-Switch ist der Stop weg, und die Historie antwortet nicht. Dann
                 # verkauft er nach 15 Sekunden trotzdem und muss sagen, dass es zu viel sein kann (geprueft in knopf, hinterher hier).
                 # Ebenso, wenn das Journal nicht lesbar ist: Dann geht raus, was ueber die Zahl in der Datei hinausgeht, und er sagt, dass man
-                # in der App nachsehen soll.
-                notfall = im_kill and stumm and bes["mensch"] >= S.bestaetigt.get(t, 0.0) - 1e-6
+                # in der App nachsehen soll. Traegt der Mensch waehrend des Verkaufs mehr ein, wusste der Bot das beim Senden noch nicht.
+                notfall = im_kill and stumm and bes["mensch"] >= min(eingetragen, S.bestaetigt.get(t, 0.0)) - 1e-6
                 if notfall and S.kill_laeuft:
                     S.zu_viel.add(t)
                 elif notfall:
@@ -918,10 +918,14 @@ def lebendig():
         S.zaehler["not_aus"] += 1
         return
     S.settings["swing_reentry_cooldown_days"] = 0
-    for t in TITEL:                                             # alte Positionen durch einen Kursfall beenden, sonst kein Kaufsignal
-        ruhig = (kauf_ab(t) + erster_stop(t)) / 2                # unter der Einstiegsmarke, sonst kauft er gleich wieder
-        b.kurs_setzen(t, min(stop_von(t) * 0.99, ruhig) if b.besitz[t]["bot"] > 1e-4 else ruhig)
-    WELT.schlafen(400)
+    for _ in range(2):
+        leer = {t for t in TITEL if b.besitz[t]["bot"] <= 1e-4}
+        for t in TITEL:                                         # alte Positionen durch einen Kursfall beenden, sonst kein Kaufsignal
+            ruhig = (kauf_ab(t) + erster_stop(t)) / 2            # unter der Einstiegsmarke, sonst kauft er gleich wieder
+            b.kurs_setzen(t, min(stop_von(t) * 0.99, ruhig) if t not in leer else ruhig)
+        WELT.schlafen(400)
+        if not any(b.besitz[t]["bot"] > 1e-4 for t in leer):     # sonst hat er genau in dem Moment gekauft, als der Kurs sprang: noch ein Kursfall
+            break
     nacht()
     if json.loads((S.ordner / "equity_guard.json").read_text()).get("halted") or S.e.state.status.name == "DAILY_LIMIT":
         S.zaehler["not_aus"] += 1                               # der Kursfall selbst hat das Kapital gedrueckt (auch durch Stuecke des Menschen)
