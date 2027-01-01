@@ -45,7 +45,7 @@ def tafel(name: str, konto: np.ndarray, ziel: np.ndarray, tage: np.ndarray) -> l
     unter = konto / np.maximum.accumulate(konto) - 1
     null, jahre = strecken(ziel == 0), len(ziel) / 252
     zeilen = [f"\n**{name}**, {daten.datum(tage[0]):%Y-%m-%d} bis {daten.datum(tage[-1]):%Y-%m-%d}\n",
-              "| Nach | im Minus | in der Mitte | jedes 20. Mal schlechter als | schlimmster Fall |", "|---|---|---|---|---|"]
+              "| Nach | im Minus | in der Mitte | jedes 20. Mal schlechter als | bisher schlimmster Fall |", "|---|---|---|---|---|"]
     for n, text in FRISTEN:
         f = fenster(konto, n)
         zeilen.append(f"| {text} | {z(f['minus'], 0)} % | {z(f['mitte'], 1)} % | {z(f['jedes_20'], 1)} % | {z(f['schlimmster'], 1)} % |")
