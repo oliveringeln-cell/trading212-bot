@@ -616,6 +616,29 @@ p_haengt() {            # NOTFALL: Der Bot hängt. Verkaufen und anhalten gehen 
   muss test "$(zustand)" = "inactive disabled"
 }
 
+p_noch_einmal() {       # NOTFALL: Der erste Verkauf läuft noch, da ruft ihn jemand noch einmal auf, zum Beispiel nach einer abgerissenen Verbindung
+  grund; bestand; haengt
+  local erstes
+  { trap - ERR; bot alles_verkaufen; } >$W/fenster.txt 2>&1 & erstes=$!
+  warten_bis 20 eval 'test "$(zustand)" = "active disabled"'             # jetzt fragt er zehn Sekunden lang den hängenden Bot
+  zeigt "Ein Notverkauf läuft schon" bot alles_verkaufen     # wartet auf den ersten und findet danach nichts mehr
+  wait $erstes || { cat $W/fenster.txt; false; }
+  nur_mensch
+  muss test "$(zustand)" = "inactive disabled"
+}
+
+p_helfer_stirbt() {     # NOTFALL: Die Einstellungen sind weg, und das Programm, das den hängenden Bot fragt, stirbt. Verkauft wird trotzdem
+  grund; bestand; haengt
+  sudo rm $ZIEL/settings.local.json
+  local verkauf
+  { trap - ERR; bot alles_verkaufen; } >$W/fenster.txt 2>&1 & verkauf=$!
+  warten_bis 20 pgrep -f 'echt_status[.]py kill'
+  sudo pkill -KILL -f 'echt_status[.]py kill'                # die Klammern, damit es sich nicht selbst trifft
+  wait $verkauf || { cat $W/fenster.txt; false; }
+  nur_mensch
+  muss test "$(zustand) $(stufe)" = "inactive disabled false"
+}
+
 p_boerse_zu() {         # NOTFALL bei geschlossener Börse: Es bleibt genau eine Verkaufsorder liegen, egal wie oft man drückt
   grund; bestand
   steuern boerse_zu
@@ -763,6 +786,10 @@ p_schloss() {           # Zwei Befehle zugleich: Der zweite wartet nicht und än
   darf_nicht "Gerade läuft schon ein anderer Befehl" bot scharf 10 $JA $MAC
   zeigt "Der echte Bot ist aus" bot stoppen
   sudo pkill -f 'sleep 61' || true; wait $schloss || true
+  sudo flock /run/tradebot-echt.notverkauf sleep 62 & schloss=$!; sleep 1
+  darf_nicht "NOTVERKAUF: läuft gerade noch" bot status
+  darf_nicht "Gerade läuft ein Notverkauf" bot starten
+  sudo pkill -f 'sleep 62' || true; wait $schloss || true
 }
 
 p_lesezugang() {        # Der Lesezugang zeigt Stand und Daten des echten Bots, sonst nichts

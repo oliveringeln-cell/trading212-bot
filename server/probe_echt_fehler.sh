@@ -97,7 +97,7 @@ fehler "Jemand hat von Hand etwas geändert" echtbot.sh p_update_rot "HÄTTE SCH
 fehler "Sie startet nicht, und es geht nicht zurück" echtbot.sh p_update_kaputt "erwartet: Zurückgenommen. Es läuft wieder" \
   'still umschalten "$alt" "$alte_pakete" || stop' 'true || stop'
 fehler "Die Verbindung reißt ab, und das Skript stirbt mit" echtbot.sh p_abriss "FEHLT: test" \
-  $'Sonst bliebe der Bot aus.\n  trap \'\' HUP INT TERM PIPE\n' $'Sonst bliebe der Bot aus.\n'
+  $'Sonst bliebe der Bot aus.\n  unaufhaltsam\n' $'Sonst bliebe der Bot aus.\n'
 fehler "Was im zweiten Fenster gestoppt wurde, startet im ersten wieder" echtbot.sh p_zweites_fenster "FEHLT: test active disabled" \
   'systemctl is-enabled --quiet "$DIENST" ||' 'true ||'
 
@@ -105,7 +105,11 @@ schritt "Notfall und Ausgabe"
 fehler "Kein Ersatz, wenn der Bot hängt" echtbot.sh p_haengt "FEHLT: test 0 0 SXRVd_EQ 6.08 TUI1d_EQ 6.13" \
   'ergebnis=0; zeig frage_konto notverkauf || ergebnis=$?' 'ergebnis=0'
 fehler "Die Verbindung reißt im Notverkauf ab, und er stirbt mit" echtbot.sh p_abriss_ssh "MIT DER VERBINDUNG GESTORBEN, oder zu früh fertig: alles_verkaufen" \
-  $'  local ergebnis=1\n  trap \'\' HUP INT TERM PIPE\n' $'  local ergebnis=1\n'
+  $'  unaufhaltsam\n  sag "NOTFALL' '  sag "NOTFALL'
+fehler "Zwei Notverkäufe laufen zugleich" echtbot.sh p_noch_einmal "erwartet: Ein Notverkauf läuft schon" \
+  'if exec 8>"$NOTVERKAUF" && ! flock -n 8; then' 'if false; then'
+fehler "Stirbt das fragende Programm, verkauft niemand" echtbot.sh p_helfer_stirbt "Der Notverkauf ging nicht" \
+  'if [ $ergebnis != 0 ] && [ $ergebnis != 2 ]; then' 'if [ $ergebnis = 1 ]; then'
 fehler "Der Notverkauf verkauft auch Stücke eines Menschen" echt_status.py p_verkauf "FEHLT: test 3 " \
   '{"liquidate_all": False}' '{"liquidate_all": True}'
 fehler "Eine Stückzahl steht im Status" echt_status.py p_stuecke_etf "GEHEIM: In dieser Ausgabe" \

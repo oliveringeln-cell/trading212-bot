@@ -16,6 +16,7 @@
 #   entschaerfen            Zurück auf Stufe 1. Verkauft nichts.
 #   stoppen                 Dienst ausschalten. Offene Positionen bleiben, wie sie sind.
 #   alles_verkaufen         NOTFALL: verkauft sofort alles, was dem Bot gehört, und lässt ihn danach aus. Geht auch, wenn er gerade hängt.
+#                           Noch einmal aufrufen schadet nie: Der zweite wartet auf den ersten und sieht dann nach.
 #   grenze ZAHL DILARA-HAT-JA-GESAGT
 #                           Der höchste erlaubte Einsatz in Prozent. In der ersten Woche 10, danach höchstens 50.
 #   aktualisieren COMMIT    Neue Fassung erst daneben testen, dann umschalten. Läuft sie nicht, zurück zur alten. Die Stufe bleibt, wie sie ist.
@@ -49,6 +50,7 @@ EINSTELLUNGEN=$ZIEL/settings.local.json
 DIENST=tradebot-echt
 BENUTZER=tradebot-echt
 PORT=8011
+NOTVERKAUF=/run/$DIENST.notverkauf      # gesperrt, solange ein Notverkauf läuft
 KURZ=/usr/local/sbin/echtbot            # Verweis auf dieses Skript, damit „sudo echtbot BEFEHL“ genügt
 UEBUNG=/opt/tradebot/uebungsbot         # der Übungs-Bot: Hier läuft jede Fassung zuerst
 UEBUNG_PAKETE=/opt/tradebot/uebungsbot-pakete
@@ -96,7 +98,10 @@ laeuft() {                              # auch „wartet gerade auf den nächste
 allein() {                              # nie zwei Befehle zugleich, die etwas ändern. Anhalten und verkaufen gehen trotzdem immer
   exec 9>"/run/$DIENST.schloss"
   flock -n 9 || stop "Gerade läuft schon ein anderer Befehl von echtbot.sh. Bitte warten, bis er fertig ist."
+  if verkauft_gerade; then stop "Gerade läuft ein Notverkauf. Bitte warten, bis er fertig ist (zu sehen im status)."; fi
 }
+verkauft_gerade() { ! flock -n "$NOTVERKAUF" true; }                        # vielleicht noch aus einer abgerissenen Verbindung
+unaufhaltsam() { trap '' HUP INT QUIT TERM TSTP PIPE; }                     # ab hier hält weder eine abgerissene Verbindung (SSH) noch Strg+C das Skript an
 
 vergessen() { systemctl reset-failed "$DIENST" 2>/dev/null || true; }       # Ließ er sich nur gewaltsam beenden, stünde im status sonst „failed“
 belegt() { [ -n "$(ss -Hltn "sport = :$PORT")" ]; }                         # lauscht auf dem Port schon jemand?
@@ -109,9 +114,9 @@ frage_bot()   { antwortet_der_bot && helfer echt_status.py "$@" < "$DASHBOARD"; 
 frage_konto() { helfer echt_konto.py "$@" < "$SCHLUESSEL"; }                                # Trading 212 selbst, ohne den Bot
 
 einstellungen() {                       # $1 = handeln (true oder false), $2 = Einsatz in Prozent. Nur hier wird settings.local.json geschrieben
+  local neu=$EINSTELLUNGEN.$$.tmp       # mit eigener Nummer, falls es in zwei Fenstern zugleich geschieht
   printf '{"strategy_mode": "etf", "etf_taktik": "h1_bremse", "etf_einsatz_pct": %s, "etf_echtgeld": %s, "equity_kill_pct": 10, "auto_start": true, "tagesbericht_enabled": true}\n' \
-    "$2" "$1" > "$EINSTELLUNGEN.tmp" &&
-    chown "root:$BENUTZER" "$EINSTELLUNGEN.tmp" && chmod 640 "$EINSTELLUNGEN.tmp" && mv "$EINSTELLUNGEN.tmp" "$EINSTELLUNGEN"
+    "$2" "$1" > "$neu" && chown "root:$BENUTZER" "$neu" && chmod 640 "$neu" && mv "$neu" "$EINSTELLUNGEN" || { rm -f "$neu"; return 1; }
 }
 ist_scharf() { grep -q '"etf_echtgeld": true' "$EINSTELLUNGEN"; }
 einsatz()    { sed -n 's/.*"etf_einsatz_pct": \([0-9]*\).*/\1/p' "$EINSTELLUNGEN"; }
@@ -363,7 +368,7 @@ scharf() {
 
   sag "Der Bot startet neu, damit die Kontrolle vor dem Start noch einmal alles prüft"
   cp -p "$EINSTELLUNGEN" "$EINSTELLUNGEN.vorher.tmp"
-  trap '' HUP INT TERM PIPE             # ab hier hält eine abgerissene Verbindung (SSH) das Skript nicht mehr an
+  unaufhaltsam
   if [ $ergebnis = 3 ]; then date +%s > "$ETC/bestaetigt"; fi
   # Erst anhalten, dann umstellen, und den Plan von heute verwerfen: Sonst handelte er noch nach dem alten Einsatz (siehe echt_status.py)
   if still systemctl stop "$DIENST" && still einstellungen true "$1" && still helfer echt_status.py neu_planen && still hochfahren; then
@@ -382,7 +387,7 @@ scharf() {
 
 entschaerfen() {
   da
-  trap '' HUP INT TERM PIPE
+  unaufhaltsam
   if ! still entwaffnen; then
     still systemctl disable --quiet --now "$DIENST" || true
     if laeuft; then stop "Weder die Einstellung ließ sich ändern noch der Dienst beenden. $APP"; fi
@@ -397,7 +402,7 @@ entschaerfen() {
 }
 
 stoppen() {                             # der Bot wartet dabei bis zu 50 s auf eine laufende Order (BotEngine.herunterfahren)
-  trap '' HUP INT TERM PIPE
+  unaufhaltsam
   if [ -f "$EINSTELLUNGEN" ]; then still entwaffnen || sag "ACHTUNG: Die Einstellung ließ sich nicht ändern (Platte voll?). Beim nächsten Start wäre er noch scharf"; fi
   systemctl disable --quiet --now "$DIENST" 2>/dev/null || true
   if laeuft; then stop "Der Dienst lässt sich nicht beenden. $APP"; fi
@@ -407,9 +412,13 @@ stoppen() {                             # der Bot wartet dabei bis zu 50 s auf e
 }
 
 alles_verkaufen() {
-  da
+  [ -d "$ZIEL" ] || stop "Der echte Bot ist nicht eingerichtet."            # nicht „da“: Fehlt nur die Einstellung, schreibt entwaffnen sie neu
   local ergebnis=1
-  trap '' HUP INT TERM PIPE
+  if exec 8>"$NOTVERKAUF" && ! flock -n 8; then       # zwei zugleich verkauften dieselben Stücke zweimal, beim zweiten Mal auf Kosten eines Menschen
+    sag "Ein Notverkauf läuft schon, vielleicht noch aus einer abgerissenen Verbindung. Ich warte, bis er fertig ist, und sehe dann nach"
+    flock -w 900 8 || stop "Der andere Notverkauf wird nicht fertig. $APP"
+  fi
+  unaufhaltsam
   sag "NOTFALL: Verkauft wird jetzt alles, was dem Bot gehört. Meist dauert das eine Minute, bei schlechter Verbindung auch zehn. Stücke eines Menschen bleiben liegen"
   still entwaffnen || true              # ab jetzt kauft er nichts mehr, egal was danach passiert
   still systemctl disable --quiet "$DIENST" || true
@@ -451,6 +460,7 @@ status() {                              # Rückgabewert: 0 = er arbeitet, 1 = er
   echo "Dienst: $(systemctl is-active "$DIENST" || true), startet mit dem Server: $(systemctl is-enabled "$DIENST" 2>/dev/null || true)," \
        "läuft seit $(systemctl show -p ActiveEnterTimestamp --value "$DIENST"), Neustarts: $(systemctl show -p NRestarts --value "$DIENST")"
   echo "Fassung: $(git -C "$ZIEL" log -1 --format='%h %cs %s')"
+  if verkauft_gerade; then echo "NOTVERKAUF: läuft gerade noch"; fi
   if antwortet_der_bot; then helfer echt_status.py status < "$DASHBOARD" || ergebnis=$?
   else helfer echt_status.py status < /dev/null || ergebnis=$?; fi
   zeilen=$(journalctl -u "$DIENST" --since=-24h --no-pager -q -o cat | { grep -E '\[(WARNING|ERROR|CRITICAL)\]|^WARNUNG|^NICHT GESTARTET' || true; } | tail -6 | lesbar) || zeilen="nicht lesbar"
@@ -476,7 +486,7 @@ aktualisieren() {
   neue_pakete=$(vorbereiten "$neu") || exit 1
   # Bis hier lief der alte Bot ungestört weiter. Ab jetzt wird nichts mehr aus dem Netz geholt, und eine abgerissene
   # Verbindung (SSH) hält das Skript nicht mehr an. Sonst bliebe der Bot aus.
-  trap '' HUP INT TERM PIPE
+  unaufhaltsam
   if laeuft; then lief=ja; still systemctl stop "$DIENST" || stop "Der Dienst ließ sich nicht stoppen. Es bleibt bei ${alt:0:7}."; fi
   if still umschalten "$neu" "$neue_pakete"; then
     if [ $lief = nein ]; then sag "Umgeschaltet auf ${neu:0:7}. Der Bot war aus und bleibt aus."; return; fi
