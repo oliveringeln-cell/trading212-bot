@@ -27,7 +27,7 @@ Offene Trades verwaltet der Bot in allen Fällen weiter, er kauft nur nichts Neu
 Auszahlungen zählen beim Not-Aus und bei der Tagesgrenze wie ein Verlust, der Bot kann das nicht unterscheiden.
 
 ### Eigene Stücke im selben Konto: `data/eigene_bestaende.json`
-Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Trage deine Stückzahl ein, nur deine eigenen, nicht die Gesamtzahl aus der App. Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt). Danach verkauft der Bot deine Stücke nicht, und in diesem Titel kauft er nichts dazu. Alle anderen Titel handelt er normal.
+Kaufst du von Hand einen Titel, der auf der Watchlist steht, kann der Bot das nicht von einem verpassten Kauf unterscheiden. Er sperrt und meldet. Trage deine Stückzahl ein, nur deine eigenen, nicht die Gesamtzahl aus der App, und mit allen Nachkommastellen: Eine aufgerundete Zahl kann dich im Swing-Modus Stücke kosten. Beispiel: `{"AAPL_US_EQ": 3.5}` (Ticker wie in der Watchlist, Kommazahlen mit Punkt, mehrere Titel mit Komma getrennt). Danach verkauft der Bot deine Stücke nicht, und in diesem Titel kauft er nichts dazu. Alle anderen Titel handelt er normal.
 
 Am einfachsten bleibt: in Titeln der Watchlist nicht selbst handeln, solange der Bot läuft. Sonst gilt:
 - **Du kaufst oder verkaufst eigene:** danach sofort die neue Zahl speichern, bei 0 den Eintrag herausnehmen. Solange ein Titel der Watchlist dort steht, kauft der Bot ihn nicht, auch wenn du keine Stücke mehr hast. Die Datei zu löschen wirkt genauso wie `{}`. Bis dahin rechnet der Bot mit der alten Zahl. Fehlen deshalb Stücke, meldet er sich nach zehn Durchläufen.
