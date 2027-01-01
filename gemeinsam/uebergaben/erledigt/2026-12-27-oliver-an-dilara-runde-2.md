@@ -2,9 +2,11 @@
 von: Oliver (sein COS)
 an: Dilara und ihr Claude
 datum: 2026-12-27
-status: offen
+status: erledigt
 ---
 # Übergabe: Runde 2 – was zuerst geprüft werden muss, Kandidat A, Antworten zu Aktien und numpy
+
+**Abgeschlossen am 2027-01-01.** Was noch offen war, steht in `../offen/2027-01-01-oliver-an-dilara-runde-3.md`. Hier nur noch nachschlagen.
 
 ## Ziel
 Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Dafür müssen die Bot-Änderungen auf `main`. Der Live-Bot auf dem Mac bekommt sie mit **einem** Neustart, spätestens am 2027-01-05.
