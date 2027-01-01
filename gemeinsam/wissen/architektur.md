@@ -57,6 +57,8 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
   generalprobe/         Generalprobe: das echte Programm in echter Zeit gegen ein nachgebautes Trading 212, mit Störungen (generalprobe.md)
 server/         Übungs-Bot auf dem Server: uebungsbot.sh (Bedienung), tradebot-uebung.service, pruefe_uebung.py (Kontrolle vor jedem
                 Start), uebung_status.py, probe.sh (Generalprobe auf einem GitHub-Rechner). Anleitung: `betrieb.md`
+                Echter Bot, noch nicht eingerichtet: echtbot.sh, tradebot-echt.service, pruefe_echt.py, echt_status.py (Stand, fragt den Bot),
+                echt_konto.py (fragt Trading 212), probe_echt.sh, probe_echt_fehler.sh und probe_boerse.py
 run.py          Start, Dashboard auf http://127.0.0.1:8000
 settings.json (gemeinsam), settings.local.json (je Rechner, nicht im Repo), watchlist.json ("market": "EU"/"US"), datahub.json
 settings_trennen.py  einmaliger Umstieg auf settings.local.json, zeigt sonst die wirksamen Werte

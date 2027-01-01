@@ -62,7 +62,7 @@ fehler "Der Not-Aus ist aus" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: der N
   'm.append(f"der Not-Aus steht auf' 'str(f"der Not-Aus steht auf'
 fehler "Der Bot könnte seine Grenze selbst ändern" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: könnte jemand anderes als root" \
   'return s.st_uid == 0 and not s.st_mode & 0o022' 'return True'
-fehler "Der Bot könnte sein Programm selbst ändern" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: $ZIEL/app/etf_modus.py" \
+fehler "Der Bot könnte sein Programm und seine Einstellungen selbst ändern" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: könnte jemand anderes als root" \
   ' + fremd_aenderbar(BOT, pakete)' ''
 
 schritt "Scharf schalten"

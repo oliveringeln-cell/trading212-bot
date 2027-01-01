@@ -13,6 +13,7 @@
 #                           einem Menschen. Das verkauft der Bot nie.
 #   scharf EINSATZ DILARA-HAT-JA-GESAGT
 #                           Stufe 2: Er handelt mit echtem Geld, höchstens mit EINSATZ Prozent des Kontos. Auch, um den Einsatz zu ändern.
+#                           Beim ersten Mal fragt es noch nach dem Bot auf dem Mac.
 #   entschaerfen            Zurück auf Stufe 1. Verkauft nichts.
 #   stoppen                 Dienst ausschalten. Offene Positionen bleiben, wie sie sind.
 #   alles_verkaufen         NOTFALL: verkauft sofort alles, was dem Bot gehört, und lässt ihn danach aus. Geht auch, wenn er gerade hängt.
@@ -417,6 +418,7 @@ alles_verkaufen() {
   if exec 8>"$NOTVERKAUF" && ! flock -n 8; then       # zwei zugleich verkauften dieselben Stücke zweimal, beim zweiten Mal auf Kosten eines Menschen
     sag "Ein Notverkauf läuft schon, vielleicht noch aus einer abgerissenen Verbindung. Ich warte, bis er fertig ist, und sehe dann nach"
     flock -w 900 8 || stop "Der andere Notverkauf wird nicht fertig. $APP"
+    sag "Er ist fertig. Was er verkauft hat, zeigt gleich: status"
   fi
   unaufhaltsam
   sag "NOTFALL: Verkauft wird jetzt alles, was dem Bot gehört. Meist dauert das eine Minute, bei schlechter Verbindung auch zehn. Stücke eines Menschen bleiben liegen"
@@ -425,8 +427,10 @@ alles_verkaufen() {
   if laeuft; then ergebnis=0; zeig frage_bot kill || ergebnis=$?; fi
   if [ $ergebnis != 0 ] && [ $ergebnis != 2 ]; then         # 1 = keine Antwort. Jede andere Zahl: Das fragende Programm ist selbst gestorben
     sag "Der Bot läuft nicht oder antwortet nicht. Ein eigener Prozess verkauft an seiner Stelle"
-    still systemctl kill --signal=KILL "$DIENST" || true      # freundlich beenden dauerte bis zu 90 s, wenn er hängt
-    still systemctl stop "$DIENST" || true
+    if laeuft; then
+      still systemctl kill --signal=KILL "$DIENST" || true    # freundlich beenden dauerte bis zu 90 s, wenn er hängt
+      still systemctl stop "$DIENST" || true
+    fi
     if laeuft; then stop "Der alte Prozess lässt sich nicht beenden. $APP"; fi
     ergebnis=0; zeig frage_konto notverkauf || ergebnis=$?
   fi

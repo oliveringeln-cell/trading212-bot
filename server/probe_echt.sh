@@ -108,7 +108,8 @@ aufbauen() {
   . $W/merkzettel
   sudo mkdir -p /opt/probe
   sudo git clone --quiet --bare $W/repo /opt/probe/github.git                      # „GitHub“ für den echten Bot
-  sudo git config --system url."/opt/probe/github.git".insteadOf "$(sed -n 's/^GITHUB=//p' "$HIER/server/echtbot.sh")"
+  # file:// statt des bloßen Pfads: So holt git die Dateien wie über das Netz. Sonst teilten sich die Klone ihre Dateien, samt Besitzer
+  sudo git config --system url."file:///opt/probe/github.git".insteadOf "$(sed -n 's/^GITHUB=//p' "$HIER/server/echtbot.sh")"
   sudo git clone --quiet --bare $W/repo /opt/tradebot/github.git                   # und für den Übungs-Bot
   sudo chown -R tradebot: /opt/tradebot/github.git
   als tradebot git clone --quiet /opt/tradebot/github.git $ALT
