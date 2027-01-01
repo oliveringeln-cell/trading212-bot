@@ -489,6 +489,17 @@ p_geheim() {            # Niemand kommt an den Schlüssel, auch nicht der Benutz
   muss diff <(printf '%s\n' $ETC/dashboard.env $ETC/schluessel.env) $W/fundorte.txt
 }
 
+p_speicherabbild() {    # Er stürzt hart ab, und Ubuntu hebt ein Abbild seines Speichers auf: Der Schlüssel steht nicht darin
+  laufen
+  local ort=/var/lib/systemd/coredump                        # hier bei GitHub. Auf dem Server liegt es vielleicht in /var/crash, aus derselben Quelle
+  sudo sh -c "rm -f $ort/*"
+  sudo kill -SEGV "$(prozess)"
+  warten_bis 60 sudo sh -c "ls $ort/*.zst"
+  sudo sh -c "zstd -dc $ort/*.zst" > $W/abbild
+  muss grep -aq python $W/abbild                             # es ist wirklich eines. Sonst sagte die nächste Zeile nichts
+  if grep -aqE "echt-geheim|echt-name|$PASSWORT" $W/abbild; then echo "SCHLÜSSEL ODER PASSWORT IM SPEICHERABBILD"; false; fi
+}
+
 p_selbst_scharf() {     # Auch mit dem Passwort des Dashboards lässt sich der Bot nicht scharf schalten, und er selbst kann es auch nicht
   laufen
   local vorher; vorher=$(sudo sha256sum $ZIEL/settings.local.json $ZIEL/settings.json)

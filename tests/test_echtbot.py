@@ -122,7 +122,7 @@ def test_3_dieselben_werte_ueberall():
     assert "EnvironmentFile=/etc/tradebot-echt/schluessel.env\n" in DIENST and "EnvironmentFile=/etc/tradebot-echt/dashboard.env\n" in DIENST
     assert "ReadWritePaths=/opt/tradebot-echt/bot/data\n" in DIENST and "ExecStartPre=/opt/tradebot-echt/pakete/aktuell/bin/python server/pruefe_echt.py\n" in DIENST
     assert pruefe_echt.HOECHSTENS == 50 and '[ "$1" -le 50 ]' in SKRIPT and json.loads(VORLAGE % ("10", "true"))["etf_taktik"] == pruefe_echt.TAKTIK
-    for zeile in ("ProtectSystem=strict", "NoNewPrivileges=yes", "UMask=0077", "LimitCORE=0", "TimeoutStopSec=90", "Restart=always"):
+    for zeile in ("ProtectSystem=strict", "NoNewPrivileges=yes", "UMask=0077", "LimitCORE=0", "CoredumpFilter=elf-headers", "TimeoutStopSec=90", "Restart=always"):
         assert f"\n{zeile}\n" in DIENST, f"In server/tradebot-echt.service fehlt {zeile}"
     assert 300 <= echt_status.KILL_S < 900 and "timeout --signal=KILL 900 env" in SKRIPT, "der Kill-Switch braucht Zeit, und der Helfer, der auf ihn wartet, noch mehr"
     for zeile in SKRIPT.splitlines():

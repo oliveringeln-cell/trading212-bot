@@ -44,6 +44,8 @@ fehler "Die Schlüsseldatei dürfen alle lesen" echtbot.sh p_schluessel_gut "FEH
   'install -m 600 -o root -g root /dev/stdin "$SCHLUESSEL.neu"' 'install -m 644 -o root -g root /dev/stdin "$SCHLUESSEL.neu"'
 fehler "Der Schlüssel steht in der Prozessliste" echtbot.sh p_geheim "SCHLÜSSEL ODER PASSWORT IN ps.txt" \
   'helfer echt_konto.py "$@" < "$SCHLUESSEL"' 'helfer echt_konto.py "$@" "$(cat "$SCHLUESSEL")" < "$SCHLUESSEL"'
+fehler "Nach einem harten Absturz steht der Schlüssel im Speicherabbild" tradebot-echt.service p_speicherabbild "SCHLÜSSEL ODER PASSWORT IM SPEICHERABBILD" \
+  $'CoredumpFilter=elf-headers\n' ''
 fehler "Keine Warnung ohne PUSH_URL" echtbot.sh p_schluessel_gut "erwartet: WARNUNG: PUSH_URL fehlt" \
   'sag "WARNUNG: PUSH_URL fehlt' ': "WARNUNG: PUSH_URL fehlt'
 
