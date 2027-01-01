@@ -28,6 +28,7 @@ from sim.uebung.pruefen import TAKTIK, orders_pruefen, tage_pruefen
 TAGE, TAGE_SERVER, TAGE_TAKTIK, ORDERS, JE_SEITE = 20, 10, 10, 8, 3
 KOSTEN_BP = 10          # Basispunkte je Rundreise (Kauf und Verkauf zusammen), 10 = 0,1 %
 UNGEPLANT = 2           # an so vielen Tagen darf er ohne Absicht sein Ziel verfehlen oder stillstehen, auch wenn er es meldet
+SPAET = time(13)        # Kommt die Order erst danach, zählt der Tag als Ausfall. Bis 12 Uhr darf er warten: Dann fehlt einer der letzten Schlusskurse
 STOERUNGEN = {"neustart": "Neustart", "netz": "Netz weg", "mensch": "Handel eines Menschen in der App", "kill": "Kill-Switch"}
 
 
@@ -78,8 +79,10 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
     still += [f"{d} (kaufte nach dem Kill-Switch oder dem Verkauf eines Menschen am selben Tag wieder)" for d in tage_mit("ergebnis", "Rückkauf")]
     verfehlt, stumm = tage_mit("ergebnis", "gemeldet"), tage_mit("tagesmeldung", "fehlt")
     ohne_ziel = [str(t["tag"]) for t in tage if t["tagesmeldung"] == "ja" and not t["ziel_stimmt"]]
-    ungeplant = sorted({*verfehlt, *tage_mit("tagesmeldung", "Warnung"), *ohne_ziel} - {str(d) for d, *_ in zettel})
-    zu_oft = [f"{len(ungeplant)} Ausfälle ohne Absicht: {', '.join(ungeplant)}"] if len(ungeplant) > UNGEPLANT else []
+    spaet = {str(t["tag"]) for t in tage} & {str(o["zeit"].date()) for o in orders if o["anlass"] == "Ziel" and o["zeit"].time() >= SPAET}
+    ungeplant = sorted({*verfehlt, *tage_mit("tagesmeldung", "Warnung"), *ohne_ziel, *spaet} - {str(d) for d, *_ in zettel})
+    genannt = [f"{d} (Order erst nach 13 Uhr)" if d in spaet else d for d in ungeplant]
+    zu_oft = [f"{len(ungeplant)} Ausfälle ohne Absicht: {', '.join(genannt)}"] if len(ungeplant) > UNGEPLANT else []
     punkt("Ziel erreicht oder gemeldet", f"an {n - len(still) - len(verfehlt)} von {n} Tagen erreicht, an {len(verfehlt)} verfehlt und gemeldet, "
           f"{len(still)} stille Tage. Ausfälle ohne Absicht: {len(ungeplant)} (höchstens {UNGEPLANT})", still + zu_oft, offen=not n)
     falscher_anteil = [f"{d} (der Anteil in der Tagesmeldung passt nicht zu Stückzahl, Kurs und Kontowert)" for d in tage_mit("anteil_stimmt", "nein")]

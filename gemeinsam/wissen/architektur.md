@@ -41,6 +41,8 @@ sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver
                         Berichte: taktik-suche-1.md bis -10.md. Ab Suche 3 hat jede ihr eigenes Programm (runde3.py bis runde6.py, runde8.py bis runde10.py)
   aktien/               Suche mit Einzelaktien (backtest-aktien-2026-12-27.md), gegen/: Gegenrechnungen mit eigenem Code (gegenrechnung-*.md)
   uebung/               Zeugnis für den Übungslauf: rechnet jeden Tag und jede Order nach (uebungslauf.md)
+  zeitraffer/           Der ganze Übungslauf auf alten Kursen: echter Bot, echter Fahrplan, jeden Abend das Zeugnis, auch mit eingebauten Fehlern:
+                        python -m sim.zeitraffer laeufe | bericht | einer (uebungslauf.md)
   etf_papier.py         Papierkonten der ETF-Taktiken (A, H1, D), zielgewichte.py: ihre Regeln, A und H1 dieselben wie im Bot. Einmal am Abend:
                         python -m sim.etf_papier abend (betrieb.md)
   kerzen/               Kerzen-Archiv auf Olivers PC (betrieb.md)

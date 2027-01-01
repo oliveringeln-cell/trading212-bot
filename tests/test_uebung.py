@@ -66,12 +66,12 @@ def kurs(wann: datetime) -> float:
 
 
 # ---------------------------------------------------------------- Ein Bot, der alles richtig macht
-def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(), doppelt=(), menge=1.0, kill=1.0, halten=(), zurueck=()) -> dict:
+def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(), doppelt=(), menge=1.0, kill=1.0, halten=(), zurueck=(), uhr={}) -> dict:
     """wechsel: Tage mit 40 statt 50 % Einsatz. still: Der Bot handelt nicht und sagt nichts. falsch: Er rechnet das Ziel falsch.
     doppelt: Er handelt später am Tag noch einmal hin und her. spread: Basispunkte je Order gegenüber dem Kurs im Moment der Order.
     menge: So viel von der nötigen Stückzahl handelt er. kill: So viel vom Bestand verkauft der Kill-Switch. halten: Tage mit der
     Übungstaktik „Halten“, sie will immer den vollen Einsatz. zurueck: Tage, an denen er nach dem Kill-Switch oder dem Verkauf eines
-    Menschen alles gleich wieder kauft."""
+    Menschen alles gleich wieder kauft. uhr: {Tag: Uhrzeit}, an diesen Tagen handelt er nicht am Morgen, sondern dann."""
     bar, journal, historie, meldungen = 5000.0, [], [], []
 
     def melde(wann, titel, text=""):
@@ -104,7 +104,7 @@ def lauf(spread=2.0, wechsel=range(1, 9, 2), mensch=MENSCH, still=(), falsch=(),
             melde(zeiten[2], f"{'Kauf' if menge > 0 else 'Verkauf'} {T}", f"{abs(menge):g} Stück zu {preis:.2f} | {grund}")
 
     for i, tag in enumerate(TAGE):
-        morgens, abends = (datetime.combine(tag, t, BERLIN) for t in (time(9, 15, 20), time(17, 45)))
+        morgens, abends = (datetime.combine(tag, t, BERLIN) for t in (uhr.get(i, time(9, 15, 20)), time(17, 45)))
         einsatz = 0.4 if i in wechsel else 0.5
         taktik = Halten() if i in halten else H1Bremse()
         ziel = einsatz * taktik.ziel({NASDAQ: NDX[NDX.index < str(tag)]})[0][NASDAQ_ETF] * (0.9 if i in falsch else 1)
@@ -422,12 +422,19 @@ def test_funde_zeitraffer():
     assert "Späteste Order um 09:15 Uhr, nach 10 Uhr kamen 0 von 11" in alles and "wenig bewiesen" not in alles, alles
     assert "Späteste Order um 14:10 Uhr, nach 10 Uhr kamen 1 von " in zeugnis(lauf(zurueck=[2]))[2]
 
+    # Zwei Tage mit einer Order am Nachmittag gehen durch, beim dritten ist Schluss. Mittags ist noch nicht zu spät: Fehlt ein Schlusskurs, wartet er bis 12
+    assert zeugnis(lauf(uhr={2: time(16, 5), 3: time(16, 5)}))[0] == "SAUBER"
+    assert zeugnis(lauf(uhr=dict.fromkeys((2, 3, 5), time(12, 59))))[0] == "SAUBER"
+    alles = nur(lauf(uhr=dict.fromkeys((2, 3, 5), time(13))), ziel, "verletzt", "handelt an drei Tagen erst am Nachmittag")
+    assert "3 Ausfälle ohne Absicht: " + ", ".join(f"{TAGE[i]} (Order erst nach 13 Uhr)" for i in (2, 3, 5)) in alles, alles
+
     def ohne_order(l):                          # Netz weg an einem Tag, an dem ohnehin nichts zu tun war. Es zählt, das Zeugnis sagt es aber dazu
         l["stoerungen"] = [z.replace(str(TAGE[NETZ]), str(TAGE[16])) if "Netz" in z else z for z in l["stoerungen"]]
         mit_meldung(l, 16, time(9, 20), "API-Fehler")
     urteil, _, alles = zeugnis(kaputt(ohne_order))
     assert urteil == "SAUBER" and "4 von 4 geprobt. Ohne eine Order an dem Tag, also wenig bewiesen: Netz weg" in alles, alles
-    print("OK 5: Rückkauf am selben Tag, verschwiegene Störungen, geschönter Anteil, und zwei Fälle, in denen das Zeugnis zu streng war")
+    print("OK 5: Rückkauf am selben Tag, verschwiegene Störungen, geschönter Anteil, Handel erst am Nachmittag, und zwei Fälle, in denen das "
+          "Zeugnis zu streng war")
 
 
 def test_kontowert():
