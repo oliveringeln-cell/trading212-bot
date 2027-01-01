@@ -13,7 +13,8 @@ ABLAUF je Durchlauf der Engine (jede Minute)
      Durchlauf. Verkaeufe zuerst. Gehandelt wird nur, wenn das Konto um mehr als die Schwelle der Taktik vom Ziel abweicht.
      Ist das Ziel 0, wird immer alles verkauft.
      Ein Verkauf, der dreimal scheitert, wird bis zum Ende des Fensters stuendlich weiter versucht, ein Kauf erst am naechsten Tag.
-  5. Alle Schritte erledigt: fuer heute fertig. Ist das Fenster vorbei und der Plan nicht erledigt, kommt eine Meldung.
+  5. Alle Schritte erledigt: fuer heute fertig. Ist das Fenster vorbei und der Plan nicht erledigt, kommt eine Meldung. Auch, wenn das
+     Programm waehrenddessen aus war.
 
 SICHERHEIT
   - Nie zwei Orders fuer dasselbe: Vor dem Senden wird die Absicht in data/etf_modus.json gespeichert. Nach einem
@@ -554,9 +555,11 @@ class EtfModus:
         except (KeyError, ValueError, AttributeError, TypeError) as exc:
             self._melden("einstellung", "ETF-Modus: Einstellung falsch", f"{type(exc).__name__}: {exc}. Es wird nicht gehandelt.", settings)
             return
+        if self.e.dry_run:      # im Trockenlauf aendert sich das Bargeld beim Broker nicht, also selbst abziehen
+            free_cash = max(0.0, free_cash - sum(float(t["quantity"]) * float(t["entry_price"]) for t in self._lose()))
         if not offen:
-            if minute >= bis:
-                self._feierabend(heute, nur_verkaufen, settings)
+            if minute >= bis and xetra_offen(heute):
+                self._feierabend(tak, ticker, pos, free_cash, nur_verkaufen, settings)
             return
         self._im_fenster = heute.isoformat()
         for tk in sorted({t["ticker"] for t in self._lose()} - set(ticker.values())):
@@ -587,10 +590,10 @@ class EtfModus:
             self._bestand_pruefen(pos, settings, aktiv=False)
         self._merken(settings)
 
-    def _feierabend(self, heute: date, nur_verkaufen: bool, settings: dict) -> None:
-        """Das Handelsfenster ist vorbei, der Plan aber nicht erledigt: melden. Sonst faellt ein tagelanger Stillstand niemandem auf."""
-        tag, schritte = heute.isoformat(), self.st.get("schritte") or []
-        if self._im_fenster != tag or (self.st.get("tag") == tag and self.st.get("erledigt")):
+    def _feierabend(self, tak, ticker: dict[str, str], pos: dict, free_cash: float, nur_verkaufen: bool, settings: dict) -> None:
+        """Das Handelsfenster ist vorbei, der Plan aber nicht erledigt: einmal melden. Sonst faellt ein tagelanger Stillstand niemandem auf."""
+        tag = self._jetzt().date().isoformat()
+        if self.st.get("nicht_gehandelt") == tag or (self.st.get("tag") == tag and self.st.get("erledigt")):
             return
         grund, schritte = self._hindernis or self.e.state.last_error or "unbekannt", self.st.get("schritte") or []
         if self._im_fenster != tag:
@@ -601,8 +604,22 @@ class EtfModus:
         if nur_verkaufen and schritte and schritte[0]["art"] == "KAUF":
             return                                  # Kaeufe ruhen, das ist schon gemeldet
         ziel = self._ziel_text() if self.st.get("tag") == tag else "noch keins"
-        self._melden("feierabend", "ETF-Modus: heute nicht gehandelt", f"Ziel {ziel}. Grund: {self._hindernis or 'unbekannt'}. Die "
+        self._melden("feierabend", "ETF-Modus: heute nicht gehandelt", f"Ziel {ziel}. Grund: {grund}. Die "
                      f"Position bleibt, wie sie ist, morgen neuer Versuch. Kommt das mehrere Tage nacheinander, bitte nachsehen.", settings)
+        self.st["nicht_gehandelt"] = tag            # nach einem Neustart nicht noch einmal
+        self._speichern(pflicht=False)
+
+    def _versaeumt(self, tak, ticker: dict[str, str], pos: dict, free_cash: float, settings: dict) -> list[dict]:
+        """Der Bot kam heute in der Handelszeit nicht zum Handeln (Stromausfall). Was waere zu tun gewesen? Leer: nichts, oder die Kurse fuer den
+        Plan fehlen noch. Ebenso vor dem allerersten Handelstag, da hat er nichts versaeumt. Gehandelt wird damit nicht, also reicht der Kurs im
+        Depot ungeprueft."""
+        heute = self._jetzt().date()
+        if not self.st.get("tag") or (self.st["tag"] != heute.isoformat() and not self._planen(tak, heute, settings)):
+            return []
+        stueck = {s: self._verfuegbar(tk) for s, tk in ticker.items()}
+        wert = {s: stueck[s] * self._kurs_im_depot(tk, pos) for s, tk in ticker.items()}
+        kapital = free_cash + sum(wert.values())
+        return self._was_ist_zu_tun({s: x / kapital for s, x in wert.items()}, stueck) if kapital > 0 else []
 
     # ------------------------------------------------------------------ Plan
     def _planen(self, tak, heute: date, settings: dict) -> bool:
@@ -1181,8 +1198,6 @@ class EtfModus:
         self._hindernis = ""                   # bis hierher steht nichts mehr im Weg. Was gleich noch scheitert, traegt sich neu ein
 
         stueck = {s: self._verfuegbar(tk) for s, tk in ticker.items()}
-        if self.e.dry_run:      # im Trockenlauf aendert sich das Bargeld beim Broker nicht, also selbst abziehen
-            free_cash = max(0.0, free_cash - sum(float(t["quantity"]) * float(t["entry_price"]) for t in self._lose()))
         kapital = free_cash + sum(stueck[s] * kurse[s] for s in ticker)
         if kapital <= 0:
             self._hindernis = "Kein Kapital auf dem Konto"

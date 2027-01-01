@@ -402,12 +402,126 @@ def test_09_kauf_dreimal_abgelehnt():
     print("OK 09: dreimal abgelehnt -> ein Kauf wird erst morgen wieder versucht")
 
 
+# ================================================================ E12: volle Festplatte, gesperrtes Journal
+def test_10_volle_platte():
+    """Ohne Platz auf der Festplatte geht mit Absicht keine Order raus. Die Meldung dazu kommt einmal in der Stunde, und um 17 Uhr steht der Grund da."""
+    def voll(*a, **k):
+        raise OSError(28, "No space left on device")
+    w = welt(50, 20)
+    with ersetzt(n.state_file, "schreiben", voll):
+        runden = Schleife(w, "17:05").runden
+    fehler = [n.berlin(zeit) for zeit, t, _ in w.meldungen if t == "Trading212-Bot: Fehler"]
+    assert runden > 400 and not w.b.posts, (runden, w.b.posts)
+    assert len(fehler) == 8 and all((b - a).total_seconds() >= 3600 for a, b in zip(fehler, fehler[1:])), fehler
+    assert "No space left on device" in text(w, "nicht gehandelt") and "unbekannt" not in text(w, "nicht gehandelt"), w.meldungen
+    w.uhr(MORGEN, 555)
+    Schleife(w, "09:20", MORGEN)
+    assert nahe(w, 20) and titel(w, tag=MORGEN) == [f"Verkauf {n.TK}"], w.meldungen
+    sauber(w)
+    print("OK 10: volle Festplatte -> eine Meldung in der Stunde, um 17 Uhr der Grund, am nächsten Tag der Verkauf")
+
+
+def test_11_gesperrtes_journal():
+    """Ein anderes Programm hält journal.db fest, der Durchlauf endet schon vor dem ETF-Modus. Kommt zwischendurch ein anderer Fehler, sagt er auch den."""
+    w, fehler = welt(50, 20), sqlite3.OperationalError("database is locked")
+
+    def gesperrt():
+        raise fehler
+    with ersetzt(w.e.journal, "get_today_realized_pnl", gesperrt):
+        Schleife(w, "10:00")
+        fehler = ValueError("etwas anderes")
+        Schleife(w, "10:10")
+        fehler = sqlite3.OperationalError("database is locked")
+        Schleife(w, "10:12")
+        assert w.e.state.last_error == "Unerwarteter Fehler: database is locked", w.e.state.last_error
+        assert [x for _, _, x in w.meldungen] == ["Unerwarteter Fehler: database is locked", "Unerwarteter Fehler: etwas anderes"], w.meldungen
+        Schleife(w, "10:20")
+        assert len(w.meldungen) == 3, w.meldungen
+    Schleife(w, "10:25")
+    assert nahe(w, 20) and not w.e.state.last_error and titel(w)[3:] == [f"Verkauf {n.TK}"], w.meldungen
+    sauber(w)
+    print("OK 11: gesperrtes Journal -> dieselbe Meldung höchstens einmal in der Stunde, eine andere sofort")
+
+
 # ================================================================ E16: das Programm war aus
 def aus(w, von, an, tag=HEUTE):
     """Der Strom ist weg, von dieser bis zu jener Uhrzeit. Danach läuft der Bot bis 19 Uhr."""
     bis(w, von, tag)
     w.uhr(tag, minute(an)); w.neustart()
     bis(w, "19:00", tag)
+
+
+def test_12_strom_weg():
+    """Der Verkauf steht im Plan, wird zweimal abgelehnt, dann ist der Strom weg, bis das Handelsfenster zu ist. Oder das Programm war den ganzen Tag aus,
+    dann gibt es noch gar keinen Plan. Beides sagt er einmal, auch nach weiteren Neustarts. Am nächsten Morgen hat er noch nichts versäumt."""
+    for von, an, soll in (("09:17", "18:15", 20), ("09:10", "18:15", 20), ("09:10", "17:01", 0), ("09:10", "18:15", 50), ("09:10", "18:15", 54)):
+        w = welt(50, soll); w.b.p = {"post_abgelehnt": 1.0}
+        aus(w, von, an)
+        w.neustart(); w.tick(3); w.neustart(); w.tick(3)
+        if soll in (50, 54):         # nichts zu tun, auch nicht bei einer Abweichung unter der Schwelle. Den Plan dafür macht er nur einmal
+            assert not w.meldungen and not w.b.posts and w.y.abrufe < 20, (von, soll, w.meldungen, w.y.abrufe)
+            continue
+        assert titel(w) == ["heute nicht gehandelt"], (von, an, soll, w.meldungen)
+        assert f"Ziel {n.ETF} {soll:.1f}%. Grund: Der Bot war in der Handelszeit nicht durchgehend an" in text(w, "nicht gehandelt"), w.meldungen
+        w.b.p = {}; w.uhr(MORGEN, 480); w.tick(3)
+        bis(w, "09:18", MORGEN)
+        assert nahe(w, soll) and titel(w, tag=MORGEN) == [f"Verkauf {n.TK}"], (anteil(w), w.meldungen)
+        sauber(w)
+    for vorher, soll, faktor in ((20, 50, 1), (50, 50, 1.3)):      # auch ein versäumter Kauf zählt, oder wenn der Anteil nur durch den Kurs zu groß ist
+        w = welt(vorher, soll); sprung(w, faktor)
+        aus(w, "09:10", "18:15")
+        assert titel(w) == ["heute nicht gehandelt"] and not w.b.posts, (vorher, soll, faktor, w.meldungen)
+    print("OK 12: war das Programm in der Handelszeit aus und gab es etwas zu tun, sagt er es danach einmal")
+
+
+def test_13_kein_durchkommen():
+    """Das Programm lief, kam aber in der ganzen Handelszeit nicht bis zum ETF-Modus: Trading 212 antwortet nicht, oder das Journal ist gesperrt. Am
+    Abend geht es wieder. Dann sagt er einmal, dass er nicht gehandelt hat, und nennt den Fehler. War nichts zu tun, sagt er nichts."""
+    def wartung(w):
+        w.b.get_antwort = lambda pfad: httpx.Response(503, text="Wartung")
+        return lambda: setattr(w.b, "get_antwort", lambda pfad: None)
+
+    def gesperrt(w):
+        def wirft():
+            raise sqlite3.OperationalError("database is locked")
+        echt, w.e.journal.get_today_realized_pnl = w.e.journal.get_today_realized_pnl, wirft
+        return lambda: setattr(w.e.journal, "get_today_realized_pnl", echt)
+    for stoerung, grund in ((wartung, "503"), (gesperrt, "database is locked")):
+        for soll in (20, 50):
+            w = welt(50, soll); wieder_gut = stoerung(w)
+            Schleife(w, "18:00"); wieder_gut(); w.meldungen.clear(); Schleife(w, "18:30")
+            assert titel(w) == ["heute nicht gehandelt"] * (soll == 20) and not w.b.posts, (grund, soll, w.meldungen)
+            assert soll == 50 or (f"Ziel {n.ETF} 20.0%" in text(w, "nicht gehandelt") and grund in text(w, "nicht gehandelt")), w.meldungen
+    print("OK 13: kam der Bot den ganzen Tag nicht zum Handeln, steht am Abend der Fehler als Grund da")
+
+
+def test_14_strom_weg_ohne_grund_zur_meldung():
+    """Nichts versäumt: schon gehandelt, schon gemeldet, Wochenende, leeres Konto, Käufe ruhen sowieso, allererster Start, Trockenlauf mit erledigtem
+    Kauf."""
+    w = welt(50, 20)
+    aus(w, "09:20", "18:15")
+    assert titel(w) == [f"Verkauf {n.TK}"], w.meldungen
+    w = welt(50, 20); w.b.p = {"post_abgelehnt": 1.0}
+    bis(w, "17:04", pause=300); w.neustart(); w.tick(3)
+    assert titel(w).count("heute nicht gehandelt") == 1, w.meldungen
+    samstag = date(2027, 1, 16)
+    w = welt(50, 20); w.uhr(samstag, 540)
+    aus(w, "09:10", "18:15", samstag)
+    assert not w.meldungen and not w.b.posts, w.meldungen
+    w = welt(50, 0); bis(w, "09:18"); w.b.einzahlen(-w.b.bar); w.meldungen.clear(); w.s["etf_einsatz_pct"] = 50
+    aus(w, "09:10", "18:15", MORGEN)
+    assert w.zustand["tag"] == str(MORGEN) and not w.b.bar and "heute nicht gehandelt" not in titel(w, tag=MORGEN) and not w.programmfehler, w.meldungen
+    w = welt(20, 50)
+    w.uhr(HEUTE, 1095); w.neustart(); w.e._pause_event.set(); w.tick(5)
+    assert not w.meldungen, w.meldungen
+    w = n.Welt(saat=1, start=HEUTE, tage=30, etf_taktik="halten_nasdaq", etf_einsatz_pct=50.0)
+    w.uhr(HEUTE, 1095); w.tick(5)
+    assert not w.meldungen and not w.zustand.get("tag"), w.meldungen
+    w = welt(0, 50); w.e.dry_run = True; bis(w, "09:18")      # Trockenlauf: Das Bargeld beim Broker bleibt, wie es war
+    assert titel(w) == [f"Kauf {n.TK}"] and not w.b.posts, w.meldungen
+    w.uhr(MORGEN, 1095); w.neustart(); w.e.dry_run = True; w.tick(5)
+    assert not titel(w, tag=MORGEN), w.meldungen
+    print("OK 14: kein falscher Alarm nach einem Neustart am Abend")
 
 
 # ================================================================ Yahoo ganz weg, nichts im Depot

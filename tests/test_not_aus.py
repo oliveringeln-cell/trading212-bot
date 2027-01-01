@@ -47,12 +47,19 @@ def test_n1_api_fehler_melden():
 
 
 def test_n2_programmfehler_melden():
+    """Derselbe Fehler kommt hoechstens einmal in der Stunde, ein anderer gleich (volle Platte: sonst kaeme jede Minute eine Meldung)."""
     b, e, o = gekauft()
     e._tick = wirft(ValueError("kaputt"))
-    assert len(schleife(e, 2)) == 2, "der Thread lebt weiter"
-    assert meldung("Unerwarteter Fehler: kaputt") == ["Trading212-Bot: Fehler | Unerwarteter Fehler: kaputt"] * 2, MELDUNGEN
+    assert len(schleife(e, 3)) == 3, "der Thread lebt weiter"
+    assert meldung("Unerwarteter Fehler") == ["Trading212-Bot: Fehler | Unerwarteter Fehler: kaputt"], MELDUNGEN
     assert e.state.last_error == "Unerwarteter Fehler: kaputt"
-    print("OK N2: ein Programmfehler wird gemeldet, die Schleife laeuft weiter")
+    e._tick = wirft(ValueError("noch etwas"))
+    schleife(e, 2)
+    assert meldung("Unerwarteter Fehler")[1:] == ["Trading212-Bot: Fehler | Unerwarteter Fehler: noch etwas"], MELDUNGEN
+    Uhr.vor(3600)
+    schleife(e, 2)
+    assert len(meldung("Unerwarteter Fehler: noch etwas")) == 2, MELDUNGEN
+    print("OK N2: ein Programmfehler wird gemeldet, derselbe hoechstens einmal in der Stunde, die Schleife laeuft weiter")
 
 
 def test_n3_pause_zwischen_zwei_durchlaeufen():

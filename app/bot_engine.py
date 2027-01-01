@@ -482,8 +482,7 @@ class BotEngine:
             except Exception as exc:  # Engine darf NIE unbehandelt crashen
                 logger.exception("Unerwarteter Fehler im Bot-Loop")
                 fehler = f"Unerwarteter Fehler: {exc}"
-                notify("Trading212-Bot: Fehler", f"Unerwarteter Fehler: {exc}",
-                       enabled=settings.get("desktop_notifications_enabled", True))
+                self._notify_selten(fehler, "Trading212-Bot: Fehler", fehler, settings)      # Platte voll: sonst kaeme das jede Minute
 
             self.state.touch_loop(self._kill_fehler if self._stop_event.is_set() else fehler)
             interval = min(max(5, int(settings.get("poll_interval_seconds", interval))), 86400)      # sehr grosse Werte: wait() wirft
