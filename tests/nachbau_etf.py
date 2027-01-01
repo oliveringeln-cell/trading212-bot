@@ -17,7 +17,8 @@ Der Nachbau fuehrt Buch, wem jedes Stueck gehoert (Bot oder Mensch). Daraus folg
   R3  kein Verkauf ist groesser als das, was dem Bot gehoert (sonst gingen Stuecke des Menschen weg)
   R4  Journal = Stuecke des Bots beim Broker, sobald keine Order mehr offen ist und der Bot ein paar Minuten Zeit hatte
   R5  Anteil direkt nach einem Kauf nie ueber Einsatz + 1 Punkt
-  R6  nach dem Kill-Switch haelt der Bot nichts mehr, ausser der Kill-Switch hat es gemeldet
+  R6  nach dem Kill-Switch haelt der Bot nichts mehr, ausser der Kill-Switch hat es gemeldet. Nennt er nur Stuecke, von denen er nichts weiss, sind
+      es mindestens so viele. Er nennt keine, die es nicht gibt, solange das Depot hoechstens 5 Sekunden nachhinkt (gemessen: 3)
   R7  ohne Stoerung handelt der Bot Tag fuer Tag genau nach dem Regeltext (zweite, hier geschriebene Fassung)
   R8  nach dem Ende aller Stoerungen und der Freigabe durch den Menschen kommt der Bot wieder auf sein Ziel (nichts haengt)
   R9  liegt beim Broker etwas, das der Bot gekauft hat und nicht kennt, dann gab es dazu eine Meldung
@@ -39,6 +40,7 @@ import json
 import math
 import pathlib
 import random
+import re
 import shutil
 import sqlite3
 import ssl
@@ -776,6 +778,7 @@ class Lauf:
         self.daneben = 0
         b.journal = lambda: self.w.journal
         self.freigegeben = 0.0                              # wann der Mensch zuletzt order_unklar.json geloescht hat
+        self.genannt, self.genannt_nr = 0.0, 0              # so viele Stuecke, von denen er nichts weiss, nannte der letzte Kill-Switch, und die Nummer der Order davor
         self.schon_gewarnt = set()
         self.verstoesse = []
         self.statistik = Counter()
@@ -921,8 +924,18 @@ class Lauf:
         rest = b.bot * b.kurs
         if any("abbruch" in r for r in res) or "Notverkauf ist abgebrochen" in str(gemeldet):
             self.bruch("R6", f"Kill-Switch abgebrochen: {gemeldet}")
+        # Liegen im Depot Stuecke, von denen der Bot nichts weiss (nach einem Aktiensplit seine eigenen, sonst die eines Menschen), nennt er sie. Mehr als
+        # die eigenen, die er noch hat, muessen es mindestens sein. Ab da kuemmert sich der Mensch darum, siehe pruefe_bestand
+        nennt = [f for f in gemeldet if "von denen der Bot nichts weiß" in f]
+        self.genannt = max((float(q) for f in nennt for q in re.findall(r"liegen noch (\S+) Stück", f)), default=0.0)
+        self.genannt_nr = b.nid
+        self.statistik["kill: nennt Stuecke, die er nicht kennt"] += bool(nennt)
         if b.bot > self.rest_erlaubt() and not gemeldet:
             self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, gemeldet wurde nichts: {res}")
+        elif b.bot > self.rest_erlaubt() and len(nennt) == len(gemeldet) and self.genannt * 1.0001 + self.rest_erlaubt() < b.bot:
+            self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, genannt hat er {self.genannt:g}: {res}")
+        elif nennt and b.verzug["pos"] <= 5 and (b.menge - (state_file.lesen(w.ordner / "eigene_bestaende.json")[1].get(TK) or 0.0)) * b.kurs < 0.5:
+            self.bruch("R6", f"der Kill nennt {self.genannt:g} Stueck, die es nicht gibt. Bot {b.bot:g}, Mensch {b.mensch:g}: {gemeldet}")
         elif b.bot > self.rest_erlaubt():
             self.statistik["kill: Rest gemeldet"] += 1
             unterwegs = sum(abs(o["quantity"]) - o["filled"] for o in b.offen() if o["quantity"] < 0)
@@ -1017,12 +1030,15 @@ class Lauf:
 
     def aktiensplit(self, tag, faktor, zeigt, yahoo_s):
         """Um 8 Uhr, vor der Eroeffnung. Er faellt aus, wenn ein Mensch eigene Stuecke haelt, eben welche des Bots verkauft hat oder noch eine Frage offen ist:
-        Welche Stuecke danach wem gehoeren, kann der Bot dann aus einer Zahl nicht ablesen (bekannte Grenze, steht in fallen.md)."""
+        Welche Stuecke danach wem gehoeren, kann der Bot dann aus einer Zahl nicht ablesen (bekannte Grenze, steht in fallen.md). Dasselbe gilt, wenn
+        die Frage schon beantwortet ist, der Bot den Handverkauf aber noch nicht ausgetragen hat, und wenn noch offen ist, was aus seinem Kauf wurde."""
         w, b = self.w, self.w.b
         w.uhr(tag, 477)
         self.tick(1)                                        # der echte Bot laeuft auch nachts: Er weiss, ob bis eben alles gestimmt hat
         w.uhr(tag, 480)
         if (b.mensch > 1e-9 or b.genommen > 1e-9 or w.sperre.exists() or state_file.lesen(w.ordner / "eigene_bestaende.json")[1]
+                or (self.pr.get("mensch") and self.abweichung() < 0 and not self.unterwegs())
+                or (w.zustand.get("absicht") or {}).get("art") == "KAUF"
                 or not 5 < b.kurs / faktor < 5000):         # ueber 5.000 Euro waere der kleinste Schritt auf einem kleinen Konto zu grob
             b.notiz("kein Aktiensplit")
             return
@@ -1032,7 +1048,8 @@ class Lauf:
         if yahoo_s:
             w.m.tages_faktor = w.m.faktor / faktor
             Uhr.wecker.append((Uhr.mono + yahoo_s, lambda: setattr(w.m, "tages_faktor", None)))
-        self.tick(2)                                        # der echte Bot sieht jede Minute nach, auch vor der Eroeffnung. Danach kann alles passieren
+        self.tick(4)                                        # der echte Bot sieht jede Minute nach, auch vor der Eroeffnung, und das Depot hinkt hier
+        #                                                     bis zu 100 Sekunden nach. Danach kann alles passieren
 
     def ein_tag(self, tag, nr):
         z, w, b, pr = self.z, self.w, self.w.b, self.pr
@@ -1160,6 +1177,10 @@ class Lauf:
         diff = self.abweichung()
         if self.nachgekauft_umbuchen(diff):
             diff = 0.0
+        if diff > 0 and diff <= self.genannt * 1.0001 and not any(o["wer"] == "bot" and o["quantity"] > 0 and o["id"] > self.genannt_nr for o in b.orders):
+            # Der Kill-Switch hat sie genannt, und der Bot hat seitdem nichts gekauft. Jetzt sind es die des Menschen
+            b.bot, b.mensch, self.genannt, diff = round(b.bot - diff, 9), round(b.mensch + diff, 9), 0.0, 0.0
+            self.statistik["kill: genannte Stuecke waren die des Bots"] += 1
         if not w.journal:
             b.aufgefuellt = 0.0                             # bis dahin kann der Bot den alten Verkauf noch bemerken
         if diff:
@@ -1230,9 +1251,10 @@ class Lauf:
             if soll == 0:
                 genau = -bot
             self.statistik["orders nach Regeltext geprueft"] += 1
-            if abs(o["quantity"] - genau) > 1.1e-5 + 0.002 * abs(genau):      # 0,2 %: Kurs zwischen Rechnen und Senden
+            spiel = (0.002 + 0.01 / k) * abs(genau)      # 0,2 %: Kurs zwischen Rechnen und Senden. Ein Cent: gerundeter Kurs, zaehlt nach einem Split
+            if abs(o["quantity"] - genau) > 1.1e-5 + spiel:
                 self.bruch("R7", f"Order {o['quantity']:g}, nach Regeltext {genau:g} (Soll {soll:.2%}, Kapital {kapital:.2f}, Kurs {k})")
-            if o["quantity"] > genau + 1e-5 + 0.002 * abs(genau):
+            if o["quantity"] > genau + 1e-5 + spiel:
                 self.bruch("R7", "aufgerundet")
 
     def ausklang(self, tag):

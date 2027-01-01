@@ -9,8 +9,8 @@ from datetime import datetime, timedelta
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_etf_modus import BERLIN
-from test_etf_luecken import (MELDUNGEN, TK, Absturz, Boerse, Journal, Uhr, Welt, druecken, em, ersetzt, halten, meldung, mensch, mit_eigenen,
-                              nach_der_naechsten_order, nicht_erreichbar, stirbt, vergessen, vom_bot)
+from test_etf_luecken import (MELDUNGEN, TK, Absturz, Boerse, Journal, Uhr, Welt, aufstocken, bot_haengt, depot_nennt, druecken, em, ersetzt, faellt_aus, halten, meldung,
+                              mensch, mit_eigenen, nach_der_naechsten_order, nicht_erreichbar, stirbt, vergessen, vom_bot)
 from app.trading212_client import Trading212ApiError
 
 
@@ -345,6 +345,66 @@ def test_20_das_depot_hinkt_nach_und_es_sieht_aus_wie_ein_split():
     w.tick(8)
     assert not meldung("Aktiensplit") and w.verkauft() == [(5.0, 160.0)] and w.journal == 0 and w.sperre.exists(), (w.journal, w.verkauft(), MELDUNGEN)
     print("OK 20: das Depot hinkt nach -> kein Split")
+
+
+def test_21_kill_und_danach_liegt_noch_etwas_da():
+    """Gleich nach einem Aktiensplit, bevor der Bot ihn bemerkt, drueckt jemand den Kill-Switch. Im Journal stehen 5 Stueck, im Depot liegen 10. Verkauft
+    werden 5, und der Bot sagt, dass noch 5 da sind. Dasselbe, wenn ein Mensch 2 gekauft und nicht eingetragen hat. Hat er sie eingetragen, sagt er nichts und
+    wartet auch nicht"""
+    satz = "liegen noch {:g} Stück, von denen der Bot nichts weiß"
+    w = halten(); w.b.pos[TK] = (10.0, 50.0); Boerse.kurs = 50.0
+    zu, fehler, _ = druecken(w)
+    assert w.orders == [5.0, -5.0] and zu == [TK] and w.broker == 5.0 and len(fehler) == 1 and satz.format(5) in fehler[0], (w.orders, zu, fehler)
+    assert satz.format(5) in str(MELDUNGEN), MELDUNGEN
+    for nachher in ("geht", "geht nicht", "zeigt den Verkauf noch nicht"):
+        w = halten(); w.b.pos[TK] = (7.0, 100.0)
+        if nachher == "geht nicht":
+            nach_der_naechsten_order(w, lambda: setattr(w.b, "get_portfolio", lambda: [] if w.lose else nicht_erreichbar()))
+        if nachher == "zeigt den Verkauf noch nicht":
+            w.b.depot_nach = 60.0
+        zu, fehler, _ = druecken(w)
+        assert w.orders == [5.0, -5.0] and zu == [TK] and w.broker == 2.0 and len(fehler) == 1 and satz.format(2) in fehler[0], (nachher, w.orders, zu, fehler)
+    for mehr, erwartet in ((0.009, 0), (0.02, 1)):                                                   # 90 Cent sind nicht der Rede wert, 2 Euro schon
+        w = halten(); w.b.pos[TK] = (5.0 + mehr, 100.0); depot_nennt(w, current_price=0.0)           # das Depot nennt gerade keinen Kurs
+        zu, fehler, _ = druecken(w)
+        assert zu == [TK] and len(fehler) == erwartet and all(satz.format(mehr) in f for f in fehler), (mehr, zu, fehler)
+    w = mit_eigenen(halten()); w.b.pos["AAPL_US_EQ"] = (3.0, 200.0)                                  # andere Titel gehen den ETF-Modus nichts an
+    zu, fehler, dauer = druecken(w)
+    assert (zu, fehler) == ([TK], []) and w.broker == 4.0 and dauer < 5, (w.orders, zu, fehler, dauer)
+    w = halten(); w.b.pos[TK] = (7.0, 100.0); antwort = w.e.kill(liquidate_all=True)                 # „alles verkaufen“ nimmt auch die 2 mit
+    assert w.orders == [5.0, -5.0, -2.0] and antwort == {"closed_positions": [TK, f"{TK} (extern/manuell gehalten)"], "errors": []}, (w.orders, antwort)
+    print("OK 21: Kill-Switch, danach liegt noch etwas da, das der Bot nicht kennt -> er sagt es")
+
+
+def test_22_kill_und_die_unbekannten_stuecke_sind_schon_erklaert():
+    """Der letzte Kauf des Bots ist nirgends zu finden, im Depot liegen aber 2 Stueck mehr, als er kennt. Der Kill-Switch sagt, dass der Kauf ungeklaert ist und
+    dass man nachsehen soll, das genuegt. Haengt der Bot-Thread noch in einer Anfrage, sagt er dazu auch nichts: Was da liegt, hat vielleicht gerade der Bot
+    gekauft. Er drueckt danach selbst noch einmal, und dann steht es im Bericht"""
+    w = aufstocken(); w.b.plan = ["unklar_weg"]; w.tick(); w.b.pos[TK] = (3.66, 100.0)
+    zu, fehler, _ = druecken(w)
+    assert w.orders == [1.66, -1.66] and len(fehler) == 1 and "Der letzte Kauf (3.34 Stück) ist noch ungeklärt" in fehler[0], (w.orders, zu, fehler)
+    w = halten(); w.b.pos[TK] = (7.0, 100.0)
+    with bot_haengt(w):
+        zu, fehler, dauer = druecken(w)
+    assert w.orders == [5.0, -5.0] and "nichts weiß" not in str(fehler) and dauer < 5, (w.orders, fehler, dauer)
+    print("OK 22: Kill-Switch, die Stuecke sind schon erklaert -> kein zweiter Satz dazu")
+
+
+def test_23_kill_und_das_depot_ist_nicht_auf_dem_neuesten_stand():
+    """Der Bot hat eben 3,33 seiner 5 Stueck verkauft, das Depot zeigt das erst zwei Sekunden spaeter. Der Kill-Switch verkauft den Rest und haelt die 3,33 nicht fuer
+    unbekannte Stuecke. Liegen dazu 2 eines Menschen da, nennt er genau die. Kommt das Depot beim Druck gar nicht an und wird sein Verkauf nur halb ausgefuehrt,
+    sieht er beim zweiten Verkauf nach"""
+    for mensch_hat in (0.0, 2.0):
+        w = halten("mitte"); w.tick(); w.b.pos[TK] = (1.67 + mensch_hat, 100.0)
+        w.b.alt.append((Uhr.jetzt.timestamp() + 2, {TK: (5.0 + mensch_hat, 100.0)}))
+        assert w.orders == [5.0, -3.33] and w.b.get_portfolio()[0].quantity == 5.0 + mensch_hat
+        zu, fehler, _ = druecken(w)
+        assert w.orders == [5.0, -3.33, -1.67] and zu == [TK] and round(w.broker, 6) == mensch_hat, (w.orders, zu, fehler)
+        assert len(fehler) == 1 and "liegen noch 2 Stück, von denen der Bot nichts weiß" in fehler[0] if mensch_hat else not fehler, (mensch_hat, fehler)
+    w = halten(); w.b.pos[TK] = (7.0, 100.0); w.b.plan = ["teil"]; faellt_aus(w.b, "get_portfolio")
+    zu, fehler, _ = druecken(w)
+    assert w.orders == [5.0, -2.5, -2.5] and zu == [TK] and len(fehler) == 1 and "liegen noch 2 Stück, von denen der Bot nichts weiß" in fehler[0], (w.orders, zu, fehler)
+    print("OK 23: Kill-Switch, das Depot hinkt nach oder fehlt -> die Zahl stimmt trotzdem")
 
 
 if __name__ == "__main__":

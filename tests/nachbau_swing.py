@@ -322,7 +322,7 @@ class ZBroker(n.T212MitBuch):
             return super()._post(req, pfad)
         finally:
             for o in self.orders[vorher:]:
-                o["_faktor"] = S.faktor[o["ticker"]]
+                o["_faktor"], o["_gestellt"] = S.faktor[o["ticker"]], Uhr.mono
                 if o["quantity"] > 0:
                     if S.gekillt and Uhr.mono > S.gekillt + 0.5:
                         verstoss("I6", f"Kauf-Order {o['ticker']} nach dem Ende des Kill-Switch angenommen")
@@ -396,9 +396,11 @@ class ZBroker(n.T212MitBuch):
             if dazu - ab > 1e-6:
                 bes["mensch"] -= dazu - ab
                 # Er hat Stuecke des Bots verkauft und dessen Stop stehen lassen. Loest der aus, bevor der Bot nachsehen konnte, nimmt er
-                # Stuecke des Menschen. Das kann der Bot nicht verhindern, erst nach ein paar Durchlaeufen muss der Stop angepasst sein.
+                # Stuecke des Menschen. Das kann der Bot nicht verhindern, erst nach ein paar Durchlaeufen muss der Stop angepasst sein. Ebenso,
+                # wenn er seinen Stop gerade neu stellt: Ins Depot hat er dann ein paar Sekunden vor dem Verkauf gesehen.
                 letzte, wann = S.hand_vom_bot[t]
-                zu_schnell = o["type"] == "STOP" and o["id"] <= letzte and Uhr.mono < max(wann, S.gestoert_bis) + 300
+                davor = o["id"] <= letzte or o["_gestellt"] - wann < 30
+                zu_schnell = o["type"] == "STOP" and davor and Uhr.mono < max(wann, S.gestoert_bis) + 300
                 # Bei Marktorders zaehlt der Moment des Sendens, ausgefuehrt wird manchmal erst Minuten spaeter
                 gesendet, im_kill, stumm = o.get("_gesendet") or (Uhr.mono, False, False)
                 gesendet = Uhr.mono if o["type"] == "STOP" else gesendet
@@ -420,7 +422,7 @@ class ZBroker(n.T212MitBuch):
         self._zaehle()
 
     def _zaehle(self):
-        mit = {t for t in TITEL if self.besitz[t]["bot"] > 1e-4}
+        mit = {t for t in TITEL if self.besitz[t]["bot"] > rest(t)}
         offen = {o["ticker"] for o in self.offen() if o["quantity"] > 0 and not o.get("_mensch")}
         S.max_pos = max(S.max_pos, len(mit | offen))
         if len(mit | offen) > 1:
@@ -470,7 +472,7 @@ def geschuetzt(t):
 def waechter():
     """Alle 20 s: Wie lange ist eine Bot-Position schon ohne Stop, obwohl der Bot laeuft und nichts gestoert ist?"""
     for t in TITEL:
-        if S.b.besitz[t]["bot"] <= 1e-4 or geschuetzt(t):
+        if S.b.besitz[t]["bot"] <= rest(t) or geschuetzt(t):
             S.nackt[t] = None
         elif S.nackt[t] is None or S.gestoert_bis > Uhr.mono or not laeuft() or S.settings["poll_interval_seconds"] > 60:
             S.nackt[t] = Uhr.mono
@@ -663,7 +665,9 @@ def ereignis(ev):
     elif name in ("pause", "resume", "start"):
         am_punkt(a[0], lambda: knopf(name))
     elif name == "hand_kauf":
-        if markt():
+        if split_offen(a[0]):
+            spur(f"MENSCH kauft nicht: Den Split in {a[0]} hat der Bot noch nicht verbucht (siehe split)")
+        elif markt():
             b.von_hand_kaufen(a[0], a[1])
             S.hand_gekauft[a[0]] = Uhr.mono
             if a[2] is not None:
@@ -714,10 +718,22 @@ def nacht():
     WELT.schlafen(2500)
 
 
+def split_offen(t):
+    """Weiss der Bot von dem Aktiensplit in t noch nichts? Dann steht im Journal noch die alte Stueckzahl."""
+    if not S.grob[t]:
+        return False
+    try:
+        j = sum(x["quantity"] for x in S.e.journal.get_all_open_trades() if x["ticker"] == t)
+    except Exception:                                           # der Bot laeuft gerade nicht, oder das Journal ist nicht lesbar
+        return S.b.besitz[t]["bot"] > rest(t)
+    return abs(j - S.b.besitz[t]["bot"]) > max(rest(t), 0.01 * j)
+
+
 def split(t, faktor, zeigt, minuten, yahoo_s):
     """Aktiensplit vor dem naechsten Handelstag: so viele Minuten vor der Eroeffnung, bei -1 eine Minute danach. zeigt: siehe T212MitBuch.split.
     yahoo_s: So lange zeigt Yahoo noch die alten Tageskerzen. Haelt ein Mensch in dem Titel Stuecke, faellt der Split aus: Welche Stuecke
-    danach wem gehoeren, kann der Bot aus einer Zahl nicht ablesen (bekannte Grenze, steht in fallen.md)."""
+    danach wem gehoeren, kann der Bot aus einer Zahl nicht ablesen (bekannte Grenze, steht in fallen.md). Aus demselben Grund kauft er dort
+    erst wieder, wenn der Bot den Split verbucht hat (split_offen)."""
     b, eroeffnung = S.b, Uhr.mono + naechste_zeit(9, 30, morgen=True)
 
     def warten_bis(sekunden):
@@ -735,6 +751,7 @@ def split(t, faktor, zeigt, minuten, yahoo_s):
     else:
         S.zaehler["split"] += b.besitz[t]["bot"] > 1e-4
         S.faktor[t] *= faktor
+        S.grob[t] = max(1.0, S.grob[t] * faktor)
         b.split(t, faktor, zeigt)
         b.besitz[t]["bot"] = round(b.besitz[t]["bot"] * faktor, 6)
         b.groesste[t] *= faktor
@@ -854,8 +871,10 @@ def ruhe(minuten=14):
 
 def rest(t):
     """So viele Stuecke des Bots duerfen nach einem Verkauf noch daliegen. Nach einem Aktiensplit hat die Stueckzahl oft mehr Nachkommastellen, als eine
-    Order haben darf. Der Bot meldet den Rest als unbekannte Stuecke, und der Mensch verkauft ihn in der App."""
-    return 1e-4 if S.faktor[t] == 1.0 else 10.0 ** -S.b.stellen[t]
+    Order haben darf. So ein Rest laesst sich weder verkaufen noch mit einem Stop absichern. Der Bot meldet ihn als unbekannte Stuecke, und der Mensch
+    verkauft ihn in der App (test_120 bis test_124 in test_bot_luecken_2.py). Fragt der Bot gerade nach etwas anderem, oder steht in eigene_bestaende.json
+    noch eine zu hohe Zahl, meldet er ihn erst spaeter oder gar nicht. Beim naechsten Split wird der Rest mehr (S.grob)."""
+    return max(1e-4, S.grob[t] * 10.0 ** -S.b.stellen[t])
 
 
 def pruefen_nach_kill():
@@ -874,10 +893,9 @@ def pruefen():
         m = gemeldet(t)
         if t in S.mehrdeutig and m and abs(j - d) > 1e-4 and abs(j + S.mehrdeutig[t] - d) <= 1e-4:
             pass                                                # der Bot hielt den Verkauf fuer einen seiner Stuecke und fragt nun nach dem Rest
-        elif abs(j - d) > 1e-4:
+        elif abs(j - d) > rest(t):
             verstoss("I4m" if m else "I4", f"{t}: Journal {j:g}, Bot-Bestand {d:g}, Mensch {b.besitz[t]['mensch']:g}, Meldungen {sorted(set(m))}")
-        elif d > 1e-4 and not geschuetzt(t):
-            m = gemeldet(t)
+        elif d > rest(t) and not geschuetzt(t):
             verstoss("I5m" if m else "I5", f"{t}: {d:g} Stueck ohne Stop im Markt, Meldungen {sorted(set(m))}")
         reste = [o["id"] for o in b.stops() if o["ticker"] == t and not o.get("_mensch")]
         if d <= 1e-4 and reste:
@@ -906,7 +924,7 @@ def lebendig():
         freigabe()                                              # siehe rest
         WELT.schlafen(200)
     frei = [t for t in TITEL if b.besitz[t]["mensch"] <= 1e-4 and b.besitz[t]["bot"] <= 1e-4]
-    if any(b.besitz[t]["bot"] > 1e-4 for t in TITEL):
+    if any(b.besitz[t]["bot"] > rest(t) for t in TITEL):
         verstoss("I9", f"Bot verkauft nach dem Kursfall nicht: {b.besitz}")
         return
     if not frei or b.cash < 4000:                               # der Mensch hat das Geld ausgegeben
@@ -932,8 +950,8 @@ def lebendig():
         sperre = (S.ordner / "order_unklar.json").read_text(encoding="utf-8")[:200] if (S.ordner / "order_unklar.json").exists() else ""
         verstoss("I9", f"Bot kauft {t} trotz Signal nicht: {grund} {sperre} Status {S.e.state.status} last_error {S.e.state.last_error}")
         return
-    if not geschuetzt(t):
-        verstoss("I9", f"neuer Kauf {t} ohne Stop")
+    if not geschuetzt(t) and b.besitz[t]["mensch"] > -1e-6:    # sonst hat ein Mensch mit dem Rest von frueher (siehe rest) ein paar Tausendstel des Bots mitverkauft
+        verstoss("I9", f"neuer Kauf {t} ohne Stop")            # Der Stop ueber die ganze Menge klappt dann nicht, der Bot meldet es und verkauft selbst unter dem Stop
     b.kurs_setzen(t, stop_von(t) * 1.001)
     WELT.schlafen(400)
     if b.besitz[t]["bot"] > rest(t) or any(x["ticker"] == t for x in S.e.journal.get_all_open_trades()):
@@ -955,6 +973,7 @@ def lauf(sz, mit_spur=False):
                         bestaetigt={}, max_pos=0, neustart_um=0.0, datei_um=-1e9, kill_laeuft=False, hand_vom_bot={t: (0, -1e9) for t in TITEL}, zu_viel=set(), historie_weg=-1e9,
                         hand_gekauft={t: -1e9 for t in TITEL}, mehrdeutig={}, teile=random.Random(sz["seed"]) if sz.get("historie") else None,
                         loeschen=random.Random(f"Datei loeschen {sz['seed']}"), faktor={t: 1.0 for t in TITEL}, yahoo_faktor={},
+                        grob={t: 0.0 for t in TITEL},                      # siehe rest, 0 = noch kein Aktiensplit
                         zaehler={"absturz": 0, "kill": 0, "freigabe": 0, "not_aus": 0, "lebendig": 0, "kein_titel_frei": 0, "split": 0},
                         settings={**n.SET, "swing_reentry_cooldown_days": sz["sperrfrist"], "entry_order_type": sz["order"], "poll_interval_seconds": 60})
     be.notify, be.fetch_candles, be.fetch_next_earnings = melden, kerzen, lambda s, timeout_seconds=20: None
