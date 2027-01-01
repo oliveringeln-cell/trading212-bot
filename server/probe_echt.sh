@@ -290,6 +290,17 @@ p_rechte() {            # Wem gehört was? Der Bot darf nur nach data/ schreiben
   darf_nicht "Dienst: inactive" sudo echtbot status          # der kurze Name
 }
 
+p_einstellung_weg() {   # Verschwindet settings.local.json im Betrieb, darf er nicht in den Swing-Modus aus settings.json fallen, und jemand muss es merken
+  laufen
+  sudo mv $ZIEL/settings.local.json $W/weg.json
+  sleep 25
+  sudo journalctl -u tradebot-echt -n 60 -o cat --no-pager > $W/weg.log
+  muss grep -q "strategy_mode ist 'swing', erlaubt ist nur 'etf'" $W/weg.log
+  muss test "$(orders orders)" = 0
+  sudo mv $W/weg.json $ZIEL/settings.local.json
+  warten_bis 40 bot status
+}
+
 p_schluessel_falsch() { # Zugangsdaten, die nicht passen: Nichts wird eingetragen
   grund
   local vorher; vorher=$(sudo sha256sum $ETC/schluessel.env)

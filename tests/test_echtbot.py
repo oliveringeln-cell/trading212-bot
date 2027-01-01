@@ -369,6 +369,33 @@ def test_13_programm_gehoert_root():
     print("OK 13: Die Kontrolle vor dem Start findet jede Datei des Programms, die jemand anderes als root ändern könnte")
 
 
+def test_14_kontrolle_bei_jedem_durchlauf():
+    """Verschwindet settings.local.json im Betrieb, gälte ohne lauf_echt.py der Swing-Modus aus settings.json: Aktien mit echtem Geld, auch in Stufe 1."""
+    import app.config
+    import lauf_echt
+    echt = app.config.env_settings, pruefe_echt.GRENZE
+    app.config.env_settings = SimpleNamespace(t212_environment="live", enable_live_trading=True, t212_base_url=pruefe_echt.ECHT, t212_api_key="k", t212_api_secret="g",
+                                              dashboard_host="127.0.0.1", dashboard_port=8011, dashboard_username="echtbot", dashboard_password="x" * 48)
+    pruefe_echt.GRENZE = DATA_DIR.parent / "grenze"
+    pruefe_echt.GRENZE.write_text("10\n", encoding="utf-8")
+    try:
+        b = broker()
+        engine = be.BotEngine(client=b.client(), state=BotState(), settings_getter=lauf_echt.geprueft, watchlist_getter=lambda: [], dry_run=False)
+        gut = engine._einstellungen()
+        assert gut["strategy_mode"] == "etf" and engine._settings_fehler is None
+        LOCAL_SETTINGS_FILE.unlink()
+        assert load_settings()["strategy_mode"] == "swing", "sonst prüft dieser Test nichts"
+        assert engine._einstellungen() == gut and "strategy_mode ist 'swing'" in engine._settings_fehler, engine._settings_fehler
+        LOCAL_SETTINGS_FILE.write_text(VORLAGE % ("50", "true"), encoding="utf-8")      # von Hand über die Grenze
+        assert engine._einstellungen() == gut and "höchstens 10 %" in engine._settings_fehler, engine._settings_fehler
+        LOCAL_SETTINGS_FILE.write_text(VORLAGE % ("10", "true"), encoding="utf-8")      # so schreibt es „scharf“
+        assert engine._einstellungen()["etf_echtgeld"] is True and engine._settings_fehler is None
+    finally:
+        app.config.env_settings, pruefe_echt.GRENZE = echt
+    assert "ExecStart=/opt/tradebot-echt/pakete/aktuell/bin/python server/lauf_echt.py\n" in DIENST
+    print("OK 14: Fehlt die Einstellung im Betrieb oder liegt sie über der Grenze, bleibt es beim letzten guten Stand, und der Bot meldet es")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -383,4 +410,5 @@ if __name__ == "__main__":
     test_11_status()
     test_12_neu_planen()
     test_13_programm_gehoert_root()
+    test_14_kontrolle_bei_jedem_durchlauf()
     print("ALLE TESTS BESTANDEN")
