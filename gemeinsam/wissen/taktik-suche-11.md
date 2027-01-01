@@ -4,7 +4,7 @@ Stand: 2027-01-01 · Oliver · Werkzeug: `sim/suche/runde11.py`, Daten: `sim/suc
 
 ## Kurzfassung
 
-**Frage:** Kandidat A, unsere beste Taktik, kauft den Nasdaq-100 als ETF in Euro (SXRV.DE). Darin steckt auch der Dollar: Fällt er gegen den Euro, verliert der ETF, auch wenn der Nasdaq stillsteht. Denselben Index gibt es auch **abgesichert**, also ohne die Bewegung des Dollars (iShares NASDAQ 100 EUR Hedged, IE00BYVQ9F29, bei Trading 212 `NQSEd_EQ`). Wird A besser, wenn er in den abgesicherten ETF wechselt, solange der Euro steigt?
+**Frage:** Kandidat A, unsere beste Taktik, kauft den Nasdaq-100 als ETF in Euro (SXRV.DE). Darin steckt auch der Dollar: Fällt er gegen den Euro, verliert der ETF, auch wenn der Nasdaq stillsteht. Denselben Index gibt es auch **abgesichert**, also ohne die Bewegung des Dollars (iShares NASDAQ 100 EUR Hedged, IE00BYVQ9F29, bei Trading 212 `NQSEd_EQ`). Die Idee: Das Auf und Ab des Dollars bringt im Mittel keinen Lohn, und Wechselkurse laufen oft lange in eine Richtung. Wird A besser, wenn er in den abgesicherten ETF wechselt, solange der Euro steigt?
 
 **Antwort: Nein.** 2013–2020 war A mit dem Wechsel etwas schlechter als ohne. In der langen Zeit ab 1972 lag er vorn, aber nicht weit genug, um Zufall auszuschließen. A bleibt, wie es ist. Das Siegel (die zurückgehaltenen Kurse ab 2021) bleibt zu.
 
@@ -24,7 +24,7 @@ Stand: 2027-01-01 · Oliver · Werkzeug: `sim/suche/runde11.py`, Daten: `sim/suc
 2. **Der Dollar lief kaum noch in langen Trends.** Bis 1994 gab es sie. Was danach kam, kann Zufall sein, und 2013–2020 war fast nichts mehr übrig.
 3. **Der Vorsprung in der langen Zeit kommt zum größeren Teil nicht von der Regel.** Mehr als die Hälfte davon bekommt auch, wer stur immer die Hälfte absichert (Calmar 0,38, Kandidat 0,41, A 0,34). Mit weniger Dollar im Depot schwankt das Konto eben etwas weniger.
 
-**Wie sicher ist das Nein?** Sicher ist: 2013–2020 hat die Regel nichts gebracht. In der langen Zeit ist es knapper. So weit vorn lag sie auch in 8 von 100 gewürfelten Dollarkursen ohne lange Trends, erlaubt war 1. Ein kleiner echter Vorteil ist damit nicht ausgeschlossen, unsere Proben hätten ihn fast nie erkannt: Auch wenn der Dollar so stark in Trends liefe, wie es die Fachliteratur für einen mittleren Markt angibt, käme die Regel nur in 2 von 100 Fällen durch alle Prüfungen. Lohnen würde sie sich dann trotzdem nicht. Sie brächte bei gleicher Schwankung rund 0,10 Punkte im Monat (10 € bei 10.000 €), und genauso viel brächte es dort, stur immer die Hälfte abzusichern.
+**Wie sicher ist das Nein?** Sicher ist: 2013–2020 hat die Regel nichts gebracht. In der langen Zeit ist es knapper. So weit vorn lag sie auch in 8 von 100 gewürfelten Dollarkursen ohne lange Trends, erlaubt war 1. Ein kleiner echter Vorteil ist damit nicht ausgeschlossen, unsere Proben hätten ihn fast nie erkannt: Auch wenn der Dollar so stark in Trends liefe, wie es die Fachliteratur für einen mittleren Markt angibt, käme die Regel nur in 2 von 100 Fällen durch alle Prüfungen. Das Nein heißt also „nicht belegt“, nicht „widerlegt“. Lohnen würde sich so ein Vorteil trotzdem kaum. Er brächte bei gleicher Schwankung rund 0,10 Punkte im Monat (10 € bei 10.000 €), und genauso viel brächte es dort, stur immer die Hälfte abzusichern.
 
 **Empfehlung:** Nichts einbauen und auf diesen Kursen nicht nach weiteren Währungsregeln suchen.
 
@@ -127,6 +127,7 @@ Stand: 2027-01-01 · Oliver · Werkzeug: `sim/suche/runde11.py`, Daten: `sim/suc
 | Ø Monat bei gleichem größten Rücksetzer | 0,52 % | 0,56 % | 0,53 % | 0,51 % |
 
 - **Startmonate:** In 49 von 85 lag der Kandidat vor A, in 36 dahinter. Das ist fast ein Münzwurf. „Halten“ ist auch hier das beste von dreien. Gegen den normalen ETF allein kommt A wie in den anderen Berichten auf 24.
+- **Nachbarn** sind beim Kandidaten elf: die acht von A und drei der Absicherung (andere Durchschnitte, Kurs mit Zins).
 - **Februar bis April 2020** spielt hier keine Rolle: Der Calmar bleibt, wenn in diesen drei Monaten dasselbe gilt wie bei A.
 
 ## Alle 20 Varianten
@@ -203,6 +204,7 @@ Wir haben 1.000 Dollarkurse je Stärke erfunden, in denen die Trends bekannt sin
 | wie in der Literatur, Phasen 6 Monate | 0,40 ± 0,14 | +0,07 Punkte | 68 % | 18 % | 61 % | 60 % | 8,4 % | 1,8 % |
 | wie in der Literatur, Phasen 2 Jahre | 0,42 ± 0,16 | +0,08 Punkte | 68 % | 17 % | 64 % | 62 % | 12 % | 1,8 % |
 
+*Umgebung* = mindestens 10 der anderen 19 Varianten liegen beim Calmar in beiden Zeiten vor A. *Probe 2* gilt in dieser Tabelle nur für den Kandidaten, „alles zusammen“ verlangt sie auch für die beste der 20.
 - **Ein Vorteil in Literatur-Stärke wäre fast nie zu belegen:** Probe 2 besteht er in 8 von 100 Fällen, alles zusammen in 2. Auch ohne lange Trends erreicht die Regel im Mittel schon 0,24, denn die gewürfelten 4-Wochen-Stücke behalten kurze Trends. Dazu kommen Glück und Pech von rund ±0,15. Die 0,4 aus der Literatur ragen daraus kaum heraus.
 - **Er wäre auch kaum etwas wert** (nachträglich gerechnet, entscheidet nichts):
 
@@ -217,7 +219,7 @@ Wir haben 1.000 Dollarkurse je Stärke erfunden, in denen die Trends bekannt sin
 | **echter Dollarkurs** | +0,12 | +0,07 |  |
 
   Bei Trends in Literatur-Stärke ist die Regel im Mittel genauso gut wie stur immer die Hälfte. Erst bei stärkeren Trends lohnt sich das Umschichten.
-- **Die Proben selbst taugen.** Eine Regel, die für jedes Quartal zu 75 % weiß, was besser läuft, besteht beide in mindestens 80 % der Fälle, wie verlangt. Das gilt nur für das Maß „über die ganze Zeit“, deshalb gilt dieses:
+- **Die Proben selbst taugen.** Eine Regel, die für jedes Quartal zu 75 % weiß, was besser läuft, besteht beide in mindestens 80 % der Fälle, wie verlangt. Am Absturz von Februar bis April 2020 liegt das kaum: Auch ohne ihn ist ihr Calmar 1,14-mal so hoch wie der von A, mit ihm 1,18-mal. Die 80 % gelten nur für das Maß „über die ganze Zeit“, deshalb gilt dieses:
 
 | Regel mit Vorwissen, echter Dollarkurs | Calmar geteilt durch A, 2013–2020 / 1972–2020 | ohne Februar bis April 2020 | Vorsprung im Monat | alle Gates | Probe 1 / 2 mit „Vorsprung über die ganze Zeit“ | Probe 1 / 2 mit „Vorsprung im schlechteren Zeitraum“ | Probe 1 / 2 mit „Calmar“ |
 |---|---|---|---|---|---|---|---|
@@ -238,6 +240,7 @@ Wir haben 1.000 Dollarkurse je Stärke erfunden, in denen die Trends bekannt sin
 - **20 Varianten:** Drittel über dem 50-, 150- und 200-Tage-Durchschnitt (Kandidat), an oder aus über dem Durchschnitt von 50, 100, 150, 200, 250 Tagen, an oder aus gegen den Kurs vor 3, 6, 12 Monaten (63, 126, 252 Kurse) und die Drittel daraus. Alles einmal auf dem *Kassakurs* (amtlicher Kurs, Frankfurt 13 Uhr, seit 1999 EZB 14:15 Uhr) und einmal auf dem *Kurs mit Zins* (dazu jeden Tag Zinsunterschied und Aufschlag, das ist der Ertrag, den man wirklich bekommt).
 - **Handel:** Es entscheiden der Dollarkurs und der Nasdaq-Schluss vom Tag davor, gehandelt wird zur Xetra-Eröffnung. Jeder ETF zählt für sich: Gehandelt wird erst bei mehr als 10 Punkten Abstand oder wenn sein Soll 0 ist. 0,1 % je Rundreise, auch beim Umschichten.
 - **Kosten der Absicherung:** Zinsunterschied für drei Monate unter Banken, Monatsmittel des Vormonats. Deutschland: Dreimonatsgeld Frankfurt, seit 1999 Euribor (Bundesbank). USA: Eurodollar (US-Notenbank) bis September 2016, danach Schatzwechsel plus 0,315 Punkte, das ist der Abstand der beiden 2010–2016. Der Schatzwechsel allein läge bis 1990 im Mittel 1,5 Punkte zu tief. Dazu 0,4 % im Jahr Aufschlag für Gebühr, Tauschgeschäft und Rollen. An drei echten ETFs gemessen sind es 0,21 bis 0,47 % (Messfehler je 0,2 bis 0,35). Bis Ende 1974 bringt Absichern nie Geld, denn Deutschland wehrte damals fremdes Geld mit Verboten ab.
+- **Daten:** Neu geholt sind Wechselkurse, Zinsen und drei abgesicherte ETFs, alle nur bis 2020-12-31. Spätere Kurse davon liegen nicht auf der Platte.
 - **Probe 1:** Die Absicherungs-Muster aller 20 werden gemeinsam im Kreis verschoben, um mindestens ein Jahr, 2.000-mal. Die Kurse bleiben echt.
 - **Probe 2:** Die tägliche Änderung des Dollarkurses wird zerlegt in einen Teil, der mit dem Nasdaq läuft, und einen Rest. Nur der Rest wird in Stücken von 4 Wochen (mit Streckung) und 12 Wochen (ohne) neu gewürfelt, je 5.000-mal. Mittelwert, Schwankung und Gleichlauf mit dem Nasdaq bleiben, nur lange Trends gehen verloren. A wird in jeder Welt neu gerechnet, die Zinsen bleiben echt.
 - **Nach der Eichung geändert, vor der ersten echten Variante:** Das Maß „über die ganze Zeit“ kam dazu, weil mit den zwei angemeldeten auch eine Regel mit 75 % Treffern durchfiel. Gewürfelt wird erst ab April 1973, davor galten feste Kurse mit einzelnen Sprüngen. Statt „halb so stark wie in der Literatur“ gibt es „anderthalbmal“, weil schon Welten ohne lange Trends auf 0,24 kommen.
