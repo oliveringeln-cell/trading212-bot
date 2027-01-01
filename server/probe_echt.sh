@@ -305,6 +305,15 @@ p_einstellung_weg() {   # Verschwindet settings.local.json im Betrieb, darf er n
   zeigt "1. Er sieht nur zu und handelt nicht" bot status
 }
 
+p_mac_wieder_an() {     # Angehalten, und inzwischen läuft vielleicht wieder der Mac. Er wartet nur und gibt keine Order: Dann hilft nur fragen
+  laufen; scharf_gehen
+  zeigt "SCHARF" bot scharf 9 $JA                   # solange er durchläuft, genügt eine Antwort
+  zeigt "ist aus und bleibt es" bot stoppen
+  starten
+  darf_nicht "Ist der Bot auf dem Mac aus" bot scharf 10 $JA
+  muss test "$(stufe)" = false
+}
+
 p_schluessel_falsch() { # Zugangsdaten, die nicht passen: Nichts wird eingetragen
   grund
   local vorher; vorher=$(sudo sha256sum $ETC/schluessel.env)

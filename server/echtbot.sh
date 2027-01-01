@@ -13,7 +13,7 @@
 #                           einem Menschen. Das verkauft der Bot nie.
 #   scharf EINSATZ DILARA-HAT-JA-GESAGT
 #                           Stufe 2: Er handelt mit echtem Geld, höchstens mit EINSATZ Prozent des Kontos. Auch, um den Einsatz zu ändern.
-#                           Beim ersten Mal fragt es noch nach dem Bot auf dem Mac.
+#                           Nach jedem „starten“ fragt es einmal nach dem Bot auf dem Mac.
 #   entschaerfen            Zurück auf Stufe 1. Verkauft nichts.
 #   stoppen                 Dienst ausschalten. Offene Positionen bleiben, wie sie sind.
 #   alles_verkaufen         NOTFALL: verkauft sofort alles, was dem Bot gehört, und lässt ihn danach aus. Geht auch, wenn er gerade hängt.
@@ -337,6 +337,7 @@ starten() {
   entwaffnen
   dienst_anmelden
   date +%s > "$ETC/gestartet"           # ab hier darf kein anderes Programm mehr handeln (siehe echt_konto.py bereit)
+  rm -f "$ETC/bestaetigt"               # solange er aus war, kann auf dem Mac wieder einer laufen: „scharf“ fragt neu danach
   systemctl enable --quiet "$DIENST"
   if ! hochfahren start; then
     protokoll
