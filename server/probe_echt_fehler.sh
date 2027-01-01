@@ -181,6 +181,7 @@ fehler "„stoppen“ sagt den Alarm nicht ab" echtbot.sh p_waechter "erwartet: 
 fehler "Der Alarm geht gleich aufs Handy, statt zu warten" waechter.py p_waechter "erwartet: Wächter: Der Alarm steht auf"   '{"In": f"{rest}s", "Priority": "high"}' '{"Priority": "high"}'
 fehler "Der Zeitgeber weckt ihn nie" tradebot-echt-waechter.timer p_waechter_zeitgeber "VERGEBLICH GEWARTET"   'OnCalendar=*:0/5' 'OnCalendar=2099-01-01'
 fehler "Der Kill-Switch gilt nicht als Absicht" waechter.py p_waechter_absicht "FEHLT: test ALARM"   'return knopf["zuletzt"] == "kill"' 'return False'
+fehler "Ein Bot, der immer wieder abstürzt, gilt als lebendig" waechter.py p_waechter_schleife "erwartet: Uhr abgestürzt und neu gestartet"   'if leben and haelt_durch else' 'if leben else'
 fehler "Ein Fehler bei ihm hält „stoppen“ auf" echtbot.sh p_waechter_ntfy "HÄTTE KLAPPEN MÜSSEN: bot stoppen"   'systemctl restart "$WAECHTER.service" 2>/dev/null || true ' 'systemctl restart "$WAECHTER.service" 2>/dev/null '
 fehler "Die geheime Adresse steht in einem Fehlertext" waechter.py p_waechter_ntfy "GEHEIM: In dieser Ausgabe"   '(f"HTTP {e.code}")' '(f"HTTP {e.code} bei {url}")'
 fehler "Ein fremdes Programm auf dem Port bekommt das Passwort" waechter.py p_waechter_haengt "DER WÄCHTER FRAGT EIN FREMDES PROGRAMM"   'if pid in ("", "0") or' 'if False and'

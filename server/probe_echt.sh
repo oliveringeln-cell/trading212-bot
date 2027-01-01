@@ -1073,6 +1073,26 @@ p_waechter_tot() {      # Der Dienst ist tot, danach der ganze Server: genau ein
   ntfy stand
 }
 
+p_waechter_schleife() { # Der Bot stürzt immer wieder ab und schafft dazwischen jedes Mal einen Durchlauf: Das sind keine Lebenszeichen. Ein einzelner Absturz löst aber nichts aus
+  mit_ntfy "2027-01-05 10:00"; starten
+  sturz() {             # systemd wartet vor jedem Neustart länger: 15 s, 28 s, 51 s, 95 s
+    local alt; alt=$(prozess); sudo kill -9 "$alt"; sleep 1
+    warten_bis 150 bot status; muss test "$(prozess)" != "$alt"
+  }
+  sturz; zeitraffer "2027-01-05 10:10"
+  zeigt "Uhr abgestürzt und neu gestartet. Hält er jetzt 30 Minuten durch, ist es gut. Der Alarm steht auf Di 05.01. um 1" bot status
+  zeigt "ABGESTÜRZT, code=killed" bot status
+  zeitraffer "2027-01-05 10:41"; ruhe
+  sturz; zeitraffer "2027-01-05 10:50"
+  sturz; zeitraffer "2027-01-05 11:15"
+  sturz; zeitraffer "2027-01-05 11:42"
+  zeigt "Der Alarm ging schon aufs Handy" bot status         # Rückgabewert 0: Gerade läuft er ja
+  muss test "$(handy)" = ALARM
+  sudo systemctl restart tradebot-echt; warten_bis 90 bot status      # jetzt startet ihn ein Mensch, und dann zählt er gleich wieder
+  zeitraffer "2027-01-05 11:45"
+  muss test "$(handy)" = "ALARM ENTWARNUNG"
+}
+
 p_waechter_nacht() {    # Nachts klingelt nichts, auch nicht, wenn in dieser Nacht die Uhr umgestellt wird. An einem Feiertag ist die Frist länger
   mit_ntfy "2027-01-05 10:00"; starten
   soll() {              # $1 = jetzt, $2 = in so vielen Minuten klingelt es, wenn ab jetzt nichts mehr kommt. Was vorher war, zählt nicht

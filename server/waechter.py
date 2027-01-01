@@ -9,7 +9,8 @@ Programm nach. Lebt der Bot, schiebt es den Alarm weiter nach hinten. Bleibt das
     python3 waechter.py absagen   echt      nimmt den Alarm zurück, bevor jemand den Wächter abschaltet
 Statt „echt“ geht auch „uebung“.
 
-Lebenszeichen heißt: Der Bot hat in den letzten 15 Minuten einen Durchlauf geschafft.
+Lebenszeichen heißt: Der Bot hat in den letzten 15 Minuten einen Durchlauf geschafft. Ist er abgestürzt und von selbst neu gestartet, zählt das erst
+wieder, wenn er eine halbe Stunde durchhält. Sonst bliebe ein Bot für immer unbemerkt, der alle paar Minuten stirbt.
 - Der Alarm kommt an Handelstagen zwischen 8:30 und 17:30 Uhr spätestens 60 Minuten nach dem letzten Lebenszeichen, sonst nach 3 Stunden.
   Zwischen 22 und 7:15 Uhr klingelt nichts, dann kommt er am Morgen.
 - Lebt der Bot, meldet aber dauernd einen Fehler, schickt der Wächter selbst eine Meldung: nach 60 Minuten in der Handelszeit, sonst erst am
@@ -43,6 +44,7 @@ BERLIN = ZoneInfo("Europe/Berlin")
 ABLAGE = Path("/var/lib")                               # hier liegt sein Zettel (siehe Zettel)
 
 STILL = timedelta(minutes=15)                           # älter darf der letzte Durchlauf nicht sein (dieselbe Zahl wie in echt_status.py)
+DURCHHALTEN = timedelta(minutes=30)                     # so lange muss er nach einem Absturz laufen. Das ist kürzer als jede Frist: Ein einzelner löst nichts aus
 IM_HANDEL = timedelta(minutes=60)                       # so lange nach dem letzten Lebenszeichen kommt der Alarm, an Handelstagen von 8:30 bis 17:30 Uhr
 SONST = timedelta(hours=3)                              # und so lange zu jeder anderen Zeit
 HANDEL = time(8, 30), time(17, 30)
@@ -140,6 +142,12 @@ def lebenszeichen(stand: dict, um: datetime) -> datetime | None:
     return letzter if um - letzter <= STILL else None
 
 
+def neustarts(bot: Bot) -> int | None:
+    """Wie oft ihn systemd nach einem Absturz neu gestartet hat. Startet ihn ein Mensch oder der ganze Server, fängt die Zählung bei null an."""
+    zahl = befehl("systemctl", "show", "-p", "NRestarts", "--value", bot.dienst)
+    return int(zahl) if zahl.isdecimal() else None
+
+
 def mit_absicht_aus(bot: Bot) -> bool:
     """Hat ein Mensch den Bot ausgeschaltet, auf dem Server („stoppen“) oder mit dem Kill-Switch im Dashboard? Dann ist Stille in Ordnung.
     Im Zweifel nein: lieber ein Alarm zu viel als einer zu wenig."""
@@ -227,6 +235,8 @@ class Zettel:
     fehler_seit: datetime | None = None                 # der Bot lebt, meldet aber seitdem einen Fehler …
     fehler_gemeldet: bool = False                       # … und das steht schon auf dem Handy
     entwarnen: bool = False                             # es gab eine Meldung, die Entwarnung fehlt noch
+    neustarts: int | None = None                        # so oft war er beim letzten Nachsehen schon abgestürzt …
+    absturz: datetime | None = None                     # … und da fiel der letzte Absturz auf
     nachgesehen: datetime | None = None
     lage: str = ""                                      # in Worten, für „status“
     tag: str = ""                                       # an diesem Tag …
@@ -339,17 +349,27 @@ class Wache:
         self.absagen()
         return "Kein Alarm gestellt, der Wächter ist abgeschaltet"
 
+    def haelt_durch(self) -> bool:
+        """Ist er in der letzten halben Stunde nicht abgestürzt? Wer ihn von Hand neu startet, setzt die Zählung zurück, und dann zählt er gleich wieder."""
+        z, zahl = self.zettel, neustarts(self.bot)
+        if zahl is not None:
+            if z.neustarts is not None and zahl != z.neustarts:
+                z.absturz = self.um if zahl > z.neustarts else None
+            z.neustarts = zahl
+        return not z.absturz or self.um - z.absturz >= DURCHHALTEN
+
     def nachsehen(self) -> str:
         """Sieht nach, tut das Nötige und sagt in Worten, was jetzt gilt."""
-        z, stand = self.zettel, fragen(self.bot)
+        z, stand, haelt_durch = self.zettel, fragen(self.bot), self.haelt_durch()
         leben = lebenszeichen(stand, self.um)
         if z.gestellt and z.gestellt <= self.um:        # niemand hat ihn rechtzeitig verschoben, also hat ntfy ihn zugestellt
             z.gestellt, z.tot_gemeldet, z.entwarnen = None, True, True
             if not z.unklar:
                 self.keiner_mehr()
-        return self.er_lebt(leben, bool(stand.get("last_error"))) if leben else self.er_schweigt()
+        return self.er_lebt(leben, bool(stand.get("last_error"))) if leben and haelt_durch else self.er_schweigt(bool(leben))
 
-    def er_schweigt(self) -> str:
+    def er_schweigt(self, abgestuerzt: bool) -> str:
+        """abgestuerzt: Gerade läuft er wieder, aber noch keine halbe Stunde."""
         z = self.zettel
         if mit_absicht_aus(self.bot):
             z.fehler_seit, z.fehler_gemeldet = None, False
@@ -359,6 +379,9 @@ class Wache:
         # Solange der Bot laufen soll, liegt ein Alarm bereit, oder er hat schon geklingelt. Ist eins davon unklar: lieber noch ein Alarm als keiner
         if z.unklar or not (z.gestellt or z.tot_gemeldet):
             self.stellen(None)
+        if abgestuerzt:
+            return (f"Der Bot ist {wann(z.absturz)} abgestürzt und neu gestartet. Hält er jetzt {DURCHHALTEN.seconds // 60} Minuten durch, ist es gut. Der Alarm "
+                    + (f"steht auf {wann(z.gestellt)}" if z.gestellt else "ging schon aufs Handy"))
         return "KEIN LEBENSZEICHEN vom Bot. Der Alarm " + (f"kommt {wann(z.gestellt)} aufs Handy" if z.gestellt else "ging schon aufs Handy")
 
     def er_lebt(self, leben: datetime, fehler: bool) -> str:

@@ -541,7 +541,8 @@ status() {                              # Rückgabewert: 0 = er arbeitet, 1 = er
   if antwortet_der_bot; then helfer echt_status.py status < "$DASHBOARD" || ergebnis=$?
   else helfer echt_status.py status < /dev/null || ergebnis=$?; fi
   wacht
-  zeilen=$(journalctl -u "$DIENST" --since=-24h --no-pager -q -o cat | { grep -E '\[(WARNING|ERROR|CRITICAL)\]|^WARNUNG|^NICHT GESTARTET' || true; } | tail -6 | lesbar) || zeilen="nicht lesbar"
+  zeilen=$(journalctl -u "$DIENST" --since=-24h --no-pager -q -o cat | { grep -E '\[(WARNING|ERROR|CRITICAL)\]|^WARNUNG|^NICHT GESTARTET|: Main process exited' || true; } | tail -6 | lesbar |
+    sed 's/^.*: Main process exited/ABGESTÜRZT/') || zeilen="nicht lesbar"      # so nennt systemd einen Absturz
   echo "Warnungen und Fehler im Log, letzte 24 Stunden (höchstens sechs):"
   sed 's/^/   /' <<<"${zeilen:-keine}"
   return $ergebnis

@@ -63,7 +63,7 @@ class Welt:
             bot = bot._replace(ordner=self.ordner / name)
             (bot.ordner / "data").mkdir(parents=True)
             (self.ordner / f"{bot.dienst}-waechter").mkdir()
-            self.bots[name] = SimpleNamespace(bot=bot, lebt=True, antwortet=True, an="enabled", fehler=None, letzter=self.jetzt, pid=str(1000 + nr))
+            self.bots[name] = SimpleNamespace(bot=bot, lebt=True, antwortet=True, an="enabled", fehler=None, letzter=self.jetzt, pid=str(1000 + nr), neustarts=0)
             (bot.ordner / ".env").write_text(f"PUSH_URL={ADRESSE}\n", encoding="utf-8")
 
     def __enter__(self):
@@ -88,7 +88,7 @@ class Welt:
         if teile[:2] == ("systemctl", "is-enabled"):
             return b.an
         if teile[:2] == ("systemctl", "show"):
-            return b.pid if b.antwortet else "0"
+            return str(b.neustarts) if "NRestarts" in teile else b.pid if b.antwortet else "0"
         return f'LISTEN 0 128 127.0.0.1:{b.bot.port} 0.0.0.0:* users:(("python",pid={b.pid},fd=7))' if b.antwortet else ""
 
     def oeffnen(self, anfrage, timeout):
@@ -137,6 +137,13 @@ class Welt:
 
     def bis(self, text: str, jede_minute=lambda: None) -> None:
         self.vor(round((um(text) - self.jetzt) / MIN), jede_minute)
+
+    def absturz(self, name: str = "echt", weg: int = 1, jede_minute=lambda: None) -> None:
+        """Der Bot stirbt, und nach so vielen Minuten startet ihn systemd neu"""
+        b = self.bots[name]
+        b.antwortet = False
+        self.vor(weg, jede_minute)
+        b.antwortet, b.neustarts = True, b.neustarts + 1
 
     def handy(self) -> list[tuple[str, str]]:
         """Was auf dem Handy ankam: (deutsche Zeit, Art der Meldung). Klein geschrieben: ohne zu klingeln"""
@@ -897,7 +904,7 @@ def test_19_zufall(laeufe: int = 40):
         with Welt(start) as welt:
             b, lange, t = welt.bots["echt"], timedelta(hours=15), welt.jetzt      # lange: so lange kann ein Alarm höchstens bei ntfy liegen
             s = SimpleNamespace(aus=None, an_seit=t, gesehen=t, gut=t, krank=None, tot=t, fehlerhaft=t, server_weg=t, stoerung=t - 9 * lange, ruhe_seit=t, gezaehlt=0, alarm=None, fehler=None,
-                                offen="", verwaist=[], was=[])
+                                offen="", verwaist=[], was=[], neustarts=None, absturz=None, wackelt=t)
 
             def pruefen():
                 t, leben = welt.jetzt, b.letzter
@@ -905,6 +912,10 @@ def test_19_zufall(laeufe: int = 40):
                 # Geht der Server aus, solange ntfy gestört ist, kann das auch niemand mehr klären
                 s.stoerung = t if welt.ntfy.stoerung or not welt.netz or (not welt.server_an and t - s.stoerung <= 21 * MIN) else s.stoerung
                 s.tot, s.fehlerhaft, s.server_weg = s.tot if leben == t else t, t if b.fehler else s.fehlerhaft, s.server_weg if welt.server_an else t
+                if t.minute % 5 == 0 and welt.server_an and b.neustarts != s.neustarts:      # das fällt dem Wächter jetzt auf
+                    s.neustarts, s.absturz = b.neustarts, t if b.neustarts > (s.neustarts or 0) and s.neustarts is not None else None
+                wackelt = s.absturz and t - s.absturz < 30 * MIN                              # so lange zählt er noch nicht wieder
+                s.wackelt = t if wackelt else s.wackelt
                 for m, (zeit, art) in zip(welt.ntfy.handy[s.gezaehlt:], welt.handy()[s.gezaehlt:]):
                     s.gezaehlt += 1
                     assert "07:15" <= zeit[11:] < "22:00", ("nachts", wo)
@@ -923,18 +934,20 @@ def test_19_zufall(laeufe: int = 40):
                             assert t - s.gesehen >= 40 * MIN and (not s.aus or t - s.aus <= 5 * MIN), ("Fehlalarm", wo)
                             assert not s.alarm or s.gesehen > s.alarm, ("zweiter Alarm, ohne dass er dazwischen gelebt hat", wo)
                         s.offen, s.alarm = "ALARM", t
-                # Im Handel, er soll laufen, ntfy geht, und er ist seit über einer Stunde tot: Dann steht ein Alarm auf dem Handy. Meldet er so lange
-                # Fehler, auch. Und arbeitet er wieder, kommt die Entwarnung
-                if handelszeit(t) and not s.aus and t - leben > 61 * MIN:
-                    vorher_gut = max(s.an_seit, s.stoerung + 20 * MIN) < leben      # dann lag ein Alarm bereit, und was danach geschah, ist egal
+                # Im Handel, er soll laufen, ntfy geht, und er ist seit über einer Stunde tot oder stürzt so lange immer wieder ab: Dann steht ein Alarm auf
+                # dem Handy. Meldet er so lange Fehler, auch. Und arbeitet er wieder, kommt die Entwarnung
+                fest = min(leben, s.gesehen) if wackelt else leben
+                if handelszeit(t) and not s.aus and t - fest > 61 * MIN:
+                    vorher_gut = max(s.an_seit, s.stoerung + 20 * MIN) < fest       # dann lag ein Alarm bereit, und was danach geschah, ist egal
                     danach_gut = t - max(s.an_seit + 5 * MIN, s.stoerung + 20 * MIN, s.server_weg + 5 * MIN) > 61 * MIN      # oder es war Zeit genug, einen zu stellen
                     assert s.offen == "ALARM" or not (vorher_gut or danach_gut), ("KEIN ALARM", vorher_gut, wo)
-                if handelszeit(t) and b.fehler and s.krank and t > max(s.krank + 60 * MIN, s.tot + 5 * MIN, s.server_weg + 5 * MIN, s.stoerung + 20 * MIN):
+                if handelszeit(t) and b.fehler and s.krank and t > max(s.krank + 60 * MIN, s.tot + 5 * MIN, s.wackelt + 5 * MIN, s.server_weg + 5 * MIN, s.stoerung + 20 * MIN):
                     assert s.offen, ("ein Dauerfehler blieb unbemerkt", wo)
-                if "07:40" <= lokal(t)[11:] < "22:00" and t - max(s.tot, s.fehlerhaft, s.stoerung) > 21 * MIN:
+                if "07:40" <= lokal(t)[11:] < "22:00" and t - max(s.tot, s.wackelt, s.fehlerhaft, s.stoerung) > 21 * MIN:
                     assert not s.offen, ("die Entwarnung fehlt", wo)
                 if t.minute % 5 == 0 and welt.server_an:    # das hat der Wächter gerade gesehen
-                    s.gesehen, antwortet = leben, b.antwortet and b.lebt is not False and t - leben <= 15 * MIN
+                    antwortet = not wackelt and b.antwortet and b.lebt is not False and t - leben <= 15 * MIN
+                    s.gesehen = leben if antwortet else s.gesehen
                     if s.aus or (antwortet and not b.fehler):      # Erst danach zählt ein Fehler neu. Dass er zwischendurch tot war, ändert nichts: Sonst bliebe ein Bot unbemerkt, der immer wieder abstürzt
                         s.gut, s.krank, s.fehler = t, None, None
                     elif antwortet:
@@ -942,7 +955,7 @@ def test_19_zufall(laeufe: int = 40):
 
             for _ in range(70):
                 was = zufall.choice(("stirbt", "haengt", "lebt", "lebt", "lebt", "fehler", "fehler weg", "server aus", "server an", "server an", "stoppen", "starten", "kill",
-                                     "ntfy weg", "ntfy da", "ntfy da", "ntfy da", "zettel weg", "update"))
+                                     "ntfy weg", "ntfy da", "ntfy da", "ntfy da", "zettel weg", "update", "absturz", "absturz"))
                 s.was.append(f"{lokal(welt.jetzt)} {was}")
                 if was == "stirbt":
                     b.antwortet = False
@@ -955,6 +968,7 @@ def test_19_zufall(laeufe: int = 40):
                 elif was == "fehler weg":
                     b.fehler = None
                 elif was in ("server aus", "server an"):
+                    b.neustarts = b.neustarts if welt.server_an else 0      # danach zählt systemd von vorn
                     welt.server_an = was == "server an"
                 elif was == "stoppen" and welt.server_an:
                     b.antwortet, b.lebt, b.an, s.aus = False, False, "disabled", s.aus or welt.jetzt
@@ -963,7 +977,7 @@ def test_19_zufall(laeufe: int = 40):
                     b.lebt, s.aus = False, welt.jetzt
                     welt.knopf("echt", "kill")
                 elif was == "starten" and welt.server_an:
-                    b.an, b.lebt, b.antwortet, s.aus, s.an_seit = "enabled", True, True, None, welt.jetzt
+                    b.an, b.lebt, b.antwortet, b.neustarts, s.aus, s.an_seit = "enabled", True, True, 0, None, welt.jetzt
                     welt.knopf("echt", "start")
                 elif was == "ntfy weg":
                     art = zufall.choice(("429", "500", "503", "stumm", "kaputt", "verloren", "weg"))
@@ -973,13 +987,63 @@ def test_19_zufall(laeufe: int = 40):
                 elif was == "zettel weg" and welt.server_an and welt.netz and not welt.ntfy.stoerung and zufall.random() < 0.3:
                     welt.zettel.clear()                     # damit weiß er auch nicht mehr, was er schon gemeldet hat und wo der alte Alarm liegt
                     s.verwaist += [kennung for _, kennung in welt.ntfy.geplant]
-                    s.offen, s.alarm, s.fehler, s.krank, s.stoerung, s.gut = "", None, None, None, welt.jetzt, welt.jetzt
+                    s.offen, s.alarm, s.fehler, s.krank, s.stoerung, s.gut, s.neustarts, s.absturz = "", None, None, None, welt.jetzt, welt.jetzt, None, None
                 elif was == "update" and welt.server_an and b.antwortet and b.lebt:
                     b.antwortet = False
                     welt.vor(zufall.randint(1, 15), pruefen)
-                    b.antwortet = True
+                    b.antwortet, b.neustarts = True, 0
+                elif was == "absturz" and welt.server_an and b.antwortet and b.lebt:
+                    for _ in range(zufall.choice((1, 1, 2, 15))):
+                        welt.absturz("echt", zufall.randint(1, 10), pruefen)
+                        welt.vor(zufall.randint(1, 25), pruefen)
                 welt.vor(zufall.choice((6, 20, 50, 70, 100, 200, 400, 900)), pruefen)      # mindestens 6: So sieht ihn in jedem Zustand mindestens ein Lauf
     print(f"OK 19: {laeufe}-mal anderthalb Wochen Durcheinander: kein toter Bot ohne Alarm, kein Alarm ohne toten Bot, nichts in der Nacht")
+
+
+def test_20_stuerzt_immer_wieder_ab():
+    """Zwischen zwei Abstürzen schafft er jedes Mal einen Durchlauf. Zählte das als Lebenszeichen, bliebe er für immer unbemerkt: Nach ein paar Abstürzen
+    wartet systemd vor jedem Neustart zehn Minuten, und dann ist er fast nur noch tot."""
+    for lebt, weg in ((1, 10), (4, 10), (5, 1), (10, 10), (25, 5), (25, 10)):
+        for start, von, bis in (("2027-01-04 10:03", "2027-01-04 10:43", "2027-01-04 11:03"), ("2027-01-08 23:00", "2027-01-09 07:15", "2027-01-09 07:15")):
+            with Welt(start) as welt:
+                welt.jetzt -= 300 * MIN
+                welt.vor(300)
+                for _ in range(12 * 60 // (lebt + weg)):
+                    welt.absturz(weg=weg)
+                    welt.vor(lebt)
+                assert welt.arten() == ["ALARM"] and zwischen(welt.handy()[0][0], von, bis), (lebt, weg, welt.handy())
+                assert "abgestürzt und neu gestartet" in welt.lauf() and "ging schon aufs Handy" in w.zustand("echt"), w.zustand("echt")
+                welt.vor(24 * 60)                           # jetzt hält er durch
+                assert welt.arten() == ["ALARM", "ENTWARNUNG"] and welt.alarm() > welt.jetzt, (lebt, weg, welt.handy())
+
+    for minute in range(20):                                # Ein einzelner Absturz löst nichts aus, egal wann, auch wenn systemd danach zehn Minuten wartet
+        for weg in (1, 10):
+            with Welt("2027-01-04 09:00") as welt:
+                welt.vor(60 + minute)
+                welt.absturz(weg=weg)
+                welt.vor(5)
+                assert "abgestürzt und neu gestartet. Hält er jetzt 30 Minuten durch, ist es gut. Der Alarm steht auf Mo 04.01. um 1" in w.zustand("echt"), w.zustand("echt")
+                welt.vor(30)
+                assert "rückt weiter" in w.zustand("echt"), w.zustand("echt")
+                welt.vor(60)
+                assert welt.handy() == [], (minute, weg, welt.handy())
+
+    with Welt("2027-01-04 09:00") as welt:
+        b = welt.bots["echt"]
+        b.neustarts = 7                                     # so findet er ihn vor, wenn ihn jemand einschaltet. Das ist kein neuer Absturz
+        assert "rückt weiter" in welt.lauf()
+        for _ in range(9):
+            welt.absturz(weg=10)
+            welt.vor(3)
+        assert welt.arten() == ["ALARM"]
+        b.neustarts = ""                                    # systemctl antwortet nicht: Dann bleibt es bei dem, was er schon weiß
+        assert "abgestürzt" in welt.lauf()
+        b.neustarts = 0                                     # Ein Mensch hat ihn neu gestartet: Dann zählt er sofort
+        welt.vor(5)
+        assert welt.arten() == ["ALARM", "ENTWARNUNG"] and "rückt weiter" in w.zustand("echt"), welt.handy()
+        b.antwortet, b.an, b.neustarts = False, "disabled", 1      # abgestürzt, und gleich darauf schaltet ihn jemand aus
+        assert "mit Absicht aus" in welt.lauf() and welt.alarm() is None
+    print("OK 20: Ein Bot, der immer wieder abstürzt, gilt als tot. Ein einzelner Absturz löst nichts aus")
 
 
 if __name__ == "__main__":

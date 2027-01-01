@@ -264,7 +264,7 @@ Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr ode
 - `server/probe_echt.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch jeden, der scheitern muss. `server/probe_echt_fehler.sh` nimmt dem Skript eine Kontrolle nach der anderen weg und zeigt, dass die Probe jede vermisst.
 
 ## Wächter: Alarm, wenn ein Bot auf dem Server verstummt
-Ein totes Programm kann nicht mehr Bescheid sagen. Deshalb läuft es umgekehrt: Bei ntfy.sh liegt ständig ein fertiger Alarm, der erst in einer Stunde klingeln soll. Alle fünf Minuten sieht der Wächter (`server/waechter.py`) nach dem Bot und schiebt den Alarm weiter, solange er arbeitet. Stirbt das Programm, der Server oder das Netz, schiebt niemand mehr, und ntfy stellt den Alarm von selbst zu. Lebenszeichen heißt: Der letzte Durchlauf ist höchstens 15 Minuten her.
+Ein totes Programm kann nicht mehr Bescheid sagen. Deshalb läuft es umgekehrt: Bei ntfy.sh liegt ständig ein fertiger Alarm, der erst in einer Stunde klingeln soll. Alle fünf Minuten sieht der Wächter (`server/waechter.py`) nach dem Bot und schiebt den Alarm weiter, solange er arbeitet. Stirbt das Programm, der Server oder das Netz, schiebt niemand mehr, und ntfy stellt den Alarm von selbst zu. Lebenszeichen heißt: Der letzte Durchlauf ist höchstens 15 Minuten her. Ist der Bot abgestürzt und von selbst neu gestartet, zählt das erst wieder, wenn er eine halbe Stunde durchhält. So löst ein einzelner Absturz nichts aus, aber ein Bot, der immer wieder abstürzt, fällt auf.
 
 | Was los ist | Handelstag, 8:30 bis 17:30 Uhr | Sonst |
 |---|---|---|
@@ -296,6 +296,7 @@ Ein totes Programm kann nicht mehr Bescheid sagen. Deshalb läuft es umgekehrt: 
    | „ALARM: …“ | Zuerst genau das, was dahinter steht (`entschaerfen` oder `aktualisieren COMMIT`). Ein Neustart hilft hier nicht: Auch ein Bot, der noch läuft, bliebe danach aus |
    | „Dienst: active“, aber „Bot antwortet nicht“, oder der letzte Durchlauf ist länger als 15 Minuten her | Er hängt. `sudo systemctl restart tradebot-echt` (Übungs-Bot: `tradebot-uebung`). Die Stufe bleibt |
    | „Dienst: activating“, „failed“ oder „inactive“ | Er startet nicht. Der Grund steht unten bei den Warnungen, zum Beispiel „NICHT GESTARTET: …“. Beheben, dann derselbe Befehl |
+   | „Der Bot ist … abgestürzt und neu gestartet“ in der Zeile „Wächter:“ | Er stürzt immer wieder ab und sieht nur dazwischen gesund aus. Wie oft, steht hinter „Neustarts:“. Hält er eine halbe Stunde durch, kommt die Entwarnung von selbst. Sonst die Ausgabe von `status` in den Chat. Beim echten Bot steht unten hinter „ABGESTÜRZT“, wie er geendet hat |
    | „Letzter Fehler: …“ | Er lebt, kommt aber nicht weiter. Ist Trading 212 auch in der App gestört: warten. Sonst in den Tabellen oben nach der Meldung suchen, meist ist es eine Sperre, die nur ein Mensch löst |
    | Frischer Durchlauf, kein Fehler | Falscher Alarm. Warum, steht in der Zeile „Wächter:“. Heißt es dort „STEHT“: `sudo systemctl restart tradebot-echt-waechter.timer` |
 3. Hilft das nicht: `df -h /` (ist die Platte voll?), dann `sudo reboot`. Nichts löschen, vor allem nicht `data/`.
