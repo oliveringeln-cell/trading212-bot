@@ -10,6 +10,8 @@ Thread, aber immer nur einer von beiden, gewechselt wird nach der virtuellen Zei
     python tests/nachbau_etf.py --profil netz --saat 17 --laut         einen Lauf genau ansehen
     python tests/nachbau_etf.py --profil alles --laut                  dazu den ganzen Ablauf jedes Laufs mit Verstoss
     python tests/nachbau_etf.py --ab 1000000000                        dieselben Laeufe wie ab 0, dazu ein oder zwei Aktiensplits
+    python tests/nachbau_etf.py --profil kill,alles --fahrplan         dieselben Laeufe wie im Uebungslauf: jeden Abend ein anderer Einsatz, zwei
+                                                                       Wochen die Taktik „Halten“, dazu die zweite Kursquelle mit ihren Aussetzern
 
 Der Nachbau fuehrt Buch, wem jedes Stueck gehoert (Bot oder Mensch). Daraus folgen Regeln, die IMMER gelten muessen:
   R1  hoechstens eine Kauf-Order je Titel und Tag, die beim Broker etwas gekauft hat
@@ -147,6 +149,7 @@ class Markt:
     """Kurse fuer Index und ETF, aus einer Saat. Mal ruhig, mal wild, mal steigend, mal fallend.
 
     pendel: Der Index schwankt um seine Durchschnitte, dann aendert sich das Ziel fast taeglich (viele Orders je Lauf)."""
+    halten = False                                          # gilt gerade die Uebungstaktik „Halten“? Siehe Lauf.umstellen
 
     def __init__(self, z: random.Random, start: date, tage: int, etf0=1500.0, pendel=False):
         self.us, self.ndx = [], []
@@ -192,6 +195,8 @@ class Markt:
 
     # ---- unabhaengige Fassung des Regeltexts (taktik-suche-1.md, Kandidat A)
     def soll(self, tag: date, einsatz: float, bremse=True) -> float:
+        if self.halten:
+            return einsatz
         i = bisect.bisect_left(self.us, tag)                # Schluesse mit Datum < tag
         c = self.ndx[:i]
         a = sum(1 for n in (50, 150, 200) if c[-1] > math.fsum(c[-n:]) / n) / 3
@@ -206,10 +211,12 @@ class Yahoo:
         self.weg = lambda symbol, tf: False                 # gezielte Stoerung
         self.abrufe = 0
         self.luecke = None                                  # Tag, an dem der Bot nachmittags mit einer Luecke rechnen musste
+        self.notenbank = None                               # Zufall der zweiten Quelle. None: nicht zu erreichen, sonst liefen alle alten Saaten anders ab
+        self.notenbank_arten = dict(gut=70, haengt=8, gesperrt=6, gestern_fehlt=6, alt=5, leer=5)
 
     def __call__(self, symbol, timeframe, periode=None, timeout_seconds=20):
-        if symbol.startswith("fred:"):                      # zweite Quelle, siehe test_zweite_quelle.py. Hier nicht dabei, sonst liefen alle alten Saaten anders ab
-            raise MarketDataError("US-Notenbank: im Pruefstand nicht erreichbar")
+        if symbol.startswith("fred:"):                      # zweite Quelle, siehe auch test_zweite_quelle.py
+            return self._notenbank(symbol, timeout_seconds)
         self.abrufe += 1
         Uhr.vor(1.2)
         wahr, z, p = berlin(), self.z, self.p
@@ -252,6 +259,26 @@ class Yahoo:
         if z.random() < p.get("unsinn", 0):
             werte[-2 - z.randrange(10)] *= z.choice([0.01, 0.1, 10, 100, 0, -1])
         return self._rahmen([pd.Timestamp(t, tz=zone) for t in tage], werte).dropna()
+
+    def _notenbank(self, symbol, timeout_seconds):
+        """Die US-Notenbank antwortet meistens richtig, manchmal gar nicht, mit nichts oder mit alten Daten. Falsche Kurse liefert sie hier nie: Mit
+        denen rechnet der Bot bekanntlich (etf-modus.md), und die Regeln schluegen zu Recht an."""
+        z = self.notenbank
+        if z is None:
+            raise MarketDataError("US-Notenbank: im Pruefstand nicht erreichbar")
+        art = z.choices(list(self.notenbank_arten), list(self.notenbank_arten.values()))[0]
+        if art == "haengt":
+            Uhr.vor(timeout_seconds)
+            raise MarketDataError(f"Kursabruf für {symbol} hat länger als {timeout_seconds}s gedauert und wurde abgebrochen.")
+        Uhr.vor(z.uniform(1.5, 5.0))
+        if art in ("gesperrt", "leer"):
+            raise MarketDataError(f"US-Notenbank: Reihe NASDAQ100 nicht abrufbar ({art})")
+        i = bisect.bisect_left(self.m.us, berlin().astimezone(NEW_YORK).date())
+        if art == "gestern_fehlt":
+            i -= 1
+        if art == "alt":
+            i -= z.randrange(2, 9)
+        return self._rahmen([pd.Timestamp(t) for t in self.m.us[max(0, i - 503):i]], self.m.ndx[max(0, i - 503):i])
 
     @staticmethod
     def _rahmen(idx, werte):
@@ -733,12 +760,16 @@ AUSKUENFTE = {"offene Orders": "/equity/orders", "Historie": "/equity/history/or
 NUMMER = {name: nr for nr, name in enumerate(["absturz", "alles", "journal", "kill", "leer", "mensch", "modus", "netz", "orders", "platte", "sauber", "uhr", "yahoo",
                                               "leer_orders", "leer_orders_verzug", "leer_orders_kill", "leer_alles", "historie", "mensch_klein",
                                               "ausfall", "ausfall_netz", "ausfall_mensch"])}
+# Wie server/uebung_plan_halten.csv: ein Tag mit wenig Einsatz, dann zwei Wochen „Halten“ mit wechselndem Einsatz, dann vier Tage die echte Taktik
+FAHRPLAN = [(10.0, False), *((e, True) for e in (50.0, 10.0, 50.0, 10.0, 50.0, 10.0, 50.0, 50.0, 50.0, 50.0, 50.0)), *[(50.0, False)] * 4]      # (Einsatz, Halten?)
 TOLERANZ_EUR = 3.0          # Runden, Cent und die Bewegung zwischen Rechnen und Senden (dazu 1 % des Kapitals, siehe R2)
 
 
 class Lauf:
     def __init__(self, saat: int, profil: str, tage: int):
-        self.saat, self.profil, self.pr = saat, profil, PROFILE[profil]
+        profil, _, dazu = profil.partition("+")             # „alles+fahrplan“: derselbe Lauf wie „alles“, dazu der Fahrplan
+        assert dazu in ("", "fahrplan"), dazu
+        self.saat, self.profil, self.pr, self.fahrplan = saat, profil, PROFILE[profil], bool(dazu)
         self.splits = {}                                    # Tag -> (Faktor, Form in der Order-Historie, so viele Sekunden hinkt Yahoo nach)
         if saat >= 1_000_000_000:                           # derselbe Lauf, dazu ein oder zwei Aktiensplits
             z4 = random.Random(f"Split {profil}-{saat}")
@@ -785,11 +816,17 @@ class Lauf:
         self.verstoesse = []
         self.statistik = Counter()
         self.unbekannt_seit = None
+        if self.fahrplan:
+            zp = random.Random(f"Fahrplan {profil}-{saat}")
+            self.mit_halten, self.erster_tag = zp.random() < 0.67, zp.randrange(4)      # bis zum ersten Tag gilt noch, was von Hand eingestellt war
+            self.w.y.notenbank = random.Random(f"Notenbank {profil}-{saat}")
+            self.umstellen(-1)
         self._einhaken()
 
     # ---- Regeln, die bei jeder Order gelten
     def pruefe_order(self, o):
         b, w = self.w.b, self.w
+        o["einsatz"] = w.einsatz                            # der von heute. Abends stellt der Fahrplan um, ausgefuehrt wird manche Order erst danach
         k, q = b.kurs, o["quantity"]
         if w.y.luecke == berlin().date():                   # ab 12 Uhr rechnet er auch mit Luecke, das Ziel ist dann ein anderes
             self.statistik["mit Luecke in den Kursen gerechnet"] += 1
@@ -1015,10 +1052,24 @@ class Lauf:
             wache.unlink(); w.b.notiz("MENSCH loescht equity_guard.json")
 
     # ---- Ablauf
+    def umstellen(self, nr):
+        """Der Fahrplan, am Abend des Tages nr: Das gilt ab morgen."""
+        d, w = nr + 1 - self.erster_tag, self.w
+        einsatz, halten = FAHRPLAN[d % len(FAHRPLAN)] if d >= 0 else (50.0, False)
+        halten = halten and self.mit_halten
+        neu = dict(etf_einsatz_pct=einsatz, etf_taktik="halten_nasdaq" if halten else "h1_bremse")
+        if any(w.s[k] != v for k, v in neu.items()):
+            w.b.notiz(f"FAHRPLAN stellt um: {neu}")
+            self.statistik["fahrplan: umgestellt"] += 1
+        w.s.update(neu)
+        w.m.halten = halten
+
     def laufe(self):
         w, tag = self.w, self.start
         for nr in range(self.tage):
             self.ein_tag(tag, nr)
+            if self.fahrplan:
+                self.umstellen(nr)
             tag = naechster_handelstag(tag)
             if self.verstoesse:
                 break
@@ -1124,8 +1175,8 @@ class Lauf:
                 o["geprueft"] = True
                 # Geht die Uhr des PCs Minuten vor, handelt er mit dem Kurs vom Vortag. Dann darf es etwas weiter daneben liegen.
                 mehr = 0.03 if self.pr.get("uhr") else 0.01
-                if o["ausgefuehrt_am"].date() == o["tag"] and o["anteil_danach"] > w.einsatz + mehr and not self.pr.get("mensch"):
-                    self.bruch("R5", f"Anteil nach dem Kauf {o['id']}: {o['anteil_danach']:.1%}, Einsatz {w.einsatz:.0%}")
+                if o["ausgefuehrt_am"].date() == o["tag"] and o["anteil_danach"] > o["einsatz"] + mehr and not self.pr.get("mensch"):
+                    self.bruch("R5", f"Anteil nach dem Kauf {o['id']}: {o['anteil_danach']:.1%}, Einsatz {o['einsatz']:.0%}")
         self.pruefe_bestand()
         self.pruefe_stillstand(tag)
         if self.profil == "sauber":
@@ -1265,6 +1316,9 @@ class Lauf:
         b.p, w.y.p, b.verzug, self.pr = {}, {}, {"pos": 0, "bar": 0, "hist": 0}, {}
         w.y.weg, w.m.tages_faktor = lambda symbol, tf: False, None
         w.s["strategy_mode"] = "etf"
+        if self.fahrplan:
+            w.s.update(etf_einsatz_pct=50.0, etf_taktik="h1_bremse")
+            w.m.halten, w.y.notenbank_arten = False, {"gut": 1}
         Rechner.verstellen(-Rechner.versatz)
         w.e._stop_event.clear(); w.e._pause_event.clear()
         for i in range(20):
@@ -1317,7 +1371,8 @@ def leise():
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--profil", default="", help="eins von: " + ", ".join(PROFILE))
+    ap.add_argument("--profil", default="", help="eins oder mehrere, mit Komma: " + ", ".join(PROFILE))
+    ap.add_argument("--fahrplan", action="store_true", help="dazu jeden Abend ein anderer Einsatz, zwei Wochen „Halten“ und die zweite Kursquelle")
     ap.add_argument("--laeufe", type=int, default=200)
     ap.add_argument("--ab", type=int, default=0)
     ap.add_argument("--tage", type=int, default=40)
@@ -1327,8 +1382,9 @@ if __name__ == "__main__":
     ap.add_argument("--zeigen", type=int, default=5, help="so viele Verstoesse je Profil ausgeben")
     a = ap.parse_args()
     leise()
+    profile = [p + "+fahrplan" * a.fahrplan for p in (a.profil.split(",") if a.profil else PROFILE)]
     if a.saat is not None:
-        l = Lauf(a.saat, a.profil, a.tage)
+        l = Lauf(a.saat, profile[0], a.tage)
         v = l.laufe()
         if a.laut:
             print("\n".join(l.w.b.protokoll))
@@ -1337,7 +1393,7 @@ if __name__ == "__main__":
     import multiprocessing as mp
     schlecht = 0
     with mp.Pool(a.prozesse, initializer=leise) as pool:
-        for profil in ([a.profil] if a.profil else list(PROFILE)):
+        for profil in profile:
             gesamt, fehlerarten, bruch = Counter(), Counter(), []
             for saat, _, v, st, f, ablauf in pool.imap_unordered(ein_lauf, [(s, profil, a.tage) for s in range(a.ab, a.ab + a.laeufe)]):
                 gesamt.update(st); fehlerarten.update(f)

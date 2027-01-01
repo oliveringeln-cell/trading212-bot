@@ -30,6 +30,7 @@ tests/          test_engine_paths.py (Fake-Broker), test_swing.py, test_settings
                         Titel handelt. Der Nachbau führt Buch, wem jedes Stück gehört, und prüft feste Regeln. Dazu alle Startwerte, die schon
                         einmal einen Fehler gezeigt haben. Mehr davon: python tests/nachbau_swing.py --laeufe 2000 --ab 5000 --prozesse 6
                         (--ab 1000000: alles im selben Titel, dort liegen die meisten Fehler) und python tests/nachbau_etf.py --laeufe 60
+                        (mit --fahrplan wie im Übungslauf: jeden Abend ein anderer Einsatz, zwei Wochen „Halten“, dazu die zweite Kursquelle)
 backtest.py, rotation.py     älteres Backtest-Labor (nur Swing)
 sim/            Papier-Simulation und Taktik-Labor (Branch sim/paper bzw. oliver/sim-lab, kein Zugriff auf Broker oder .env-Schlüssel des Bots)
   paper.py              Dauerlauf auf dem Server (Dienst tradebot-sim): 5 Taktiken mit je 1.000 € virtuell, Bericht
