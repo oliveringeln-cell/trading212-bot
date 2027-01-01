@@ -32,14 +32,20 @@ class Ntfy:
 
     def neu(self) -> None:
         self.geplant: dict[tuple, dict] = {}         # (Thema, Kennung) -> Meldung, die noch kommt
-        self.handy: list[dict] = []                  # alles, was geklingelt hat. „weg“: Der Absender hat die Meldung danach wieder gelöscht
+        self.handy: list[dict] = []                  # alles, was ankam. „stumm“: ohne zu klingeln. „weg“: Der Absender hat die Meldung danach gelöscht
         self.am_tag = Counter()                      # wie viele Anrufe mitgezählt haben, je Tag seit 1970
         self.stoerung, self.nummer = "", 0
 
     def zustellen(self) -> None:
         for platz, m in sorted(self.geplant.items(), key=lambda paar: paar[1]["time"]):
             if m["time"] <= self.uhr():
-                self.handy.append(self.geplant.pop(platz))
+                self.klingeln(self.geplant.pop(platz))
+
+    def klingeln(self, m: dict) -> None:
+        """Eine Meldung kommt aufs Handy. Steht dort noch eine mit derselben Kennung, tauscht ein Android-Handy sie aus, ohne zu klingeln (so steht
+        es im Code der App: setOnlyAlertOnce). Der Nachbau nimmt den schlechtesten Fall an: Niemand wischt je etwas weg."""
+        m["stumm"] = any((alte["topic"], alte["sequence_id"]) == (m["topic"], m["sequence_id"]) and not alte.get("weg") for alte in self.handy)
+        self.handy.append(m)
 
     def heute(self) -> int:
         """So viele Anrufe haben heute gezählt. Der Tag beginnt bei ntfy um Mitternacht Weltzeit."""
@@ -49,7 +55,8 @@ class Ntfy:
         """(HTTP-Code, Antwort). Code 0: Es kommt keine Antwort.
 
         stoerung   eine Zahl: dieser Fehler statt einer Antwort     „stumm“: nichts geschieht, und keine Antwort
-                   „verloren“: es geschieht, aber keine Antwort     „kaputt“: irgendeine Webseite     „sofort“: kann nicht mehr planen"""
+                   „verloren“: es geschieht, aber keine Antwort     „kaputt“: irgendeine Webseite, zum Beispiel von einem Hotel-WLAN
+                   „anders“: eine Antwort, die nicht zur Frage passt     „sofort“: kann nicht mehr planen"""
         self.zustellen()
         ziel = PFAD.fullmatch(pfad.split("?")[0])
         if self.stoerung.isdigit():
@@ -58,6 +65,8 @@ class Ntfy:
             return 0, None
         if self.stoerung == "kaputt":
             return 200, "<html>Bitte anmelden</html>"
+        if self.stoerung == "anders":
+            return 200, {"event": "open", "time": int(self.uhr()), "topic": "x"}
         if not ziel or methode not in ("POST", "DELETE") or (methode == "DELETE" and not ziel[2]):
             return 404, {"code": 40401, "http": 404, "error": "page not found"}
         if self.heute() >= AM_TAG:
@@ -81,17 +90,18 @@ class Ntfy:
                 m["time"] += int(spaeter[1])
                 self.geplant[thema, kennung] = m
             else:
-                self.handy.append(m)
+                self.klingeln(m)
         return (0, None) if self.stoerung == "verloren" else (200, m)
 
 
 def kurz(m: dict) -> str:
-    """Eine Meldung des Wächters in einem Wort. Mit Sternchen: Sie ist wieder vom Handy verschwunden."""
-    return {"Kein": "ALARM", "Der": "FEHLER", "Entwarnung:": "ENTWARNUNG"}.get(m["message"].split()[0], "ANDERES") + "*" * bool(m.get("weg"))
+    """Eine Meldung des Wächters in einem Wort. Klein geschrieben: Sie kam an, ohne zu klingeln."""
+    wort = {"Kein": "ALARM", "Der": "FEHLER", "Entwarnung:": "ENTWARNUNG"}.get(m["message"].split()[0], "ANDERES")
+    return wort.lower() if m["stumm"] else wort
 
 
 def steuern(ntfy: Ntfy, was: str, art: str = "", bot: str = "") -> str:
-    """handy: was geklingelt hat, je Meldung ein Wort         alarm?bot=…: in so vielen Minuten klingelt sein Alarm, „-“ = es ist keiner gestellt
+    """handy: was ankam, je Meldung ein Wort (siehe kurz)     alarm?bot=…: in so vielen Minuten klingelt sein Alarm, „-“ = es ist keiner gestellt
     stand: alles im Wortlaut         neu: alles vergessen         stoerung?art=…: siehe beantworten, ohne art ist sie vorbei"""
     if was == "neu":
         ntfy.neu()
@@ -102,7 +112,7 @@ def steuern(ntfy: Ntfy, was: str, art: str = "", bot: str = "") -> str:
     if was == "handy":
         return " ".join(map(kurz, ntfy.handy))
     if was == "alarm":
-        return str(minuten.get(f"waechter-{bot}", "-"))
+        return " ".join(str(zeit) for kennung, zeit in minuten.items() if kennung.startswith(f"waechter-{bot}")) or "-"      # zwei Zahlen wären ein Fehler
     return json.dumps({"handy": [m["message"] for m in ntfy.handy], "geplant": minuten, "heute": ntfy.heute(), "stoerung": ntfy.stoerung}, ensure_ascii=False)
 
 

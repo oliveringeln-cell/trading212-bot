@@ -139,7 +139,7 @@ class Welt:
         self.vor(round((um(text) - self.jetzt) / MIN), jede_minute)
 
     def handy(self) -> list[tuple[str, str]]:
-        """Was geklingelt hat: (deutsche Zeit, Anfang der Meldung). Mit Sternchen: Die Meldung ist wieder vom Handy verschwunden"""
+        """Was auf dem Handy ankam: (deutsche Zeit, Art der Meldung). Klein geschrieben: ohne zu klingeln"""
         return [(lokal(datetime.fromtimestamp(m["time"], timezone.utc)), probe_ntfy.kurz(m)) for m in self.ntfy.handy]
 
     def arten(self) -> list[str]:
@@ -147,8 +147,9 @@ class Welt:
 
     def alarm(self, name: str = "echt") -> datetime | None:
         """Wann der Alarm käme, der gerade bei ntfy liegt"""
-        m = self.ntfy.geplant.get((THEMA, f"waechter-{name}"))
-        return m and datetime.fromtimestamp(m["time"], timezone.utc)
+        zeiten = [m["time"] for (_, kennung), m in self.ntfy.geplant.items() if kennung.startswith(f"waechter-{name}-")]
+        assert len(zeiten) <= 1, "nie zwei Alarme nebeneinander"
+        return datetime.fromtimestamp(zeiten[0], timezone.utc) if zeiten else None
 
     def knopf(self, name: str, was: str) -> None:
         (self.bots[name].bot.ordner / "data" / "schalter.json").write_text(json.dumps({"zuletzt": was, "zeit": "egal"}), encoding="utf-8")
@@ -280,7 +281,7 @@ def test_5_ruhe_und_rechnung():
                     knapp.append(welt.alarm(name) - welt.jetzt)
                     assert welt.alarm(name) <= w.spaetestens(welt.bots[name].letzter, xetra_offen, w.SONST) + MIN, "der Alarm käme zu spät"
         welt.bis("2027-04-05 00:00", pruefen)
-        assert welt.handy() == [] and welt.code == 0 and set(welt.ntfy.geplant) == {(THEMA, "waechter-echt"), (THEMA, "waechter-uebung")}
+        assert welt.handy() == [] and welt.code == 0 and welt.alarm("echt") and welt.alarm("uebung") and len(welt.ntfy.geplant) == 2
         assert min(knapp) >= 40 * MIN, "bis zum Alarm muss Zeit für einen Neustart oder ein Update bleiben"
         am_tag = {date(1970, 1, 1) + timedelta(days=tag): n for tag, n in welt.ntfy.am_tag.items()}
         handel, frei = (max(n for tag, n in am_tag.items() if xetra_offen(tag) is offen) for offen in (True, False))
@@ -445,10 +446,13 @@ def test_9_mit_absicht_aus():
             welt.vor(90)
             aus(welt)
             welt.vor(90)
-            assert welt.arten() == ["ALARM"], "die Meldung bleibt auf dem Handy stehen"
+            assert welt.arten() == ["ALARM"] and "weg" not in welt.ntfy.handy[0], "die Meldung bleibt auf dem Handy stehen"
             wieder_an(welt)
             welt.vor(10)
             assert welt.arten() == ["ALARM", "ENTWARNUNG"]
+            welt.bots["echt"].antwortet = False
+            welt.vor(90)
+            assert welt.arten()[2:] == ["ALARM"], "und der nächste klingelt wieder"
 
     with Welt("2027-01-04 10:00") as welt:                  # Der Dienst soll laufen, tut es aber nicht, und der letzte Knopf war „Start“ oder ist unlesbar
         for inhalt in (None, '{"zuletzt": "start"}', '{"zuletzt": "pause"}', "{halb", "[]", '{"zuletzt": null}', "{}"):
@@ -492,7 +496,7 @@ def test_10_zwei_bots():
 # ---------------------------------------------------------------- ntfy macht nicht mit
 def test_11_ntfy_gestoert():
     for art, grund in (("429", "HTTP 429"), ("500", "HTTP 500"), ("403", "HTTP 403"), ("weg", "keine Verbindung, OSError"),
-                       ("kaputt", "JSONDecodeError"), ("stumm", "TimeoutError"), ("verloren", "TimeoutError")):
+                       ("kaputt", "JSONDecodeError"), ("anders", "unverständliche Antwort"), ("stumm", "TimeoutError"), ("verloren", "TimeoutError")):
         with Welt("2027-01-04 10:00") as welt:
             def stoerung(an):
                 welt.ntfy.stoerung, welt.netz = ("" if art == "weg" or not an else art), not (an and art == "weg")
@@ -520,6 +524,24 @@ def test_11_ntfy_gestoert():
             assert welt.alarm() is None and "mit Absicht aus" in w.zustand("echt"), "dann sagt ein späterer Lauf ab"
             welt.vor(1440)
             assert len(welt.handy()) == 2 - (art == "verloren")
+            welt.bots["echt"].an = "enabled"                # eingeschaltet, aber er kommt nicht hoch
+            welt.vor(70)
+            assert welt.arten()[2 - (art == "verloren"):] == ["ALARM"], ("auch der nächste klingelt", art, welt.handy())
+
+    for zwischendurch_aus in (False, True):                 # Der Alarm klingelt, weil ntfy nicht antwortet. Vielleicht schaltet dann auch noch jemand den Bot aus und wieder an
+        with Welt("2027-01-04 10:00") as welt:
+            welt.vor(30)
+            welt.ntfy.stoerung = "stumm"
+            welt.vor(75)
+            b = welt.bots["echt"]
+            b.antwortet, b.an = not zwischendurch_aus, "disabled" if zwischendurch_aus else "enabled"
+            welt.vor(20)
+            b.antwortet, b.an, welt.ntfy.stoerung = True, "enabled", ""
+            welt.vor(20)
+            assert welt.arten() == ["ALARM", "ENTWARNUNG"] and welt.alarm(), welt.handy()
+            b.antwortet = False
+            welt.vor(70)
+            assert welt.arten() == ["ALARM", "ENTWARNUNG", "ALARM"], ("stirbt er danach wirklich, klingelt es", zwischendurch_aus, welt.handy())
 
     for was in ("nachsehen", "absagen"):                    # Der Alarm ist gestellt, aber die Antwort ging verloren. Dann schaltet jemand den Bot oder den Wächter aus
         with Welt("2027-01-04 10:00") as welt:
@@ -570,10 +592,14 @@ def test_11_ntfy_gestoert():
             welt.vor(dauer)
             welt.ntfy.stoerung = ""
             welt.vor(2 * 1440)
-            assert welt.handy() and zwischen(welt.handy()[0][0][11:], von, bis) and len(welt.handy()) <= oft and set(welt.arten()) == {"ALARM"}, (art, dauer, welt.handy())
+            assert welt.handy() and zwischen(welt.handy()[0][0][11:], von, bis) and len(welt.handy()) <= oft and welt.arten() == ["ALARM"] + ["alarm"] * (len(welt.handy()) - 1), (art, dauer, welt.handy())
             welt.bots["echt"].antwortet = True
             welt.vor(30)
             assert welt.arten()[-1] == "ENTWARNUNG" and welt.alarm(), (art, welt.handy())
+    with Welt("2027-01-04 10:00") as welt:                  # die Frist läuft gerade ab, und unter 10 Sekunden plant ntfy nichts
+        welt.bots["echt"].antwortet, welt.zettel["echt"] = False, w.Zettel(gestellt=welt.jetzt + timedelta(seconds=4))
+        welt.lauf()
+        assert welt.alarm() == welt.jetzt + timedelta(seconds=10) and welt.code == 0
     with Welt("2027-01-04 10:00") as welt:                  # „stoppen“, aber die Antwort auf das Absagen fehlt. Gleich danach startet jemand den Bot, und er stirbt sofort wieder
         welt.vor(30)
         b = welt.bots["echt"]
@@ -649,21 +675,30 @@ def test_13_zettel():
         w.schreiben("echt", zettel)
         assert w.lesen("echt") == zettel and datei.read_text(encoding="utf-8") == gut and len(list(datei.parent.iterdir())) == 1
         alarm = welt.alarm()
-        for kaputt in ("", "{", "[]", "null", "{}", gut.replace("gestellt", "anders"), gut.replace("2027-01-04T", "morgen "), "\x00" * 50):
-            datei.write_text(kaputt, encoding="utf-8")
-            assert w.lesen("echt") == w.Zettel()
-            assert "rückt weiter" in welt.lauf() and list(welt.ntfy.geplant) == [(THEMA, "waechter-echt")] and abs(welt.alarm() - alarm) <= 15 * MIN, kaputt
-        datei.unlink()
-        assert w.zustand("echt") == "Wächter: KEIN ALARM GESTELLT, er hat noch nie nachgesehen"
-        welt.lauf()
-        assert len(welt.ntfy.geplant) == 1 and welt.handy() == [], "nie zwei Alarme nebeneinander"
+        for feld in json.loads(gut):                        # geschrieben von einer Fassung, die dieses Feld noch nicht kannte, dafür ein anderes
+            datei.write_text(gut.replace(f'"{feld}"', '"ganz_anders"'), encoding="utf-8")
+            assert w.lesen("echt").unklar and (feld == "kennung" or w.lesen("echt").kennung == zettel.kennung), feld
+            if feld != "kennung":
+                assert "rückt weiter" in welt.lauf() and abs(welt.alarm() - alarm) <= 15 * MIN and not w.lesen("echt").unklar, feld
+        assert welt.handy() == []
+        for nr, kaputt in enumerate(("", "{", "[]", "null", "7", "{}", gut.replace("2027-01-04T", "morgen "), "\x00" * 50, None), 1):
+            if kaputt is None:
+                datei.unlink()
+                assert w.zustand("echt") == "Wächter: KEIN ALARM GESTELLT, er hat noch nie nachgesehen"
+            else:
+                datei.write_text(kaputt, encoding="utf-8")
+            neu = w.lesen("echt")
+            assert neu == w.Zettel(kennung=neu.kennung) and neu.kennung != zettel.kennung, kaputt
+            assert "rückt weiter" in welt.lauf() and len(welt.ntfy.geplant) == nr + 1, "vom alten Alarm weiß er nichts mehr"
+        welt.vor(120)
+        assert set(welt.arten()) == {"ALARM"} and len(welt.handy()) == nr and welt.alarm(), "der klingelt noch einmal zu Unrecht, dann ist alles wie vorher"
         vorher = welt.ausgabe
         welt.lauf()
         assert welt.ausgabe == vorher, "ins Protokoll kommt nur, was neu ist"
         welt.wacht = ()
         welt.vor(16)
         assert w.zustand("echt").startswith("Wächter: STEHT")
-    print("OK 13: Ein verlorener oder kaputter Zettel schadet nicht")
+    print("OK 13: Ein verlorener Zettel kostet höchstens einen falschen Alarm, einer von einer anderen Fassung gar nichts")
 
 
 # ---------------------------------------------------------------- Die Adresse
@@ -849,8 +884,8 @@ def test_19_zufall(laeufe: int = 40):
         start = zufall.choice(("2027-01-04 00:00", "2027-03-22 00:00", "2027-10-25 00:00", "2027-12-20 00:00"))
         with Welt(start) as welt:
             b, lange, t = welt.bots["echt"], timedelta(hours=15), welt.jetzt      # lange: so lange kann ein Alarm höchstens bei ntfy liegen
-            s = SimpleNamespace(aus=None, an_seit=t, gesehen=t, gut=t, tot=t, fehlerhaft=t, server_weg=t, stoerung=t - 9 * lange, ruhe_seit=t, gezaehlt=0, alarm=None, fehler=None,
-                                offen="", was=[])
+            s = SimpleNamespace(aus=None, an_seit=t, gesehen=t, gut=t, krank=None, tot=t, fehlerhaft=t, server_weg=t, stoerung=t - 9 * lange, ruhe_seit=t, gezaehlt=0, alarm=None, fehler=None,
+                                offen="", verwaist=[], was=[])
 
             def pruefen():
                 t, leben = welt.jetzt, b.letzter
@@ -858,9 +893,12 @@ def test_19_zufall(laeufe: int = 40):
                 # Geht der Server aus, solange ntfy gestört ist, kann das auch niemand mehr klären
                 s.stoerung = t if welt.ntfy.stoerung or not welt.netz or (not welt.server_an and t - s.stoerung <= 21 * MIN) else s.stoerung
                 s.tot, s.fehlerhaft, s.server_weg = s.tot if leben == t else t, t if b.fehler else s.fehlerhaft, s.server_weg if welt.server_an else t
-                for zeit, art in welt.handy()[s.gezaehlt:]:
+                for m, (zeit, art) in zip(welt.ntfy.handy[s.gezaehlt:], welt.handy()[s.gezaehlt:]):
                     s.gezaehlt += 1
                     assert "07:15" <= zeit[11:] < "22:00", ("nachts", wo)
+                    if m["sequence_id"] in s.verwaist:      # ein Alarm, den seit dem verlorenen Zettel niemand mehr kennt
+                        continue
+                    assert art != "alarm" or s.offen == "ALARM", ("ohne zu klingeln, obwohl es etwas Neues ist", wo)
                     if art == "ENTWARNUNG":
                         assert s.offen or s.stoerung > s.ruhe_seit, ("Entwarnung ohne Meldung", wo)
                         assert t - leben <= 15 * MIN and not b.fehler, ("Entwarnung, aber er arbeitet nicht", wo)
@@ -872,21 +910,23 @@ def test_19_zufall(laeufe: int = 40):
                         if t - s.stoerung > lange:
                             assert t - s.gesehen >= 40 * MIN and (not s.aus or t - s.aus <= 5 * MIN), ("Fehlalarm", wo)
                             assert not s.alarm or s.gesehen > s.alarm, ("zweiter Alarm, ohne dass er dazwischen gelebt hat", wo)
-                        s.offen, s.alarm = art, t
+                        s.offen, s.alarm = "ALARM", t
                 # Im Handel, er soll laufen, ntfy geht, und er ist seit über einer Stunde tot: Dann steht ein Alarm auf dem Handy. Meldet er so lange
                 # Fehler, auch. Und arbeitet er wieder, kommt die Entwarnung
                 if handelszeit(t) and not s.aus and t - leben > 61 * MIN:
                     vorher_gut = max(s.an_seit, s.stoerung + 20 * MIN) < leben      # dann lag ein Alarm bereit, und was danach geschah, ist egal
                     danach_gut = t - max(s.an_seit + 5 * MIN, s.stoerung + 20 * MIN, s.server_weg + 5 * MIN) > 61 * MIN      # oder es war Zeit genug, einen zu stellen
                     assert s.offen == "ALARM" or not (vorher_gut or danach_gut), ("KEIN ALARM", vorher_gut, wo)
-                if handelszeit(t) and b.fehler and t - max(b.fehler_seit, s.tot, s.stoerung + 20 * MIN) > 66 * MIN:
+                if handelszeit(t) and b.fehler and s.krank and t > max(s.krank + 60 * MIN, s.tot + 5 * MIN, s.server_weg + 5 * MIN, s.stoerung + 20 * MIN):
                     assert s.offen, ("ein Dauerfehler blieb unbemerkt", wo)
                 if "07:40" <= lokal(t)[11:] < "22:00" and t - max(s.tot, s.fehlerhaft, s.stoerung) > 21 * MIN:
                     assert not s.offen, ("die Entwarnung fehlt", wo)
                 if t.minute % 5 == 0 and welt.server_an:    # das hat der Wächter gerade gesehen
-                    s.gesehen = leben
-                    if s.aus or (leben == t and not b.fehler):      # Erst danach zählt ein Fehler neu. Dass er zwischendurch tot war, ändert nichts: Sonst bliebe ein Bot unbemerkt, der immer wieder abstürzt
-                        s.gut, s.fehler = t, None
+                    s.gesehen, antwortet = leben, b.antwortet and b.lebt is not False and t - leben <= 15 * MIN
+                    if s.aus or (antwortet and not b.fehler):      # Erst danach zählt ein Fehler neu. Dass er zwischendurch tot war, ändert nichts: Sonst bliebe ein Bot unbemerkt, der immer wieder abstürzt
+                        s.gut, s.krank, s.fehler = t, None, None
+                    elif antwortet:
+                        s.krank = s.krank or t
 
             for _ in range(70):
                 was = zufall.choice(("stirbt", "haengt", "lebt", "lebt", "lebt", "fehler", "fehler weg", "server aus", "server an", "server an", "stoppen", "starten", "kill",
@@ -919,8 +959,9 @@ def test_19_zufall(laeufe: int = 40):
                 elif was == "ntfy da":
                     welt.netz, welt.ntfy.stoerung = True, ""
                 elif was == "zettel weg" and welt.server_an and welt.netz and not welt.ntfy.stoerung and zufall.random() < 0.3:
-                    welt.zettel.clear()                     # damit weiß er auch nicht mehr, was er schon gemeldet hat
-                    s.offen, s.alarm, s.fehler, s.stoerung, s.gut = "", None, None, welt.jetzt, welt.jetzt
+                    welt.zettel.clear()                     # damit weiß er auch nicht mehr, was er schon gemeldet hat und wo der alte Alarm liegt
+                    s.verwaist += [kennung for _, kennung in welt.ntfy.geplant]
+                    s.offen, s.alarm, s.fehler, s.krank, s.stoerung, s.gut = "", None, None, None, welt.jetzt, welt.jetzt
                 elif was == "update" and welt.server_an and b.antwortet and b.lebt:
                     b.antwortet = False
                     welt.vor(zufall.randint(1, 15), pruefen)

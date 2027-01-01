@@ -27,6 +27,7 @@ import dataclasses
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import traceback
@@ -208,9 +209,17 @@ def anrufen(methode: str, url: str, text: str = "", kopf: dict | None = None) ->
 
 
 # ---------------------------------------------------------------- Was er sich merkt
+def neue_kennung() -> str:
+    """Unter ihr liegt der Alarm bei ntfy und lässt sich verschieben und absagen. Hat er geklingelt, bekommt der nächste eine neue: Steht auf einem
+    Android-Handy noch eine Meldung mit derselben Kennung, tauscht die App sie nur aus, ohne zu klingeln."""
+    return secrets.token_hex(4)
+
+
 @dataclass
 class Zettel:
-    """Nur Zeiten und Häkchen, keine Adresse. Geht er verloren, stellt der Wächter den Alarm einfach neu."""
+    """Nur Zeiten, Häkchen und eine Kennung, keine Adresse. Geht er verloren, fängt der Wächter neu an. Der alte Alarm klingelt dann noch einmal zu
+    Unrecht, denn seine Kennung kennt niemand mehr."""
+    kennung: str = dataclasses.field(default_factory=neue_kennung)
     gestellt: datetime | None = None                    # dann stellt ntfy den Alarm zu, wenn ihn niemand mehr verschiebt
     unklar: bool = True                                 # aber vielleicht liegt dort auch keiner oder ein anderer, denn eine Antwort ging verloren
     tot_gemeldet: bool = False                          # der Alarm ist zugestellt, und seitdem gab es kein Lebenszeichen
@@ -231,12 +240,13 @@ def zetteldatei(name: str) -> Path:
 
 def lesen(name: str) -> Zettel:
     try:
-        roh, werte = json.loads(zetteldatei(name).read_text(encoding="utf-8")), {}
-        for feld in dataclasses.fields(Zettel):
-            wert = roh[feld.name]
-            werte[feld.name] = datetime.fromisoformat(wert).astimezone(timezone.utc) if wert and "datetime" in feld.type else wert
+        roh, felder = json.loads(zetteldatei(name).read_text(encoding="utf-8")), dataclasses.fields(Zettel)
+        werte = {f.name: datetime.fromisoformat(roh[f.name]).astimezone(timezone.utc) if roh[f.name] and "datetime" in f.type else roh[f.name]
+                 for f in felder if f.name in roh}
+        # Fehlt etwas, hat ihn eine andere Fassung geschrieben. Dann gilt, was da ist, aber ob der Alarm wirklich so liegt, ist nicht sicher
+        werte["unklar"] = werte.get("unklar", True) or len(werte) < len(felder)
         return Zettel(**werte)
-    except (OSError, ValueError, KeyError, TypeError):  # fehlt, kaputt oder von einer anderen Fassung: fängt neu an
+    except (OSError, ValueError, TypeError):            # er fehlt oder ist kaputt
         return Zettel()
 
 
@@ -256,8 +266,7 @@ class Wache:
         self.name, self.bot, self.um, self.zettel, self.url = name, BOTS[name], jetzt(), lesen(name), push_url(BOTS[name])
 
     def ntfy(self, methode: str, erwartet: str, text: str = "", kennung: str = "", kopf: dict | None = None) -> dict:
-        """Ruft ntfy an, zählt mit und prüft, ob die Antwort passt. kennung: Unter ihr lässt sich ein geplanter Alarm ersetzen und absagen. Jeder Bot
-        hat seine eigene, sonst verschöbe der lebende Übungs-Bot auch den Alarm für den toten echten."""
+        """Ruft ntfy an, zählt mit und prüft, ob die Antwort passt. Mit kennung geht es um den geplanten Alarm."""
         z, heute = self.zettel, f"{self.um:%Y-%m-%d}"   # in Weltzeit, so zählt auch ntfy
         if z.tag != heute:
             z.tag, z.anrufe = heute, 0
@@ -285,6 +294,14 @@ class Wache:
             raise
         return antwort
 
+    def kennung(self) -> str:
+        """Jeder Bot hat seine eigene, sonst verschöbe der lebende Übungs-Bot auch den Alarm für den toten echten."""
+        return f"waechter-{self.name}-{self.zettel.kennung}"
+
+    def keiner_mehr(self) -> None:
+        """Bei ntfy liegt jetzt sicher kein Alarm mehr: Er hat geklingelt oder ist abgesagt."""
+        self.zettel.gestellt, self.zettel.unklar, self.zettel.kennung = None, False, neue_kennung()
+
     def stellen(self, leben: datetime | None) -> None:
         """Stellt den Alarm so spät, wie er nach diesem Lebenszeichen kommen darf, oder verschiebt ihn dorthin. Ohne Lebenszeichen läuft die Frist ab
         dem ersten Versuch: Ginge jedes Mal nur die Antwort verloren, schöbe er den Alarm sonst immer weiter, und er käme nie."""
@@ -296,7 +313,7 @@ class Wache:
         rest = max(10, int((neu - self.um).total_seconds()))      # unter 10 Sekunden plant ntfy nichts
         gesehen = f"{wann(leben)} lief er noch. " if leben else ""
         try:
-            antwort = self.ntfy("POST", "message", f"Kein Lebenszeichen {self.bot.von_wem}. {gesehen}{WAS_TUN}", f"waechter-{self.name}",
+            antwort = self.ntfy("POST", "message", f"Kein Lebenszeichen {self.bot.von_wem}. {gesehen}{WAS_TUN}", self.kennung(),
                                 {"In": f"{rest}s", "Priority": "high"})
         except Abgelehnt:
             raise
@@ -305,14 +322,15 @@ class Wache:
             raise
         z.gestellt, z.unklar = neu, False
         if antwort["time"] < self.um.timestamp() + rest / 2:      # er ging gleich aufs Handy. Ohne Pause käme jetzt alle fünf Minuten ein falscher Alarm
-            z.gestellt, z.tot_gemeldet, z.entwarnen = None, not leben, True
+            self.keiner_mehr()
+            z.tot_gemeldet, z.entwarnen = not leben, True
             z.pause_bis, z.grund = uhr(self.um.astimezone(BERLIN).date() + timedelta(days=1), time(12)), "es stellt alles gleich zu, statt es zu planen"
             raise NtfyFehler(z.grund)
 
     def absagen(self) -> None:
         if self.zettel.gestellt or self.zettel.unklar:
-            self.ntfy("DELETE", "message_delete", kennung=f"waechter-{self.name}")
-            self.zettel.gestellt, self.zettel.unklar = None, False
+            self.ntfy("DELETE", "message_delete", kennung=self.kennung())
+            self.keiner_mehr()
 
     def aufhoeren(self) -> str:
         """Gleich schaltet jemand den Wächter ab. Einen nächsten Versuch gibt es also nicht, deshalb auch mitten in einer Pause."""
@@ -324,33 +342,38 @@ class Wache:
         """Sieht nach, tut das Nötige und sagt in Worten, was jetzt gilt."""
         z, stand = self.zettel, fragen(self.bot)
         leben = lebenszeichen(stand, self.um)
-        if z.gestellt and z.gestellt <= self.um:        # niemand hat ihn rechtzeitig verschoben, also hat ntfy ihn zugestellt. Ist das nicht
-            z.gestellt, z.tot_gemeldet, z.entwarnen = None, not z.unklar, True      # sicher, gilt es nicht als gemeldet: lieber noch ein Alarm als keiner
+        if z.gestellt and z.gestellt <= self.um:        # niemand hat ihn rechtzeitig verschoben, also hat ntfy ihn zugestellt
+            z.gestellt, z.tot_gemeldet, z.entwarnen = None, True, True
+            if not z.unklar:
+                self.keiner_mehr()
         return self.er_lebt(leben, bool(stand.get("last_error"))) if leben else self.er_schweigt()
 
     def er_schweigt(self) -> str:
         z = self.zettel
         if mit_absicht_aus(self.bot):
-            z.tot_gemeldet, z.fehler_seit, z.fehler_gemeldet = False, None, False
+            z.fehler_seit, z.fehler_gemeldet = None, False
             self.absagen()
+            z.tot_gemeldet = False
             return "Kein Alarm gestellt, denn der Bot ist mit Absicht aus"
-        if z.unklar or not (z.gestellt or z.tot_gemeldet):        # solange der Bot laufen soll, liegt immer ein Alarm bereit
+        # Solange der Bot laufen soll, liegt ein Alarm bereit, oder er hat schon geklingelt. Ist eins davon unklar: lieber noch ein Alarm als keiner
+        if z.unklar or not (z.gestellt or z.tot_gemeldet):
             self.stellen(None)
         return "KEIN LEBENSZEICHEN vom Bot. Der Alarm " + (f"kommt {wann(z.gestellt)} aufs Handy" if z.gestellt else "ging schon aufs Handy")
 
     def er_lebt(self, leben: datetime, fehler: bool) -> str:
         z = self.zettel
-        z.tot_gemeldet = False
+        z.fehler_seit, z.fehler_gemeldet = (z.fehler_seit or self.um, z.fehler_gemeldet) if fehler else (None, False)
+        if z.tot_gemeldet:
+            self.absagen()                              # falls unter der Kennung, die schon geklingelt hat, vielleicht noch einer liegt
+            z.tot_gemeldet = False
         self.stellen(leben)                             # auch mit Fehler: Stirbt er mittendrin, soll der Alarm kommen
         text = f"Der Alarm steht auf {wann(z.gestellt)} und rückt weiter, solange der Bot arbeitet"
         if fehler:
-            z.fehler_seit = z.fehler_seit or self.um
             if not z.fehler_gemeldet and not nachts(self.um) and self.um >= spaetestens(z.fehler_seit, kalender(self.bot)):
                 self.ntfy("POST", "message", f"{self.bot.wer} lebt, meldet aber seit {wann(z.fehler_seit)} einen Fehler. Vielleicht handelt er gerade "
                           f"nicht. {WAS_TUN}", kopf={"Priority": "high"})
                 z.fehler_gemeldet = z.entwarnen = True
             return f"{text}. Er meldet aber seit {wann(z.fehler_seit)} einen Fehler" + (". Das ging schon aufs Handy" if z.fehler_gemeldet else "")
-        z.fehler_seit, z.fehler_gemeldet = None, False
         if z.entwarnen and not nachts(self.um):
             self.ntfy("POST", "message", f"Entwarnung: {self.bot.wer} arbeitet wieder.")
             z.entwarnen = False
