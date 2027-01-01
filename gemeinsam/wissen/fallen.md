@@ -247,6 +247,11 @@ Gilt erst nach Merge, Update und Neustart, der Übungsbot auf dem Server (`61d75
 - Wie ein Split in der Order-Historie wirklich aussieht, hat noch niemand gemessen. Stünde er dort als gewöhnlicher Verkauf und Kauf statt als eigene Art und handelt am selben Tag ein Mensch in diesem Titel, hielte der Bot die alten Stücke für von Hand verkauft. Beim ersten echten Split nachsehen (`sim/lab/historie_format.py`).
 - Der Bot storniert seinen zum Teil ausgeführten Kauf, und in denselben zwei Sekunden kauft ein Mensch im selben Titel und verkauft die Stücke des Bots: Der neue Stop liegt dann bis zu einer Minute auf Stücken des Menschen, danach berichtigt es der Bot (1 von 12.000 Läufen mit Splits, Saat 1003000875).
 
+### Behoben, gefunden mit den Mutationstests (2027-01-01, Branch `oliver/geldcode-tests`)
+Nur im Swing-Modus, sehr selten. Gilt erst nach Merge, Update und Neustart.
+- **Eigene Stückzahl aufgerundet eingetragen:** Ein Mensch hielt 5,123456 Stück und trug `5.13` ein. Er verkaufte in der App so viele, wie der Bot hatte, und speicherte die Datei noch einmal. Im Depot lag danach ein Hauch weniger als seine Zahl, deshalb hielt der Bot sie für falsch. Fiel der Kurs unter den Stop oder kam der Kill-Switch, bevor die Order-Historie den Verkauf zeigte, verkaufte er dieselbe Menge noch einmal, aus den Stücken des Menschen. Jetzt darf die Zahl um eine Einheit ihrer letzten Nachkommastelle zu hoch sein: `5.13` um 0,01, `5.1` und `5` um 0,1 (`test_01` in `test_bot_luecken_4.py`, Gegenprobe `test_02`).
+- **Was bleibt:** Wer gröber rundet, zum Beispiel `6` statt 5,6, ist in diesem Fall weiter nicht geschützt. Also die Zahl so eintragen, wie sie in der App steht.
+
 ### Bekannt, nicht behoben (gefunden 2026-12-30, zweite Runde Mutationstests)
 Nur im Swing-Modus. Das Skript zum Nachstellen liegt bei Oliver in `trading212-daten/pruefungen/testluecken-2/`.
 - **Zweiter Verkauf nach gut einer Minute:** Geht die Antwort auf einen Verkauf verloren und zeigen ihn weder Depot noch Historie länger als 70 Sekunden, hält der Bot ihn für nie angekommen und sendet ihn noch einmal. Hält ein Mensch im selben Titel eigene Stücke, trifft es die, auch eingetragene. Am Übungskonto dauerte es 4 Sekunden. Der ETF-Modus wartet hier zehn Minuten (`grenze1_zweiter_verkauf_nach_einer_minute.py`).

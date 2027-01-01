@@ -1904,11 +1904,12 @@ class BotEngine:
         # Stop mehr im Markt, und der naechste Versuch darf nicht wieder von vorn raetseln.
         # Es gilt nicht in den 10 Minuten, nachdem ein Mensch die Datei gespeichert hat. Reserviert ist nur eine Stueckzahl: Haelt er selbst genug, kann er
         # trotz des Stops so viele verkaufen, wie der Bot hat. Dann meint er dessen Stuecke, und seine Zahl stimmt. Liegt im Depot schon weniger als seine
-        # Zahl, stimmt sie sicher nicht, oder das Depot zeigt seinen letzten Kauf noch nicht. Dann gilt der Stop auch in dieser Zeit.
+        # Zahl, stimmt sie sicher nicht, oder das Depot zeigt seinen letzten Kauf noch nicht. Dann gilt der Stop auch in dieser Zeit. Hat er seine Zahl
+        # nur aufgerundet (5,13 statt 5,123456), stimmt sie (siehe _rundung).
         # abs: Eine Zeit in der Zukunft ist nicht frisch (Datei von einem anderen Rechner, Uhr verstellt).
         zahlen = zahlen or self._stand.get(t212_ticker, (None,))[0]
         frisch = abs(time.time() - self._eigene_gespeichert()) < self.broker_stops.UNGEKLAERT_S
-        if zahlen and stop["qty"] >= zahlen[2] - 1e-6 and not (frisch and zahlen[0] >= zahlen[1] - 1e-4):
+        if zahlen and stop["qty"] >= zahlen[2] - 1e-6 and not (frisch and zahlen[0] >= zahlen[1] - self._rundung(zahlen[1])):
             self._stand[t212_ticker] = zahlen, time.monotonic(), math.inf
         if not self._mensch_dabei(t212_ticker, settings):
             return
@@ -1921,6 +1922,15 @@ class BotEngine:
             # des Menschen hinausgeht.
             logger.warning("Stop %s: nicht pruefbar, ob er noch etwas verkauft hat.", t212_ticker, exc_info=True)
             self.broker_stops.unklar_merken(t212_ticker, stop["id"], 0.0)
+
+    @staticmethod
+    def _rundung(menge: float) -> float:
+        """So viel kann eine aufgerundet eingetragene Stueckzahl hoechstens zu hoch sein: eine Einheit ihrer letzten Nachkommastelle (5.13 -> 0.01).
+        Nullen am Ende sieht man ihr nicht mehr an, aus 5.10 und 5.00 wird beim Lesen 5.1 und 5. Eine ganze Zahl zaehlt deshalb wie eine mit einer
+        Stelle (0.1). Eine ganze Einheit waere zu viel: Wer nur ganze Stuecke haelt und eins verkauft, hat nicht gerundet. Nie weniger als 0,0001,
+        so genau vergleicht der Bot auch sonst."""
+        stellen = next((n for n in (1, 2, 3) if round(menge, n) == menge), 4)
+        return 10.0 ** -stellen
 
     def _mensch_dabei(self, t212_ticker: str, settings: dict) -> bool:
         """Haelt oder handelt ein Mensch denselben Titel? Dann lehnt der Broker einen Verkauf zu viel nicht ab, er nimmt dessen Stuecke.
