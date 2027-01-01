@@ -1,6 +1,6 @@
 # Taktik-Suche 11: Dollar-Absicherung (Zusatz zu A)
 
-Stand: 2027-01-01 · Oliver · **angemeldet, noch keine Variante gerechnet** · Werkzeug: `sim/suche/runde11.py`, Daten: `sim/suche/waehrung.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md` (dort steht, was Kandidat A genau macht)
+Stand: 2027-01-01 · Oliver · **angemeldet und geeicht, noch keine echte Variante gerechnet** · Werkzeug: `sim/suche/runde11.py`, Daten: `sim/suche/waehrung.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md` (dort steht, was Kandidat A genau macht)
 
 **Frage:** Kandidat A kauft SXRV.DE. Darin steckt neben dem Nasdaq-100 auch der Dollar: Fällt er gegen den Euro, verliert der ETF, auch wenn der Nasdaq stillsteht. Es gibt denselben Index auch **abgesichert**, also ohne die Bewegung des Dollars (iShares NASDAQ 100 EUR Hedged, IE00BYVQ9F29, Xetra `NQSE`, bei Trading 212 `NQSEd_EQ`). Wird A besser, wenn er im normalen ETF liegt, solange der Dollar steigt, und im abgesicherten, solange der Euro steigt? Wie viel Nasdaq er hält, bleibt Tag für Tag genau wie bei A.
 
@@ -56,7 +56,7 @@ Nur, wenn alles gilt:
 
 **Probe 2, Dollar ohne lange Trends:** Die tägliche Änderung des Dollarkurses wird zerlegt in b × Nasdaq-Änderung (gleicher Tag und Tag davor, b je Kalenderjahr gemessen) und einen Rest. Nur der Rest wird in Stücken neu gewürfelt, sein Mittelwert bleibt. So bleibt der Gleichlauf mit dem Nasdaq erhalten, und nur lange Trends gehen verloren. 4 Wochen mit Streckung, 12 Wochen ohne (`zufall.py`), je 5.000 Welten. A wird in jeder Welt neu gerechnet, die Zinsen bleiben echt.
 
-**Zwei Maße stehen zur Wahl**, in beiden zählt der schlechtere von zwei Zeiträumen:
+**Zwei Maße stehen zur Wahl** (nach der Eichung kam ein drittes dazu, siehe unten), in beiden zählt der schlechtere von zwei Zeiträumen:
 - *Calmar:* Calmar geteilt durch den von A, 2013–2020 und 1972–2020.
 - *Vorsprung:* Punkte im Monat mehr als A, wenn beide gleich stark schwanken, 2013–2020 und 1972–2012 (Formel: `taktik-suche-10.md`).
 
@@ -69,6 +69,50 @@ Nur, wenn alles gilt:
 - **Kommt heraus, dass auch ein echter Vorteil in Literatur-Stärke fast nie zu belegen wäre, ist das ein Ergebnis** und steht oben im Bericht.
 - Neben jedem Prozent steht, was eine Regel ohne Können bekäme (A unverändert, Halten).
 
+## Ergebnis der Eichung, und was sich dadurch ändert
+*Geschrieben am 2027-01-01, bevor eine echte Variante gerechnet war. Tabellen: `python -m sim.suche.runde11 text`.*
+
+### Ein echter Vorteil in der Größe der Literatur wäre hier fast nie zu belegen
+Wir haben 1.000 Dollarkurse erfunden, in denen die Regel so gut funktioniert, wie es die Aufsätze für einen mittleren Markt angeben (Sharpe-Zahl 0,4). Trotzdem besteht der Kandidat dort beide Proben nur in 6 von 100 Fällen, und alle Bedingungen zusammen in 2. Bei doppelter Stärke sind es 71 und 39.
+
+**Ein Nein heißt in dieser Suche also „nicht belegt“, nicht „widerlegt“.** Ein Ja gibt es nur, wenn der echte Dollar viel stärker in Trends lief als der mittlere Markt in den Aufsätzen.
+
+| Erfundener Dollarkurs | Sharpe-Zahl der Regel | Vorsprung im Monat | Calmar über A in beiden Zeiten | alle Gates | Umgebung | Probe 1 | Probe 2 | alles zusammen |
+|---|---|---|---|---|---|---|---|---|
+| ohne lange Trends | 0,24 | −0,03 Punkte | 45 % | 6,4 % | 38 % | 27 % | 1,5 % | 0,2 % |
+| wie in der Literatur | 0,41 | +0,07 Punkte | 64 % | 16 % | 58 % | 57 % | 8,3 % | 2,2 % |
+| anderthalbmal so stark | 0,60 | +0,15 Punkte | 84 % | 30 % | 80 % | 86 % | 40 % | 12 % |
+| doppelt so stark | 0,80 | +0,22 Punkte | 93 % | 50 % | 91 % | 95 % | 77 % | 39 % |
+| wie in der Literatur, Phasen 6 Monate | 0,40 | +0,07 Punkte | 68 % | 18 % | 61 % | 60 % | 8,4 % | 1,8 % |
+| wie in der Literatur, Phasen 2 Jahre | 0,42 | +0,08 Punkte | 68 % | 17 % | 64 % | 62 % | 12 % | 1,8 % |
+
+*Sharpe-Zahl* = Ertrag geteilt durch Schwankung im Jahr, wenn man mit der Regel nur auf Euro oder Dollar wettet. *Umgebung* = mindestens 10 der anderen 19 liegen vor A. *Probe 2* gilt für den Kandidaten.
+
+- **Warum so selten?** Auch ohne lange Trends erreicht die Regel im Mittel schon 0,24, denn die 4-Wochen-Stücke behalten Trends, die nur ein paar Wochen dauern. Das Glück macht dabei rund ±0,15 aus. Die 0,4 aus der Literatur ragen daraus kaum heraus, obwohl wir fast 49 Jahre haben.
+- **Vor A zu liegen beweist noch nichts.** Ganz ohne lange Trends liegt der Kandidat schon in 44 % der Welten beim Calmar in beiden Zeiträumen vor A. Wer einen Teil absichert, schwankt weniger. So viel bekäme also eine Regel ohne Können:
+
+| Welten ohne lange Trends | Kandidat beim Calmar in beiden Zeiten vor A | mindestens eine der 20 | mindestens 10 der anderen 19 | Kandidat beim Vorsprung über die ganze Zeit vor A |
+|---|---|---|---|---|
+| 4-Wochen-Stücke | 44 % | 73 % | 39 % | 35 % |
+| 12-Wochen-Stücke | 65 % | 87 % | 56 % | 58 % |
+
+### Vier Änderungen, alle vor der ersten echten Variante
+1. **Ein drittes Maß, und es gilt: *gesamt*, der Vorsprung über die ganze Zeit.** Verlangt war: Eine Regel, die für jedes Quartal zu 75 % weiß, was besser läuft, muss jede Probe in mindestens 80 % der Fälle bestehen. Mit den zwei angemeldeten Maßen gelang das bei Probe 2 nur in 0,3 % (*Calmar*) und 50 % (*Vorsprung*). Beide zählen nur den schlechteren von zwei Zeiträumen, und acht Jahre (2013–2020) allein hängen zu sehr am Zufall. *gesamt* nimmt alle Tage zusammen, 1972–2012 im Nachbau und 2013–2020 im ETF, jeder Tag zählt gleich. Damit sind es 92 % (Probe 1) und 86 % (Probe 2). Damit eine gute Zeit keine schlechte verdeckt, gilt *gesamt* nur, wenn der Vorsprung in beiden Zeiträumen über null liegt. Sonst zählt der schlechtere der zwei. Zur Wahl stehen nur Maße, die die 80 % schaffen, also nur dieses.
+2. **Gewürfelt wird erst ab April 1973.** Bis dahin galten feste Wechselkurse mit einzelnen großen Sprüngen. An eine andere Stelle gewürfelt und auf die Schwankung dort gestreckt, würden daraus Kurssprünge, die es nie gab. Bis März 1973 hat deshalb jede Welt den echten Verlauf. Danach behält der gewürfelte Rest genau seinen Mittelwert und seine Schwankung.
+3. **Stärke 0,6 statt 0,2.** „Halb so stark“ lässt sich nicht einbauen, weil schon die Welten ohne lange Trends auf 0,24 kommen. Dafür gibt es „anderthalbmal so stark“.
+4. **Genaue Zahlen:** 1.000 erfundene Dollarkurse je Stärke, 400 Regeln mit Vorwissen, in jeder Welt 300 Verschiebungen für Probe 1. Die echte Prüfung bleibt bei 2.000 Verschiebungen und je 5.000 Welten.
+
+### Taugen die Proben?
+| Regel mit Vorwissen, echter Dollarkurs | Calmar geteilt durch A, 2013–2020 / 1972–2020 | ohne Februar bis April 2020 | Vorsprung im Monat | alle Gates | Probe 1 / 2 mit „Vorsprung über die ganze Zeit“ | Probe 1 / 2 mit „Vorsprung im schlechteren Zeitraum“ | Probe 1 / 2 mit „Calmar“ |
+|---|---|---|---|---|---|---|---|
+| 60 % Treffer je Quartal | 1,04 / 1,20 | 1,00 | 0,00 Punkte | 59 % | 43 % / 4,3 % | 37 % / 1,0 % | 30 % / unter 0,1 % |
+| 75 % Treffer je Quartal | 1,18 / 1,46 | 1,14 | +0,23 Punkte | 93 % | 92 % / 86 % | 88 % / 50 % | 78 % / 0,3 % |
+| 100 % Treffer je Quartal | 1,39 / 2,00 | 1,37 | +0,49 Punkte | 100 % | 100 % / 100 % | 100 % / 100 % | 100 % / 29 % |
+
+- **Ja, mit dem neuen Maß.** Mit 75 % Treffern besteht eine Regel alles zusammen in 83 % der Fälle, mit 60 % in 3,5 %.
+- **Probe 1 allein reicht nicht.** Auch ohne lange Trends bestehen sie 27 %, denn kurze Trends gibt es in diesen Welten ja noch. Erst Probe 2 siebt richtig.
+- **Weiß die Idee gerade an den teuren Tagen mehr? Kaum.** Gilt von Februar bis April 2020 dasselbe wie bei A, liegt der Calmar im ETF bei 75 % Treffern noch beim 1,14-Fachen von A statt beim 1,18-Fachen.
+
 ## Nur zum Bericht, entscheidet nichts
 - Vorsprung 1972–1994 und 1995–2020 (sind die Trends seit den 1990ern weg?), dazu ab 1975, also ohne feste Kurse und Kapitalverbote.
 - Was die Schwelle allein verändert: A, je zur Hälfte in zwei gleichen normalen ETFs.
@@ -78,6 +122,7 @@ Nur, wenn alles gilt:
 - Was 2013–2020 bleibt, wenn von Februar bis April 2020 dasselbe gilt wie bei A.
 - Erfüllt eine andere der 20 die Bedingungen 1 bis 4, steht sie als „offene Spur“ da. Gewählt wird sie nicht.
 - **Andere Währungen:** dieselbe feste Regel für Pfund (FTSE), Yen (Nikkei) und Franken (SMI). Dort fehlen die Zinsen, gerechnet wird nur mit Kassakursen und verglichen mit „immer derselbe mittlere Anteil abgesichert“.
+- **Hatte der echte Dollar lange Trends?** Die Regel allein auf dem Dollar, als Wette auf beide Richtungen: Sharpe-Zahl 1972–1994, 1995–2020, 2013–2020 und insgesamt, daneben 1.000 Welten ohne lange Trends.
 - **Für Menschen:** Welcher Teil von Schwankung und Gewinn von A kommt vom Dollar, 1985–2012 und 2013–2020?
 
 ## Quellen

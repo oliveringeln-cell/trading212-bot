@@ -238,6 +238,11 @@ def bericht(R: dict) -> list[str]:
     out.append(f"Frankfurt minus Euribor, gemeinsame Monate: {float(beide.mean()):+.3f} Punkte, größter Abstand {float(beide.abs().max()):.2f}")
     u = (us - de).dropna().loc["1971-01":]
     out.append("Zins USA minus Deutschland je Jahr: " + ", ".join(f"{j} {v:+.1f}" for j, v in u.groupby(u.index.year).mean().items()))
+    fx = R["eur_je_usd"]
+    k = pd.Series(fx.close, daten.kalender(fx.tage))
+    hoch, tief = k["1985"].idxmax(), k["2008"].idxmin()
+    out.append(f"Dollar: {k[hoch] * daten.DEM_JE_EUR:.2f} DM am {hoch.date()}, {k[:'1987-12-31'].iloc[-1] * daten.DEM_JE_EUR:.2f} DM Ende 1987. {k['2001'].max():.3f} € im Jahr 2001 (Höchststand), {k[tief]:.3f} € am {tief.date()}. "
+               f"{k[:'2012-12-31'].iloc[-1]:.4f} € Ende 2012, {k.iloc[-1]:.4f} € Ende 2020 ({100 * (k.iloc[-1] / k[:'2012-12-31'].iloc[-1] - 1):+.1f} %)")
     for s, x in aufschlag_messen(R).items():
         out.append(f"{s} ({ETFS[s]}) ab {x['ab']}, {x['tage']} Tage mit Umsatz, {x['ohne_umsatz']} ohne: Aufschlag {x['gerade']:.2f} % im Jahr (Enden {x['enden']:.2f}, Streuung ±{x['fehler']:.2f}), "
                    f"Gleichlauf mit dem Modell je Tag {x['gleichlauf_tag']:.3f}, je Monat {x['gleichlauf_monat']:.4f}, Abstand je Monat {x['abstand_monat']:.2f} %")
