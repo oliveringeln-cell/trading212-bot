@@ -1,4 +1,5 @@
-.env
+# Zugangsdaten, egal wie die Datei heißt (.env, echt.env, uebungskonto.env). Das Repo ist öffentlich
+*.env
 data/
 .venv/
 venv/

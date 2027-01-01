@@ -6,13 +6,14 @@ import http.server
 import io
 import json
 import logging
+import os
 import pathlib
 import re
 import sys
 import tempfile
 import threading
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 WURZEL = pathlib.Path(__file__).resolve().parents[1]
@@ -121,6 +122,11 @@ def test_3_dieselben_werte_ueberall():
     assert "EnvironmentFile=/etc/tradebot-echt/schluessel.env\n" in DIENST and "EnvironmentFile=/etc/tradebot-echt/dashboard.env\n" in DIENST
     assert "ReadWritePaths=/opt/tradebot-echt/bot/data\n" in DIENST and "ExecStartPre=/opt/tradebot-echt/pakete/aktuell/bin/python server/pruefe_echt.py\n" in DIENST
     assert pruefe_echt.HOECHSTENS == 50 and '[ "$1" -le 50 ]' in SKRIPT and json.loads(VORLAGE % ("10", "true"))["etf_taktik"] == pruefe_echt.TAKTIK
+    for zeile in ("ProtectSystem=strict", "NoNewPrivileges=yes", "UMask=0077", "LimitCORE=0", "CoredumpFilter=elf-headers", "TimeoutStopSec=90", "Restart=always"):
+        assert f"\n{zeile}\n" in DIENST, f"In server/tradebot-echt.service fehlt {zeile}"
+    assert 300 <= echt_status.KILL_S < 900 and "timeout --signal=KILL 900 env" in SKRIPT, "der Kill-Switch braucht Zeit, und der Helfer, der auf ihn wartet, noch mehr"
+    for zeile in SKRIPT.splitlines():
+        assert 'journalctl -u "$DIENST"' not in zeile or "| lesbar" in zeile, "Im Protokoll des Bots stehen Beträge: " + zeile
     print("OK 3: Skript, Dienst und Kontrolle meinen denselben Port, dieselben Ordner und dieselbe Taktik")
 
 
@@ -181,6 +187,10 @@ def test_7_bereit():
         vorbereiten(b)
         jetzt = time.time()
         return gesagt(echt_konto.bereit, b.client(), jetzt - 600, jetzt - bestaetigt_vor if bestaetigt_vor else 0.0)
+    def ohne_zeit(b):
+        zeile = {"order": {"id": 5, "ticker": ETF, "quantity": 1.0, "filledQuantity": 1.0, "status": "FILLED", "initiatedFrom": "API"},
+                 "fill": {"id": 6, "quantity": 1.0, "price": 1200.0}}
+        b.bei_get = lambda pfad, n: nachbau.httpx.Response(200, json={"items": [zeile]}) if pfad == "/equity/history/orders" else None
     nie = {"bestaetigt_vor": None}
     faelle = {
         "leeres Konto": (0, "", {}), "nie bestätigt": (3, "keine Order eines Programms", nie),
@@ -190,6 +200,7 @@ def test_7_bereit():
         "ein Programm vor der Bestätigung": (0, "", {"vorbereiten": lambda b: order(b, vor_s=5000)}),
         "ein Programm vor dem Start, nie bestätigt": (3, f"Davor schon: {ETF} vom", {"vorbereiten": lambda b: order(b, vor_s=5000), **nie}),
         "ein Programm zwischen Bestätigung und Start": (3, f"Davor schon: {ETF} vom", {"vorbereiten": lambda b: order(b, vor_s=900)}),
+        "ein Programm, aber ohne Zeitangabe": (3, f"Davor schon: {ETF} (Zeit unbekannt)", {"vorbereiten": ohne_zeit}),
         "ein Mensch seit dem Start": (0, "", {"vorbereiten": lambda b: order(b, "IOS", 300, ticker=AKTIE)}),
         "die eigene Order des Bots": (0, "", {"bot": 2.0}),
         "offene Order eines Programms": (1, "ein anderes Programm gegeben", {"vorbereiten": lambda b: order(b, status="NEW", vor_s=9000)}),
@@ -229,9 +240,9 @@ def test_9_schluessel_pruefen():
     b.bei_get = lambda pfad, n: nachbau.httpx.Response(401, text="")
     r, text = gesagt(echt_konto.schluessel, b.client())
     assert r == 1 and "nimmt den Schlüssel nicht an" in text, text
-    b.bei_get = lambda pfad, n: nachbau.httpx.Response(403, text="") if pfad in ("/equity/history/orders", "/equity/orders") else None
+    b.bei_get = lambda pfad, n: nachbau.httpx.Response(403, text="") if pfad in ("/equity/history/orders", "/equity/orders", "/equity/metadata/instruments") else None
     r, text = gesagt(echt_konto.schluessel, b.client())
-    assert r == 1 and text.rstrip().endswith("der auch das darf: offene Orders, Order-Historie"), text
+    assert r == 1 and text.rstrip().endswith("der auch das darf: offene Orders, Order-Historie, Titelverzeichnis"), text
     b.bei_get = lambda pfad, n: "502"
     try:
         gesagt(echt_konto.schluessel, b.client())
@@ -249,7 +260,7 @@ def test_10_notverkauf():
     assert r == 0 and "Verkauft: SXRVd_EQ" in text and b.bestand(ETF) == 1.5 and b.bestand(AKTIE) == 5.0, (r, text, b.pos)
     assert echt_status.stuecke_des_bots() == {} and echt_status.lies("schalter.json")["zuletzt"] == "kill"
     r, text = gesagt(echt_konto.notverkauf, b.client())
-    assert r == 0 and "dem Bot gehörte nichts" in text and b.bestand(ETF) == 1.5, text
+    assert r == 0 and "gehörte dem Bot nichts" in text and b.bestand(ETF) == 1.5, text
     b = broker(2.0)
     b.fuellplan = lambda o: []                                                       # Börse zu: Die Order bleibt liegen
     r, text = gesagt(echt_konto.notverkauf, b.client())
@@ -302,21 +313,32 @@ def test_11_status():
                              "positions": [{"ticker": ETF, "quantity": 2.0, "current_price": 1200.0}, {"ticker": AKTIE, "quantity": 9.99, "current_price": 8.0}],
                              "etf": {"tag": "2027-01-08", "grund": "SMA50 drüber", "erledigt": False, "hindernis": "Es fehlen 4321 Euro",
                                      "etfs": [{"ticker": ETF, "ziel_pct": 10.0, "ist_pct": 5.5, "stueck": 2.0}], "unterwegs": [{"art": "KAUF", "ticker": ETF, "stueck": 2.0}]}}
-        jetzt = lambda: datetime.now(timezone.utc).isoformat()
-        for frisch, fehler, soll in ((False, None, 1), (True, None, 0), (True, "Eigenkapital 4321.00 zu klein", 2)):
-            Dashboard.antwort.update(last_loop_at=jetzt() if frisch else "2026-01-01T00:00:00+00:00", last_error=fehler)
+        for vor_min, thread, fehler, soll in ((20, True, None, 1), (0, False, None, 1), (0, True, None, 0), (0, True, "Eigenkapital 4321.00 zu klein", 2)):
+            Dashboard.antwort.update(last_loop_at=(datetime.now(timezone.utc) - timedelta(minutes=vor_min)).isoformat(), engine_thread_alive=thread, last_error=fehler)
             r, text = gesagt(echt_status.status)
             assert r == soll, (r, soll, text)
             assert not [z for z in ("4321", "8642", "3.33", "7.77", "9.99", "2.0 ", " 2 ", "passwort") if z in text], text
         assert "Stufe: 1" in text and "50% davon sind freies Geld" in text and "TUI1d_EQ (gehört einem Menschen und UNGEKLÄRT)" in text, text
+        assert "Letzter Fehler: Eigenkapital – zu klein" in text and "trägt meine_stuecke ein" in text and "Not-Aus ausgelöst: nein" in text, text
+        assert "letzter Durchlauf: vor 0 min" in text, text
+        merken("equity_guard.json", {"halted": True, "peak": 4321.0})
+        assert "Not-Aus ausgelöst: ja" in gesagt(echt_status.status)[1]
         assert f"{ETF} (gehört dem Bot)" in text and "Kaufsperre: Bei Trading 212 liegen – Stück" in text and "Kauf SXRVd_EQ" in text, text
         LOCAL_SETTINGS_FILE.write_text(VORLAGE % ("10", "true"), encoding="utf-8")
         r, text = gesagt(echt_status.status)
         assert "SCHARF" in text and "Ziel 10 %, jetzt 5.5 %" in text and "Es fehlen – Euro" in text and "Order unterwegs: KAUF" in text, text
+        Dashboard.antwort["etf"]["erledigt"] = True
+        assert "jetzt 5.5 %, erledigt | SMA50 drüber" in gesagt(echt_status.status)[1]
         assert Dashboard.gefragt[-1][1] == "Basic ZWNodGJvdDpwYXNzd29ydA=="
+        Dashboard.antwort["last_error"] = None                                       # sonst wäre der Rückgabewert schon deshalb 2
+        LOCAL_SETTINGS_FILE.unlink()                                                 # dann gilt settings.json, und das ist der Swing-Modus
+        r, text = gesagt(echt_status.status)
+        assert r == 2 and "ALARM" in text and "handelt nicht" not in text, text
+        LOCAL_SETTINGS_FILE.write_text(VORLAGE % ("10", "true"), encoding="utf-8")
 
         Dashboard.antwort = {"ok": True, "closed_positions": [ETF], "errors": []}
         assert gesagt(echt_status.kill) == (0, "Verkauft: SXRVd_EQ\n") and Dashboard.gefragt[-1][::2] == ("/api/kill", '{"liquidate_all": false}')
+        assert Dashboard.gefragt[-2][0] == "/api/health", "hängt der Bot, darf der Notverkauf nicht sieben Minuten auf den Kill-Switch warten"
         Dashboard.antwort = {"ok": True, "closed_positions": [], "errors": ["SXRVd_EQ: 2 Stück sind NICHT verkauft"]}
         assert gesagt(echt_status.kill) == (2, "Verkauft: noch nichts\nNOCH OFFEN: SXRVd_EQ: – Stück sind NICHT verkauft\n")
         Dashboard.antwort, Dashboard.code = {"detail": "Start fehlgeschlagen bei 4321 Euro"}, 500
@@ -366,7 +388,175 @@ def test_13_programm_gehoert_root():
                 assert [p.relative_to(bot).as_posix() for p in pruefe_echt.fremd_aenderbar(bot)] == erwartet, (nicht_root, erwartet)
         finally:
             pruefe_echt.BOT, pruefe_echt.nur_root = echt
+    broker(2.0)
+    assert pruefe_echt.fremde_trades({ETF}) == [] and pruefe_echt.fremde_trades(set()) == [ETF]
+    (DATA_DIR / "journal.db").write_bytes(b"kaputt" * 100)
+    assert pruefe_echt.fremde_trades({ETF}) == []
+    (DATA_DIR / "journal.db").unlink()
     print("OK 13: Die Kontrolle vor dem Start findet jede Datei des Programms, die jemand anderes als root ändern könnte")
+
+
+def test_14_kontrolle_bei_jedem_durchlauf():
+    """Verschwindet settings.local.json im Betrieb, gälte ohne lauf_echt.py der Swing-Modus aus settings.json: Aktien mit echtem Geld, auch in Stufe 1."""
+    import app.config
+    import lauf_echt
+    echt = app.config.env_settings, pruefe_echt.GRENZE
+    app.config.env_settings = SimpleNamespace(t212_environment="live", enable_live_trading=True, t212_base_url=pruefe_echt.ECHT, t212_api_key="k", t212_api_secret="g",
+                                              dashboard_host="127.0.0.1", dashboard_port=8011, dashboard_username="echtbot", dashboard_password="x" * 48)
+    pruefe_echt.GRENZE = DATA_DIR.parent / "grenze"
+    pruefe_echt.GRENZE.write_text("10\n", encoding="utf-8")
+    try:
+        b = broker()
+        engine = be.BotEngine(client=b.client(), state=BotState(), settings_getter=lauf_echt.geprueft, watchlist_getter=lambda: [], dry_run=False)
+        gut = engine._einstellungen()
+        assert gut["strategy_mode"] == "etf" and engine._settings_fehler is None
+        LOCAL_SETTINGS_FILE.unlink()
+        assert load_settings()["strategy_mode"] == "swing", "sonst prüft dieser Test nichts"
+        assert engine._einstellungen() == gut and "strategy_mode ist 'swing'" in engine._settings_fehler, engine._settings_fehler
+        LOCAL_SETTINGS_FILE.write_text(VORLAGE % ("50", "true"), encoding="utf-8")      # von Hand über die Grenze
+        assert engine._einstellungen() == gut and "höchstens 10 %" in engine._settings_fehler, engine._settings_fehler
+        LOCAL_SETTINGS_FILE.write_text(VORLAGE % ("10", "true"), encoding="utf-8")      # so schreibt es „scharf“
+        assert engine._einstellungen()["etf_echtgeld"] is True and engine._settings_fehler is None
+    finally:
+        app.config.env_settings, pruefe_echt.GRENZE = echt
+    assert "ExecStart=/opt/tradebot-echt/pakete/aktuell/bin/python server/lauf_echt.py\n" in DIENST
+    print("OK 14: Fehlt die Einstellung im Betrieb oder liegt sie über der Grenze, bleibt es beim letzten guten Stand, und der Bot meldet es")
+
+
+def test_15_nach_dem_notverkauf_zaehlt_das_depot():
+    """Ohne Journal „gehörte dem Bot nichts“. Dass seine Stücke trotzdem daliegen, muss jemand sagen."""
+    for wie in ("fehlt", "leer", "heil"):
+        b = broker(2.0, {ETF: 1.5, AKTIE: 5.0})
+        merken("eigene_bestaende.json", {ETF: 1.5, AKTIE: 5.0})
+        if wie == "fehlt":
+            (DATA_DIR / "journal.db").unlink()
+        elif wie == "leer":
+            (DATA_DIR / "journal.db").write_bytes(b"")
+        assert gesagt(echt_konto.notverkauf, b.client())[0] == 0
+        r, text = gesagt(echt_konto.nachsehen, b.client())
+        assert (r, b.bestand(ETF)) == ((0, 1.5) if wie == "heil" else (2, 3.5)), (wie, r, text, b.pos)
+        assert ("NOCH OFFEN" in text) == (wie != "heil") and not re.search(r"\b(2|1\.5|3\.5|5)\b", text), text
+    b = broker(2.0)
+    b.verzug = 10.0                                                                 # das Depot zeigt den Verkauf erst nach 10 s
+    assert gesagt(echt_konto.notverkauf, b.client())[0] == 0 and gesagt(echt_konto.nachsehen, b.client()) == (0, "")
+    print("OK 15: Nach dem Notverkauf zählt das Depot, nicht das Journal")
+
+
+def test_16_worum_sich_niemand_mehr_kuemmert():
+    """Nach „entschaerfen“, „stoppen“ und einem gescheiterten „scharf“ sagt das Skript, was noch daliegt. Auch ein Kauf, der gerade erst unterwegs ist."""
+    broker()
+    assert echt_status.gehoert() == []
+    for absicht, soll in (({"art": "KAUF", "ticker": ETF, "order_id": "9"}, [f"{ETF} (ein Kauf ist noch unterwegs)"]), ({"art": "VERKAUF", "ticker": ETF, "order_id": "9"}, []), (None, [])):
+        merken("etf_modus.json", {"absicht": absicht})
+        assert echt_status.gehoert() == soll, (absicht, echt_status.gehoert())
+    broker(2.0)
+    assert echt_status.gehoert() == [ETF]
+    (DATA_DIR / "etf_modus.json").write_text("{halb", encoding="utf-8")
+    assert echt_status.gehoert() == [ETF]
+    print("OK 16: Auch ein Kauf, der noch unterwegs ist, wird genannt")
+
+
+def test_17_nicht_gestartet_kommt_aufs_handy():
+    """Startet der Dienst nicht, gibt es auch keine Tagesmeldung. Dann sagt es die Kontrolle selbst, aber nicht alle zehn Minuten."""
+    import app.notifications as meldungen
+    echt = pruefe_echt.BOT, meldungen._push, meldungen._push_url
+    verschickt = []
+    with tempfile.TemporaryDirectory() as ordner:
+        pruefe_echt.BOT = pathlib.Path(ordner)
+        (pruefe_echt.BOT / "data").mkdir()
+        meldungen._push, meldungen._push_url = lambda url, titel: verschickt.append(titel), lambda: "https://push.invalid/x"
+        try:
+            pruefe_echt.melden()
+            pruefe_echt.melden()
+            assert len(verschickt) == 1 and "NICHT GESTARTET" in verschickt[0], verschickt
+            alt = time.time() - 7 * 3600
+            os.utime(pruefe_echt.BOT / "data" / "nicht_gestartet", (alt, alt))
+            pruefe_echt.melden()
+            assert len(verschickt) == 2, verschickt
+            meldungen._push_url = lambda: ""
+            os.utime(pruefe_echt.BOT / "data" / "nicht_gestartet", (alt, alt))
+            pruefe_echt.melden()
+            assert len(verschickt) == 2, "ohne PUSH_URL geht nichts raus"
+        finally:
+            pruefe_echt.BOT, meldungen._push, meldungen._push_url = echt
+    print("OK 17: Hält die Kontrolle den Start auf, kommt das aufs Handy, höchstens alle sechs Stunden")
+
+
+def test_18_meldungen_sagen_echtes_geld():
+    """Übungs-Bot und echter Bot melden sich mit denselben Überschriften. Wer „NOT-AUS“ liest, muss sofort wissen, um welches Konto es geht."""
+    import app.notifications as meldungen
+    import lauf_echt
+    echt = meldungen._push, lauf_echt.verschicken, be.notify
+    verschickt = []
+    lauf_echt.verschicken = lambda url, titel: (nachbau.ECHTES_SLEEP(0.5), verschickt.append(titel))      # ein langsames Netz
+    be.notify = lambda titel, *a, **k: threading.Thread(target=meldungen._push, args=("https://push.invalid/x", titel), daemon=True).start()      # wie notify()
+    try:
+        assert gesagt(echt_konto.notverkauf, broker(2.0).client())[0] == 0
+        assert sorted(verschickt) == ["ECHTES GELD: KILL-SWITCH ausgelöst", "ECHTES GELD: Verkauf SXRVd_EQ"], ("Er ist fertig, bevor die Meldung draußen ist", verschickt)
+    finally:
+        meldungen._push, lauf_echt.verschicken, be.notify = echt
+    quelle = (WURZEL / "server" / "lauf_echt.py").read_text(encoding="utf-8")
+    assert quelle.index("app.notifications._push = mit_namen") < quelle.index("runpy.run_path("), "auch der laufende Bot"
+    print("OK 18: Auf dem Handy steht, dass es um echtes Geld geht")
+
+
+def test_19_ein_anderes_programm_nach_scharf():
+    """„scharf“ sucht nur einmal nach einem zweiten Bot. Kommt er später dazu, sagt es pruefen."""
+    def sagt(vorbereiten, **k):
+        b = broker(**k)
+        vorbereiten(b)
+        return gesagt(echt_konto.andere, b.client(), time.time() - 600)
+    for name, soll, vorbereiten, k in (
+            ("leeres Konto", "keins", lambda b: None, {}), ("nur der Bot selbst", "keins", lambda b: None, {"bot": 2.0}),
+            ("ein Mensch", "keins", lambda b: order(b, "IOS"), {}), ("vor dem Start", "keins", lambda b: order(b, vor_s=5000), {}),
+            ("ein Programm", "JA!", lambda b: order(b), {"bot": 2.0}), ("ohne Absender", "JA!", lambda b: order(b, None), {}),
+            ("noch offen", "JA!", lambda b: order(b, status="NEW"), {}),
+            ("eigene Order unterwegs", "gerade nicht", lambda b: (order(b), merken("etf_modus.json", {"absicht": {"order_id": None}})), {})):
+        r, text = sagt(vorbereiten, **k)
+        assert r == 0 and f"Anderes Programm am Konto: {soll}" in text, (name, r, text)
+        assert not re.search(r"\b(9000|1200|2\.0|1\.0)\b", text), text
+    print("OK 19: Handelt nach „scharf“ ein anderes Programm am selben Konto, sagt es pruefen")
+
+
+def test_20_notverkauf_trotz_kaputter_einstellungen():
+    """Ist settings.json oder settings.local.json nicht lesbar, verkauft er trotzdem, was dem Bot gehört, und sonst nichts."""
+    import app.config
+    def kaputt(*_):
+        raise ValueError("Expecting value: line 1 column 95 (char 94)")
+    vorher, app.config.load_settings = app.config.load_settings, kaputt
+    try:
+        b = broker(2.0, {ETF: 1.5, AKTIE: 5.0})
+        merken("eigene_bestaende.json", {ETF: 1.5, AKTIE: 5.0})
+        r, text = gesagt(echt_konto.notverkauf, b.client())
+        assert (r, b.bestand(ETF), b.bestand(AKTIE)) == (0, 1.5, 5.0), (r, text, b.pos)
+        assert gesagt(echt_konto.nachsehen, b.client()) == (0, "")
+    finally:
+        app.config.load_settings = vorher
+    print("OK 20: Kaputte Einstellungen halten den Notverkauf nicht auf")
+
+
+def test_21_volle_platte():
+    """Lässt sich bot.log nicht mehr schreiben, zeigt Python zu jeder Zeile einen Fehlerbericht. Im Notverkauf waren das 1.700 Zeilen mit Stückzahlen darin, und
+    das Ergebnis stand ganz unten."""
+    def voll(*_):
+        raise OSError(28, "No space left on device")
+    b, fehler = broker(2.0), io.StringIO()
+    logging.raiseExceptions = True
+    log = logging.StreamHandler(SimpleNamespace(write=voll, flush=lambda: None))
+    logging.getLogger().addHandler(log)
+    logging.disable(logging.NOTSET)                     # nachbau_t212 schaltet das Log sonst ab
+    try:
+        with contextlib.redirect_stderr(fehler):
+            logging.getLogger("probe").warning("so sieht es sonst aus")
+            assert "Logging error" in fehler.getvalue(), "sonst sagt dieser Test nichts"
+            fehler.seek(0), fehler.truncate()
+            assert (gesagt(echt_konto.notverkauf, b.client())[0], b.bestand(ETF)) == (0, 0), b.pos
+    finally:
+        logging.disable(logging.CRITICAL)
+        logging.getLogger().removeHandler(log)
+        logging.raiseExceptions = True
+    assert "Logging error" not in fehler.getvalue(), fehler.getvalue()[:600]
+    print("OK 21: Auf einer vollen Platte steht beim Notverkauf nur das Ergebnis da")
 
 
 if __name__ == "__main__":
@@ -383,4 +573,12 @@ if __name__ == "__main__":
     test_11_status()
     test_12_neu_planen()
     test_13_programm_gehoert_root()
+    test_14_kontrolle_bei_jedem_durchlauf()
+    test_15_nach_dem_notverkauf_zaehlt_das_depot()
+    test_16_worum_sich_niemand_mehr_kuemmert()
+    test_17_nicht_gestartet_kommt_aufs_handy()
+    test_18_meldungen_sagen_echtes_geld()
+    test_19_ein_anderes_programm_nach_scharf()
+    test_20_notverkauf_trotz_kaputter_einstellungen()
+    test_21_volle_platte()
     print("ALLE TESTS BESTANDEN")

@@ -68,6 +68,8 @@ commit_holen() {                        # $1 = Commit, $2 = „ungemergt“ oder
     adresse=$(als git -C "$HAUPTKLON" remote get-url origin) || stop "Adresse des Projekts bei GitHub nicht gefunden"
     als git clone --quiet --no-checkout "$adresse" "$KLON" || stop "GitHub nicht erreichbar"
   fi
+  # echtbot.sh liest aus dem Verlauf von git, seit wann welche Fassung hier liegt. Beim Aufräumen (git gc) verschwände er schon nach 30 Tagen
+  als git -C "$KLON" config gc.reflogExpire never && als git -C "$KLON" config gc.reflogExpireUnreachable never || stop "$KLON lässt sich nicht ändern"
   als git -C "$KLON" fetch --quiet --prune origin || stop "GitHub nicht erreichbar"
   voll=$(als git -C "$KLON" rev-parse --verify --quiet "$1^{commit}") || stop "Commit $1 gibt es nicht"
   if ! als git -C "$KLON" merge-base --is-ancestor "$voll" origin/main; then

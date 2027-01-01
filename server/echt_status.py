@@ -6,7 +6,7 @@ Aufruf aus dem Ordner des Bots. Das Passwort seines Dashboards kommt über die E
     python server/echt_status.py gesund  < ...                                  dasselbe ohne Ausgabe, nur der Rückgabewert
     python server/echt_status.py start   < ...                                  Knopf „Start“ (nötig nach einem Notverkauf)
     python server/echt_status.py kill    < ...                                  Kill-Switch: verkauft alles, was dem Bot gehört
-    python server/echt_status.py gehoert                                        Titel, von denen dem Bot laut Journal etwas gehört
+    python server/echt_status.py gehoert                                        Titel, von denen dem Bot etwas gehört oder die er gerade kauft
     python server/echt_status.py neu_planen                                     verwirft seinen Plan für heute. Nur bei stehendem Dienst
     python server/echt_status.py filtern < LOG                                  gibt einen Text ohne Beträge und Stückzahlen wieder aus
 
@@ -85,6 +85,16 @@ def stuecke_des_bots() -> dict[str, float]:
     return summe
 
 
+def gehoert() -> list[str]:
+    """Worum sich niemand mehr kümmert, wenn der Bot nicht mehr handelt: was ihm laut Journal gehört, und ein Kauf, dessen Ausgang noch offen ist"""
+    stand = lies("etf_modus.json")
+    kauf = stand.get("absicht") if isinstance(stand, dict) else None
+    titel = {tk: tk for tk in stuecke_des_bots()}
+    if kauf and kauf.get("art") == "KAUF":
+        titel[str(kauf.get("ticker"))] = f"{kauf.get('ticker')} (ein Kauf ist noch unterwegs)"
+    return sorted(titel.values())
+
+
 def stuecke_des_menschen() -> dict[str, float]:
     """{Titel: Stück}, die ein Mensch als seine eingetragen hat. Die verkauft der Bot nie. Wirft, wenn die Datei unlesbar ist."""
     return {tk: float(menge) for tk, menge in (lies("eigene_bestaende.json") or {}).items()}
@@ -152,8 +162,12 @@ def status() -> int:
         s, grenze = {}, "?"
         print("Einstellungen oder Grenze nicht lesbar:", type(exc).__name__)
     scharf = s.get("etf_echtgeld") is True
-    print("Stufe:", "2, SCHARF. Er handelt mit echtem Geld" if scharf else "1. Er sieht nur zu und handelt nicht",
-          f"| Einsatz höchstens {s.get('etf_einsatz_pct')} %, vereinbarte Grenze {grenze} %")
+    falsch = s.get("strategy_mode") != "etf"            # dann gelten nicht die Werte aus echtbot.sh, und „etf_echtgeld“ hält ihn nicht auf
+    if falsch:
+        print("ALARM: Hier gelten nicht die Einstellungen von echtbot.sh. Ein laufender Bot könnte mit echtem Geld Aktien handeln. Sofort: stoppen")
+    else:
+        print("Stufe:", "2, SCHARF. Er handelt mit echtem Geld" if scharf else "1. Er sieht nur zu und handelt nicht",
+              f"| Einsatz höchstens {s.get('etf_einsatz_pct')} %, vereinbarte Grenze {grenze} %")
     ergebnis = 1
     try:
         antwort = frage("/api/status") if ZUGANG else None
@@ -170,7 +184,7 @@ def status() -> int:
                 print("Letzter Fehler:", ohne_zahlen(antwort["last_error"]))
             zeige(konto, "Konto und Bestand", antwort, s, scharf)
     zeige(daten, "Journal oder Meldungen")
-    return ergebnis
+    return ergebnis or (2 if falsch else 0)
 
 
 def zeige(teil, name: str, *womit) -> None:
@@ -249,7 +263,7 @@ def kill() -> int:
 def bericht(r: dict) -> int:
     """Antwort von BotEngine.kill() in Worten"""
     verkauft, offen = r.get("closed_positions") or [], r.get("errors") or []
-    print("Verkauft:", ohne_zahlen(", ".join(verkauft)) or ("noch nichts" if offen else "nichts, dem Bot gehörte nichts"))
+    print("Verkauft:", ohne_zahlen(", ".join(verkauft)) or ("noch nichts" if offen else "nichts. Laut Journal gehörte dem Bot nichts"))
     for text in offen:
         print("NOCH OFFEN:", ohne_zahlen(text))
     return 2 if offen else 0
@@ -262,7 +276,7 @@ def main() -> int:
             print(ohne_zahlen(zeile.rstrip())[:400])
         return 0
     if befehl == "gehoert":
-        print(", ".join(sorted(stuecke_des_bots())))
+        print(", ".join(gehoert()))
         return 0
     sys.path.insert(0, str(BOT))
     if befehl == "neu_planen":

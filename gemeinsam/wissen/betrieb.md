@@ -6,7 +6,7 @@ Stand: 2026-12-30 · Wo der Bot gerade läuft: `../stand.md`
 1. Vor einem Start woanders den laufenden Bot beenden und prüfen, dass kein Python-Prozess mehr läuft.
 2. Auf jedem Rechner, der nicht handeln soll: `ENABLE_LIVE_TRADING=false` in der `.env` und `auto_start=false`.
 3. Neustarts möglichst ohne offene Position. Der Software-Stop wirkt nur, solange der Bot läuft.
-4. Beenden mit Strg+C oder über den Dienst, nicht über den Task-Manager. Das Programm wartet dann bis zu 50 Sekunden, bis eine laufende Order fertig ist. Einmal drücken genügt.
+4. Beenden mit Strg+C oder über den Dienst, nicht über den Task-Manager. Das Programm wartet dann bis zu 50 Sekunden, bis eine laufende Order fertig ist. Einmal drücken genügt. **Nicht auf dem Mac:** Dort startet `Bot-starten.command` den Bot nach 15 Sekunden neu. Sobald im Fenster „Bot beendet“ steht, noch einmal drücken.
 
 ## Neues Konto: `data/` umbenennen
 Journal, Stops und Zustand in `data/` gehören zu genau einem Konto. Vor dem Wechsel (z. B. Übungskonto → echtes Konto): Bot beenden, den Ordner `data/` umbenennen, z. B. in `data-uebung-2027-01`, nichts löschen. Dann die neuen Schlüssel eintragen und starten. Der Bot legt `data/` neu an.
@@ -79,7 +79,7 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 
 ## Start
 - **Mac:** in der `.venv` `caffeinate -is python run.py`
-  Live-Ordner `~/Desktop/trading212-bot`. Gestartet wird per Doppelklick auf `Bot-starten.command`. Das Skript startet den Bot nach jedem Ende nach 15 s neu. Zum Stoppen also erst das Skript beenden (Ctrl+C im Terminal-Fenster), dann prüfen, dass kein `run.py` mehr läuft.
+  Live-Ordner `~/Desktop/trading212-bot`. Gestartet wird per Doppelklick auf `Bot-starten.command`. Das Skript startet den Bot nach jedem Ende nach 15 s neu. Zum Stoppen also zweimal Ctrl+C im Terminal-Fenster: Das erste beendet den Bot, das zweite (sobald dort „Neustart in 15 Sekunden“ steht) das Skript. Dann prüfen, dass kein `run.py` mehr läuft.
 - **Windows:** `.\.venv\Scripts\Activate.ps1`, dann `python run.py`
 - **`auto_start`**: bei `true` startet die Engine mit dem Programm, bei `false` erst per Knopf im Dashboard. War beim Programmende noch ein Trade offen oder eine Order unterwegs, meldet das Programm es dann beim Start. Wirksam ist der Wert aus `settings.local.json`, sonst aus `settings.json`.
 - Python 3.12, `pip install -r requirements.txt`.
@@ -211,25 +211,35 @@ Zurück, falls nötig: `settings.local.json` in den Papierkorb, `data/settings-v
 Dieselbe Taktik wie beim Übungs-Bot, aber im echten Konto. Ob und wann es losgeht, entscheidet nur Dilara (`../entwuerfe/echtgeld-auf-dem-server.md`). Alles läuft über `server/echtbot.sh`: Dienst `tradebot-echt`, Ordner `/opt/tradebot-echt`, eigener Benutzer, eigenes leeres Journal, Dashboard Port 8011 nur über den SSH-Tunnel.
 - **Zwei Stufen.** Nach `starten` sieht er Konto, Depot und Ziel, handelt aber nicht. Erst `scharf` schaltet den Handel ein. Nach `stoppen`, `starten` und `alles_verkaufen` gilt immer wieder Stufe 1. Einen Absturz und einen Neustart des Servers übersteht „scharf“.
 - **Von selbst scharf werden kann er nicht,** auch nicht über das Dashboard. Code, Einstellungen und Schlüssel gehören root, ändern kann sie nur das Skript.
-- **Vor jedem Start** prüft `server/pruefe_echt.py`: echtes Konto, ETF-Modus, `h1_bremse`, Einsatz nicht über der Grenze, Not-Aus bei 10 %, Dashboard nur lokal, und außer root kann niemand das Programm ändern. Passt etwas nicht, startet der Dienst nicht.
+- **Vor jedem Start** prüft `server/pruefe_echt.py`: echtes Konto, ETF-Modus, `h1_bremse`, Einsatz nicht über der Grenze, Not-Aus bei 10 %, Dashboard nur lokal, und außer root kann niemand das Programm ändern. Passt etwas nicht, startet der Dienst nicht, und aufs Handy kommt „NICHT GESTARTET“. Die Einstellungen prüft er danach in jedem Durchlauf neu (`server/lauf_echt.py`): Passen sie nicht mehr, gelten die letzten guten weiter, und aufs Handy kommt „Einstellungen fehlerhaft“.
 - **Neue Fassungen** nimmt das Skript nur aus `main`, und nur wenn derselbe Handelscode (`app/`, `run.py`, `requirements.txt`, `settings.json`, `watchlist.json`) vorher an 7 Tagen beim Übungs-Bot lief. Das liest es aus dessen Git-Verlauf und Protokoll. Eine Ausnahme gibt es mit Absicht nicht.
 
 ### Der Umschalttag
-Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr oder am Wochenende. `SERVER` steht für Olivers Anmeldung, `COMMIT` für einen Stand von `main` mit demselben Handelscode wie beim Übungs-Bot (dort seit mindestens 7 Tagen). Er muss dieses Skript schon enthalten. Passt er nicht, sagt es das Skript. Ob das Zählen der Tage auf dem Server klappt, am besten schon eine Woche vorher ansehen: Skript wie in Schritt 4 hinüberkopieren und nur `bash echtbot.sh pruefen` aufrufen. Das ändert nichts.
+Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr oder am Wochenende. `SERVER` steht für Olivers Anmeldung. **PC** heißt: Git Bash auf Olivers PC, im Ordner `/c/trading212-bot` (PowerShell kennt das `<` nicht). **Server** heißt: vorher mit `ssh SERVER` angemeldet.
 
-| | Wer | Was |
+**Eine Woche vorher:**
+- **Meldungen aufs Handy:** Beide installieren „ntfy“ und abonnieren dasselbe lange, zufällige Thema, ein anderes als beim Übungs-Bot (`.env.example`). Probe: `curl -d Probe https://ntfy.sh/THEMA` muss auf beiden Handys ankommen.
+- **Zählt der Server die Tage?** Skript hinüberkopieren wie in Schritt 4 und nur `bash echtbot.sh pruefen` aufrufen. Das ändert nichts.
+- **`COMMIT` bestimmen:** ein Stand von `main` mit demselben Handelscode wie beim Übungs-Bot (dort an mindestens 7 Tagen gelaufen), der dieses Skript schon enthält. Meist ist es der neueste: `git fetch origin && git rev-parse --short origin/main`. Sagt das Skript „erst an 0 Tagen“, hat sich der Handelscode seitdem geändert. Der letzte Stand davor: `git log --first-parent -1 --format=%h^ origin/main -- app run.py requirements.txt settings.json watchlist.json`.
+
+| | Wer, wo | Was |
 |---|---|---|
-| 1 | Dilara | Bot auf dem Mac beenden. Er hält keine Position mehr |
-| 2 | Dilara | In der App den Schlüssel des Macs löschen. Alles Geld für den Bot jetzt einzahlen: Späteres Abheben zählt beim Not-Aus wie ein Verlust |
-| 3 | Dilara | Neuen Schlüssel „Server“ anlegen, nur für die Adresse des Servers, mit allen Rechten zum Lesen und dem Recht für Orders. Er geht direkt an Oliver |
-| 4 | Oliver | Skript aus dem frischen `main` hinüber: `scp server/echtbot.sh SERVER:`. Dort `bash echtbot.sh pruefen`, dann `bash echtbot.sh einrichten COMMIT` (bei GitHub dauert das gut drei Minuten, es startet nichts) |
-| 5 | Oliver | In Git Bash (PowerShell kennt das `<` nicht): `ssh SERVER sudo echtbot schluessel < echt.env`, danach `echt.env` löschen. Darin stehen `T212_ENVIRONMENT=live`, `ENABLE_LIVE_TRADING=true`, `T212_API_KEY=…`, `T212_API_SECRET=…` und `PUSH_URL=…` (Meldungen aufs Handy, siehe `.env.example`), sonst nichts |
-| 6 | Oliver | `sudo echtbot starten`. Jetzt läuft er in Stufe 1. In der Zeile „Wächter:“ muss stehen, bis wann der Alarm gestellt ist |
+| 1 | Dilara, Mac | Bot beenden: im Fenster von `Bot-starten.command` Strg+C, und **noch einmal Strg+C**, sobald dort „Neustart in 15 Sekunden“ steht. Sonst läuft er gleich wieder. Hält er noch eine Position: in der App erst seinen Stop löschen, dann verkaufen |
+| 2 | Dilara, App | Den Schlüssel des Macs löschen. Danach kann der Mac nicht mehr handeln, auch wenn ihn jemand aus Versehen startet. Alles Geld für den Bot jetzt einzahlen: Späteres Abheben zählt beim Not-Aus wie ein Verlust |
+| 3 | Dilara, App | Neuen Schlüssel „Server“ anlegen, nur für die Adressen des Servers (IPv4 und IPv6, Oliver findet sie mit `ssh SERVER ip -brief address show scope global`), mit allen Rechten zum Lesen und dem Recht für Orders, ohne Pies. Das Secret zeigt die App nur einmal. Beides geht direkt an Oliver, am besten tippt Dilara es selbst in die Datei aus Schritt 5. Nie per Chat, Mail oder Bildschirmfoto |
+| 4 | Oliver, PC | `git fetch origin`, `git show origin/main:server/echtbot.sh > /tmp/echtbot.sh`, `scp /tmp/echtbot.sh SERVER:`. Auf dem Server dann `bash echtbot.sh pruefen` und `bash echtbot.sh einrichten COMMIT`. Das dauert ein paar Minuten und startet nichts |
+| 5 | Oliver, PC | Die Datei `echt.env` anlegen, **nie im Ordner des Repos**, sondern mit `notepad 'C:\Users\olive\trading212-daten\echt.env'`. Darin stehen `T212_ENVIRONMENT=live`, `ENABLE_LIVE_TRADING=true`, `T212_API_KEY=…`, `T212_API_SECRET=…` und `PUSH_URL=https://ntfy.sh/THEMA`, sonst nichts. Eintragen: `ssh SERVER sudo echtbot schluessel < /c/Users/olive/trading212-daten/echt.env`. Danach löschen mit `rm /c/Users/olive/trading212-daten/echt.env`, der Explorer schöbe sie nur in den Papierkorb |
+| 6 | Oliver, Server | `sudo echtbot starten`. Jetzt läuft er in Stufe 1. In der Zeile „Wächter:“ muss stehen, bis wann der Alarm gestellt ist. Die Kopie `echtbot.sh` aus Schritt 4 löschen, ab jetzt gilt nur noch `sudo echtbot` |
 | 7 | beide | Die Ausgabe mit der App vergleichen. Kam aufs Handy „ETF-Modus: kein Handel mit echtem Geld“? (Darin steht, man solle `etf_echtgeld` umstellen. Nie von Hand, das macht Schritt 8 und prüft dabei alles.) Liegen Stücke im Depot, die Dilara gehören: `sudo echtbot meine_stuecke ALLES-DAVON-GEHOERT-MIR`. Die verkauft der Bot nie |
-| 8 | Oliver, **nur auf Dilaras Ansage im Chat** | `sudo echtbot scharf 10 DILARA-HAT-JA-GESAGT MAC-SCHLUESSEL-GELOESCHT` |
+| 8 | Oliver, Server, **nur auf Dilaras Ansage im Chat** | `sudo echtbot scharf 10 DILARA-HAT-JA-GESAGT`. Das Skript fragt dann nach dem Mac und nennt den ganzen Befehl. Den erst abschicken, wenn Dilara beides bestätigt hat: Bot aus, Schlüssel gelöscht |
 | 9 | Oliver | `../stand.md` und `../entscheidungen.md` nachtragen. Lesezugang erneuern (unten) |
 
-Die erste Order kommt am nächsten Handelstag gegen 9:20 Uhr, und nur wenn die Taktik dann investiert sein will. Nach einer Woche, wieder nur auf Dilaras Ansage: `sudo echtbot grenze 50 DILARA-HAT-JA-GESAGT` und `sudo echtbot scharf 50 DILARA-HAT-JA-GESAGT`. Ein neuer Einsatz gilt sofort: Ist die Börse offen, kauft oder verkauft der Bot gleich die Differenz.
+### Die Tage danach
+- **Die erste Order** kommt am nächsten Handelstag gegen 9:20 Uhr, und nur wenn die Taktik dann investiert sein will.
+- **Jeden Handelstag um 17:45 Uhr** kommt „Tagesmeldung, alles normal“ aufs Handy. Steht dort „WARNUNG“ oder kommt bis 18 Uhr nichts: `sudo echtbot status`.
+- **Jeden Abend** `ssh SERVER sudo echtbot pruefen`. Ganz unten muss stehen „Anderes Programm am Konto: keins“. Steht dort „JA“, handelt noch ein anderer Bot: `sudo echtbot entschaerfen`, und in der App jeden Schlüssel außer „Server“ löschen. Das Zeugnis aus dem Übungslauf kann diese Kontrolle noch nicht übernehmen, es nimmt nur das Übungskonto an.
+- **Einsatz und Not-Aus rechnen mit dem ganzen Konto,** also auch mit Aktien, die Dilara selbst gehören.
+- **Nach einer Woche,** wieder nur auf Dilaras Ansage: `sudo echtbot grenze 50 DILARA-HAT-JA-GESAGT` und `sudo echtbot scharf 50 DILARA-HAT-JA-GESAGT`. Ein neuer Einsatz gilt sofort: Ist die Börse offen, kauft oder verkauft der Bot gleich die Differenz. An diesem Tag sind also zwei Orders normal.
 
 ### Die Befehle danach
 | `sudo echtbot …` | Was passiert |
@@ -237,10 +247,17 @@ Die erste Order kommt am nächsten Handelstag gegen 9:20 Uhr, und nur wenn die T
 | `status` | nur ansehen. Nennt weder Kontostand noch Stückzahlen, darf also in den Chat |
 | `alles_verkaufen` | **Notfall.** Verkauft sofort alles, was dem Bot gehört, und lässt ihn aus. Hängt er, macht es ein eigener Prozess. Reißt dabei die Verbindung ab, läuft der Verkauf trotzdem zu Ende. Im Zweifel noch einmal aufrufen: Der zweite wartet auf den ersten und sieht dann nach. Geht auch das nicht, sagt das Skript, dass nur noch die App hilft (`notfall.md`) |
 | `stoppen` | Bot aus, die Position bleibt liegen. Sagt auch den Alarm des Wächters ab (nächster Abschnitt) |
-| `entschaerfen` | zurück auf Stufe 1. Er läuft weiter und sieht zu |
-| `aktualisieren COMMIT` | wie beim Übungs-Bot: erst daneben testen, dann umschalten, bei einem Fehler zurück. Die Stufe bleibt |
-| `entfernen` | Dienst weg, Schlüssel gelöscht, alles andere samt Journal in den Papierkorb unter `/opt/tradebot-echt` |
+| `entschaerfen` | zurück auf Stufe 1. Er läuft weiter und sieht zu. Wieder los: `scharf ZAHL DILARA-HAT-JA-GESAGT` |
+| `starten` | Stufe 1, nach `stoppen` und `alles_verkaufen` (nach dem Kill-Switch im Dashboard erst `stoppen`). Danach wieder `scharf` |
+| `meine_stuecke` | zeigt, was im Depot wem gehört |
+| `schluessel < DATEI` | neuer Schlüssel oder neue `PUSH_URL`. Vorher `stoppen` |
+| `aktualisieren COMMIT` | wie beim Übungs-Bot: erst daneben testen, dann umschalten, bei einem Fehler zurück. Die Stufe bleibt. Fällt mitten im Umschalten der Strom aus, startet der Bot nicht, `status` sagt ALARM, und aufs Handy kommt „NICHT GESTARTET“: dann denselben Befehl noch einmal |
+| `entfernen` | Dienst weg, Schlüssel gelöscht, alles andere samt Journal in den Papierkorb unter `/opt/tradebot-echt`. Gehört dem Bot noch etwas, erst `alles_verkaufen` |
 
+- **Verbindung weg, während ein Befehl läuft:** neu anmelden und `status`. `scharf`, `entschaerfen`, `stoppen`, `alles_verkaufen` und `aktualisieren` laufen von selbst zu Ende, sobald sie am Bot etwas ändern. Die anderen einfach noch einmal aufrufen, sie sagen selbst, wenn dafür erst etwas anderes nötig ist.
+- **Im Dashboard des echten Bots nur ansehen.** „Start“ nach einem Kill-Switch kauft sofort wieder, ohne dass jemand nach Dilaras Ja fragt. Das Häkchen „auch fremde/manuelle Positionen“ verkauft auch Stücke, die als Dilaras eingetragen sind. Danach den Tunnel schließen: Solange er offen ist, könnte eine fremde Webseite im selben Browser „Start“ drücken.
+- **Der Server war aus:** Nach dem Einschalten läuft der Bot in derselben Stufe weiter, auch scharf. Soll er das nicht, gleich `sudo echtbot stoppen`.
+- **Eine Meldung endet mit „Datei löschen“:** erst in der App nachsehen (Tabelle „Sperren, die nur ein Mensch löst“), dann `sudo rm /opt/tradebot-echt/bot/data/order_unklar.json`. Die Datei des Not-Aus (`equity_guard.json`) nur auf Dilaras Ansage.
 - **Was das Skript nicht sehen kann:** Vor `scharf` sucht es nach offenen Orders und nach Orders anderer Programme (`initiatedFrom`). Ein Bot auf dem Mac, der gerade nur wartet, gibt aber keine. Deshalb fragt es, ob dessen Schlüssel gelöscht ist.
 - **Lesezugang:** `status-echt` zeigt dasselbe wie `status` oben, `daten-echt` holt `data/`. Darin steht der echte Kontostand: nie ins Repo, nie in den Chat. Damit der Server beides kennt, einmal `server/nur_lesen.sh` aus `main` neben `uebungsbot.sh` legen und `lesezugang` noch einmal aufrufen.
 - **Passwort des Dashboards:** auf dem Server mit `sudo cat /etc/tradebot-echt/dashboard.env` ansehen, nie in den Chat.

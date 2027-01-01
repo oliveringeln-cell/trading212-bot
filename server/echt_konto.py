@@ -7,18 +7,20 @@ Aufruf aus dem Ordner des Bots. Die Zugangsdaten kommen über die Eingabe, sonst
     python server/echt_konto.py stuecke eintragen        < ...               Alles, was nicht dem Bot gehört, als Eigentum eines Menschen eintragen
     python server/echt_konto.py bereit START BESTAETIGT  < ...               Spricht etwas dagegen, den Bot scharf zu schalten?
     python server/echt_konto.py notverkauf               < ...               Kill-Switch, wenn der Bot selbst nicht mehr antwortet
+    python server/echt_konto.py rest                     < ...               Nach einem Notverkauf: Liegt vom ETF des Bots noch etwas da?
 
 START: wann der Bot in Stufe 1 gestartet wurde. BESTAETIGT: wann ein Mensch zuletzt bestätigt hat, dass kein anderer Bot mehr an diesem Konto
 hängt (0 = nie). Beides in Sekunden seit 1970.
 
 Nur „notverkauf“ gibt Orders. Nur „stuecke eintragen“ schreibt etwas (data/eigene_bestaende.json). Stückzahlen und Beträge stehen nie in der
 Ausgabe, sie landet in Chats. Rückgabewert: 0 = in Ordnung, 1 = nein (Grund in der Ausgabe). Dazu bei stuecke 3 = etwas ist ungeklärt, bei
-bereit 3 = nur die Frage nach dem anderen Bot ist noch offen, bei notverkauf 2 = nicht alles verkauft.
+bereit 3 = nur die Frage nach dem anderen Bot ist noch offen, bei notverkauf und rest 2 = nicht alles verkauft.
 """
 import logging
 import os
 import sys
 import threading
+import time
 from datetime import datetime
 
 from echt_status import BERLIN, BOT, DATEN, bericht, journal, lies, ohne_zahlen, stuecke_des_bots, stuecke_des_menschen, ungeklaert, wem
@@ -151,18 +153,62 @@ def bereit(client, start: float, bestaetigt: float) -> int:
     return 3
 
 
+def andere(client, start: float) -> int:
+    """Hat seit dem letzten „starten“ ein anderes Programm an diesem Konto gehandelt? Vor „scharf“ fragt das bereit(), aber nur dieses eine Mal."""
+    from app.trading212_client import _angelegt, _historie, von_mensch
+    orders = [*client.get_open_orders(), *(o for _, o, _ in _historie(client)[0])]
+    if unterwegs():                                     # sonst sähe die eigene Order, deren Nummer noch nicht feststeht, wie eine fremde aus
+        print("Anderes Programm am Konto: gerade nicht zu sagen, eine Order des Bots ist noch unterwegs. Bitte in ein paar Minuten noch einmal")
+        return 0
+    eigene = eigene_nummern()
+    fremd = [(o, _angelegt(o)) for o in orders if str(o.get("id")) not in eigene and not von_mensch(o)]
+    fremd = [(o, wann) for o, wann in fremd if not wann or wann >= start]
+    print("Anderes Programm am Konto: " + (f"JA! {beschreiben(fremd)}. Zwei Bots auf einem Konto kaufen doppelt. Sofort entschaerfen und den anderen suchen "
+                                           "(in der App: jeden Schlüssel außer „Server“ löschen)" if fremd else "keins seit dem letzten starten"))
+    return 0
+
+
+def einstellungen() -> dict:
+    """Für den Notverkauf. An einer kaputten Datei darf er nicht scheitern: Er braucht daraus nur den ETF, und der steht auch im Standard."""
+    from app.config import DEFAULT_SETTINGS, load_settings
+    try:
+        return load_settings()
+    except Exception as exc:
+        logging.getLogger("echt_konto").warning("Einstellungen nicht lesbar (%s), der Notverkauf nimmt den Standard", type(exc).__name__)
+        return dict(DEFAULT_SETTINGS)
+
+
 def notverkauf(client) -> int:
     """Derselbe Kill-Switch wie im Dashboard, nur in einem eigenen Prozess. Der Dienst muss vorher aus sein, sonst verkaufen zwei."""
     logging.basicConfig(filename=DATEN / "bot.log", encoding="utf-8", level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    logging.raiseExceptions = False                     # Platte voll: Python zeigte sonst zu jeder Zeile fürs Log einen Fehlerbericht, mit Stückzahlen darin
+    import app.notifications
     from app.bot_engine import BotEngine
-    from app.config import load_settings, load_watchlist
+    from app.config import load_watchlist
     from app.state import BotState
-    bot = BotEngine(client=client, state=BotState(), settings_getter=load_settings, watchlist_getter=load_watchlist)
+    from lauf_echt import mit_namen
+    app.notifications._push = mit_namen
+    bot = BotEngine(client=client, state=BotState(), settings_getter=einstellungen, watchlist_getter=load_watchlist)
     ergebnis = bericht(bot.kill(liquidate_all=False))
     for t in threading.enumerate():                     # die Meldung aufs Handy geht nebenher raus und braucht einen Moment
         if t is not threading.current_thread():
             t.join(timeout=12)
     return ergebnis
+
+
+def nachsehen(client) -> int:
+    """Der Notverkauf richtet sich nach dem Journal. Hier zählt nur das Depot: Liegt dort vom ETF des Bots noch etwas, das nicht als Eigentum eines
+    Menschen eingetragen ist? Ein eben ausgeführter Verkauf ist dort erst nach ein paar Sekunden zu sehen, deshalb bis zu viermal."""
+    etf, mensch, da = set(einstellungen()["etf_ticker"].values()), stuecke_des_menschen(), []
+    for versuch in range(4):
+        time.sleep(6 if versuch else 0)
+        depot = {p.ticker: (p.quantity, p.current_price) for p in client.get_portfolio()}
+        da = [tk for tk, menge in ungeklaert(depot, {}, mensch, etf).items() if tk in etf and menge > 0]
+        if not da:
+            return 0
+    print(f"NOCH OFFEN: Im Depot liegen Stücke von {', '.join(da)}, die keinem Menschen zugeordnet sind. Hat der Bot sie gekauft, fehlen sie in seinem "
+          "Journal. Dann bitte in der App verkaufen")
+    return 2
 
 
 def main() -> int:
@@ -183,8 +229,12 @@ def main() -> int:
             return stuecke(client, rest == ["eintragen"])
         if befehl == "bereit":
             return bereit(client, float(rest[0]), float(rest[1]))
+        if befehl == "andere":
+            return andere(client, float(rest[0]))
         if befehl == "notverkauf":
             return notverkauf(client)
+        if befehl == "rest":
+            return nachsehen(client)
     except Trading212ApiError as exc:
         print("Trading 212 antwortet gerade nicht so, wie es soll:", ohne_zahlen(exc)[:300])
         return 1

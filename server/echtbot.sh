@@ -13,7 +13,7 @@
 #                           einem Menschen. Das verkauft der Bot nie.
 #   scharf EINSATZ DILARA-HAT-JA-GESAGT
 #                           Stufe 2: Er handelt mit echtem Geld, höchstens mit EINSATZ Prozent des Kontos. Auch, um den Einsatz zu ändern.
-#                           Beim ersten Mal fragt es noch nach dem Bot auf dem Mac.
+#                           Nach jedem „starten“ fragt es einmal nach dem Bot auf dem Mac.
 #   entschaerfen            Zurück auf Stufe 1. Verkauft nichts.
 #   stoppen                 Dienst ausschalten. Offene Positionen bleiben, wie sie sind.
 #   alles_verkaufen         NOTFALL: verkauft sofort alles, was dem Bot gehört, und lässt ihn danach aus. Geht auch, wenn er gerade hängt.
@@ -21,7 +21,8 @@
 #   grenze ZAHL DILARA-HAT-JA-GESAGT
 #                           Der höchste erlaubte Einsatz in Prozent. In der ersten Woche 10, danach höchstens 50.
 #   aktualisieren COMMIT    Neue Fassung erst daneben testen, dann umschalten. Läuft sie nicht, zurück zur alten. Die Stufe bleibt, wie sie ist.
-#   entfernen               Dienst abmelden, Schlüssel löschen, Ordner in den Papierkorb schieben. Löscht keine Daten.
+#   entfernen               Dienst abmelden, Schlüssel löschen, Ordner in den Papierkorb schieben. Löscht keine Daten. Gehört dem Bot noch etwas,
+#                           erst nach alles_verkaufen, oder mit STUECKE-BLEIBEN-LIEGEN dahinter.
 #
 # Ab „starten“ passt der Wächter auf (waechter.py): Gibt der Bot kein Lebenszeichen mehr, kommt ein Alarm aufs Handy. „stoppen“ sagt ihn ab.
 # COMMIT muss in main stehen, und derselbe Handelscode muss vorher an 7 Tagen beim Übungs-Bot gelaufen sein.
@@ -48,6 +49,7 @@ ETC=/etc/tradebot-echt
 SCHLUESSEL=$ETC/schluessel.env          # Zugangsdaten des echten Kontos. Darf nur root lesen
 DASHBOARD=$ETC/dashboard.env            # Name und Passwort des Dashboards. Darf nur root lesen
 GRENZE=$ETC/grenze                      # höchster erlaubter Einsatz in Prozent
+UMBAU=$ETC/umbau                        # liegt nur da, während „aktualisieren“ den Ordner umstellt. Darin steht, wohin es zurückginge: COMMIT UMGEBUNG
 EINSTELLUNGEN=$ZIEL/settings.local.json
 DIENST=tradebot-echt
 WAECHTER=$DIENST-waechter               # Dienst und Zeitgeber des Wächters
@@ -64,10 +66,12 @@ ALT=/opt/tradebot/trading212-bot        # der erste Bot auf dem Server. Er läuf
 HANDELSCODE=(app run.py requirements.txt settings.json watchlist.json)      # Ändert sich davon nichts, handelt eine Fassung genau wie die andere
 TAGE=7                                  # an so vielen Tagen muss er beim Übungs-Bot gelaufen sein
 WARTEN=180                              # so viele Sekunden darf der erste Durchlauf nach einem Start brauchen
-TESTS="test_engine_paths test_swing test_haertung test_kalender test_etf_modus test_etf_befunde test_not_aus"
+TESTS="test_engine_paths test_swing test_haertung test_kalender test_etf_modus test_etf_befunde test_not_aus test_echtbot"
 JA=DILARA-HAT-JA-GESAGT
 MAC=MAC-SCHLUESSEL-GELOESCHT
 MEINE=ALLES-DAVON-GEHOERT-MIR
+LIEGT=STUECKE-BLEIBEN-LIEGEN
+OHNE_EINSTELLUNGEN="ALARM: Die Einstellungen fehlen ($EINSTELLUNGEN). Hat sie jemand gelöscht: entschaerfen legt sie neu an, dann gilt Stufe 1. Wurde das Einrichten unterbrochen: entfernen, dann einrichten COMMIT"
 APP="Jetzt hilft nur noch die App von Trading 212: erst den Schlüssel „Server“ löschen, dann dort verkaufen (gemeinsam/wissen/notfall.md)."
 if [ "${GITHUB_ACTIONS:-}" = true ]; then WARTEN=${PROBE_WARTEN:-$WARTEN}; TESTS=${PROBE_TESTS:-$TESTS}; fi      # nur für probe_echt.sh
 
@@ -82,7 +86,10 @@ helfer() {                              # $1 = Programm aus server/. Geheimes be
   als timeout --signal=KILL 900 env -C "$ZIEL" PYTHONIOENCODING=utf-8 PYTHONDONTWRITEBYTECODE=1 XDG_CACHE_HOME="/var/cache/$DIENST" \
     "$PAKETE/aktuell/bin/python" "server/$programm" "$@"
 }
-da()   { [ -f "$EINSTELLUNGEN" ] || stop "Der echte Bot ist nicht eingerichtet. Erst: einrichten COMMIT"; }
+da() {                                  # $1 = ohne: Die Einstellungen dürfen fehlen, weil der Befehl sie neu anlegt oder gerade das zeigen soll
+  [ -d "$ZIEL" ] || stop "Der echte Bot ist nicht eingerichtet. Erst: einrichten COMMIT"
+  [ -f "$EINSTELLUNGEN" ] || [ "${1:-}" = ohne ] || stop "$OHNE_EINSTELLUNGEN"
+}
 still() {                               # führt einen Befehl aus und zeigt seine Ausgabe erst danach, und nur bei einem Fehler. Ohne das
   local aus                             # schreibt git in eine abgerissene Verbindung und stirbt daran, mitten im Umschalten
   if aus=$("$@" 2>&1); then return 0; fi
@@ -126,8 +133,11 @@ ist_scharf() { grep -q '"etf_echtgeld": true' "$EINSTELLUNGEN"; }
 einsatz()    { sed -n 's/.*"etf_einsatz_pct": \([0-9]*\).*/\1/p' "$EINSTELLUNGEN"; }
 was_gilt()   { if ist_scharf; then echo "scharf mit höchstens $(einsatz) %"; else echo "Stufe 1, er handelt nicht"; fi; }
 entwaffnen() {                          # Stufe 1. Der Einsatz ist dann nur zur Ansicht
+  local zahl
   touch "$HALT" || true                 # zuerst die Marke, dann die Einstellung. „scharf“ macht es umgekehrt, so geht kein Entschärfen verloren
-  einstellungen false "$(cat "$GRENZE" 2>/dev/null || echo 10)"
+  zahl=$(cat "$GRENZE" 2>/dev/null || true)
+  [[ $zahl =~ ^[1-9][0-9]?$ ]] || zahl=10                       # leer oder weg (Platte voll, Stromausfall): Ohne Zahl schriebe das Skript selbst kaputte Einstellungen
+  einstellungen false "$zahl"
 }
 # Läuft hier „scharf“, und jemand entschärft inzwischen in einem anderen Fenster oder hält an? Das geht immer vor
 gilt_noch()  { [ ! -e "$HALT" ]; }
@@ -151,7 +161,12 @@ tage_beim_uebungsbot() {                # $1 = Handelscode, so wie git rev-parse
 
 commit_holen() {                        # $1 = Commit. Gibt seinen vollen Namen aus
   local voll code tage
-  if [ ! -d "$KLON" ]; then git clone --quiet --no-checkout "$GITHUB" "$KLON" >&2 || stop "GitHub nicht erreichbar"; fi
+  # „main“ meinte hier den Stand von damals, als dieser Klon entstand, und das wäre ein stiller Rückschritt. Das ^ heißt: die Fassung davor
+  [[ $1 =~ ^[0-9a-f]{7,40}\^?$ ]] || stop "COMMIT ist die Nummer einer Fassung, zum Beispiel 61d7541. „$1“ ist keine"
+  if [ ! -d "$KLON" ]; then             # erst daneben: Ein halber Klon (Verbindung oder Strom weg) stünde sonst für immer im Weg
+    rm -rf "$KLON.neu"
+    git clone --quiet --no-checkout "$GITHUB" "$KLON.neu" >&2 && mv "$KLON.neu" "$KLON" || stop "GitHub nicht erreichbar"
+  fi
   [ "$(git -C "$KLON" config --get remote.origin.url)" = "$GITHUB" ] || stop "$KLON holt seinen Code nicht von $GITHUB"
   git -C "$KLON" fetch --quiet --prune origin || stop "GitHub nicht erreichbar"
   voll=$(git -C "$KLON" rev-parse --verify --quiet "$1^{commit}") || stop "Commit $1 gibt es nicht"
@@ -159,6 +174,7 @@ commit_holen() {                        # $1 = Commit. Gibt seinen vollen Namen 
   git -C "$KLON" cat-file -e "$voll:server/$DIENST.service" 2>/dev/null || stop "Commit $1 ist älter als dieses Skript"
   [ -d "$UEBUNG" ] || stop "Der Übungs-Bot ist nicht eingerichtet. Ohne ihn hat diese Fassung niemand geprobt"
   code=$(git -C "$KLON" rev-parse "${HANDELSCODE[@]/#/$voll:}") || stop "In Commit $1 fehlt etwas vom Handelscode"
+  [ -z "$(uebung_git status --porcelain --untracked-files=no -- "${HANDELSCODE[@]}")" ] || stop "Beim Übungs-Bot wurde der Handelscode von Hand geändert. Dann sagen seine Tage nichts"
   tage=$(tage_beim_uebungsbot "$code") || exit 1
   [ "$tage" -ge "$TAGE" ] || stop "Mit diesem Handelscode lief der Übungs-Bot erst an $tage Tagen, nötig sind $TAGE. Erst dort: aktualisieren $1, dann abwarten"
   sag "Dieser Handelscode lief beim Übungs-Bot an $tage Tagen"
@@ -176,7 +192,7 @@ umgebung() {                            # $1 = Ordner mit requirements.txt. Gibt
   if [ ! -f "$ort/fertig" ]; then
     sag "Python-Pakete holen (Umgebung ${ort##*/})"
     # Anlegen muss sie der Bot, denn beim Installieren läuft fremder Code. Danach gehört sie root.
-    { install -d -m 2750 -o root -g "$BENUTZER" "$PAKETE" && echo "$liste" > "$ort.txt" && install -d -m 2750 -o "$BENUTZER" -g "$BENUTZER" "$ort" &&
+    { rm -rf "$ort" && install -d -m 2750 -o root -g "$BENUTZER" "$PAKETE" && echo "$liste" > "$ort.txt" && install -d -m 2750 -o "$BENUTZER" -g "$BENUTZER" "$ort" &&
       als python3.12 -m venv --clear "$ort" &&
       als "$ort/bin/python" -m pip install --quiet --disable-pip-version-check --no-cache-dir -r "$1/requirements.txt" -c "$ort.txt" >&2 &&
       chown -hR "root:$BENUTZER" "$ort" && chmod -R g-w,o= "$ort" && touch "$ort/fertig"; } ||
@@ -212,8 +228,14 @@ dienst_anmelden() {                     # die Dienst-Datei kommt immer aus der F
   install -m 644 "$ZIEL/server/$DIENST.service" "/etc/systemd/system/$DIENST.service" && systemctl daemon-reload
 }
 
+umbau_beginnt() {                       # $1 = Commit, $2 = Python-Umgebung, zu denen es zurückginge
+  echo "$1 $2" > "$UMBAU.tmp" && sync "$UMBAU.tmp" && mv "$UMBAU.tmp" "$UMBAU" && sync "$ETC" || { rm -f "$UMBAU.tmp"; return 1; }
+}
 umschalten() {                          # $1 = Commit, $2 = seine Python-Umgebung. Der Dienst muss stehen. Braucht kein Netz
-  git -C "$ZIEL" checkout --quiet --detach "$1" && ln -sfn "$2" "$PAKETE/aktuell" && dienst_anmelden
+  # Fällt hier der Strom aus, liegt alter Code neben neuem. Dann bleibt $UMBAU liegen, der Bot startet nicht (pruefe_echt.py), und das nächste
+  # „aktualisieren“ baut den Ordner neu auf. Darum --force, und darum muss ein Schloss weg, das git dabei liegen ließ
+  rm -f "$(git -C "$ZIEL" rev-parse --absolute-git-dir)/index.lock" &&
+    git -C "$ZIEL" checkout --quiet --force --detach "$1" && ln -sfn "$2" "$PAKETE/aktuell" && dienst_anmelden && sync && rm -f "$UMBAU"
 }
 
 wacht() {                               # eine Zeile vom Wächter: Bis wann ist der Alarm gestellt?
@@ -275,6 +297,7 @@ pruefen() {
   else echo "Übungs-Bot: nicht eingerichtet"; fi
   echo "Port $PORT: $(belegt && echo belegt || echo frei)"
   if [ -d "$ZIEL" ]; then status || true; else echo "Echter Bot: nicht eingerichtet"; fi
+  if [ -f "$SCHLUESSEL" ] && [ -f "$ETC/gestartet" ]; then frage_konto andere "$(cat "$ETC/gestartet")" || true; fi       # nicht im status: Der soll auch bei einem Ausfall schnell sein
 }
 
 ohne_zusatzrechte() {                   # Manche Rechner geben allem Neuen unter /opt eigene Rechte mit (ACL). Bei GitHub heißen sie: Jeder darf schreiben.
@@ -297,6 +320,7 @@ einrichten() {
   sag "Teste Fassung ${voll:0:7}"
   pakete=$(vorbereiten "$voll") || exit 1
   echo 10 > "$GRENZE"
+  rm -f "$ETC"/{gestartet,bestaetigt,erstmals-scharf,umbau}        # Reste eines „entfernen“, bei dem der Strom ausfiel. Mit ihnen fragte „scharf“ nicht nach dem Mac
   install -m 600 -o root -g root /dev/stdin "$DASHBOARD" <<<"DASHBOARD_USERNAME=echtbot
 DASHBOARD_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   git -C "$KLON" worktree add --quiet --detach "$ZIEL" "$voll"
@@ -304,6 +328,7 @@ DASHBOARD_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   ln -sfn "$pakete" "$PAKETE/aktuell"
   dienst_anmelden
   ln -sfn "$ZIEL/server/echtbot.sh" "$KURZ"
+  sync                                  # was bis hier entstand, soll auch einen Stromausfall gleich danach überstehen
   entwaffnen                            # zuletzt: Daran erkennt das Skript, dass alles da ist (siehe da)
   sag "Eingerichtet in $ZIEL. Es läuft noch nichts. Weiter mit: schluessel, dann starten. Ab jetzt genügt „sudo echtbot BEFEHL“"
 }
@@ -323,8 +348,9 @@ schluessel() {
     done
   done
   helfer echt_konto.py schluessel <<<"$angaben" || stop "Damit kommt der Bot nicht an das echte Konto (Grund darüber). Nichts eingetragen."
+  # Der alte wird überschrieben, eine Kopie wäre nur ein Risiko. Fällt zwischen den beiden Befehlen der Strom aus, bleibt eine: entfernen löscht auch sie
   install -m 600 -o root -g root /dev/stdin "$SCHLUESSEL.neu" <<<"$angaben"
-  mv "$SCHLUESSEL.neu" "$SCHLUESSEL"    # der alte wird überschrieben, eine Kopie wäre nur ein Risiko
+  mv "$SCHLUESSEL.neu" "$SCHLUESSEL"
   if sudo -u "$UEBUNG_BENUTZER" cat "$SCHLUESSEL" >/dev/null 2>&1; then
     rm -f "$SCHLUESSEL"; stop "Der Benutzer $UEBUNG_BENUTZER konnte den Schlüssel lesen. Er ist wieder gelöscht. Bitte die Rechte von $ETC ansehen."
   fi
@@ -338,7 +364,7 @@ push_da() {                             # ohne Meldungen aufs Handy merkt nieman
 }
 
 starten() {
-  da
+  da ohne
   [ -f "$SCHLUESSEL" ] || stop "Zugangsdaten fehlen. Erst: schluessel < DATEI"
   if laeuft; then stop "Der Dienst läuft schon oder versucht es gerade. Ansehen: status. Neu anfangen: erst stoppen"; fi
   if belegt; then stop "Port $PORT ist belegt, dort läuft ein anderes Programm: $(ss -Hltnp "sport = :$PORT" | grep -o 'users:.*' || true). Nichts gestartet."; fi
@@ -349,6 +375,7 @@ starten() {
   entwaffnen
   dienst_anmelden
   date +%s > "$ETC/gestartet"           # ab hier darf kein anderes Programm mehr handeln (siehe echt_konto.py bereit)
+  rm -f "$ETC/bestaetigt"               # solange er aus war, kann auf dem Mac wieder einer laufen: „scharf“ fragt neu danach
   systemctl enable --quiet "$DIENST"
   if ! hochfahren start; then
     protokoll
@@ -416,12 +443,16 @@ scharf() {
     rm -f "$EINSTELLUNGEN.vorher.tmp" || true
   fi
   still systemctl stop "$DIENST" || true
-  still hochfahren || stop "Nicht scharf geschaltet (Grund darüber). Es gilt: $(was_gilt). Der Bot läuft gerade aber auch damit nicht sauber. Ansehen: status"
-  stop "Nicht scharf geschaltet (Grund darüber). Der Bot läuft wieder. Es gilt: $(was_gilt)."
+  if still hochfahren; then
+    ist_scharf || gehoert_ihm           # in den Minuten bis hierher war er scharf und hat vielleicht schon gekauft
+    stop "Nicht scharf geschaltet (Grund darüber). Der Bot läuft wieder. Es gilt: $(was_gilt)."
+  fi
+  gehoert_ihm
+  stop "Nicht scharf geschaltet (Grund darüber). Es gilt: $(was_gilt). Der Bot läuft gerade aber auch damit nicht sauber. Ansehen: status"
 }
 
 entschaerfen() {
-  da
+  da ohne
   unaufhaltsam
   if ! still entwaffnen; then
     still systemctl disable --quiet --now "$DIENST" || true
@@ -471,6 +502,10 @@ alles_verkaufen() {
   fi
   still systemctl stop "$DIENST" || sag "ACHTUNG: Der Dienst lässt sich nicht beenden. Kaufen kann er nichts mehr"
   vergessen
+  if [ $ergebnis = 0 ]; then            # Verkauft wird nach dem Journal. Fehlt es oder ist es leer, „gehörte dem Bot nichts“. Deshalb zählt zuletzt das Depot
+    zeig frage_konto rest || ergebnis=$?
+    case $ergebnis in 0|2) ;; *) ergebnis=0; sag "ACHTUNG: Ob wirklich nichts mehr daliegt, ließ sich gerade nicht nachsehen (Grund darüber)" ;; esac
+  fi
   if [ $ergebnis = 0 ]; then sag "Erledigt. Der Bot ist aus und bleibt es. Bitte zur Sicherheit in der App nachsehen"; return; fi
   if [ $ergebnis = 2 ]; then
     stop "NICHT alles ist verkauft (siehe NOCH OFFEN). Der Bot ist aus. Bitte sofort in der App nachsehen: Liegt dort ein Verkauf, wird er ausgeführt, sobald die Börse öffnet. Liegt dort keiner, hilft nur noch die App: dort verkaufen."
@@ -488,17 +523,20 @@ grenze() {
       stop "Die erste Woche gelten höchstens 10 %. Sie begann am $(date -d "@$(cat "$ETC/erstmals-scharf")" '+%d.%m.%Y um %H:%M'). Nichts geändert."
   fi
   if ist_scharf && [ "$1" -lt "$(einsatz)" ]; then stop "Der Bot handelt gerade mit $(einsatz) %. Erst: scharf $1 $JA. Nichts geändert."; fi
-  echo "$1" > "$GRENZE"
+  echo "$1" > "$GRENZE.tmp"              # erst daneben, dann in einem Zug: Ist die Platte voll, bleibt die alte Zahl stehen
+  mv "$GRENZE.tmp" "$GRENZE"
   if ! ist_scharf; then entwaffnen; fi
   sag "Die Grenze ist jetzt $1 %. Der Einsatz selbst ändert sich erst mit: scharf ZAHL $JA"
 }
 
 status() {                              # Rückgabewert: 0 = er arbeitet, 1 = er steht oder antwortet nicht, 2 = er meldet einen Fehler
-  da
+  da ohne
   local ergebnis=0 zeilen
+  [ -f "$EINSTELLUNGEN" ] || echo "$OHNE_EINSTELLUNGEN"
   echo "Dienst: $(systemctl is-active "$DIENST" || true), startet mit dem Server: $(systemctl is-enabled "$DIENST" 2>/dev/null || true)," \
        "läuft seit $(systemctl show -p ActiveEnterTimestamp --value "$DIENST"), Neustarts: $(systemctl show -p NRestarts --value "$DIENST")"
   echo "Fassung: $(git -C "$ZIEL" log -1 --format='%h %cs %s')"
+  if [ -e "$UMBAU" ]; then echo "ALARM: Der Ordner des Bots ist nur halb umgestellt. Läuft nicht gerade ein aktualisieren, wurde es unterbrochen (Stromausfall?). So startet der Bot nicht. Neu aufbauen: aktualisieren COMMIT"; fi
   if verkauft_gerade; then echo "NOTVERKAUF: läuft gerade noch"; fi
   if antwortet_der_bot; then helfer echt_status.py status < "$DASHBOARD" || ergebnis=$?
   else helfer echt_status.py status < /dev/null || ergebnis=$?; fi
@@ -512,22 +550,34 @@ status() {                              # Rückgabewert: 0 = er arbeitet, 1 = er
 aktualisieren() {
   [ $# = 1 ] || stop "Aufruf: aktualisieren COMMIT"
   da
-  local neu alt neue_pakete alte_pakete geaendert lief=nein
+  local neu alt neue_pakete alte_pakete geaendert lief=nein unterbrochen=nein
   neu=$(commit_holen "$1") || exit 1
-  alt=$(git -C "$ZIEL" rev-parse HEAD)
-  alte_pakete=$(readlink "$PAKETE/aktuell")
-  if [ "$neu" = "$alt" ]; then sag "Diese Fassung liegt schon da (${neu:0:7})"; return; fi
-  geaendert=$(git -C "$ZIEL" status --porcelain)
-  [ -z "$geaendert" ] || stop "In $ZIEL wurden Dateien von Hand geändert. Erst klären, was das ist: $geaendert"
-  if laeuft && ! frage_bot gesund; then      # sonst wäre nachher nicht zu unterscheiden, ob es an der neuen Fassung liegt
-    stop "Der Bot meldet gerade einen Fehler oder antwortet nicht. Ansehen: status. Trotzdem aktualisieren: stoppen, aktualisieren, starten, scharf"
+  if [ -e "$UMBAU" ]; then              # Dann stimmt nichts von dem, was im Ordner liegt: keine Fassung, keine „von Hand“ geänderte Datei, kein gesunder Bot
+    unterbrochen=ja
+    read -r alt alte_pakete < "$UMBAU" || stop "$UMBAU ist nicht lesbar. Neu anfangen: entfernen, einrichten COMMIT"
+    sag "Das letzte aktualisieren wurde unterbrochen (Stromausfall?). Der Ordner des Bots wird jetzt neu aufgebaut"
+  else
+    alt=$(git -C "$ZIEL" rev-parse HEAD)
+    alte_pakete=$(readlink "$PAKETE/aktuell")
+    if [ "$neu" = "$alt" ]; then sag "Diese Fassung liegt schon da (${neu:0:7})"; return; fi
+    geaendert=$(git -C "$ZIEL" status --porcelain)
+    [ -z "$geaendert" ] || stop "In $ZIEL wurden Dateien von Hand geändert. Erst klären, was das ist: $geaendert"
+    if laeuft && ! frage_bot gesund; then    # sonst wäre nachher nicht zu unterscheiden, ob es an der neuen Fassung liegt
+      stop "Der Bot meldet gerade einen Fehler oder antwortet nicht. Ansehen: status. Trotzdem aktualisieren: stoppen, aktualisieren, starten, scharf"
+    fi
   fi
   sag "Teste ${neu:0:7} neben dem laufenden Bot"
   neue_pakete=$(vorbereiten "$neu") || exit 1
   # Bis hier lief der alte Bot ungestört weiter. Ab jetzt wird nichts mehr aus dem Netz geholt, und eine abgerissene
   # Verbindung (SSH) hält das Skript nicht mehr an. Sonst bliebe der Bot aus.
   unaufhaltsam
-  if laeuft; then lief=ja; still systemctl stop "$DIENST" || stop "Der Dienst ließ sich nicht stoppen. Es bleibt bei ${alt:0:7}."; fi
+  if [ $unterbrochen = nein ]; then     # Auf einer vollen Platte geht schon das nicht. Dann hat der laufende Bot davon nichts gemerkt
+    umbau_beginnt "$alt" "$alte_pakete" || { rm -f "$UMBAU"; stop "$UMBAU ließ sich nicht anlegen (Platte voll?). Es bleibt bei ${alt:0:7}."; }
+  fi
+  if laeuft; then
+    lief=ja
+    still systemctl stop "$DIENST" || { [ $unterbrochen = ja ] || rm -f "$UMBAU"; stop "Der Dienst ließ sich nicht stoppen. Es bleibt bei ${alt:0:7}."; }
+  fi
   if still umschalten "$neu" "$neue_pakete"; then
     if [ $lief = nein ]; then sag "Umgeschaltet auf ${neu:0:7}. Der Bot war aus und bleibt aus."; return; fi
     if still hochfahren; then sag "Läuft mit ${neu:0:7}"; status || true; return; fi
@@ -535,7 +585,8 @@ aktualisieren() {
   fi
   sag "Die neue Fassung läuft nicht sauber. Zurück zu ${alt:0:7}"
   still systemctl stop "$DIENST" || true
-  still umschalten "$alt" "$alte_pakete" || stop "Auch das Zurückschalten ging nicht (Grund darüber). Der Bot ist aus."
+  umbau_beginnt "$alt" "$alte_pakete" || true           # geht das nicht, trotzdem zurück
+  still umschalten "$alt" "$alte_pakete" || { gehoert_ihm; stop "Auch das Zurückschalten ging nicht (Grund darüber). Der Bot ist aus."; }
   if [ $lief = nein ]; then stop "Zurückgenommen. Der Bot war aus und bleibt aus."; fi
   still hochfahren || stop "Zurückgenommen, aber auch die alte Fassung läuft nicht (Grund darüber oder im status). Liegt es am Netz oder an Trading 212, versucht der Dienst es weiter."
   stop "Zurückgenommen. Es läuft wieder ${alt:0:7}."
@@ -543,8 +594,13 @@ aktualisieren() {
 
 entfernen() {
   [ -d "$ZIEL" ] || stop "Der echte Bot ist nicht eingerichtet."
+  if [ -e "$ZIEL/data/journal.db" ] && [ "${1:-}" != "$LIEGT" ]; then       # danach gibt es kein alles_verkaufen mehr
+    local titel
+    titel=$(helfer echt_status.py gehoert) || titel="unbekannt, das Journal ist nicht lesbar"
+    [ -z "$titel" ] || stop "Dem Bot gehört noch etwas in $titel. Erst: alles_verkaufen. Soll es liegen bleiben (verkaufen geht dann nur noch in der App): entfernen $LIEGT. Nichts geändert"
+  fi
   stoppen
-  rm -f "/etc/systemd/system/$DIENST.service" "$KURZ" "$SCHLUESSEL"
+  rm -f "/etc/systemd/system/$DIENST.service" "$KURZ" "$SCHLUESSEL" "$SCHLUESSEL.neu"
   systemctl disable --quiet --now "$WAECHTER.timer" 2>/dev/null || true     # den Alarm hat „stoppen“ schon abgesagt
   rm -rf "/etc/systemd/system/$WAECHTER.service" "/etc/systemd/system/$WAECHTER.timer" "/var/lib/$WAECHTER"
   systemctl daemon-reload
@@ -560,6 +616,8 @@ shift || true
 case "$befehl" in
   status)                                       trap - ERR; status ;;      # sein Rückgabewert ist ein Ergebnis und kein Absturz
   pruefen|entschaerfen|stoppen|alles_verkaufen) "$befehl" ;;
+  alles-verkaufen|allesverkaufen|notverkauf)    alles_verkaufen ;;         # im Notfall vertippt man sich
   einrichten|schluessel|starten|meine_stuecke|scharf|grenze|aktualisieren|entfernen) allein; "$befehl" "$@" ;;
-  *) sed -n '2,/^set /p' "$SKRIPT" | sed '$d; s/^# \{0,1\}//' ;;
+  hilfe) sed -n '2,/^set /p' "$SKRIPT" | sed '$d; s/^# \{0,1\}//' ;;
+  *) stop "Den Befehl „$befehl“ gibt es nicht. NICHTS getan. Im Notfall: sudo echtbot alles_verkaufen. Alle Befehle zeigt: sudo echtbot" ;;
 esac

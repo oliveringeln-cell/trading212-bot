@@ -11,7 +11,7 @@ Stand: 2026-12-30 · Vorschlag von Olivers COS, **nicht entschieden** · Entsche
 | Messlatte bestätigen oder ändern (drei Fragen in `uebungslauf.md`) | Dilara | offen |
 | PR #43, #49 und #52 auf `main` | Dilaras Claude liest, Dilara sagt Ja | #43 liegt fertig da |
 | Skript für den echten Bot auf dem Server (`server/echtbot.sh`). `server/uebungsbot.sh` nimmt mit Absicht nur das Übungskonto an | Olivers Claude baut, Dilaras Claude prüft | gebaut und bei GitHub geprobt (2027-01-01, Zweig `oliver/echtbot`). Fehlt: Prüfung und Dilaras Ja |
-| Festlegen, mit welcher Fassung es losgeht. Das Skript nimmt nur Handelscode, der mindestens 7 Tage beim Übungs-Bot lief, und dort läuft `61d7541`. Kommt vorher noch eine Änderung daran auf `main`, muss der Übungs-Bot erst umsteigen. Ob der Übungslauf dann von vorn zählt, ist Frage 3 in `uebungslauf.md` | Dilara und Oliver | offen |
+| Festlegen, mit welcher Fassung es losgeht. Das Skript nimmt nur Handelscode, der mindestens 7 Tage beim Übungs-Bot lief, und welche dort gerade läuft, steht in `../stand.md`. Kommt vorher noch eine Änderung daran auf `main`, muss der Übungs-Bot erst umsteigen. Ob der Übungslauf dann von vorn zählt, ist Frage 3 in `uebungslauf.md` | Dilara und Oliver | offen |
 | Einmal messen, ob Trading 212 bei offenen Orders sagt, wer sie aufgegeben hat. Fehlt das, könnte der Bot eine Order von Dilara für seine halten | im Übungskonto, eine Minute in der App | offen |
 | Meldungen aufs Handy (steckt in #43, aus). Bei echtem Geld sollte niemand erst auf dem Server nachsehen müssen | Dilara und Oliver, je eine App | offen |
 | Alarm aufs Handy, wenn Bot, Server oder Netz ganz ausfallen (`server/waechter.py`, `../wissen/betrieb.md`, „Wächter“). Vorher im Januar am Übungs-Bot ausprobieren | Olivers Claude baut, Dilaras Claude prüft, Oliver schaltet ihn ein | gebaut und bei GitHub geprobt (2027-01-01, Zweig `oliver/waechter`). Fehlt: Prüfung, dieselbe App wie in der Zeile darüber und ein echter Alarm am Übungs-Bot, der auf beiden Handys klingelt (iPhones bekommen zurzeit nicht jede Meldung, `../wissen/betrieb.md`, „Wächter“) |
@@ -29,7 +29,7 @@ Am besten an einem Abend nach 17:30 Uhr oder am Wochenende, dann handelt niemand
 
 ## Danach
 - **Erste Woche mit 10 % Einsatz,** erst dann 50 %. Kosten und Tempo im echten Konto kennt noch niemand.
-- Jeden Abend dieselbe Kontrolle wie im Übungslauf. Dafür braucht das Zeugnis einen zweiten Schlüssel, der nur lesen darf. Beim Anlegen lässt sich das auswählen.
+- Jeden Abend dieselbe Kontrolle wie im Übungslauf. Dafür braucht das Zeugnis einen zweiten Schlüssel, der nur lesen darf (beim Anlegen auswählen), und es muss das echte Konto erst noch annehmen: `sim/uebung` fragt bisher nur das Übungskonto. Bis dahin sagt `sudo echtbot pruefen`, ob ein anderes Programm am Konto handelt, und ein Mensch vergleicht die Orders in der App mit dem Journal in `status`.
 - Der Übungs-Bot bleibt an. Neue Fassungen laufen zuerst bei ihm, frühestens eine Woche später im echten Konto.
 
 ## Was man wissen muss

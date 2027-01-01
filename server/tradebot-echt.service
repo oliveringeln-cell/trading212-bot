@@ -19,7 +19,7 @@ Environment=PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8 XDG_CACHE_HOME=/var/cache/
 CacheDirectory=tradebot-echt
 CacheDirectoryMode=0700
 ExecStartPre=/opt/tradebot-echt/pakete/aktuell/bin/python server/pruefe_echt.py
-ExecStart=/opt/tradebot-echt/pakete/aktuell/bin/python run.py
+ExecStart=/opt/tradebot-echt/pakete/aktuell/bin/python server/lauf_echt.py
 
 # Nach jedem Ende neu starten: erst nach 15 s, bei Dauerfehlern in immer größeren Abständen bis 10 Minuten.
 Restart=always
@@ -38,7 +38,10 @@ ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
 UMask=0077
+# Stürzt er hart ab, hebt Ubuntu trotz LimitCORE=0 ein Abbild seines Speichers auf (/var/crash oder /var/lib/systemd/coredump), und darin stünde
+# der Schlüssel. Mit diesem Filter steht im Abbild nur noch, wo er abgestürzt ist.
 LimitCORE=0
+CoredumpFilter=elf-headers
 MemoryMax=1200M
 
 [Install]
