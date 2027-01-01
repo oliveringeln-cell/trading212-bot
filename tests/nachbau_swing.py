@@ -615,7 +615,8 @@ def hand_verkauf(t, menge, vom_bot=False):
          "createdAt": n.iso(), "limitPrice": None, "stopPrice": None, "_mensch": True, "_vom_bot": vom_bot}
     b.orders.append(o)
     for i in range(S.teile.choice([1, 2, 3]) if S.teile else 1, 0, -1):
-        b.fuelle(o, menge - o["filledQuantity"] if i == 1 else round(menge / 3, 2))
+        offen = menge - o["filledQuantity"]
+        b.fuelle(o, offen if i == 1 else min(round(menge / 3, 2), offen))    # min: ein Rest von 0.016 in drei Teilen zu 0.01 waere mehr, als da ist
 
 
 # ---------------------------------------------------------------- Ereignisse
@@ -885,6 +886,11 @@ def pruefen_nach_kill():
             verstoss("I6r", f"nach dem Kill-Switch liegen noch {b.besitz[t]['bot']:g} Stueck {t}, die Antwort nennt sie nicht: {fehler[:150]}")
 
 
+def kauf_laeuft():
+    """Kauft der Bot gerade? Dann liegt ein Teil schon im Depot, ins Journal kommt er erst, wenn die Order fertig ist und der Bot nachgesehen hat."""
+    return any(o["quantity"] > 0 and not o.get("_mensch") and (o in S.b.offen() or Uhr.mono - o.get("_fertig", -1e9) < 30) for o in S.b.orders)
+
+
 def pruefen():
     b = S.b
     offen = [dict(x) for x in S.e.journal.get_all_open_trades()]
@@ -950,8 +956,8 @@ def lebendig():
         sperre = (S.ordner / "order_unklar.json").read_text(encoding="utf-8")[:200] if (S.ordner / "order_unklar.json").exists() else ""
         verstoss("I9", f"Bot kauft {t} trotz Signal nicht: {grund} {sperre} Status {S.e.state.status} last_error {S.e.state.last_error}")
         return
-    if not geschuetzt(t) and b.besitz[t]["mensch"] > -1e-6:    # sonst hat ein Mensch mit dem Rest von frueher (siehe rest) ein paar Tausendstel des Bots mitverkauft
-        verstoss("I9", f"neuer Kauf {t} ohne Stop")            # Der Stop ueber die ganze Menge klappt dann nicht, der Bot meldet es und verkauft selbst unter dem Stop
+    if not geschuetzt(t):
+        verstoss("I9", f"neuer Kauf {t} ohne Stop")
     b.kurs_setzen(t, stop_von(t) * 1.001)
     WELT.schlafen(400)
     if b.besitz[t]["bot"] > rest(t) or any(x["ticker"] == t for x in S.e.journal.get_all_open_trades()):
@@ -1010,6 +1016,10 @@ def lauf(sz, mit_spur=False):
             freigabe()
             eigene_schreiben()
             WELT.schlafen(900)
+        for _ in range(60):                                     # hoechstens fuenf Minuten, so lange dauert kein Kauf
+            if not kauf_laeuft():
+                break
+            WELT.schlafen(5)
         pruefen()
         S.event = 102
         lebendig()
