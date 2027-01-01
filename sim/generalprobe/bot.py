@@ -51,20 +51,35 @@ def keine_popups() -> None:
     app.notifications.platform = types.SimpleNamespace(system=lambda: "Generalprobe")
 
 
-def verstelle_uhr(versatz: float) -> None:
-    """Ersetzt in den Modulen des Bots die Uhr. Pausen und Zeitmessungen bleiben echt."""
+def verstelle_uhr(versatz: float, datei: str = "") -> None:
+    """Ersetzt in den Modulen des Bots die Uhr. Pausen und Zeitmessungen bleiben echt.
+    Steht in der Datei (PROBE_UHR) später eine andere Zahl, gilt ab dann die: So kommt der nächste Tag, ohne dass der Bot neu startet."""
+    stand = [versatz]
+
+    def nachsehen():
+        while True:
+            try:
+                with open(datei, encoding="ascii") as f:
+                    stand[0] = float(f.read())
+            except (OSError, ValueError):                     # die Regie schreibt gerade
+                pass
+            _zeit.sleep(0.5)
+
+    if datei:
+        threading.Thread(target=nachsehen, name="uhr", daemon=True).start()
+
     class Zeit:
         def __getattr__(self, name):
             return getattr(_zeit, name)
 
         @staticmethod
         def time():
-            return _zeit.time() + versatz
+            return _zeit.time() + stand[0]
 
     class Datum(_dt.datetime):
         @classmethod
         def now(cls, tz=None):
-            return _dt.datetime.fromtimestamp(_zeit.time() + versatz, tz)
+            return _dt.datetime.fromtimestamp(_zeit.time() + stand[0], tz)
 
     ersatz = Zeit()
     for name, modul in list(sys.modules.items()):
@@ -90,5 +105,5 @@ if __name__ == "__main__":      # Der Kursabruf startet eigene Prozesse, die die
     keine_popups()
     versatz = float(os.environ.get("PROBE_VERSATZ") or 0.0)
     if versatz:
-        verstelle_uhr(versatz)
+        verstelle_uhr(versatz, os.environ.get("PROBE_UHR", ""))
     runpy.run_path("run.py", run_name="__main__")

@@ -1,6 +1,6 @@
 # Generalprobe: das echte Programm gegen ein nachgebautes Trading 212
 
-Stand: 2026-12-31 · Oliver · Code: `sim/generalprobe/` · Tests: `tests/test_generalprobe.py` (Nachbau), `tests/test_generalprobe_regie.py` (Regie)
+Stand: 2027-01-01 · Oliver · Code: `sim/generalprobe/` · Tests: `tests/test_generalprobe.py` (Nachbau), `tests/test_generalprobe_regie.py` (Regie)
 
 **Kurz:** Die Probe startet den Bot so, wie er auf dem Server läuft, und spielt ihm in echter Zeit Handelstage mit Störungen vor. Sie braucht kein Konto und keinen Schlüssel. Trading 212 ist dabei gesperrt, statt dessen antwortet ein Server auf dem eigenen Rechner. Vor jedem neuen Stand für das Übungskonto oder den Server einmal laufen lassen, dazu vor jedem Update auf dem Server die Umstiegsprobe.
 
@@ -12,8 +12,8 @@ Die Zufallstests (`tests/nachbau_etf.py`) spielen Tausende Handelstage in Sekund
 python -m sim.generalprobe --stand origin/main --plan kurz                rund 55 Minuten, zu jeder Tageszeit
 python -m sim.generalprobe --stand origin/main --plan tag --ab 08:50      ein Handelstag in echter Zeit, 9 bis 14 Uhr
 
-python -m sim.generalprobe --plan umstieg --von ALT --stand NEU                    rund 8 Minuten: ein Update, während der Bot Stücke hält
-python -m sim.generalprobe --plan umstieg --von ALT --stand NEU --daten ORDNER     rund 5 Minuten: Kommt die neue Fassung mit den echten Daten zurecht?
+python -m sim.generalprobe --plan umstieg --von ALT --stand NEU                    rund 14 Minuten: ein Update, während der Bot Stücke hält
+python -m sim.generalprobe --plan umstieg --von ALT --stand NEU --daten ORDNER     rund 9 Minuten: Kommt die neue Fassung mit den echten Daten zurecht?
 ```
 **Vor einem Update auf dem Server beide Umstiegsläufe machen, den langen ohne `--daten` und den kurzen mit.** Im kurzen handelt der Bot nicht, alles rund um Kauf und Verkauf zeigt nur der lange. Grün zählt nur, wenn im Ergebnis nicht „Nicht geprüft“ steht.
 
@@ -22,7 +22,7 @@ Auf dem Mac nicht aus dem Ordner starten, in dem der echte Bot läuft, sondern a
 | Angabe | Bedeutung |
 |---|---|
 | `--stand` | der Commit oder Branch, der geprüft wird. Er kommt in einen eigenen Ordner, der eigene Arbeitsordner bleibt, wie er ist. Er muss den ETF-Modus kennen: `main` erst nach dem Merge von PR #43, bis dahin `origin/oliver/uebungsbot-stand` |
-| `--plan kurz` | bis zu drei Handelstage. Die Uhr des Bots wird verstellt: Er glaubt, es sei 10:02 Uhr an einem der letzten 15 Handelstage. Die Regie nimmt die letzten drei, an denen die Taktik kaufen wollte. Die Kurse sind die heutigen |
+| `--plan kurz` | bis zu drei Handelstage. Die Uhr des Bots wird verstellt: Er glaubt, es sei 10:02 Uhr an einem der letzten 15 Handelstage. Die Regie nimmt die letzten drei, an denen die Taktik kaufen wollte. Waren es weniger, spielt sie mit der Ersatztaktik `halten_nasdaq` (siehe Grenzen). Die Kurse sind die heutigen |
 | `--plan tag` | ein Handelstag in echter Zeit. Geht nur an einem Handelstag und nur vor 9:10 Uhr los. Mit `--bis-abend` läuft er bis 17:40 statt bis 14:10 Uhr |
 | `--plan umstieg` | ein Update wie auf dem Server: neue Fassung, zurück auf die alte, wieder vor. `--von` ist der Stand, der bisher läuft, `--stand` der neue. Siehe unten |
 | `--daten` | nur bei `umstieg`: ein Ordner mit einer Kopie von `data/` des echten Übungs-Bots. Mit ihr und der echten Uhrzeit geht es los. Das nachgebaute Konto bekommt denselben Bestand und genauso viel Geld. Die Kopie selbst bleibt, wie sie ist |
@@ -32,7 +32,7 @@ Auf dem Mac nicht aus dem Ordner starten, in dem der echte Bot läuft, sondern a
 | `--bar` | Startgeld im nachgebauten Konto, sonst 1.000 € |
 | `--ziel` | Ordner für das Ergebnis, sonst `data/generalprobe/<Zeit>/` |
 
-Im Ordner liegt danach `bericht.md`, daneben der Ordner des Bots mit Log und Journal. Exit-Code 0 = alles in Ordnung, 1 = Fehler gefunden, 2 = nicht spielbar, weil die Taktik gerade nicht kaufen will.
+Im Ordner liegt danach `bericht.md`, daneben der Ordner des Bots mit Log und Journal. Exit-Code 0 = alles in Ordnung, 1 = Fehler gefunden, 2 = nicht spielbar, weil die Taktik gerade nicht kaufen will und die Ersatztaktik nicht geht.
 
 ## Was sie prüft
 | Baustein | Erwartet wird |
@@ -86,29 +86,37 @@ Ein Prüf-Agent hat ihr am 2026-12-29 absichtlich kaputte Bots vorgesetzt. Mehre
 
 ## Umstieg vom alten auf den neuen Stand (ETF-Modus)
 So läuft ein Update auf dem Server ab: Der Bot hält Stücke, wird sauber beendet, bekommt den neuen Code in denselben Ordner und startet wieder. Läuft die neue Fassung nicht, holt das Skript auf dem Server von selbst die alte zurück. Genau das spielt `--plan umstieg` durch:
-1. Der alte Stand kauft. Dann neue Fassung, zurück auf die alte, wieder vor.
-2. Der Einsatz sinkt auf 10 %, am nächsten Handelstag verkauft die neue Fassung genau einmal. So beginnt auch der Übungslauf am 2027-01-04. Danach noch einmal zurück und vor.
+1. Der alte Stand kauft. Dann neue Fassung (vier Minuten lang beobachtet), zurück auf die alte, wieder vor.
+2. Nächster Handelstag, der Einsatz sinkt auf 10 %: Die neue Fassung verkauft genau einmal. Danach noch einmal zurück und vor.
 3. Kill-Switch, dann beide Fassungen: Der Bot muss aus bleiben.
+4. Nächster Handelstag, der Einsatz steigt auf 50 %, jemand drückt auf Start: Die neue Fassung kauft genau einmal. Kennt sie `halten_nasdaq`, gilt an diesem Tag diese Taktik, wie im Fahrplan „Halten“.
+5. **Der nächste echte Handelstag, vorab durchgespielt**, mit 10 % Einsatz und den Schlusskursen von jetzt. Das geht nur, wenn diese Kurse schon feststehen: ab 22:15 Uhr, nachts, früh vor 9 Uhr und am Wochenende. Sonst steht ein Hinweis im Bericht. Steht er auch am Wochenende da, fehlt bei Yahoo ein Tag. Danach sieht die Regie noch gut eine Minute zu: Auch nach „alles verkaufen“ muss der Bot weiterlaufen.
 
-Nach jedem Wechsel muss alles sein wie vorher: Journal, Bestand, Ziel, Einstellungen, Höchststand für den Not-Aus. Keine Order, keine Kaufsperre, kein Fehler im Log. Nach dem Senken des Einsatzes darf auch das Ziel nicht größer sein als der neue Einsatz.
+Vor den Schritten 2 und 5 startet der Bot nicht neu, nur seine Uhr springt weiter. So läuft es auch auf dem Server: Der Fahrplan stellt um, während der Bot läuft.
 
-Mit `--daten` fängt die Probe mit einer Kopie der echten Daten und der echten Uhrzeit an und spielt nur Schritt 1. Abends und am Wochenende handelt der Bot nicht, also fällt dort nur auf, was die neue Fassung mit den Daten falsch macht.
+Nach jedem Wechsel muss alles sein wie vorher: Journal, Bestand, Ziel, Einstellungen, Not-Aus. Keine Order, keine Kaufsperre, kein Fehler im Log. Der Höchststand für den Not-Aus darf steigen, aber nie über das hinaus, was im Konto ist. Das Ziel für jeden neuen Tag rechnet die Regie selbst nach, mit der Taktik-Datei der neuen Fassung. Kommt die alte Fassung auf ein anderes Ziel, steht das als Hinweis im Bericht: Entweder wurde die Taktik mit Absicht geändert, oder in der Formel steckt ein Fehler. Am Ende müssen die Preise im Journal die sein, zu denen das Konto gehandelt hat.
+
+Mit `--daten` fängt die Probe mit einer Kopie der echten Daten und der echten Uhrzeit an und spielt nur Schritt 1. Abends und am Wochenende handelt der Bot nicht, also fällt dort nur auf, was die neue Fassung mit den Daten falsch macht. Dazu fragt sie das Prüfprogramm `server/uebung_status.py`, nach dem auch der Server entscheidet, ob die neue Fassung bleibt.
 
 | Datum | von → auf | Ergebnis |
 |---|---|---|
 | 2026-12-31 | `61d7541` (läuft auf dem Server) → `12eb7fc` (alle offenen PRs zusammen: #49, #52, #54, #58, #61 und die ohne Bot-Code) | **alles in Ordnung**, 62 Prüfungen, 8 Minuten |
 | 2026-12-31 | dasselbe, mit einer Kopie der Daten vom Server (Stand 2026-12-30, 17:09 Uhr) | **alles in Ordnung**, 24 Prüfungen, 5 Minuten |
 | 2026-12-31 | `61d7541` → `f21105e` (dazu #66, #68 und der zweite Fahrplan in #52), schon mit den Verbesserungen nach der Prüfung | **alles in Ordnung**, zweimal lang mit je 63 Prüfungen, einmal mit den Daten vom Server mit 24 |
+| 2026-12-31 | dasselbe mit den Schritten 2 bis 5 von oben | **alles in Ordnung**: lang 81 Prüfungen in 14 Minuten, mit den Daten vom Server 29 in 9 Minuten. **Montag, 2027-01-04, vorab gespielt:** Die Taktik will 0 %, der Bot verkauft alles mit einer einzigen Order |
+| 2027-01-01 | `61d7541` → `837ce0e` (dazu #63, #67 und #69) | **alles in Ordnung**, 81 Prüfungen |
+| 2027-01-01 | `f21105e` → `837ce0e` mit der Ersatztaktik, so als wollte die eigentliche seit Wochen nichts halten | **alles in Ordnung**, 81 Prüfungen. `--plan kurz` geht damit auch: 72 Prüfungen, alles in Ordnung |
+| 2027-01-01 | `61d7541` → `e4bf1f8`, jetzt ohne Neustart zwischen den Tagen und mit einem Tag „Halten“ | **alles in Ordnung**, 79 Prüfungen in 16 Minuten. Mit der Ersatztaktik (`f21105e` → `e4bf1f8`) 79 Prüfungen, mit den Daten vom Server 29 in 7 Minuten, alle in Ordnung |
 
-Ein Prüf-Agent hat der Umstiegsprobe am 2026-12-31 fünfzehn absichtlich kaputte Fassungen vorgesetzt:
+Ein Prüf-Agent hat der Umstiegsprobe am 2026-12-31 fünfzehn absichtlich kaputte Fassungen vorgesetzt. Vier davon merkte sie nicht (kauft nie wieder, bucht den Verkauf zum halben Kurs, bleibt nach drei Minuten stehen, Prüfprogramm des Servers kaputt), eine fünfte nur durch Zufall (rechnet mit dem alten Einsatz weiter). Danach kamen die Schritte 2 bis 5 dazu. Jetzt fällt jede auf, aber nur mit beiden Läufen:
 
 | Was kaputt ist | langer Lauf | kurzer Lauf |
 |---|---|---|
-| anderes Journal, Stückzahl gerundet, Höchststand vergessen, Kaufsperre angelegt | gemerkt | gemerkt |
-| handelt auch nachts und am Wochenende | spielt nur tagsüber | gemerkt |
-| kauft nach dem Neustart noch einmal, startet nach dem Kill-Switch wieder, verkauft zu viel, Zustandsdatei für die alte Fassung unlesbar, Höchststand steigt mit jedem Start | gemerkt | nicht gemerkt |
-| rechnet mit dem alten Einsatz weiter | gemerkt (seit der Prüfung) | nicht gemerkt |
-| kauft nie wieder, bucht den Verkauf zum halben Kurs, bleibt nach drei Minuten stehen | nicht gemerkt | nicht gemerkt |
+| anderes Journal, Stückzahl gerundet, Höchststand für den Not-Aus vergessen oder zu hoch, Kaufsperre angelegt, bleibt nach drei Minuten stehen | gemerkt | gemerkt |
+| kauft nach dem Neustart noch einmal, kauft nie wieder, verkauft zu viel, rechnet mit dem alten Einsatz weiter, bucht den Verkauf zum halben Kurs, startet nach dem Kill-Switch wieder, Zustandsdatei für die alte Fassung unlesbar | gemerkt | nicht gemerkt, dort handelt der Bot nicht |
+| liest Einsatz und Taktik nur beim Start, plant nur einmal je Start, stolpert nach „alles verkaufen“, sperrt „Halten“ am Übungskonto (vier weitere vom 2027-01-01) | gemerkt, seit der Bot zwischen den Tagen durchläuft | nicht gemerkt |
+| handelt auch nachts und am Wochenende | nicht gemerkt, er spielt nur tagsüber | gemerkt |
+| das Prüfprogramm des Servers sagt immer „läuft nicht“, das Update käme nie durch | nicht gemerkt, er fragt es nicht | gemerkt |
 
 Außerdem schlug der lange Lauf manchmal bei einem gesunden Bot an: Der hatte schon verkauft, bevor die Regie den Anteil von vorher gelesen hatte. Auch das ist behoben.
 
@@ -130,7 +138,8 @@ Grenzen: Windows statt Mac, je Start nur zweieinhalb Minuten, nachgebautes Tradi
 
 ## Grenzen
 - Das nachgebaute Trading 212 antwortet so, wie wir die Schnittstelle gemessen haben (`architektur.md`). Verhält sich die echte anders, merkt es die Probe nicht. Das zeigt erst das Übungskonto.
-- Sie spielt nur, wenn die Taktik kaufen will. Liegt der Nasdaq längere Zeit unter allen Durchschnitten, meldet sie „nicht spielbar“. Findet sie weniger als drei passende Tage, steht im Bericht, was nicht geprüft ist.
+- Ohne Kauf gibt es nichts zu prüfen. Will die Taktik an weniger als drei der letzten 15 Handelstage kaufen, etwa weil der Nasdaq seit Wochen unter allen Durchschnitten liegt, spielt die Probe mit der Ersatztaktik `halten_nasdaq` und sagt es am Anfang. Der nächste echte Handelstag läuft trotzdem mit der eigentlichen. Lässt er sich gerade nicht vorspielen, steht „Nicht geprüft“ im Ergebnis, denn dann kam die eigentliche nie dran. Abends ab 22:15 Uhr noch einmal. Kennt eine der Fassungen die Ersatztaktik nicht (sie kommt mit PR #54), meldet die Probe „nicht spielbar“ oder schreibt dazu, was nicht geprüft ist.
+- Weiter als 15 Handelstage zurück geht es nicht: Der Bot prüft den Kurs am letzten Schluss und fragt dafür nur einen Monat ab.
 - Die Sperre von Trading 212 gilt für das Programm selbst, nicht für die kleinen Prozesse, die Kurse abrufen. Die fragen nur Yahoo und bekommen weder die Adresse noch einen Schlüssel.
 - Depot und Historie zeigen eine Ausführung hier nach 2 und 4 Sekunden. Im Übungskonto waren es bei der ersten Order höchstens 3 und 4 Sekunden (2026-12-30).
 - Nur der ETF-Modus. Der Swing-Modus hat dafür den Replay (`replay.md`).
