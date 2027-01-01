@@ -89,6 +89,7 @@ allein() {                              # nie zwei Befehle zugleich, die etwas �
   flock -n 9 || stop "Gerade läuft schon ein anderer Befehl von echtbot.sh. Bitte warten, bis er fertig ist."
 }
 
+vergessen() { systemctl reset-failed "$DIENST" 2>/dev/null || true; }       # Ließ er sich nur gewaltsam beenden, stünde im status sonst „failed“
 belegt() { [ -n "$(ss -Hltn "sport = :$PORT")" ]; }                         # lauscht auf dem Port schon jemand?
 antwortet_der_bot() {                   # Lauscht auf dem Port wirklich der Bot? Sonst bekäme ein fremdes Programm sein Passwort
   local pid
@@ -193,7 +194,7 @@ umschalten() {                          # $1 = Commit, $2 = seine Python-Umgebun
 
 hochfahren() {                          # startet und wartet auf einen Durchlauf ohne Fehler. $1 = start: drückt dabei einmal den Knopf „Start“
   local ende knopf=${1:-}
-  systemctl reset-failed "$DIENST" 2>/dev/null || true
+  vergessen
   systemctl is-enabled --quiet "$DIENST" || { echo "Der Dienst ist ausgeschaltet (in einem zweiten Fenster?). Dann bleibt er aus"; return 1; }
   systemctl start "$DIENST" || return 1
   ende=$((SECONDS + WARTEN))
@@ -381,6 +382,7 @@ stoppen() {                             # der Bot wartet dabei bis zu 50 s auf e
   if [ -f "$EINSTELLUNGEN" ]; then still entwaffnen || sag "ACHTUNG: Die Einstellung ließ sich nicht ändern (Platte voll?). Beim nächsten Start wäre er noch scharf"; fi
   systemctl disable --quiet --now "$DIENST" 2>/dev/null || true
   if laeuft; then stop "Der Dienst lässt sich nicht beenden. $APP"; fi
+  vergessen
   sag "Der echte Bot ist aus und bleibt es auch nach einem Neustart des Servers. Beim nächsten Start handelt er erst wieder nach „scharf“"
   if [ -f "$EINSTELLUNGEN" ]; then gehoert_ihm; fi
 }
@@ -401,6 +403,7 @@ alles_verkaufen() {
     ergebnis=0; frage_konto notverkauf || ergebnis=$?
   fi
   still systemctl stop "$DIENST" || sag "ACHTUNG: Der Dienst lässt sich nicht beenden. Kaufen kann er nichts mehr"
+  vergessen
   if [ $ergebnis = 0 ]; then sag "Erledigt. Der Bot ist aus und bleibt es. Bitte zur Sicherheit in der App nachsehen"; return; fi
   if [ $ergebnis = 2 ]; then
     stop "NICHT alles ist verkauft (siehe NOCH OFFEN). Der Bot ist aus. Bitte sofort in der App nachsehen: Liegt dort ein Verkauf, wird er ausgeführt, sobald die Börse öffnet. Liegt dort keiner, hilft nur noch die App: dort verkaufen."
@@ -440,12 +443,13 @@ status() {                              # Rückgabewert: 0 = er arbeitet, 1 = er
 aktualisieren() {
   [ $# = 1 ] || stop "Aufruf: aktualisieren COMMIT"
   da
-  local neu alt neue_pakete alte_pakete lief=nein
+  local neu alt neue_pakete alte_pakete geaendert lief=nein
   neu=$(commit_holen "$1") || exit 1
   alt=$(git -C "$ZIEL" rev-parse HEAD)
   alte_pakete=$(readlink "$PAKETE/aktuell")
   if [ "$neu" = "$alt" ]; then sag "Diese Fassung liegt schon da (${neu:0:7})"; return; fi
-  [ -z "$(git -C "$ZIEL" status --porcelain)" ] || stop "In $ZIEL wurden Dateien von Hand geändert. Erst ansehen: git status"
+  geaendert=$(git -C "$ZIEL" status --porcelain)
+  [ -z "$geaendert" ] || stop "In $ZIEL wurden Dateien von Hand geändert. Erst klären, was das ist: $geaendert"
   if laeuft && ! frage_bot gesund; then      # sonst wäre nachher nicht zu unterscheiden, ob es an der neuen Fassung liegt
     stop "Der Bot meldet gerade einen Fehler oder antwortet nicht. Ansehen: status. Trotzdem aktualisieren: stoppen, aktualisieren, starten, scharf"
   fi

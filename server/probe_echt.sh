@@ -4,6 +4,7 @@
 # gelöscht. Kein echter Schlüssel, kein echtes Konto: demo.trading212.com und live.trading212.com zeigen hier auf den Nachbau aus den Tests.
 #
 #   bash server/probe_echt.sh            alle Fälle
+#   bash server/probe_echt.sh NAME ...   nur diese Fälle, zum Nacharbeiten
 #   bash server/probe_echt.sh fehler     nimmt dem Skript eine Kontrolle nach der anderen weg und zeigt, dass die Probe jede vermisst
 #   bash server/probe_echt.sh fall NAME  ein einzelner Fall. Der Server muss schon nachgestellt sein
 #
@@ -95,7 +96,7 @@ aufbauen() {
   fassung_bauen() { git add -A; git commit --quiet -m "$1"; git rev-parse HEAD; }
   von_start() { git checkout --quiet "$start" -- .; }                              # jede Fassung ändert nur eine Sache
   sed -i 's/"poll_interval_seconds": 60/"poll_interval_seconds": 10/' settings.json;        start=$(fassung_bauen "Probe: Durchlauf alle 10 s")
-  echo "probe" >> README.md;                                                                gut=$(fassung_bauen "nur Doku")
+  sed -i '3i# Diese Zeile kam mit der neuen Fassung' server/echtbot.sh;                     gut=$(fassung_bauen "nur am Skript geändert")
   von_start; echo "raise SystemExit(1)" > tests/test_swing.py;                              rot=$(fassung_bauen "Test ist rot")
   von_start; echo "raise SystemExit('kaputt')" > run.py;                                    kaputt=$(fassung_bauen "startet nicht")
   von_start; echo "gibt-es-nicht-probe==1.0" >> requirements.txt;                           paket=$(fassung_bauen "Paket fehlt")
@@ -278,7 +279,8 @@ p_rechte() {            # Wem gehört was? Der Bot darf nur nach data/ schreiben
   grund
   muss test "$(sudo stat -c '%a %U %G' $ETC/schluessel.env $ETC/dashboard.env | sort -u)" = "600 root root"
   muss test "$(sudo stat -c '%a %U %G' $BASIS $ETC | sort -u)" = "2750 root tradebot-echt"
-  muss test "$(sudo stat -c '%a %U %G' $ZIEL/data)" = "700 tradebot-echt tradebot-echt"
+  muss test "$(sudo stat -c '%a %U %G' $ZIEL)" = "2750 root tradebot-echt"
+  muss test "$(sudo stat -c '%a %U %G' $ZIEL/data)" = "2700 tradebot-echt tradebot-echt"
   muss test -z "$(sudo find $BASIS $ETC -path $ZIEL/data -prune -o ! -type l \( ! -user root -o -perm /027 \) -print | head -5)"
   muss test "$(readlink /usr/local/sbin/echtbot)" = $ZIEL/server/echtbot.sh
   darf_nicht "Dienst: inactive" bash "$ECHTBOT" status       # als normaler Benutzer aufgerufen, holt es sich die Rechte selbst. Rückgabewert 1 = er steht
@@ -444,7 +446,8 @@ p_selbst_scharf() {     # Auch mit dem Passwort des Dashboards lässt sich der B
   sleep 12
   muss test "$(sudo sha256sum $ZIEL/settings.local.json $ZIEL/settings.json)" = "$vorher"
   darf_nicht "Permission denied" als tradebot-echt tee -a $ZIEL/settings.local.json </dev/null
-  darf_nicht "Permission denied" als tradebot-echt touch $ZIEL/neu $ETC/neu
+  darf_nicht "Permission denied" als tradebot-echt touch $ZIEL/neu
+  darf_nicht "Permission denied" als tradebot-echt touch $ETC/neu
   zeigt "Stufe: 1" bot status
 }
 
@@ -711,7 +714,7 @@ p_abriss() {            # Die Verbindung reißt mitten im Umschalten ab. Der Bot
   laufen; scharf_gehen
   bot aktualisieren "$GUT" 2>&1 | {
     sed '/test_swing grün/q'                                 # danach liest niemand mehr mit, wie nach einem Abbruch von SSH
-    while systemctl is-active --quiet tradebot-echt; do sleep 0.02; done
+    timeout 60 sh -c 'while systemctl is-active --quiet tradebot-echt; do sleep 0.02; done'
     sudo pkill -HUP -f 'echtbot.sh aktualisieren'
   } || true
   fertig_ist aktualisieren
@@ -772,8 +775,7 @@ p_lesezugang() {        # Der Lesezugang zeigt Stand und Daten des echten Bots, 
   bash "$HIER/server/uebungsbot.sh" lesezugang_weg
 }
 
-entfernen() {           # kommt zuletzt: Danach ist alles weg
-  schritt "entfernen, und noch einmal einrichten"
+entfernen() {           # Dienst, Schlüssel und Ordner sind danach weg, das Journal liegt noch im Papierkorb. Dann noch einmal einrichten
   grund; bestand; starten; scharf_gehen
   zeigt "Dem Bot gehört noch etwas in SXRVd_EQ" bot entfernen
   muss sudo test ! -e $ZIEL
@@ -782,11 +784,18 @@ entfernen() {           # kommt zuletzt: Danach ist alles weg
   muss test ! -L /usr/local/sbin/echtbot
   muss sudo sh -c "test -f $BASIS/papierkorb/bot-*/data/journal.db"
   muss test -z "$(sudo grep -rl echt-geheim --exclude-dir=server $BASIS || true)"
-  muss test "$(sudo stat -c '%a %U' $BASIS/papierkorb)" = "700 root"
+  muss test "$(sudo stat -c '%a %U' $BASIS/papierkorb)" = "2700 root"
   darf_nicht "nicht eingerichtet" bot entfernen
   zeigt "Eingerichtet in" bot einrichten "$GUT"
   muss sudo test ! -e $ZIEL/data/journal.db                  # fängt bei null an
   darf_nicht "Zugangsdaten fehlen" bot starten
+}
+
+uebung_ungestoert() {   # Der Übungs-Bot lief die ganze Zeit weiter: derselbe Prozess, dieselben Dateien, und er fragt noch Trading 212
+  muss test "$(prozess tradebot-uebung) $(systemctl show -p NRestarts --value tradebot-uebung)" = "$UEBUNG_PID 0"
+  muss diff $W/uebung.vorher <(uebung_summe)
+  local vorher; vorher=$(anfragen demo); sleep 25; muss test "$(anfragen demo)" -gt "$vorher"
+  bash "$HIER/server/uebungsbot.sh" status
 }
 
 # ---------------------------------------------------------------- Ablauf
@@ -799,25 +808,22 @@ fi
 aufbauen
 if [ "${1:-}" = fehler ]; then . "$HIER/server/probe_echt_fehler.sh"; exit; fi
 
-einrichten ""
+faelle=$*
+if [ -n "$faelle" ]; then einrichten test_swing; else einrichten ""; faelle=$(sed -n 's/^\(p_[a-z_]*\)() {.*/\1/p' "$PROBE"); fi
 schlecht=()
-for fall in $(sed -n 's/^\(p_[a-z_]*\)() {.*/\1/p' "$PROBE"); do
+mangel() { echo "MANGEL: $1"; schlecht+=("$1"); }
+for fall in $faelle entfernen uebung_ungestoert; do
   schritt "$fall: $(sed -n "s/^$fall() { *# //p" "$PROBE")"
-  if ! bash "$PROBE" fall "$fall"; then
-    schlecht+=("$fall")
+  if ! timeout 900 bash "$PROBE" fall "$fall"; then
+    mangel "$fall ist gescheitert"
     echo "--- das Ende seines Protokolls:"
     sudo journalctl -u tradebot-echt -n 40 --no-pager -o cat || true
     tail -15 /tmp/t212.log
   fi
-  if [ "$(prozess tradebot-uebung)" != "$UEBUNG_PID" ]; then schlecht+=("Der Übungs-Bot wurde bei $fall gestört"); fi
+  rest=$(sudo git -C $ZIEL status --porcelain | grep '^??' || true)                 # neue Dateien im Ordner des Bots sperren jedes spätere Update
+  if [ -n "$rest" ]; then mangel "$fall ließ etwas liegen: $rest"; sudo git -C $ZIEL clean -fdq; fi
+  if [ "$(prozess tradebot-uebung)" != "$UEBUNG_PID" ]; then mangel "Der Übungs-Bot wurde bei $fall gestört"; fi
 done
-entfernen
-
-schritt "Der Übungs-Bot lief die ganze Zeit ungestört weiter"
-muss test "$(prozess tradebot-uebung) $(systemctl show -p NRestarts --value tradebot-uebung)" = "$UEBUNG_PID 0"
-muss diff $W/uebung.vorher <(uebung_summe)
-vorher=$(anfragen demo); sleep 25; muss test "$(anfragen demo)" -gt "$vorher"
-bash "$HIER/server/uebungsbot.sh" status
 
 echo
 if [ ${#schlecht[@]} != 0 ]; then printf 'GESCHEITERT: %s\n' "${schlecht[@]}"; exit 1; fi

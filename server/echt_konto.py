@@ -37,7 +37,7 @@ def schluessel(client) -> int:
         except Trading212ApiError as exc:
             if exc.status_code == 401:
                 print("Trading 212 nimmt den Schlüssel nicht an. Mögliche Gründe: ein Tippfehler, er ist gelöscht, er gehört zum Übungskonto, "
-                      "oder er gilt nicht für die Adresse dieses Servers")
+                      "oder er gilt nicht für die Adresse dieses Servers. Hat der Server auch eine IPv6-Adresse, muss sie mit in die Liste")
                 return 1
             if exc.status_code != 403:
                 raise
