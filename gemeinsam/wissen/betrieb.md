@@ -184,6 +184,28 @@ Handelt die beste bisher bekannte Taktik (`strategy_mode: etf`, `h1_bremse`, hal
 
 Den Dienst `tradebot`, seinen Klon und die Papier-Simulation fasst das Skript nicht an, es hat einen eigenen Klon (`uebungsbot-klon`). `server/probe.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch die Fälle, die scheitern müssen (rote Tests, fehlendes Paket, kaputte Fassung, Absturz, abgerissene Verbindung, falsche oder doppelte Schlüssel).
 
+## Umstieg auf `settings.local.json` (einmalig je Rechner, Stand 2026-12-12)
+Erst nach dem Merge des PR „settings.json trennen“. Nur auf ausdrückliche Ansage der Person am Rechner. Der Pull selbst ändert `settings.json` nicht, lokale Werte bleiben also erhalten, auch wenn man den Umstieg vergisst. Solange er fehlt, schreibt das Dashboard nach `settings.local.json`, und die alten Abweichungen bleiben in `settings.json` liegen.
+
+**Mac (Dilara, Live):**
+1. Möglichst ohne offene Position. Bot beenden, prüfen, dass kein Python-Prozess mehr läuft.
+2. Sicherung: `cp settings.json data/settings-vor-umstieg.json`
+3. `git status`, dann `git pull`. Bricht der Pull wegen `settings.json` ab: nichts verwerfen, Oliver fragen.
+4. `python tests/test_engine_paths.py`, `python tests/test_swing.py`, `python tests/test_settings_split.py`
+5. `python settings_trennen.py` zeigt die Abweichungen von `settings.json` gegenüber dem Repo. Ansehen.
+6. `python settings_trennen.py --schreiben` schreibt `settings.local.json` und `data/settings_vorher.json`. Endet es mit „ABBRUCH“ oder „ACHTUNG“: hier aufhören, Oliver fragen.
+7. `git checkout -- settings.json`
+8. `python settings_trennen.py` muss „OK: Wirksame Werte sind genau wie vor dem Umstieg.“ melden. `git status` zeigt `settings.json` nicht mehr als geändert.
+9. Bot wie gewohnt starten, im Dashboard Risiko, Kill-Switch, Broker-Stop und auto_start ansehen.
+
+**Server (Oliver, Dienst bleibt aus):**
+1. Abweichung vorher ansehen: `git show HEAD:settings.json > /tmp/s.json && diff /tmp/s.json settings.json`. `git diff` zeigt bei `skip-worktree` nichts an. Weicht mehr ab als `auto_start`: aufhören, klären.
+2. `git update-index --no-skip-worktree settings.json`
+3. Weiter wie Mac ab Schritt 2 (Sicherung bis Prüfung). Erwartet wird genau eine Abweichung: `auto_start false`.
+4. Nichts starten.
+
+Zurück, falls nötig: `settings.local.json` in den Papierkorb, `data/settings-vor-umstieg.json` nach `settings.json` kopieren, alte Code-Fassung auschecken.
+
 ## Echter Bot auf dem Server (ECHTES GELD, noch nicht eingerichtet)
 Dieselbe Taktik wie beim Übungs-Bot, aber im echten Konto. Ob und wann es losgeht, entscheidet nur Dilara (`../entwuerfe/echtgeld-auf-dem-server.md`). Alles läuft über `server/echtbot.sh`: Dienst `tradebot-echt`, Ordner `/opt/tradebot-echt`, eigener Benutzer, eigenes leeres Journal, Dashboard Port 8011 nur über den SSH-Tunnel.
 - **Zwei Stufen.** Nach `starten` sieht er Konto, Depot und Ziel, handelt aber nicht. Erst `scharf` schaltet den Handel ein. Nach `stoppen`, `starten` und `alles_verkaufen` gilt immer wieder Stufe 1. Einen Absturz und einen Neustart des Servers übersteht „scharf“.
@@ -222,28 +244,6 @@ Die erste Order kommt am nächsten Handelstag gegen 9:20 Uhr, und nur wenn die T
 - **Lesezugang:** `status-echt` zeigt dasselbe wie `status` oben, `daten-echt` holt `data/`. Darin steht der echte Kontostand: nie ins Repo, nie in den Chat. Damit der Server beides kennt, einmal `server/nur_lesen.sh` aus `main` neben `uebungsbot.sh` legen und `lesezugang` noch einmal aufrufen.
 - **Passwort des Dashboards:** auf dem Server mit `sudo cat /etc/tradebot-echt/dashboard.env` ansehen, nie in den Chat.
 - `server/probe_echt.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch jeden, der scheitern muss. `server/probe_echt_fehler.sh` nimmt dem Skript eine Kontrolle nach der anderen weg und zeigt, dass die Probe jede vermisst.
-
-## Umstieg auf `settings.local.json` (einmalig je Rechner, Stand 2026-12-12)
-Erst nach dem Merge des PR „settings.json trennen“. Nur auf ausdrückliche Ansage der Person am Rechner. Der Pull selbst ändert `settings.json` nicht, lokale Werte bleiben also erhalten, auch wenn man den Umstieg vergisst. Solange er fehlt, schreibt das Dashboard nach `settings.local.json`, und die alten Abweichungen bleiben in `settings.json` liegen.
-
-**Mac (Dilara, Live):**
-1. Möglichst ohne offene Position. Bot beenden, prüfen, dass kein Python-Prozess mehr läuft.
-2. Sicherung: `cp settings.json data/settings-vor-umstieg.json`
-3. `git status`, dann `git pull`. Bricht der Pull wegen `settings.json` ab: nichts verwerfen, Oliver fragen.
-4. `python tests/test_engine_paths.py`, `python tests/test_swing.py`, `python tests/test_settings_split.py`
-5. `python settings_trennen.py` zeigt die Abweichungen von `settings.json` gegenüber dem Repo. Ansehen.
-6. `python settings_trennen.py --schreiben` schreibt `settings.local.json` und `data/settings_vorher.json`. Endet es mit „ABBRUCH“ oder „ACHTUNG“: hier aufhören, Oliver fragen.
-7. `git checkout -- settings.json`
-8. `python settings_trennen.py` muss „OK: Wirksame Werte sind genau wie vor dem Umstieg.“ melden. `git status` zeigt `settings.json` nicht mehr als geändert.
-9. Bot wie gewohnt starten, im Dashboard Risiko, Kill-Switch, Broker-Stop und auto_start ansehen.
-
-**Server (Oliver, Dienst bleibt aus):**
-1. Abweichung vorher ansehen: `git show HEAD:settings.json > /tmp/s.json && diff /tmp/s.json settings.json`. `git diff` zeigt bei `skip-worktree` nichts an. Weicht mehr ab als `auto_start`: aufhören, klären.
-2. `git update-index --no-skip-worktree settings.json`
-3. Weiter wie Mac ab Schritt 2 (Sicherung bis Prüfung). Erwartet wird genau eine Abweichung: `auto_start false`.
-4. Nichts starten.
-
-Zurück, falls nötig: `settings.local.json` in den Papierkorb, `data/settings-vor-umstieg.json` nach `settings.json` kopieren, alte Code-Fassung auschecken.
 
 ## Umschaltung Mac → Server (nur wenn Dilara es entscheidet)
 Ablauf mit allen Befehlen: oben, „Der Umschalttag“. Der frühere Weg (`data/` und `.env` vom Mac übertragen) gilt nicht mehr: Der Bot auf dem Server hat eine andere Taktik, ein eigenes leeres Journal und einen eigenen Schlüssel.
