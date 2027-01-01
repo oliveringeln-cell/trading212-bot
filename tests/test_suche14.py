@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
-from sim.suche import branchen, daten, protokoll, pruefung, quellen, rechner, runde10, runde14 as r, siegel, vergleich, zukunft
+from sim.suche import branchen, daten, pruefung, quellen, rechner, runde10, runde14 as r, siegel, vergleich
 from sim.suche.bausteine import gewichte, schwelle
 from sim.suche.daten import tag
 

@@ -593,7 +593,8 @@ def an_einem_ort(o: Ort, wer: dict) -> dict:
     voll, ohne = vorsprung(e)[:, 0], vorsprung(e[ruhig])[:, 0]
     for v, n in enumerate([*wer, "A"]):
         v = -1 if n == "A" else v
-        d[n] = dict(kennzahlen(k, x["einfach"], v), **{z: kennzahlen(k, x[z], v) for z in ("doppelt", "schluss", "tag_spaeter", "absturz_wie_a")}, gleich_tief=gleich_tief(k, regeln, v, ziel))
+        d[n] = dict(kennzahlen(k, x["einfach"], v), **{z: kennzahlen(k, x[z], v) for z in ("doppelt", "schluss", "tag_spaeter", "absturz_wie_a")}, gleich_tief=gleich_tief(k, regeln, v, ziel),
+                    anteil=100 * float(x["einfach"].anteil[:, v, 0].mean(dtype=float)))
         if v >= 0:
             f = faelle(k, x["einfach"], v)
             mehr = 2100 * (e[:, v, 0] - e[:, -1, 0]).astype(float)
@@ -648,7 +649,7 @@ def pruefen(R: dict, null: dict, wahl: dict, n: int = ZIEHUNGEN) -> dict:
                    dd=[-100 * float(y.dd[v, 0]) for y in einfach], umkehr_neu=zeiten["2013–2020"]["umkehr"][v]) for v, p in enumerate(VARIANTEN)]
     a = [float(y.calmar[-1, 0]) for y in (*einfach, *doppelt)]
     besser = [all(c > b for c, b in zip((*z["calmar"], *z["calmar_doppelt"]), a)) for z in zeilen]
-    tor = {"Kandidat": gates(etf, VARIANTEN[k]), "A": gates(etf, None)}
+    tor = {**{w: gates(etf, p) for w, p in wer.items()}, "A": gates(etf, None)}
     p2 = {w: dict(falsche_zeit=anteil(falsch2, y), ohne_umkehr=anteil(null["wert2"], y)) for w, y in (("Kandidat", beide), ("A unverändert", 0.0), ("Halten", min(halten_im_depot(maerkte, x, q) for q in (slice(0, x.schnitt), slice(x.schnitt, None)))))}
     d = dict(orte=orte, gates=tor, varianten=zeilen, calmar_a=a, besser_als_a_alle=besser, probe2=p2, probe2_wert=beide, zufall2=dict(falsche_zeit=np.quantile(falsch2, (0.5, 0.95)).tolist(),
              ohne_umkehr=np.quantile(null["wert2"], (0.5, 0.95)).tolist()), depot=x.depot[:, k, 0].tolist(), depot_ohne_corona=float(x.ohne_corona[k, 0]),
