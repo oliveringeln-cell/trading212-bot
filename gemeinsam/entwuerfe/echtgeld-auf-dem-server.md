@@ -11,6 +11,7 @@ Stand: 2026-12-30 · Vorschlag von Olivers COS, **nicht entschieden** · Entsche
 | Messlatte bestätigen oder ändern (drei Fragen in `uebungslauf.md`) | Dilara | offen |
 | PR #43, #49 und #52 auf `main` | Dilaras Claude liest, Dilara sagt Ja | #43 liegt fertig da |
 | Skript für den echten Bot auf dem Server (`server/echtbot.sh`). `server/uebungsbot.sh` nimmt mit Absicht nur das Übungskonto an | Olivers Claude baut, Dilaras Claude prüft | gebaut und bei GitHub geprobt (2027-01-01, Zweig `oliver/echtbot`). Fehlt: Prüfung und Dilaras Ja |
+| Festlegen, mit welcher Fassung es losgeht. Das Skript nimmt nur Handelscode, der mindestens 7 Tage beim Übungs-Bot lief, und dort läuft `61d7541`. Kommt vorher noch eine Änderung daran auf `main`, muss der Übungs-Bot erst umsteigen. Ob der Übungslauf dann von vorn zählt, ist Frage 3 in `uebungslauf.md` | Dilara und Oliver | offen |
 | Einmal messen, ob Trading 212 bei offenen Orders sagt, wer sie aufgegeben hat. Fehlt das, könnte der Bot eine Order von Dilara für seine halten | im Übungskonto, eine Minute in der App | offen |
 | Meldungen aufs Handy (steckt in #43, aus). Bei echtem Geld sollte niemand erst auf dem Server nachsehen müssen | Dilara und Oliver, je eine App | offen |
 | Freistellungsauftrag und Zinsen auf freies Geld einschalten (`../vorschlaege.md`, Leitung) | Dilara, zwei Klicks | offen |

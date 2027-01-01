@@ -199,7 +199,7 @@ Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr ode
 | 1 | Dilara | Bot auf dem Mac beenden. Er hält keine Position mehr |
 | 2 | Dilara | In der App den Schlüssel des Macs löschen. Alles Geld für den Bot jetzt einzahlen: Späteres Abheben zählt beim Not-Aus wie ein Verlust |
 | 3 | Dilara | Neuen Schlüssel „Server“ anlegen, nur für die Adresse des Servers, mit allen Rechten zum Lesen und dem Recht für Orders. Er geht direkt an Oliver |
-| 4 | Oliver | Skript aus dem frischen `main` hinüber: `scp server/echtbot.sh SERVER:`. Dort `bash echtbot.sh pruefen`, dann `bash echtbot.sh einrichten COMMIT` (rund 10 Minuten, startet nichts) |
+| 4 | Oliver | Skript aus dem frischen `main` hinüber: `scp server/echtbot.sh SERVER:`. Dort `bash echtbot.sh pruefen`, dann `bash echtbot.sh einrichten COMMIT` (bei GitHub dauert das gut drei Minuten, es startet nichts) |
 | 5 | Oliver | In Git Bash (PowerShell kennt das `<` nicht): `ssh SERVER sudo echtbot schluessel < echt.env`, danach `echt.env` löschen. Darin stehen `T212_ENVIRONMENT=live`, `ENABLE_LIVE_TRADING=true`, `T212_API_KEY=…`, `T212_API_SECRET=…` und `PUSH_URL=…` (Meldungen aufs Handy, siehe `.env.example`), sonst nichts |
 | 6 | Oliver | `sudo echtbot starten`. Jetzt läuft er in Stufe 1 |
 | 7 | beide | Die Ausgabe mit der App vergleichen. Kam aufs Handy „ETF-Modus: kein Handel mit echtem Geld“? Liegen Stücke im Depot, die Dilara gehören: `sudo echtbot meine_stuecke ALLES-DAVON-GEHOERT-MIR`. Die verkauft der Bot nie |
