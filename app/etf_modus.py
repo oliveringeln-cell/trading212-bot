@@ -221,6 +221,18 @@ class EtfModus:
         info = self.e._order_unklar_lesen()
         return info is not None and ("art" not in info or (info["art"], info.get("ticker")) == ("etf", tk))
 
+    @be._einzeln
+    def freigabe_merken(self, settings: dict) -> None:
+        """Hat der Mensch auf die Frage nach fehlenden Stuecken geantwortet, also die Sperrdatei geloescht? Dann gleich merken, wie viele eigene
+        dabei in seiner Datei stehen. Der Aufruf kommt vor der ersten Abfrage jedes Durchlaufs, denn er antwortet auch, wenn Trading 212 gerade
+        ausfaellt. Handelt er danach noch einmal, passen die Zahlen nicht mehr zu seiner Antwort, und der Bot fragt neu. Sonst hielte er am Ende
+        des Ausfalls die Datei von dann fuer die Antwort und truege zu viel oder zu wenig aus."""
+        tk = self.st.get("frage")
+        if tk and zahl(self.st.get("frage_eigene")) is None and not self._frage_offen(tk):
+            self.st["frage_eigene"] = self.e._eigene_bestaende(settings).get(tk, 0.0)
+            self._fehlt_seit.pop(tk, None)         # von vorn zaehlen, siehe _fehlbestand
+            self._speichern(pflicht=False)
+
     @staticmethod
     def _jetzt() -> datetime:
         return be.datetime.now(BERLIN)
@@ -625,6 +637,11 @@ class EtfModus:
         zeiten += [t["exit_time"] for t in self.e.journal.get_trades(limit=200) if t["ticker"] == tk and t["exit_reason"] == UEBERNOMMEN]
         return max(datetime.fromisoformat(z).timestamp() for z in zeiten) - UHR_SPIELRAUM_S
 
+    def _stand_seit(self, tk: str) -> float:
+        """Wie _letzter_stand, aber ab dem Moment, in dem Journal und Depot zuletzt genau zusammenpassten, falls der spaeter war. Mit Luft davor:
+        Das Depot kann nachhinken. Nach einem Neustart weiss der Bot den Moment nicht mehr, dann gilt der letzte Kauf."""
+        return max(self._letzter_stand(tk), self._stimmte.get(tk, 0.0) - HISTORIE_FRIST_S)
+
     @be._einzeln
     def _vergessene_suchen(self, pos: dict, settings: dict, not_aus: bool = False) -> bool:
         """Einmal nach jedem Start, und wenn der Kill-Switch einen Verkauf verloren gab: Kennt der Bot alle seine Verkaeufe? Der Kill-Switch
@@ -701,11 +718,14 @@ class EtfModus:
             broker = max(depot - eigene.get(tk, 0.0), 0.0)
 
             # Aktiensplit: andere Stueckzahl, aber derselbe eingesetzte Betrag. Bei Kauf oder Verkauf von Hand aendert er sich.
+            # 1,49 statt 1,5: Bei 3 zu 2 kommt oft 1,4999999999999998 heraus. Kleinere Splits zaehlen hier nicht, denn nach Teilverkaeufen weicht der
+            # Einstand im Depot von dem im Journal ab, und ein kleiner Kauf von Hand saehe dann genauso aus. Der Bot fragt in dem Fall.
+            # Was gehandelt wurde, bevor Journal und Depot zuletzt zusammenpassten, erklaert den Unterschied nicht und spricht nicht gegen einen Split.
             faktor = broker / journal
             betrag_broker = broker * float(pos[tk].average_price or 0.0) if tk in pos else 0.0
             betrag_journal = sum(float(t["quantity"]) * float(t["entry_price"]) for t in lose)
-            if (tk not in eigene and not 0.67 < faktor < 1.5 and betrag_journal > 0
-                    and abs(betrag_broker / betrag_journal - 1) < 0.05):
+            if (tk not in eigene and not 0.67 < faktor < 1.49 and betrag_journal > 0
+                    and abs(betrag_broker / betrag_journal - 1) < 0.05 and not self.e._gehandelt(tk, self._stand_seit(tk), self._bekannte_ids)):
                 for t in lose:
                     self.e.journal.scale_trade(t["id"], faktor)
                 self._fehlt_seit.pop(tk, None)
@@ -833,7 +853,7 @@ class EtfModus:
         eingetragenen des Menschen. Was er gekauft hat, seit Journal und Depot zuletzt zusammenpassten, steht vielleicht noch nicht in seiner Datei
         und bleibt deshalb auch liegen. None = gerade nicht zu sagen, die Order-Historie fehlt oder reicht nicht so weit zurueck."""
         try:
-            orders, reicht = orders_laut_historie(self.e.client, tk, max(self._letzter_stand(tk), self._stimmte.get(tk, 0.0) - HISTORIE_FRIST_S))
+            orders, reicht = orders_laut_historie(self.e.client, tk, self._stand_seit(tk))
         except Exception as exc:
             logger.warning("ETF-Modus: Order-Historie nicht abrufbar (%s), solange in %s Stuecke fehlen, wird nichts verkauft", exc, tk)
             return None

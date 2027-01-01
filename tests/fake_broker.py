@@ -165,5 +165,8 @@ class FakeBroker:
     def get_min_trade_quantity(self, ticker):
         return 0.01
 
+    def unverkaeuflich(self, ticker, menge):
+        return False                                     # dieser Broker nimmt jede Stueckzahl an
+
     def known_tickers(self):
         return None
