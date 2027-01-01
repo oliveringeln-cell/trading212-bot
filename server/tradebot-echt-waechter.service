@@ -1,0 +1,31 @@
+# Der Wächter des echten Bots: sieht einmal nach, ob er noch arbeitet, und schiebt den Alarm weiter (waechter.py). Geweckt wird dieser
+# Dienst alle fünf Minuten von tradebot-echt-waechter.timer. Beides richtet server/echtbot.sh ein, nicht von Hand kopieren.
+[Unit]
+Description=Waechter des echten Trading-212-Bots: meldet aufs Handy, wenn er nicht mehr arbeitet
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Derselbe Benutzer wie der Bot: Nur der sieht, welches Programm auf dem Port lauscht.
+User=tradebot-echt
+Group=tradebot-echt
+# Er braucht PUSH_URL und das Passwort des Dashboards. Womit man handeln könnte, nimmt ihm UnsetEnvironment wieder weg.
+EnvironmentFile=/etc/tradebot-echt/schluessel.env
+EnvironmentFile=/etc/tradebot-echt/dashboard.env
+UnsetEnvironment=T212_ENVIRONMENT ENABLE_LIVE_TRADING T212_API_KEY T212_API_SECRET
+ExecStart=/usr/bin/python3 -I -B -X utf8 /opt/tradebot-echt/bot/server/waechter.py nachsehen echt
+TimeoutStartSec=60
+# Ins Protokoll kommt nur, was er selbst sagt. Sonst stünde dort alle fünf Minuten „gestartet“ und „fertig“.
+SyslogLevel=notice
+LogLevelMax=notice
+
+# Schreiben darf er nur seinen eigenen Zettel in /var/lib, nichts im Ordner des Bots.
+StateDirectory=tradebot-echt-waechter
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+MemoryMax=200M

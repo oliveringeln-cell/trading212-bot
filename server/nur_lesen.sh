@@ -2,7 +2,7 @@
 # Nachsehen, sonst nichts. Auf dem Server hängt dieses Skript fest an einem eigenen SSH-Schlüssel („Lesezugang“,
 # angelegt mit uebungsbot.sh lesezugang). Wer den Schlüssel hat, kann genau vier Dinge:
 #
-#   status   Server, Dienste, Stand des Übungs-Bots, letzte Warnungen, Fahrplan. Kein Schlüssel, und kein Kontostand. (Aus Stückzahl, Kurs und Ziel
+#   status   Server, Dienste, Stand des Übungs-Bots, letzte Warnungen, Fahrplan, Wächter. Kein Schlüssel, und kein Kontostand. (Aus Stückzahl, Kurs und Ziel
 #            ließe er sich ausrechnen. Es ist Spielgeld.)
 #   daten    data/ des Übungs-Bots als tar, für das Zeugnis (python -m sim.uebung). Die .env liegt nicht darin, Kontostände schon.
 #            Das Paket gehört also nie ins Repo. Bricht der Befehl ab, ist es unvollständig: Rückgabewert prüfen.
@@ -43,6 +43,7 @@ print("  ", len(zeilen), "Zeilen, die letzten:" if zeilen else "keine Zeilen")
 for z in zeilen[-6:]:
     print("  ", z[:240])'
   if [ -f /etc/tradebot-uebung-plan.csv ]; then python3 -I -X utf8 /usr/local/sbin/uebungsbot-plan zeigen; fi
+  if [ -f /usr/local/sbin/uebungsbot-waechter ]; then sudo -n -H -u tradebot python3 -I -B -X utf8 /usr/local/sbin/uebungsbot-waechter zustand uebung; fi
   return $ergebnis
 }
 

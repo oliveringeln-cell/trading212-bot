@@ -23,6 +23,7 @@
 #   aktualisieren COMMIT    Neue Fassung erst daneben testen, dann umschalten. Läuft sie nicht, zurück zur alten. Die Stufe bleibt, wie sie ist.
 #   entfernen               Dienst abmelden, Schlüssel löschen, Ordner in den Papierkorb schieben. Löscht keine Daten.
 #
+# Ab „starten“ passt der Wächter auf (waechter.py): Gibt der Bot kein Lebenszeichen mehr, kommt ein Alarm aufs Handy. „stoppen“ sagt ihn ab.
 # COMMIT muss in main stehen, und derselbe Handelscode muss vorher an 7 Tagen beim Übungs-Bot gelaufen sein.
 # Die anderen Bots (tradebot, tradebot-sim, tradebot-uebung) fasst dieses Skript nicht an. Nachsehen ohne Rechte: nur_lesen.sh.
 set -Eeuo pipefail
@@ -49,6 +50,7 @@ DASHBOARD=$ETC/dashboard.env            # Name und Passwort des Dashboards. Darf
 GRENZE=$ETC/grenze                      # höchster erlaubter Einsatz in Prozent
 EINSTELLUNGEN=$ZIEL/settings.local.json
 DIENST=tradebot-echt
+WAECHTER=$DIENST-waechter               # Dienst und Zeitgeber des Wächters
 BENUTZER=tradebot-echt
 PORT=8011
 NOTVERKAUF=/run/$DIENST.notverkauf      # gesperrt, solange ein Notverkauf läuft
@@ -214,6 +216,20 @@ umschalten() {                          # $1 = Commit, $2 = seine Python-Umgebun
   git -C "$ZIEL" checkout --quiet --detach "$1" && ln -sfn "$2" "$PAKETE/aktuell" && dienst_anmelden
 }
 
+wacht() {                               # eine Zeile vom Wächter: Bis wann ist der Alarm gestellt?
+  als python3.12 -I -B -X utf8 "$ZIEL/server/waechter.py" zustand echt 2>/dev/null || echo "Wächter: KEIN ALARM GESTELLT, er läuft nicht"
+}
+waechter() {                            # Der Wächter sieht gleich nach, nicht erst in fünf Minuten. „an“: meldet ihn vorher an. Hält nie etwas auf
+  if [ "${1:-}" = an ]; then            # auch seine Dateien kommen immer aus der Fassung, die gerade im Ordner liegt
+    install -m 644 "$ZIEL/server/$WAECHTER.service" "$ZIEL/server/$WAECHTER.timer" /etc/systemd/system/ && systemctl daemon-reload &&
+      systemctl enable --quiet --now "$WAECHTER.timer" || sag "ACHTUNG: Der Wächter ließ sich nicht einschalten. Der Bot läuft, aber wenn er stirbt, merkt es niemand"
+  fi
+  if [ -f "/etc/systemd/system/$WAECHTER.timer" ]; then
+    systemctl restart "$WAECHTER.service" 2>/dev/null || true               # restart: Läuft gerade einer, hat er vielleicht noch den alten Stand gesehen
+    sag "$(wacht)"
+  fi
+}
+
 hochfahren() {                          # startet und wartet auf einen Durchlauf ohne Fehler. $1 = start: drückt dabei einmal den Knopf „Start“
   local ende knopf=${1:-}
   vergessen
@@ -223,7 +239,7 @@ hochfahren() {                          # startet und wartet auf einen Durchlauf
   while (( SECONDS < ende )); do
     if [ "$knopf" = start ]; then
       if frage_bot start >/dev/null 2>&1; then knopf=; fi
-    elif frage_bot gesund >/dev/null 2>&1; then return 0; fi
+    elif frage_bot gesund >/dev/null 2>&1; then waechter an; return 0; fi
     sleep 5
   done
   return 1
@@ -428,6 +444,7 @@ stoppen() {                             # der Bot wartet dabei bis zu 50 s auf e
   vergessen
   sag "Der echte Bot ist aus und bleibt es auch nach einem Neustart des Servers. Beim nächsten Start handelt er erst wieder nach „scharf“"
   if [ -f "$EINSTELLUNGEN" ]; then gehoert_ihm; fi
+  waechter
 }
 
 alles_verkaufen() {
@@ -485,6 +502,7 @@ status() {                              # Rückgabewert: 0 = er arbeitet, 1 = er
   if verkauft_gerade; then echo "NOTVERKAUF: läuft gerade noch"; fi
   if antwortet_der_bot; then helfer echt_status.py status < "$DASHBOARD" || ergebnis=$?
   else helfer echt_status.py status < /dev/null || ergebnis=$?; fi
+  wacht
   zeilen=$(journalctl -u "$DIENST" --since=-24h --no-pager -q -o cat | { grep -E '\[(WARNING|ERROR|CRITICAL)\]|^WARNUNG|^NICHT GESTARTET' || true; } | tail -6 | lesbar) || zeilen="nicht lesbar"
   echo "Warnungen und Fehler im Log, letzte 24 Stunden (höchstens sechs):"
   sed 's/^/   /' <<<"${zeilen:-keine}"
@@ -527,6 +545,8 @@ entfernen() {
   [ -d "$ZIEL" ] || stop "Der echte Bot ist nicht eingerichtet."
   stoppen
   rm -f "/etc/systemd/system/$DIENST.service" "$KURZ" "$SCHLUESSEL"
+  systemctl disable --quiet --now "$WAECHTER.timer" 2>/dev/null || true     # den Alarm hat „stoppen“ schon abgesagt
+  rm -rf "/etc/systemd/system/$WAECHTER.service" "/etc/systemd/system/$WAECHTER.timer" "/var/lib/$WAECHTER"
   systemctl daemon-reload
   local weg
   weg=$(in_den_korb bot)

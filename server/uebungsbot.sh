@@ -16,6 +16,8 @@
 #   lesezugang_weg          Diesen Schlüssel wieder austragen.
 #   plan < DATEI.csv        Fahrplan für den Übungslauf: Einsatz umstellen und Störungen zu festen Zeiten (uebung_plan.py). Ersetzt den bisherigen.
 #   plan_weg                Den Fahrplan abstellen. Was er schon gemacht hat, bleibt, wie es ist.
+#   waechter                Den Wächter einschalten (waechter.py): Gibt der Bot kein Lebenszeichen mehr, kommt ein Alarm aufs Handy.
+#   waechter_weg            Den Wächter wieder abschalten.
 #
 # COMMIT muss in main stehen. Für eine Fassung, die noch nicht gemergt ist, „ungemergt“ dahinter schreiben.
 # Den vorhandenen Bot (Dienst tradebot) und die Papier-Simulation (tradebot-sim) fasst dieses Skript nicht an.
@@ -36,6 +38,8 @@ BENUTZER=tradebot
 LESEN=/usr/local/sbin/uebungsbot-lesen  # hier liegt nur_lesen.sh, wenn es einen Lesezugang gibt. Gehört root, der Bot kann es nicht ändern
 PLAN=tradebot-uebung-plan               # Dienst und Zeitgeber des Fahrplans. Er selbst liegt in /etc/$PLAN.csv
 PLANSKRIPT=/usr/local/sbin/uebungsbot-plan                # hier liegt uebung_plan.py. Gehört root, der Bot kann es nicht ändern
+WAECHTER=tradebot-uebung-waechter       # Dienst und Zeitgeber des Wächters
+WAECHTERSKRIPT=/usr/local/sbin/uebungsbot-waechter        # hier liegt waechter.py. Gehört root, der Bot kann es nicht ändern
 WARTEN=180                              # so viele Sekunden darf der erste Durchlauf nach einem Start brauchen
 TESTS="test_engine_paths test_swing test_haertung test_kalender test_etf_modus test_etf_befunde test_not_aus"
 if [ "${GITHUB_ACTIONS:-}" = true ]; then WARTEN=${PROBE_WARTEN:-$WARTEN}; TESTS=${PROBE_TESTS:-$TESTS}; fi      # nur für probe.sh
@@ -124,7 +128,7 @@ hochfahren() {                          # startet und wartet auf einen Durchlauf
   sudo systemctl start "$DIENST" || return 1
   local ende=$((SECONDS + WARTEN))
   while (( SECONDS < ende )); do
-    if bot_python server/uebung_status.py 0 >/dev/null 2>&1; then return 0; fi
+    if bot_python server/uebung_status.py 0 >/dev/null 2>&1; then waechter_gleich; return 0; fi
     sleep 5
   done
   return 1
@@ -221,6 +225,7 @@ stoppen() {                             # der Bot wartet dabei bis zu 50 s auf e
   sudo systemctl disable --quiet --now "$DIENST" 2>/dev/null || true
   if laeuft; then stop "Der Dienst läuft noch"; fi
   sag "Der Übungs-Bot ist aus und bleibt es auch nach einem Neustart des Servers."
+  waechter_gleich
 }
 
 status() {
@@ -230,6 +235,7 @@ status() {
   echo "Fassung: $(als git -C "$ZIEL" log -1 --format='%h %cs %s')"
   bot_python server/uebung_status.py "${1:-8}" || true
   if [ -f "/etc/$PLAN.csv" ]; then plan_python zeigen || true; fi
+  if [ -f "$WAECHTERSKRIPT" ]; then waechter_python zustand uebung || true; else echo "Wächter: aus. Einschalten: waechter"; fi
 }
 
 aktualisieren() {
@@ -263,6 +269,7 @@ aktualisieren() {
 entfernen() {
   sudo test -d "$ZIEL" || stop "Der Übungs-Bot ist nicht eingerichtet."
   if [ -f "/etc/$PLAN.csv" ]; then plan_weg; fi
+  if [ -f "$WAECHTERSKRIPT" ]; then waechter_weg; fi
   stoppen
   sudo rm -f "/etc/systemd/system/$DIENST.service"     # nur die Kopie, das Original liegt im Ordner
   sudo systemctl daemon-reload
@@ -303,6 +310,35 @@ plan_weg() {
   sudo rm -f "/etc/systemd/system/$PLAN.timer" "/etc/systemd/system/$PLAN.service" "/etc/$PLAN.csv" "$PLANSKRIPT"      # nur Kopien, die Originale liegen im Repo
   sudo systemctl daemon-reload
   sag "Der Fahrplan ist aus. Was er schon gemacht hat, steht noch in /var/lib/$PLAN/erledigt.csv"
+}
+
+waechter_python() { als python3 -I -B -X utf8 "$WAECHTERSKRIPT" "$@"; }
+waechter_gleich() {                     # er sieht gleich nach, nicht erst in fünf Minuten. restart: Läuft gerade einer, hat er vielleicht noch den alten Stand gesehen
+  if [ -f "$WAECHTERSKRIPT" ]; then sudo systemctl restart "$WAECHTER.service" 2>/dev/null || true; sag "$(waechter_python zustand uebung)"; fi
+}
+
+waechter() {
+  da
+  local neben
+  neben=$(dirname "$SKRIPT")
+  [ -f "$neben/waechter.py" ] && [ -f "$neben/$WAECHTER.service" ] && [ -f "$neben/$WAECHTER.timer" ] ||
+    stop "waechter.py, $WAECHTER.service oder $WAECHTER.timer fehlt neben diesem Skript. Nichts geändert."
+  sudo install -m 755 -o root -g root "$neben/waechter.py" "$WAECHTERSKRIPT"
+  sudo install -m 644 -o root -g root "$neben/$WAECHTER.service" "$neben/$WAECHTER.timer" /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable --quiet --now "$WAECHTER.timer"
+  sag "Der Wächter ist eingeschaltet und sieht ab jetzt alle fünf Minuten nach"
+  waechter_gleich
+}
+
+waechter_weg() {
+  if [ ! -f "$WAECHTERSKRIPT" ]; then sag "Der Wächter ist schon aus"; return; fi
+  sudo systemctl disable --quiet --now "$WAECHTER.timer" 2>/dev/null || true
+  sudo systemctl stop "$WAECHTER.service" 2>/dev/null || true               # sieht er gerade nach, stellte er den Alarm sonst gleich wieder
+  waechter_python absagen uebung || sag "ACHTUNG: Der Alarm ließ sich nicht absagen (Grund darüber). Kommt in den nächsten Stunden einer, ist er falsch"
+  sudo rm -rf "/etc/systemd/system/$WAECHTER.service" "/etc/systemd/system/$WAECHTER.timer" "$WAECHTERSKRIPT" "/var/lib/$WAECHTER"
+  sudo systemctl daemon-reload
+  sag "Der Wächter ist aus. Stirbt der Übungs-Bot, merkt es niemand"
 }
 
 # authorized_keys entscheidet, wer auf den Server kommt. Deshalb: neue Fassung daneben schreiben, mit einem zweiten Werkzeug nachzählen,
@@ -356,6 +392,6 @@ lesezugang_weg() {
 befehl=${1:-hilfe}
 shift || true
 case "$befehl" in
-  pruefen|einrichten|schluessel|einspielen|starten|status|stoppen|aktualisieren|entfernen|lesezugang|lesezugang_weg|plan|plan_weg) "$befehl" "$@" ;;
+  pruefen|einrichten|schluessel|einspielen|starten|status|stoppen|aktualisieren|entfernen|lesezugang|lesezugang_weg|plan|plan_weg|waechter|waechter_weg) "$befehl" "$@" ;;
   *) sed -n '2,/^set /p' "$SKRIPT" | sed '$d; s/^# \{0,1\}//' ;;
 esac

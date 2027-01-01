@@ -1,0 +1,27 @@
+# Der Wächter des Übungs-Bots (Spielgeld): sieht einmal nach, ob er noch arbeitet, und schiebt den Alarm weiter (waechter.py). Geweckt wird
+# dieser Dienst alle fünf Minuten von tradebot-uebung-waechter.timer. Beides richtet server/uebungsbot.sh waechter ein, nicht von Hand kopieren.
+[Unit]
+Description=Waechter des Uebungs-Bots (Spielgeld): meldet aufs Handy, wenn er nicht mehr arbeitet
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Derselbe Benutzer wie der Bot: Nur der sieht, welches Programm auf dem Port lauscht. PUSH_URL liest er aus der .env des Bots.
+User=tradebot
+Group=tradebot
+ExecStart=/usr/bin/python3 -I -B -X utf8 /usr/local/sbin/uebungsbot-waechter nachsehen uebung
+TimeoutStartSec=60
+# Ins Protokoll kommt nur, was er selbst sagt. Sonst stünde dort alle fünf Minuten „gestartet“ und „fertig“.
+SyslogLevel=notice
+LogLevelMax=notice
+
+# Schreiben darf er nur seinen eigenen Zettel in /var/lib, nichts im Ordner des Bots.
+StateDirectory=tradebot-uebung-waechter
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+MemoryMax=200M

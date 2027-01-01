@@ -1,0 +1,10 @@
+# Weckt den Wächter des echten Bots alle fünf Minuten. Eingerichtet von server/echtbot.sh, nicht von Hand kopieren.
+[Unit]
+Description=Weckt den Waechter des echten Trading-212-Bots alle fuenf Minuten
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
