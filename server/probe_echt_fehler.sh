@@ -46,6 +46,8 @@ fehler "Der Schlüssel steht in der Prozessliste" echtbot.sh p_geheim "SCHLÜSSE
   'helfer echt_konto.py "$@" < "$SCHLUESSEL"' 'helfer echt_konto.py "$@" "$(cat "$SCHLUESSEL")" < "$SCHLUESSEL"'
 fehler "Nach einem harten Absturz steht der Schlüssel im Speicherabbild" tradebot-echt.service p_speicherabbild "SCHLÜSSEL ODER PASSWORT IM SPEICHERABBILD" \
   $'CoredumpFilter=elf-headers\n' ''
+fehler "Auf einer vollen Platte zeigt der Notverkauf jede Zeile fürs Log als Fehlerbericht, mit Stückzahlen" echt_konto.py p_platte_voll "GEHEIM: In dieser Ausgabe" \
+  '    logging.raiseExceptions = False ' '    pass '
 fehler "Keine Warnung ohne PUSH_URL" echtbot.sh p_schluessel_gut "erwartet: WARNUNG: PUSH_URL fehlt" \
   'sag "WARNUNG: PUSH_URL fehlt' ': "WARNUNG: PUSH_URL fehlt'
 

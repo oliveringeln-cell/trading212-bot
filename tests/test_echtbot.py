@@ -535,6 +535,30 @@ def test_20_notverkauf_trotz_kaputter_einstellungen():
     print("OK 20: Kaputte Einstellungen halten den Notverkauf nicht auf")
 
 
+def test_21_volle_platte():
+    """Lässt sich bot.log nicht mehr schreiben, zeigt Python zu jeder Zeile einen Fehlerbericht. Im Notverkauf waren das 1.700 Zeilen mit Stückzahlen darin, und
+    das Ergebnis stand ganz unten."""
+    def voll(*_):
+        raise OSError(28, "No space left on device")
+    b, fehler = broker(2.0), io.StringIO()
+    logging.raiseExceptions = True
+    log = logging.StreamHandler(SimpleNamespace(write=voll, flush=lambda: None))
+    logging.getLogger().addHandler(log)
+    logging.disable(logging.NOTSET)                     # nachbau_t212 schaltet das Log sonst ab
+    try:
+        with contextlib.redirect_stderr(fehler):
+            logging.getLogger("probe").warning("so sieht es sonst aus")
+            assert "Logging error" in fehler.getvalue(), "sonst sagt dieser Test nichts"
+            fehler.seek(0), fehler.truncate()
+            assert (gesagt(echt_konto.notverkauf, b.client())[0], b.bestand(ETF)) == (0, 0), b.pos
+    finally:
+        logging.disable(logging.CRITICAL)
+        logging.getLogger().removeHandler(log)
+        logging.raiseExceptions = True
+    assert "Logging error" not in fehler.getvalue(), fehler.getvalue()[:600]
+    print("OK 21: Auf einer vollen Platte steht beim Notverkauf nur das Ergebnis da")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -556,4 +580,5 @@ if __name__ == "__main__":
     test_18_meldungen_sagen_echtes_geld()
     test_19_ein_anderes_programm_nach_scharf()
     test_20_notverkauf_trotz_kaputter_einstellungen()
+    test_21_volle_platte()
     print("ALLE TESTS BESTANDEN")

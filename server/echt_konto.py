@@ -181,6 +181,7 @@ def einstellungen() -> dict:
 def notverkauf(client) -> int:
     """Derselbe Kill-Switch wie im Dashboard, nur in einem eigenen Prozess. Der Dienst muss vorher aus sein, sonst verkaufen zwei."""
     logging.basicConfig(filename=DATEN / "bot.log", encoding="utf-8", level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    logging.raiseExceptions = False                     # Platte voll: Python zeigte sonst zu jeder Zeile fürs Log einen Fehlerbericht, mit Stückzahlen darin
     import app.notifications
     from app.bot_engine import BotEngine
     from app.config import load_watchlist

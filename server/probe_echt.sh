@@ -701,6 +701,21 @@ p_kaputte_werte() {     # NOTFALL: Die Grenze steht leer da (die Platte war voll
   nur_mensch
 }
 
+p_platte_voll() {       # NOTFALL, und auf der Platte ist kein Byte mehr frei: Verkauft wird trotzdem, genau einmal. Auf dem Bildschirm steht nur das Ergebnis
+  grund; bestand
+  sudo rm -rf $W/daten; sudo cp -a $ZIEL/data $W/daten
+  sudo mount -t tmpfs -o size=4M klein $ZIEL/data            # data/ bekommt eine eigene kleine Platte, und die wird voll
+  trap 'sudo umount -l $ZIEL/data; kill $(jobs -p) 2>/dev/null || true' EXIT
+  sudo cp -a $W/daten/. $ZIEL/data/; sudo chown --reference=$W/daten $ZIEL/data; sudo chmod --reference=$W/daten $ZIEL/data
+  sudo sh -c "cat /dev/zero > $ZIEL/data/voll" 2>/dev/null || true
+  darf_nicht "No space left" sudo sh -c "head -c 9000 /dev/zero > $ZIEL/data/noch_eine"
+  zeigt "Erledigt. Der Bot ist aus" bot alles_verkaufen | tee $W/aus.txt
+  muss test "$(wc -l < $W/aus.txt)" -lt 15
+  nur_mensch
+  zeigt "Erledigt. Der Bot ist aus" bot alles_verkaufen      # noch einmal gedrückt: Im Journal steht der Verkauf noch nicht, bei Trading 212 schon
+  nur_mensch
+}
+
 p_haengt() {            # NOTFALL: Der Bot hängt. Verkaufen und anhalten gehen trotzdem
   grund; bestand; haengt
   local anfang=$SECONDS
