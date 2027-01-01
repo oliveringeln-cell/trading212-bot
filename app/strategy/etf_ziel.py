@@ -7,6 +7,7 @@ denselben Regeln in sim/zielgewichte.py, ein Test vergleicht beide.
 
 Neue Taktik: Klasse mit key, titel, signale, etfs, historie, schwelle und ziel(schluss) anlegen, unten in TAKTIKEN eintragen.
 schwelle = ab wie viel Abweichung vom Ziel gehandelt wird, bei vollem Einsatz (0.10 = 10 Prozentpunkte).
+Steht in der Klasse nur_uebung = True, verweigert der Bot die Taktik am echten Konto.
 Neuer ETF: ISIN unten eintragen und den Trading-212-Ticker in der Einstellung etf_ticker ergaenzen.
 """
 from __future__ import annotations
@@ -73,7 +74,27 @@ class H1Bremse(H1Drittel):
         return {NASDAQ_ETF: ziel[NASDAQ_ETF] * bremse}, f"{text}, Schwankung {schwankung:.0f} %"
 
 
-TAKTIKEN = {t.key: t for t in (H1Bremse, H1Drittel)}
+class Halten:
+    """NUR FUER DEN UEBUNGSLAUF: immer der volle Einsatz im ETF, egal was der Nasdaq macht.
+
+    Wozu: Liegt der Nasdaq unter allen drei Durchschnitten, wollen H1 und die Bremse 0 %. Dann gibt der Bot wochenlang keine Order
+    auf, und der Uebungslauf kommt nicht voran (gemeinsam/wissen/uebungslauf.md). Hiermit handelt er in jeder Marktlage, sobald
+    jemand den Einsatz umstellt. Als Taktik taugt sie nicht: Sie macht jeden Einbruch voll mit."""
+    key = "halten_nasdaq"
+    titel = "Vergleich: Nasdaq-ETF halten"
+    signale = (NASDAQ,)
+    etfs = (NASDAQ_ETF,)
+    schwelle = 0.10
+    nur_uebung = True
+    historie = 1
+
+    def ziel(self, schluss: dict[str, pd.Series]) -> tuple[dict[str, float], str]:
+        if schluss[NASDAQ].dropna().empty:
+            raise ZuWenigDaten(f"{self.key}: keine Kurse")
+        return {NASDAQ_ETF: 1.0}, "immer investiert"
+
+
+TAKTIKEN = {t.key: t for t in (H1Bremse, H1Drittel, Halten)}
 
 
 def taktik(key: str):
