@@ -19,6 +19,8 @@ GEDRAENGE_BEKANNT = [1000661, 1000670, 1001182, 1001252, 1001554, 1001902, 10019
                      1032182, 1033075, 1040279, 1040380, 1040620, 1041071, 1042641,
                      1043507, 1051070, 1051304, 1051324, 1051542]
 IN_TEILEN = 24          # dazu Ablaeufe, in denen Orders in Teilen durchgehen und die Order-Historie andere Formen hat
+# Ablaeufe mit ein oder zwei Aktiensplits. Auch in diesen Startwerten hat eine fruehere Fassung eine Regel verletzt
+SPLITS = [1000000135, 1000000738, 1001000255, 1002000313, 1002000387]
 ETF_JE_PROFIL = 4
 
 
@@ -43,13 +45,25 @@ def test_swing_in_teilen():
     lauf("nachbau_swing.py", "--ab", "3000000", "--laeufe", str(IN_TEILEN))
 
 
+def test_swing_aktiensplits():
+    lauf("nachbau_swing.py", "--saaten", ",".join(map(str, SPLITS)))
+    lauf("nachbau_swing.py", "--ab", "1000020000", "--laeufe", "24")
+
+
 def test_etf():
     lauf("nachbau_etf.py", "--laeufe", str(ETF_JE_PROFIL))
+
+
+def test_etf_aktiensplits():
+    for profil in ("sauber", "alles"):          # alle 22 Profile dauern zu lange, die laufen in den grossen Runden
+        lauf("nachbau_etf.py", "--profil", profil, "--ab", "1000020000", "--laeufe", "2")
 
 
 if __name__ == "__main__":
     test_swing_bekannte_startwerte()
     test_swing_gedraenge()
     test_swing_in_teilen()
+    test_swing_aktiensplits()
     test_etf()
+    test_etf_aktiensplits()
     print("ALLE ZUFALLSTESTS BESTANDEN")
