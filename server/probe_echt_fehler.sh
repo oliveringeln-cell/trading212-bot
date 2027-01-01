@@ -36,6 +36,10 @@ fehler "Zeilen, die nicht dazugehören, fallen nicht auf" pruefe_echt.py p_schlu
   'm.append(f"Zeile {nr} gehört' 'str(f"Zeile {nr} gehört'
 fehler "Derselbe Schlüssel wie bei einem anderen Bot" echtbot.sh p_schluessel_doppelt "HÄTTE SCHEITERN MÜSSEN: bot schluessel" \
   'stop "$name steht auch in' ': "$name steht auch in'
+fehler "Der Schlüssel des Übungs-Bots" echtbot.sh p_schluessel_doppelt "GRUND, erwartet: steht auch in /opt/tradebot/uebungsbot/.env" \
+  'for datei in "$UEBUNG/.env" "$ALT/.env"; do' 'for datei in "$ALT/.env"; do'
+fehler "Nur der Name des Schlüssels wird verglichen, nicht das Geheimnis" echtbot.sh p_schluessel_doppelt "HÄTTE SCHEITERN MÜSSEN: bot schluessel" \
+  'for name in T212_API_KEY T212_API_SECRET; do' 'for name in T212_API_KEY; do'
 fehler "Die Schlüsseldatei dürfen alle lesen" echtbot.sh p_schluessel_gut "FEHLT: test 644 root root" \
   'install -m 600 -o root -g root /dev/stdin "$SCHLUESSEL.neu"' 'install -m 644 -o root -g root /dev/stdin "$SCHLUESSEL.neu"'
 fehler "Der Schlüssel steht in der Prozessliste" echtbot.sh p_geheim "SCHLÜSSEL ODER PASSWORT IN ps.txt" \
@@ -64,6 +68,8 @@ fehler "Der Bot könnte seine Grenze selbst ändern" pruefe_echt.py p_kontrolle 
   'return s.st_uid == 0 and not s.st_mode & 0o022' 'return True'
 fehler "Der Bot könnte sein Programm und seine Einstellungen selbst ändern" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: könnte jemand anderes als root" \
   ' + fremd_aenderbar(BOT, pakete)' ''
+fehler "Der Ordner über dem Bot gehört nicht root allein" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: /opt/tradebot-echt könnte" \
+  '(GRENZE, GRENZE.parent, BOT.parent, pakete.parent)' '(GRENZE, GRENZE.parent, pakete.parent)'
 
 fehler "Er startet, obwohl im Journal noch offene Aktien-Trades stehen" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: offene Trades in AAPL_US_EQ" \
   'm.append(f"im Journal stehen offene Trades' 'str(f"im Journal stehen offene Trades'
@@ -97,6 +103,8 @@ fehler "Schon in Stufe 1 wird gehandelt" echtbot.sh p_handel "FEHLT: test 2 = 0"
   'einstellungen false "$zahl"' 'einstellungen true "$zahl"'
 fehler "Ein Entschärfen im zweiten Fenster geht verloren" echtbot.sh p_entschaerfen_gilt "FEHLT: test active enabled true" \
   'gilt_noch()  { [ ! -e "$HALT" ]; }' 'gilt_noch()  { true; }'
+fehler "Im ersten Fenster steht „SCHARF“, obwohl inzwischen entschärft wurde" echtbot.sh p_entschaerfen_gilt "HÄTTE SCHEITERN MÜSSEN: scharf im ersten Fenster" \
+  '&& still hochfahren && gilt_noch; then' '&& still hochfahren; then'
 fehler "Nach einem neuen Einsatz gilt noch der alte Plan" echtbot.sh p_handel "VERGEBLICH GEWARTET: eval test" \
   ' && still helfer echt_status.py neu_planen' ''
 
@@ -108,12 +116,20 @@ fehler "Ein Kauf, der noch unterwegs ist, wird beim Anhalten verschwiegen" echt_
 schritt "Neue Fassung"
 fehler "Sie lief nicht beim Übungs-Bot" echtbot.sh p_fassung "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
   'TAGE=7 ' 'TAGE=0 '
+fehler "Jede Zeile im Protokoll zählt als ein Tag" echtbot.sh p_zaehlung "erwartet: Mit diesem Handelscode lief er bisher an 7 Tagen" \
+  '| sort -u | wc -l' '| sort | wc -l'
+fehler "Auch ein Tag, an dem nur Fehler kamen, zählt als gelaufen" echtbot.sh p_zaehlung "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
+  '"HTTP/1.1 200'"'" '"HTTP/1.1 '"'"
+fehler "Andere Pakete gelten als derselbe Handelscode" echtbot.sh p_zaehlung "erwartet: Mit diesem Handelscode lief er bisher an 7 Tagen" \
+  'HANDELSCODE=(app run.py requirements.txt settings.json watchlist.json)' 'HANDELSCODE=(app run.py settings.json watchlist.json)'
 fehler "Sie ist nicht gemergt" echtbot.sh p_fassung "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
   'stop "Commit $1 steht nicht in main' ': "Commit $1 steht nicht in main'
 fehler "Jemand hat von Hand etwas geändert" echtbot.sh p_update_rot "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
   'stop "In $ZIEL wurden Dateien von Hand geändert' ': "In $ZIEL wurden Dateien von Hand geändert'
 fehler "Sie startet nicht, und es geht nicht zurück" echtbot.sh p_update_kaputt "erwartet: Zurückgenommen. Es läuft wieder" \
   'still umschalten "$alt" "$alte_pakete" ||' 'true ||'
+fehler "Nach dem Zurückschalten läuft die alte Fassung mit den neuen Paketen" echtbot.sh p_update_kaputt "FEHLT: test " \
+  'still umschalten "$alt" "$alte_pakete" ||' 'still umschalten "$alt" "$neue_pakete" ||'
 fehler "Die Verbindung reißt ab, und das Skript stirbt mit" echtbot.sh p_abriss "FEHLT: test" \
   $'Sonst bliebe der Bot aus.\n  unaufhaltsam\n' $'Sonst bliebe der Bot aus.\n'
 fehler "Was im zweiten Fenster gestoppt wurde, startet im ersten wieder" echtbot.sh p_zweites_fenster "FEHLT: test active disabled" \
@@ -131,6 +147,10 @@ fehler "Kein Ersatz, wenn der Bot hängt" echtbot.sh p_haengt "HÄTTE KLAPPEN M�
   'ergebnis=0; zeig frage_konto notverkauf || ergebnis=$?' 'ergebnis=0'
 fehler "Die Verbindung reißt im Notverkauf ab, und er stirbt mit" echtbot.sh p_abriss_ssh "MIT DER VERBINDUNG GESTORBEN, oder zu früh fertig: alles_verkaufen" \
   $'  unaufhaltsam\n  sag "NOTFALL' '  sag "NOTFALL'
+fehler "Die Verbindung reißt beim Entschärfen ab, und es bleibt auf halbem Weg stehen" echtbot.sh p_abriss_ssh "MIT DER VERBINDUNG GESTORBEN, oder zu früh fertig: entschaerfen" \
+  $'  unaufhaltsam\n  if ! still entwaffnen' '  if ! still entwaffnen'
+fehler "Die Verbindung reißt beim Stoppen ab, und es bleibt auf halbem Weg stehen" echtbot.sh p_abriss_ssh "MIT DER VERBINDUNG GESTORBEN, oder zu früh fertig: stoppen" \
+  $'  unaufhaltsam\n  if [ -f "$EINSTELLUNGEN" ]; then still entwaffnen' '  if [ -f "$EINSTELLUNGEN" ]; then still entwaffnen'
 fehler "Nach einem Notverkauf ohne Journal heißt es „Erledigt“, obwohl noch Stücke daliegen" echtbot.sh p_journal_weg "HÄTTE SCHEITERN MÜSSEN: bot alles_verkaufen" \
   'zeig frage_konto rest || ergebnis=$?' 'true'
 fehler "Ist die Grenze leer, schreibt das Skript kaputte Einstellungen" echtbot.sh p_kaputte_werte "FEHLT: sudo python3 -c import json" \

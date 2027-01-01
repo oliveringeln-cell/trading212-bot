@@ -98,7 +98,7 @@ aufbauen() {
   sed -i 's/"poll_interval_seconds": 60/"poll_interval_seconds": 10/' settings.json;        start=$(fassung_bauen "Probe: Durchlauf alle 10 s")
   sed -i '3i# Diese Zeile kam mit der neuen Fassung' server/echtbot.sh;                     gut=$(fassung_bauen "nur am Skript geändert")
   von_start; echo "raise SystemExit(1)" > tests/test_swing.py;                              rot=$(fassung_bauen "Test ist rot")
-  von_start; echo "raise SystemExit('kaputt')" > run.py;                                    kaputt=$(fassung_bauen "startet nicht")
+  von_start; echo "raise SystemExit('kaputt')" > run.py; echo "# neu" >> requirements.txt;  kaputt=$(fassung_bauen "startet nicht, mit anderen Paketen")
   von_start; echo "gibt-es-nicht-probe==1.0" >> requirements.txt;                           paket=$(fassung_bauen "Paket fehlt")
   von_start; echo "" >> watchlist.json;                                                     sechs=$(fassung_bauen "lief nur 6 Tage")
   von_start; echo "# neu" >> app/main.py;                                                   neu=$(fassung_bauen "lief noch nie")
@@ -143,6 +143,7 @@ aufbauen() {
   darf_nicht "hat diese Fassung niemand geprobt" bot einrichten "$START"          # ohne ihn geht nichts
   local uebungsbot=(env PROBE_TESTS=test_swing PROBE_WARTEN=60 bash "$HIER/server/uebungsbot.sh")
   "${uebungsbot[@]}" einrichten "$START"
+  als tradebot ln -s "$(sudo readlink -f $UEBUNG-pakete/aktuell)" "$UEBUNG-pakete/$(git -C $W/repo show "$KAPUTT:requirements.txt" | sha256sum | cut -c1-12)"
   sudo sh -c "'$UEBUNG-pakete/aktuell/bin/python' '$HIER/server/probe_t212.py' $W/t.crt $W/t.key $BROKER zwei >/tmp/t212.log 2>&1 &"
   warten_bis 60 steuern depot
   warten_bis 60 curl -s -o /dev/null https://live.trading212.com/
@@ -169,18 +170,18 @@ vergangenheit() {                                   # so, als liefe der Übungs-
     eintrag "$SECHS" "$KAPUTT" 204                  # vor 8,5
     eintrag "$KAPUTT" "$START" 180; } |             # vor 7,5: Das sind genau 7 Tage
     als tradebot tee "$log" >/dev/null
-  # Sein Protokoll aus dieser Zeit: jeden Tag eine Antwort auf die Frage nach dem Depot, nur vor 10 und vor 11 Tagen nicht
+  # Sein Protokoll aus dieser Zeit: jeden Tag zwei Antworten auf die Frage nach dem Depot, nur vor 10 und vor 11 Tagen kam bloß ein Fehler
   [ -x /usr/lib/systemd/systemd-journal-remote ] || { sudo apt-get update -qq; sudo apt-get install -y -qq systemd-journal-remote >/dev/null; }
   kennung=$(cat /etc/machine-id); ordner=/var/log/journal/$kennung; sudo mkdir -p "$ordner"
   python3 - "$(vor 0)" <<'EOF' | sudo /usr/lib/systemd/systemd-journal-remote --output="$ordner/probe.journal" -
 import sys
 jetzt = int(sys.argv[1])
-for nr, tag in enumerate(t for t in range(40, 0, -1) if t not in (10, 11)):
-    print(f"__REALTIME_TIMESTAMP={(jetzt - tag * 86400) * 1000000}\n__MONOTONIC_TIMESTAMP={(nr + 1) * 1000000}\n_BOOT_ID={'ab' * 16}\nPRIORITY=6\n"
+for nr, (tag, sekunde) in enumerate((t, s) for t in range(40, 0, -1) for s in (0, 1)):
+    print(f"__REALTIME_TIMESTAMP={(jetzt - tag * 86400 + sekunde) * 1000000}\n__MONOTONIC_TIMESTAMP={(nr + 1) * 1000000}\n_BOOT_ID={'ab' * 16}\nPRIORITY=6\n"
           "_SYSTEMD_UNIT=tradebot-uebung.service\nSYSLOG_IDENTIFIER=python\n"
-          'MESSAGE=[INFO] httpx: HTTP Request: GET https://demo.trading212.com/api/v0/equity/portfolio "HTTP/1.1 200 OK"\n')
+          'MESSAGE=[INFO] httpx: HTTP Request: GET https://demo.trading212.com/api/v0/equity/portfolio "HTTP/1.1 ' + ("401 Unauthorized" if tag in (10, 11) else "200 OK") + '"\n')
 EOF
-  muss test "$(sudo journalctl -u tradebot-uebung -g 'equity/portfolio "HTTP/1.1 200' -o short-iso --no-pager -q | wc -l)" = 38
+  muss test "$(sudo journalctl -u tradebot-uebung -g 'equity/portfolio "HTTP/1.1 200' -o short-iso --no-pager -q | wc -l)" = 76
 }
 
 # ---------------------------------------------------------------- Einrichten, und der Zustand, bei dem jeder Fall anfängt
@@ -228,6 +229,8 @@ grund() {                                           # eingerichtet, Dienst aus, 
   sudo systemctl reset-failed tradebot-echt 2>/dev/null || true
   sudo rm -f $BASIS/klon/.git/worktrees/bot/index.lock
   sudo sh -c "umask 027; git -C $ZIEL checkout --quiet --force --detach $START"
+  sudo chmod g-w $BASIS $BASIS/pakete $ZIEL/server $ZIEL/app/etf_modus.py      # falls p_kontrolle mittendrin gescheitert ist,
+  als tradebot git -C $UEBUNG checkout --quiet -- app                          # oder p_fassung
   sudo rm -f $ZIEL/.env $ALT/.env
   sudo find $ZIEL/data -mindepth 1 -delete
   sudo rm -rf $ETC; sudo cp -a $W/gut/etc $ETC
@@ -316,6 +319,11 @@ p_mac_wieder_an() {     # Angehalten, und inzwischen läuft vielleicht wieder de
   muss test "$(stufe)" = false
 }
 
+p_zaehlung() {          # Die Tage beim Übungs-Bot: Es zählen Tage, nicht Zeilen, nur mit einer Antwort von Trading 212, und nur genau dieser Handelscode
+  grund
+  zeigt "Mit diesem Handelscode lief er bisher an 7 Tagen" bot pruefen
+  darf_nicht "lief der Übungs-Bot erst an 6 Tagen" bot aktualisieren "$SECHS"      # die lag 8 Tage da, aber an zweien kam nur ein Fehler
+}
 p_schluessel_falsch() { # Zugangsdaten, die nicht passen: Nichts wird eingetragen
   grund
   local vorher; vorher=$(sudo sha256sum $ETC/schluessel.env)
@@ -337,10 +345,15 @@ p_schluessel_falsch() { # Zugangsdaten, die nicht passen: Nichts wird eingetrage
   darf_nicht "kommen aus der Eingabe" ssh -tt -i $W/haupt "${SSH_WIE[@]}" "$USER@127.0.0.1" "sudo bash $ECHTBOT schluessel" </dev/null
 }
 
-p_schluessel_doppelt() { # Derselbe Schlüssel bei zwei Bots, auch wenn er dort nur als Notiz steht
+p_schluessel_doppelt() { # Derselbe Schlüssel bei zwei Bots, auch wenn er dort nur als Notiz steht. Name oder Geheimnis allein reicht
   grund
-  echo "# alt: echt-name" | als tradebot tee $ALT/.env >/dev/null
-  darf_nicht "steht auch in" bot schluessel <<<"$ZUGANG"
+  local notiz
+  for notiz in echt-name echt-geheim; do
+    echo "# alt: $notiz" | als tradebot tee $ALT/.env >/dev/null
+    darf_nicht "steht auch in $ALT/.env" bot schluessel <<<"$ZUGANG"
+  done
+  als tradebot rm $ALT/.env
+  darf_nicht "steht auch in $UEBUNG/.env" bot schluessel <<<"${ZUGANG/echt-name/uebung-name}"
 }
 
 p_schluessel_gut() {    # Zugangsdaten eintragen, auch mit Windows-Zeilenenden. PUSH_URL fehlt: Es warnt
@@ -440,7 +453,7 @@ Journal('data/journal.db').log_entry(ticker='AAPL_US_EQ', yf_symbol='AAPL', quan
   verdorben "offene Trades in AAPL_US_EQ"         swing; sudo rm $ZIEL/data/journal.db
   verdorben "liegt eine .env"                     sudo touch $ZIEL/.env
   local teil
-  for teil in $ZIEL/app/etf_modus.py $ZIEL/server $BASIS/pakete $ETC; do      # Der Bot könnte sein Programm ändern
+  for teil in $ZIEL/app/etf_modus.py $ZIEL/server $BASIS $BASIS/pakete $ETC; do      # Der Bot könnte sein Programm ändern
     verdorben "$teil könnte jemand anderes als root" sudo chmod g+w $teil; sudo chmod g-w $teil
   done
   sudo systemctl start tradebot-echt                         # und ohne Änderung startet er
@@ -682,6 +695,7 @@ p_haengt() {            # NOTFALL: Der Bot hängt. Verkaufen und anhalten gehen 
   darf_nicht "Bot antwortet nicht" bot status
   zeigt "Ein eigener Prozess verkauft an seiner Stelle" bot alles_verkaufen
   echo "gedauert: $((SECONDS - anfang)) s"
+  muss test $((SECONDS - anfang)) -lt 240
   nur_mensch
   muss test "$(zustand) $(stufe)" = "inactive disabled false"
   haengt
@@ -818,6 +832,7 @@ p_update_kaputt() {     # Die neue Fassung startet nicht: zurück zur alten, und
   laufen; scharf_gehen
   darf_nicht "Zurückgenommen. Es läuft wieder ${START:0:7}" bot aktualisieren "$KAPUTT"
   muss test "$(fassung) $(zustand) $(stufe)" = "$START active enabled true"
+  muss test "$(sudo readlink $BASIS/pakete/aktuell)" = "$(sudo cat $W/gut/pakete)"                  # und zwar mit ihren eigenen Paketen
   muss sudo test ! -e $ETC/umbau
   bot status
 }
@@ -863,7 +878,7 @@ p_abriss() {            # Die Verbindung reißt mitten im Umschalten ab. Der Bot
   bot status
 }
 
-p_abriss_ssh() {        # Dasselbe über eine echte SSH-Verbindung mit Terminal, bei drei Befehlen
+p_abriss_ssh() {        # Dasselbe über eine echte SSH-Verbindung mit Terminal, bei fünf Befehlen
   laufen
   local alt; alt=$(prozess)
   abgerissen "test \"\$(prozess)\" != $alt" scharf 10 $JA $MAC
@@ -872,6 +887,12 @@ p_abriss_ssh() {        # Dasselbe über eine echte SSH-Verbindung mit Terminal,
   abgerissen "test \"\$(prozess)\" != $alt" aktualisieren "$GUT"
   muss test "$(fassung) $(zustand) $(stufe)" = "$GUT active enabled true"
   bot status
+  alt=$(prozess)
+  abgerissen "test \"\$(prozess)\" != $alt" entschaerfen
+  muss test "$(zustand) $(stufe)" = "active enabled false"
+  grund; haengt
+  abgerissen 'test "$(systemctl is-active tradebot-echt)" = deactivating' stoppen      # dieser Bot braucht ein paar Sekunden, bis er aus ist
+  muss test "$(zustand)" = "inactive disabled"
   local wann
   for wann in 'test "$(zustand)" = "active disabled"' 'test "$(prozess)" = 0'; do      # während er den hängenden Bot fragt, und mitten im Notverkauf
     grund; bestand; haengt
@@ -888,9 +909,10 @@ p_zweites_fenster() {   # Während im ersten Fenster umgeschaltet wird, hält je
   warten_bis 60 eval "test \"\$(prozess)\" != $alt"
   darf_nicht "Gerade läuft schon ein anderer Befehl" bot grenze 5 $JA
   zeigt "Der echte Bot ist aus" bot stoppen
-  if wait $erstes; then echo "HÄTTE SCHEITERN MÜSSEN: aktualisieren"; false; fi
+  local ergebnis=0; wait $erstes || ergebnis=$?
   tail -5 $W/fenster.txt
   muss test "$(zustand) $(stufe)" = "inactive disabled false"
+  muss test $ergebnis = 1
 }
 
 p_entschaerfen_gilt() { # Im ersten Fenster wartet ein neues „scharf“, denn Trading 212 antwortet nicht. Im zweiten entschärft jemand: Das gilt, auch wenn das erste aufgibt
@@ -906,6 +928,14 @@ p_entschaerfen_gilt() { # Im ersten Fenster wartet ein neues „scharf“, denn 
   tail -4 $W/fenster.txt; sauber "$(cat $W/fenster.txt)"
   muss test "$(zustand) $(stufe)" = "active enabled false"
   muss grep -qF "In einem anderen Fenster wurde inzwischen entschärft" $W/fenster.txt
+  steuern "stoerung"; scharf_gehen                           # dasselbe, wenn der Bot im ersten Fenster sauber hochfährt: Auch dann darf dort nicht „SCHARF“ stehen
+  { trap - ERR; bot scharf 5 $JA; } >$W/fenster.txt 2>&1 & erstes=$!
+  warten_bis 60 eval 'test "$(prozess)" = 0'
+  warten_bis 60 eval 'test "$(prozess)" != 0'
+  zeigt "Entschärft" bot entschaerfen
+  if wait $erstes; then echo "HÄTTE SCHEITERN MÜSSEN: scharf im ersten Fenster"; false; fi
+  muss grep -qF "In einem anderen Fenster wurde inzwischen entschärft" $W/fenster.txt
+  muss test "$(zustand) $(stufe)" = "active enabled false"
 }
 
 p_schloss() {           # Zwei Befehle zugleich: Der zweite wartet nicht und ändert nichts. Anhalten geht trotzdem
@@ -942,6 +972,7 @@ entfernen() {           # Dienst, Schlüssel und Ordner sind danach weg, das Jou
   grund; bestand; starten; scharf_gehen
   darf_nicht "Erst: alles_verkaufen" bot entfernen
   muss test "$(zustand) $(stufe)" = "active enabled true"
+  sudo cp -p $ETC/schluessel.env $ETC/schluessel.env.neu     # ein Rest, wie nach einem Stromausfall beim Eintragen: Auch dieser Schlüssel muss weg
   zeigt "Dem Bot gehört noch etwas in SXRVd_EQ" bot entfernen STUECKE-BLEIBEN-LIEGEN
   muss sudo test ! -e $ZIEL
   muss test ! -e $ETC
