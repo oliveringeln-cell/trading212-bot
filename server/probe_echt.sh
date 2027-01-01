@@ -775,6 +775,20 @@ p_lesezugang() {        # Der Lesezugang zeigt Stand und Daten des echten Bots, 
   bash "$HIER/server/uebungsbot.sh" lesezugang_weg
 }
 
+p_umgebung() {          # NUR ZUR DIAGNOSE: Woher kommen die Rechte im Ordner des Bots?
+  set +e
+  echo "--- ACL"; sudo getfacl -p /opt $BASIS $BASIS/klon $BASIS/klon/.git $ZIEL $ZIEL/run.py $ZIEL/app $ETC 2>&1
+  echo "--- mkdir und touch mit umask 027"; sudo sh -c "umask 027; umask; mkdir $BASIS/x; touch $BASIS/x/datei; stat -c '%A %a %U %G %n' $BASIS/x $BASIS/x/datei"
+  echo "--- git worktree add mit umask 027"; sudo sh -c "umask 027; git -C $BASIS/klon worktree add --quiet --detach $BASIS/y $START; stat -c '%A %a %U %G %n' $BASIS/y $BASIS/y/run.py $BASIS/y/app"
+  echo "--- dasselbe unter /srv"; sudo sh -c "umask 027; mkdir -m 2750 /srv/p; git -C $BASIS/klon worktree add --quiet --detach /srv/p/y $START; stat -c '%A %a %U %G %n' /srv /srv/p /srv/p/y /srv/p/y/run.py /srv/p/y/app"
+  echo "--- git"; git --version; sudo git config --list --show-origin | grep -viE 'safe|url|lfs' | head -30
+  echo "--- mount"; mount | grep -E ' on (/|/opt|/srv) '
+  echo "--- was nicht nur root gehört"; sudo find $BASIS $ETC -path $ZIEL/data -prune -o ! -type l \( ! -user root -o -perm /027 \) -printf '%M %u %g %p\n' | head -40
+  echo "--- wie viele"; sudo find $BASIS $ETC -path $ZIEL/data -prune -o ! -type l \( ! -user root -o -perm /027 \) -printf '%y %m\n' | sort | uniq -c
+  sudo rm -rf $BASIS/x $BASIS/y /srv/p; sudo git -C $BASIS/klon worktree prune
+  true
+}
+
 entfernen() {           # Dienst, Schlüssel und Ordner sind danach weg, das Journal liegt noch im Papierkorb. Dann noch einmal einrichten
   grund; bestand; starten; scharf_gehen
   zeigt "Dem Bot gehört noch etwas in SXRVd_EQ" bot entfernen
