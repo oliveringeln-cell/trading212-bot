@@ -1,21 +1,33 @@
-# Spielt server/uebungsbot.sh auf einem Wegwerf-Rechner durch, der wie der Server aussieht. Nur wenn sich dort etwas ändert.
-# Kein Schlüssel, kein Konto, kein Zugriff auf den echten Server.
-name: Server-Probe
-
-on:
-  pull_request:
-    paths: ["server/**", ".github/workflows/server-probe.yml"]
-  workflow_dispatch:
-
+name: Zufallsrunde 20, leeres Depot nach aelterer Sicherung
+on: [push]
 permissions:
   contents: read
-
 jobs:
-  probe:
+  runde:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "leer kill, alte Saaten", befehl: "tests/nachbau_zurueck.py --profil leer_orders_kill --ab 50000000 --laeufe 2000 --zeigen 30 --prozesse 4"}
+          - {name: "leer alles, alte Saaten", befehl: "tests/nachbau_zurueck.py --profil leer_alles --ab 50000000 --laeufe 2000 --zeigen 30 --prozesse 4"}
+          - {name: "leer kill 1", befehl: "tests/nachbau_zurueck.py --profil leer_orders_kill --ab 60000000 --laeufe 2000 --zeigen 30 --prozesse 4"}
+          - {name: "leer kill 2", befehl: "tests/nachbau_zurueck.py --profil leer_orders_kill --ab 60100000 --laeufe 2000 --zeigen 30 --prozesse 4"}
+          - {name: "leer alles 1", befehl: "tests/nachbau_zurueck.py --profil leer_alles --ab 60000000 --laeufe 2000 --zeigen 30 --prozesse 4"}
+          - {name: "leer alles 2", befehl: "tests/nachbau_zurueck.py --profil leer_alles --ab 60100000 --laeufe 2000 --zeigen 30 --prozesse 4"}
+          - {name: "leer Rest", befehl: "tests/nachbau_zurueck.py --profil leer,leer_orders,leer_orders_verzug --ab 60000000 --laeufe 700 --zeigen 30 --prozesse 4"}
+          - {name: "mensch", befehl: "tests/nachbau_zurueck.py --profil mensch,mensch_klein,ausfall_mensch --ab 60000000 --laeufe 700 --zeigen 30 --prozesse 4"}
+          - {name: "ohne Ausfall, leer", befehl: "tests/nachbau_etf.py --fahrplan --profil leer,leer_orders,leer_orders_kill,leer_alles --ab 61000000 --laeufe 1300 --zeigen 30 --prozesse 4"}
+          - {name: "ohne Ausfall, mensch", befehl: "tests/nachbau_etf.py --profil mensch,mensch_klein,ausfall_mensch --ab 61000000 --laeufe 1500 --zeigen 30 --prozesse 4"}
+          - {name: "swing", befehl: "tests/nachbau_swing.py --ab 60000000 --laeufe 5000 --prozesse 4"}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          fetch-depth: 0
-      - run: bash server/probe.sh
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - run: PYTHONHASHSEED=0 PYTHONIOENCODING=utf-8 python -W ignore ${{ matrix.befehl }} | tee ergebnis.txt; exit ${PIPESTATUS[0]}
+        shell: bash
