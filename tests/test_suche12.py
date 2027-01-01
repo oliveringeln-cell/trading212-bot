@@ -281,6 +281,12 @@ assert nah(d["wie_a"]["Kandidat"]["Februar bis Juni 2020"]["calmar"] / e["A"]["c
 assert [round(x["ab2013"], 9) for x in d["varianten"]] == [round(float(x), 9) for x in r.auf_maerkten(B2.T, B2.lern_einbrueche, r._mit_immer(B2.orte), r.ALLE, r.ALLE_WELCHE)["ab2013"][:, 0]]
 assert np.allclose([x["vorsprung"] for x in fund["varianten"]], r.auf_maerkten(B2.T, B2.lern_einbrueche, r._mit_immer(B2.orte), r.ALLE, r.ALLE_WELCHE)["bis2012"][:, 0], atol=1e-9)      # bis 2012 gekürzt = bis 2020 gerechnet
 assert d["weiss_etwas"] == all(list(d["bedingungen"].values())[:4]) and (d["siegel"] == "zu") != all(d["bedingungen"].values()) and len(d["einbrueche"]) == len(d["varianten"][0]["einbrueche"]) == len(B2.einbrueche) + 1
+x, w = d["je_markt"]["nasdaq"], d["wuerfel_nasdaq"]
+o = B2.orte[r.NASDAQ]
+assert nah(x["A"]["calmar"], pruefung.konto(gewichte(r.A, o.korb), o.korb, daten.datum(o.tage[0]), "2020-12-31", 0.10)["calmar"]) and list(d["je_markt"]) == [o.name for o in B2.orte[:10]]
+zu = np.array([y["zu_a"] for y in d["varianten"][:24]])
+hand = [all(null2["calmar"][j, k, i] >= zu[k, j] for j in (0, 1)) for i in range(30)]
+assert nah(w["so_gut"], np.mean(hand)) and w["so_gut"] <= w["so_gut_eine_der_24"] and w["besser"] <= w["besser_eine_der_24"] and w["besser_echt"] == sum(all(y["bedingungen"][4:]) for y in d["varianten"][:24])
 wa = 100 * np.mean([gewichte(r.VARIANTEN[k], B2.etf.korb)[B2.etf.s, 0] > gewichte(r.A, B2.etf.korb)[B2.etf.s, 0] + 1e-12]) if B2.etf.korb.kern == 0 else None
 assert wa is None or nah(wa, 100 * d["eingriffe"]["ETF 2013–2020"]["tage"])
 print(f"OK 6: Ohne echte Erholungen fällt die Suche durch (p {nichts['probe1']:.2f}), eingebaute findet sie ({r.name(r.VARIANTEN[k])}). Ausgewählt wird ohne die Zeit ab 2013 ({time.time() - T0:.0f} s)")
@@ -290,7 +296,7 @@ lade, protokoll.lade = protokoll.lade, lambda familie, was: stand[was]
 zeilen = [x for x in runde12_text.text().splitlines() if x]
 protokoll.lade = lade
 trenner = [set(x) == set("|-") for x in zeilen] + [False]
-assert sum(trenner) == 11 and sum(x.count(" · ") for x in zeilen) == 24                                     # elf Tabellen für den Bericht, jede Variante in genau einem Feld,
+assert sum(trenner) == 12 and sum(x.count(" · ") for x in zeilen) == 24                                     # zwölf Tabellen für den Bericht, jede Variante in genau einem Feld,
 assert all(x.count("|") == y.count("|") or trenner[i + 2] for i, (x, y) in enumerate(zip(zeilen, zeilen[1:])))  # jede Zeile so breit wie ihr Kopf
 assert any(x.startswith(f"| **A unverändert** | {runde12_text.mdc(e['A']['monat'], e['A']['dd'], e['A']['calmar'])} |") for x in zeilen)
 

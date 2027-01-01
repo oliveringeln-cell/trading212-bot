@@ -7,7 +7,7 @@ from __future__ import annotations
 from sim.suche import protokoll
 from sim.suche.runde6_text import mdc, tabelle, z
 from sim.suche.runde10_text import MAERKTE, proz
-from sim.suche.runde12 import AMPELN, BEDINGUNGEN, FAMILIE, P, VARIANTEN, WISSEN, ZEHN, ZU_A, name, ohne_ampel
+from sim.suche.runde12 import ALLE, AMPELN, BEDINGUNGEN, FAMILIE, P, VARIANTEN, WISSEN, ZEHN, ZU_A, name, ohne_ampel
 
 ETF, LANG = "ETF 2013–2020", "Nasdaq in Euro 1972–2020"
 AMPELNAME = {"D": "über dem 20-Tage-Schnitt", "H": "20-Tage-Hoch", "T": "8 % über dem Tief"}
@@ -35,7 +35,7 @@ def _haupt(L: dict, D: dict) -> list[str]:
     def x(o, n):
         k = D["orte"][o][n]
         return mdc(k["monat"], k["dd"], k["calmar"])
-    wer = {"Kandidat": f"**Kandidat:** {name(VARIANTEN[L['kandidat']])}", "ohne Ampel": "dieselbe Regel ohne Ampel: in der ganzen Phase", "A": "**A unverändert**", "Halten": "Nasdaq halten"}
+    wer = {"Kandidat": f"**Kandidat:** {name(VARIANTEN[L['kandidat']])}", "ohne Ampel": f"zum Vergleich: {name(ALLE[ohne_ampel(L['kandidat'])])}", "A": "**A unverändert**", "Halten": "Nasdaq halten"}
     return tabelle(["Ø Monat / größter Rücksetzer / Calmar, in Euro, nach Kosten", "2013–2020, SXRV.DE", "1972–2020, Nachbau"], [[t, x(ETF, n), x(LANG, n)] for n, t in wer.items()])
 
 
@@ -88,6 +88,11 @@ def _maerkte(L: dict, D: dict) -> list[str]:
                    [[t, *(z(x[m], 2, True) for m in MAERKTE), z(sum(list(x.values())[ZEHN:]) / (len(x) - ZEHN), 2, True)] for t, x in reihen.items()])
 
 
+def _je_markt(D: dict) -> list[str]:
+    x = D["je_markt"]
+    return tabelle(["Ø Monat / größter Rücksetzer / Calmar, ganze Zeit bis 2020", "Kandidat", "A"], [[MAERKTE[m], *(mdc(y[n]["monat"], y[n]["dd"], y[n]["calmar"]) for n in ("Kandidat", "A"))] for m, y in x.items()])
+
+
 def _ampeln(L: dict, D: dict) -> list[str]:
     return tabelle(["Der Markt stieg am Tag nach Grün mehr als am Tag nach Rot, Punkte im Jahr", "bis 2012", "Würfel-Ampel", "Zufall", "2013–2020", "Würfel-Ampel", "Zufall"],
                    [[AMPELNAME[a], *(y for x in (L, D) for e in [x["abstand"][a]] for y in (z(e["wert"], 0, True), z(e["zufall_mitte"], 0, True), proz(e["p"])))] for a in AMPELN])
@@ -117,12 +122,17 @@ def _eichung(E: dict, F: dict) -> list[str]:
 
 
 def _wuerfel_ueber_a(D: dict, k: int) -> list[str]:
-    return tabelle(["So viele Würfel-Ampeln hätten mit dieser Variante einen höheren Calmar als A", "Anteil"], [[t, proz(v)] for t, v in zip(ZU_A, D["varianten"][k]["zufall_ueber_a"])])
+    w = D["wuerfel_nasdaq"]
+    return tabelle(["So viele Würfel-Ampeln hätten mit dieser Variante einen höheren Calmar als A", "Anteil"], [[t, proz(v)] for t, v in zip(ZU_A, D["varianten"][k]["zufall_ueber_a"])] + [
+        ["alle fünf und alle Gates (Bedingung 4 und 5)", proz(w["besser"])],
+        [f"mindestens eine der 24 Varianten schafft das (echt: {w['besser_echt']}, im Mittel {z(w['besser_zahl'], 1)})", proz(w["besser_eine_der_24"])],
+        ["beim ETF und in der langen Zeit zugleich so weit vorn wie der Kandidat", proz(w["so_gut"])],
+        ["mindestens eine der 24 Varianten schafft das", proz(w["so_gut_eine_der_24"])]])
 
 
 def text() -> str:
     E, F, L, D = (protokoll.lade(FAMILIE, x) for x in ("eichen", "fehlalarm", "lernen", "pruefen"))
     if not (E and F and L and D):
         raise SystemExit("Erst `eichen`, `fehlalarm`, `lernen` und `pruefen`, dann gibt es Tabellen.")
-    teile = [_haupt(L, D), _krisen(D), _bedingungen(L, D), _pflicht(D), _ampeln(L, D), _einbrueche(L, D), _maerkte(L, D), _alle(L, D), _wuerfel_ueber_a(D, L["kandidat"]), _eichung(E, F)]
+    teile = [_haupt(L, D), _krisen(D), _bedingungen(L, D), _pflicht(D), _ampeln(L, D), _einbrueche(L, D), _maerkte(L, D), _je_markt(D), _alle(L, D), _wuerfel_ueber_a(D, L["kandidat"]), _eichung(E, F)]
     return "\n".join(x for t in teile for x in t)

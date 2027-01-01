@@ -723,11 +723,25 @@ def wie_a(o: Ort, taktik: dict, von: str, bis: str) -> dict:
     return _kurz(pruefung.konto(W, o.korb, daten.datum(o.tage[0]), daten.datum(o.tage[-1]), schwelle(taktik)))
 
 
+def je_markt(orte: list[Ort], wer: dict) -> dict:
+    """Kennzahlen in jedem Markt über seine ganze Zeit bis 2020, in seiner Währung: {Markt: {Name: {monat, dd, calmar}}}."""
+    return {o.name: {n: {x: y for x, y in pruefung.konto(gewichte(t, o.korb), o.korb, daten.datum(o.tage[0]), daten.datum(o.tage[-1]), schwelle(t)).items() if x in ("monat", "dd", "calmar")}
+                     for n, t in wer.items()} for o in orte}
+
+
+def wuerfel_beim_nasdaq(null: dict, zu_a: np.ndarray, gates: np.ndarray, k: int) -> dict:
+    """Nur zur Einordnung: Wie oft sehen Würfel-Ampeln beim Nasdaq so gut aus? zu_a (ZU_A, V), gates (GATES, V) = die echten Varianten."""
+    so_gut = (null["calmar"][:2] >= zu_a[:2, k, None, None]).all(0)                          # ETF und lange Zeit zugleich mindestens so weit vor A wie der Kandidat
+    besser = np.logical_and((null["calmar"] > 1).all(0), null["gates"].all(0))                # Bedingung 4 und 5
+    return dict(so_gut=float(so_gut[k].mean()), so_gut_eine_der_24=float(so_gut.any(0).mean()), besser=float(besser[k].mean()), besser_eine_der_24=float(besser.any(0).mean()),
+                besser_zahl=float(besser.sum(0).mean()), besser_echt=int(np.logical_and((zu_a > 1).all(0), gates.all(0)).sum()))
+
+
 def eingriffe(o: Ort, taktik: dict) -> dict:
     """Wie oft will die Taktik mehr als A? Anteil der Tage, wie viele Male, um wie viele Punkte."""
     d = np.subtract(gewichte(taktik, o.korb), gewichte(A, o.korb))[o.s, o.korb.kern]
     an = d > 1e-12
-    return dict(tage=float(an.mean()), male=int(np.diff(an.astype(int), prepend=0).clip(0).sum()), punkte=100 * float(d[an].mean()) if an.any() else 0.0)
+    return dict(tage=float(an.mean()), zahl=int(an.sum()), male=int(np.diff(an.astype(int), prepend=0).clip(0).sum()), punkte=100 * float(d[an].mean()) if an.any() else 0.0)
 
 
 def pruefen(R: dict, null: dict, wahl: dict) -> dict:
@@ -756,6 +770,7 @@ def pruefen(R: dict, null: dict, wahl: dict) -> dict:
              nachbarn={n: dict(zahl=len(g["nachbarn"]), ueber_halten=sum(q["calmar"] > g["massstab"]["halten"]["calmar"] for q in g["nachbarn"])) for n, g in gates.items()},
              startmonate={n: dict(zahl=q["zahl"], gate=q["gate"], doppelt=q["gate_doppelte_kosten"], ueber_a=sum(y[0] > start["A"]["je_start"][j][0] for j, y in q["je_start"].items())) for n, q in start.items()},
              wie_a={n: {f: wie_a(B.etf, t, *z) for f, z in (("Februar bis April 2020", ("2020-02-01", "2020-04-30")), ("Februar bis Juni 2020", CORONA))} for n, t in wer.items() if n != "A"},
+             je_markt=je_markt(B.orte[:ZEHN], {n: wer[n] for n in ("Kandidat", "A")}), wuerfel_nasdaq=wuerfel_beim_nasdaq(null, e["calmar"][..., 0], e["gates"][..., 0], k),
              krisen=in_krisen([B.orte[0], B.lang, B.etf], wer), eingriffe={o.name: eingriffe(o, VARIANTEN[k]) for o in (*orte, B.orte[0])}, zins=mit_zins(R, wer),
              abstand={a: dict(wert=gruen_rot[i], zufall_mitte=np.median(null["abstand"][1, i]), p=anteil(null["abstand"][1, i], gruen_rot[i])) for i, a in enumerate(AMPELN)})
     d["bedingungen"] = dict(zip(BEDINGUNGEN, (bool(y) for y in u[:, k])))
