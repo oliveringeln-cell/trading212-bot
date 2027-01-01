@@ -1,6 +1,6 @@
 # Taktik-Suche 14: Orders von A besser timen
 
-Stand: 2027-01-01 · Oliver · **angemeldet und geeicht, noch keine echte Variante gerechnet** · Werkzeug: `sim/suche/runde14.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md` (dort steht, was Kandidat A genau macht)
+Stand: 2027-01-01 · Oliver · **bis 2012 gerechnet, Kandidat steht fest, „Prüfen“ noch nicht gerechnet** · Werkzeug: `sim/suche/runde14.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md` (dort steht, was Kandidat A genau macht)
 
 **Frage:** Kandidat A handelt rund 27-mal im Jahr, immer am Morgen nach dem Signal. Verkauft wird meist direkt nach einem Rückgang, gekauft direkt nach einem Anstieg. Hilft es, eine Order höchstens ein paar Tage zurückzuhalten, wenn der Markt gerade stark in ihre Richtung gelaufen ist? Also nach einem heftigen Rückgang mit dem Verkauf auf eine Gegenbewegung warten, nach einem heftigen Anstieg mit dem Kauf.
 
@@ -83,6 +83,11 @@ Proben hier gegen Kurse ohne Umkehr, Warte-Art (b). Mit (a): 1, 43, 53, 81 und 9
 - **Beide Punkte der Abbruch-Regel sind erfüllt**, es geht mit echten Kursen weiter.
 - **Warte-Art (b), bis zur Gegenbewegung:** In der Stufe „wie gemessen“ bestehen 5 Punkte mehr als mit (a) (75,8 gegen 70,8 %, mit dem strengeren Maßstab 58,8 gegen 52,5 %).
 - **So viel Umkehr braucht es:** Damit man auf dem Konto 0,08 Punkte im Monat sieht (8 € bei 10.000 €), muss der Kurs je verschobener Order im Schnitt rund 0,25 % zurückkommen. Mit Umkehr wie in der Literatur wären es knapp 0,5 % und 12 bis 15 € im Monat.
+
+## Kandidat, festgehalten vor „Prüfen“ (2027-01-01)
+Bis 2012 lag **keine** der 24 Varianten vor A: Vorsprung im Welt-Depot −0,008 bis −0,071 Punkte im Monat. Den höchsten glatten Wert (−0,014) hat **„nur Käufe, Maß 3 Tage, Grenze 1,5, höchstens 2 Tage warten“**. Das ist der Kandidat.
+
+Probe 1 ist nicht bestanden: 99,95 % der falschen Zeiten und alle 2.000 Kursverläufe ohne Umkehr waren mindestens so gut, erlaubt sind 5 %. „Nicht besser als A“ steht damit schon fest. „Prüfen“ wird trotzdem einmal gerechnet, wie angemeldet, für den Bericht.
 
 ## Quellen
 [Baltussen/van Bekkum/Da 2019](https://personal.eur.nl/vanbekkum/2018%20JFE%20BaltussenVanBekkumDa.pdf) · [Nagel 2012](https://econpapers.repec.org/RePEc:oup:rfinst:v:25:y:2012:i:7:p:2005-2039) · [Israelov/Katz 2011](https://rpc.cfainstitute.org/en/research/financial-analysts-journal/2011/to-trade-or-not-to-trade-informed-trading-with-short-term-signals-for-long-term-investors) · [Lasfer u. a. 2003](https://cris.haifa.ac.il/en/publications/short-term-reaction-of-stock-markets-in-stressful-circumstances/) · [Brandi 2020](https://www.bcb.gov.br/pec/wps/ingl/wps529.pdf) · [Amini u. a. 2021](https://eprints.whiterose.ac.uk/170132/3/European%20Journal%20of%20Finance%20accepted.pdf) · [Quantpedia 2026](https://quantpedia.com/buy-the-panic-skip-the-euphoria-the-internal-bar-strength-effect-thirteen-years-later-2013-2026/)
