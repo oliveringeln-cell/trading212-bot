@@ -117,6 +117,21 @@ fehler "Der Notverkauf verkauft auch Stücke eines Menschen" echt_status.py p_ve
 fehler "Eine Stückzahl steht im Status" echt_status.py p_stuecke_etf "GEHEIM: In dieser Ausgabe" \
   'print("Letzter Fehler:", ohne_zahlen(antwort["last_error"]))' 'print("Letzter Fehler:", antwort["last_error"])'
 
+schritt "Der Wächter"
+fehler "„starten“ schaltet ihn nicht ein" echtbot.sh p_waechter "erwartet: Wächter: Der Alarm steht auf"   'then waechter an; return 0; fi' 'then return 0; fi'
+fehler "„stoppen“ sagt den Alarm nicht ab" echtbot.sh p_waechter "erwartet: Wächter: Kein Alarm gestellt"   $'gehoert_ihm; fi
+  waechter
+' $'gehoert_ihm; fi
+'
+fehler "Der Alarm geht gleich aufs Handy, statt zu warten" waechter.py p_waechter "erwartet: Wächter: Der Alarm steht auf"   '{"In": f"{rest}s", "Priority": "high"}' '{"Priority": "high"}'
+fehler "Der Zeitgeber weckt ihn nie" tradebot-echt-waechter.timer p_waechter_zeitgeber "VERGEBLICH GEWARTET"   'OnCalendar=*:0/5' 'OnCalendar=2099-01-01'
+fehler "Der Kill-Switch gilt nicht als Absicht" waechter.py p_waechter_absicht "FEHLT: test ALARM"   'return knopf["zuletzt"] == "kill"' 'return False'
+fehler "Ein Fehler bei ihm hält „stoppen“ auf" echtbot.sh p_waechter_ntfy "HÄTTE KLAPPEN MÜSSEN: bot stoppen"   'systemctl restart "$WAECHTER.service" 2>/dev/null || true ' 'systemctl restart "$WAECHTER.service" 2>/dev/null '
+fehler "Die geheime Adresse steht in einem Fehlertext" waechter.py p_waechter_ntfy "GEHEIM: In dieser Ausgabe"   'raise Abgelehnt(f"HTTP {e.code}")' 'raise Abgelehnt(f"HTTP {e.code} bei {url}")'
+fehler "Ein fremdes Programm auf dem Port bekommt das Passwort" waechter.py p_waechter_haengt "DER WÄCHTER FRAGT EIN FREMDES PROGRAMM"   'if pid in ("", "0") or' 'if False and'
+fehler "Er sieht die Schlüssel von Trading 212" tradebot-echt-waechter.service p_waechter_darf "DER WÄCHTER DARF ZU VIEL"   'UnsetEnvironment=T212_ENVIRONMENT' '# UnsetEnvironment=T212_ENVIRONMENT'
+fehler "Er darf in den Ordner des Bots schreiben" tradebot-echt-waechter.service p_waechter_darf "DER WÄCHTER DARF ZU VIEL"   'ProtectSystem=strict' 'ProtectSystem=no'
+
 echo
 echo "Eingebaut: $((gefunden + ${#uebersehen[@]})), gefunden: $gefunden"
 if [ ${#uebersehen[@]} != 0 ]; then printf 'LÜCKE: %s\n' "${uebersehen[@]}"; exit 1; fi

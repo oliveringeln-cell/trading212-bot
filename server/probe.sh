@@ -1,10 +1,10 @@
 #!/bin/bash
 # Generalprobe für server/uebungsbot.sh: stellt den Server nach und spielt jeden Befehl durch, auch die, die scheitern müssen.
 # Läuft nur auf GitHub-Rechnern (.github/workflows/server-probe.yml). Die sind wie der Server (Ubuntu 24.04, systemd) und
-# werden danach gelöscht. Kein Schlüssel, kein Konto: demo.trading212.com zeigt hier auf den Nachbau aus den Tests.
+# werden danach gelöscht. Kein Schlüssel, kein Konto: demo.trading212.com zeigt hier auf den Nachbau aus den Tests, ntfy.sh auf probe_ntfy.py.
 set -Eeuo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "Nur für GitHub-Rechner: Das Skript verändert das System."; exit 1; }
-trap 'echo "PROBE GESCHEITERT in Zeile $LINENO"; sudo journalctl -u tradebot-uebung -n 40 --no-pager -o cat || true; sudo journalctl -u tradebot-uebung-plan -n 20 --no-pager || true; tail -20 /tmp/t212.log || true' ERR
+trap 'echo "PROBE GESCHEITERT in Zeile $LINENO"; sudo journalctl -u tradebot-uebung -n 40 --no-pager -o cat || true; sudo journalctl -u tradebot-uebung-plan -n 20 --no-pager || true; tail -20 /tmp/t212.log || true; sudo journalctl -u tradebot-uebung-waechter -n 20 --no-pager -o cat || true; tail -20 /tmp/ntfy.log || true' ERR
 
 HIER=$(readlink -f "$(dirname "${BASH_SOURCE[0]}")/..")
 BASIS=/opt/tradebot
@@ -27,6 +27,15 @@ fassung() { als git -C "$ZIEL" rev-parse HEAD; }
 aktuell() { als readlink "$PAKETE/aktuell"; }       # die benutzte Python-Umgebung
 im_korb() { sudo ls $BASIS/papierkorb 2>/dev/null | wc -l; }
 fassung_bauen() { git commit --quiet -am "$1"; git rev-parse HEAD; }           # was in $W/repo geändert ist, wird zur neuen Fassung
+# Für den Wächter:
+NTFY=10.123.0.2                                     # hier antwortet der Nachbau von ntfy.sh
+UHR=/opt/probe-uhr                                  # um so viele Sekunden geht die Uhr von ntfy und vom Wächter vor
+THEMA=geheimes-thema-4711                           # so geheim wie ein Passwort
+ntfy() { curl -fsS "http://127.0.0.1:8098/$1" && echo; }                       # siehe probe_ntfy.py
+handy() { ntfy handy; }                             # was geklingelt hat: ALARM, FEHLER, ENTWARNUNG
+alarm_in() { ntfy "alarm?bot=uebung"; }             # Minuten, bis er klingelt. „-“ = keiner gestellt
+es_ist() { echo $(($(date -d "TZ=\"Europe/Berlin\" $1" +%s) - $(date +%s))) | sudo tee $UHR.neu >/dev/null; sudo mv $UHR.neu $UHR; }      # $1 = deutsche Zeit
+nachsehen() { sudo systemctl restart tradebot-uebung-waechter.service 2>/dev/null || true; }      # so, als hätte ihn der Zeitgeber geweckt
 
 schritt "Server nachstellen"
 sudo useradd --system --home-dir $BASIS --create-home --shell /usr/sbin/nologin tradebot
@@ -54,11 +63,11 @@ cd "$HIER"
 schritt "Trading 212 nachstellen (HTTPS, eigene Zertifikatsstelle)"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Probe" -keyout "$W/ca.key" -out "$W/ca.crt" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj "/CN=demo.trading212.com" -keyout "$W/t.key" -out "$W/t.csr" 2>/dev/null
-openssl x509 -req -in "$W/t.csr" -CA "$W/ca.crt" -CAkey "$W/ca.key" -days 2 -extfile <(echo "subjectAltName=DNS:demo.trading212.com") -out "$W/t.crt" 2>/dev/null
+openssl x509 -req -in "$W/t.csr" -CA "$W/ca.crt" -CAkey "$W/ca.key" -days 2 -extfile <(echo "subjectAltName=DNS:demo.trading212.com,DNS:ntfy.sh") -out "$W/t.crt" 2>/dev/null
 sudo cp "$W/ca.crt" /usr/local/share/ca-certificates/probe.crt; sudo update-ca-certificates >/dev/null
 BROKER=10.123.0.1                                   # nicht 127.0.0.1: Den eigenen Rechner darf der Bot auch bei „Netz weg“ noch fragen
-sudo ip addr add $BROKER/32 dev lo
-echo "$BROKER demo.trading212.com live.trading212.com" | sudo tee -a /etc/hosts >/dev/null
+sudo ip addr add $BROKER/32 dev lo; sudo ip addr add $NTFY/32 dev lo
+printf '%s\n' "$BROKER demo.trading212.com live.trading212.com" "$NTFY ntfy.sh" | sudo tee -a /etc/hosts >/dev/null
 sudo mkdir -p /etc/systemd/system/tradebot-uebung.service.d
 printf '[Service]\nEnvironment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n' | sudo tee /etc/systemd/system/tradebot-uebung.service.d/probe.conf >/dev/null
 
@@ -85,7 +94,7 @@ muss test "$(curl -s -o /dev/null -w '%{http_code}' https://demo.trading212.com/
 
 schritt "schluessel"
 printf 'T212_ENVIRONMENT=live\nENABLE_LIVE_TRADING=true\nT212_API_KEY=probe\nT212_API_SECRET=probe\n' > "$W/echt.env"
-printf 'T212_ENVIRONMENT=practice\r\nT212_API_KEY=probe\r\nT212_API_SECRET=probe-geheim\r\n' > "$W/uebung.env"   # mit Windows-Zeilenenden
+printf 'T212_ENVIRONMENT=practice\r\nT212_API_KEY=probe\r\nT212_API_SECRET=probe-geheim\r\nPUSH_URL=https://ntfy.sh/%s\r\n' $THEMA > "$W/uebung.env"   # mit Windows-Zeilenenden
 { cat "$W/uebung.env"; echo "T212_ENVIRONMENT=live"; } > "$W/doppelt.env"      # die letzte Zeile würde gelten
 { cat "$W/uebung.env"; echo "DASHBOARD_HOST=0.0.0.0"; } > "$W/offen.env"
 grep -v SECRET "$W/uebung.env" > "$W/halb.env"
@@ -106,7 +115,7 @@ bot starten 2>&1 | tee "$W/start.txt"
 muss grep -q "Umgebung: PRACTICE" "$W/start.txt"
 muss grep -q "nur an EINER Stelle" "$W/start.txt"
 sudo journalctl -u tradebot-uebung --no-pager -o cat > "$W/dienst.txt"
-if grep -q "probe-geheim" "$W/start.txt" "$W/dienst.txt" /tmp/t212.log; then echo "SCHLÜSSEL IM PROTOKOLL"; false; fi
+if grep -qE "probe-geheim|$THEMA" "$W/start.txt" "$W/dienst.txt" /tmp/t212.log; then echo "SCHLÜSSEL IM PROTOKOLL"; false; fi
 if grep -q "Uhr des Rechners" "$W/dienst.txt"; then echo "FALSCHER ALARM ZUR UHR"; false; fi
 muss test "$(ps -o user= -p "$(prozess)")" = tradebot
 ss -Hltn 'sport = :8010' | tee "$W/port.txt"
@@ -129,6 +138,38 @@ muss test "$(prozess)" != "$ALT"
 muss test "$(prozess)" != 0
 sleep 20; bot status | tee "$W/status.txt"
 muss grep -q "Neustarts: 1" "$W/status.txt"
+
+schritt "waechter: aus, bis ihn jemand einschaltet. Fehlt eine Datei, ändert sich nichts"
+muss grep -q "Wächter: aus. Einschalten: waechter" "$W/status.txt"
+mkdir "$W/allein"; cp "$HIER/server/uebungsbot.sh" "$HIER/server/waechter.py" "$W/allein/"
+darf_nicht "fehlt neben diesem Skript" bash "$W/allein/uebungsbot.sh" waechter
+bot waechter_weg
+muss test ! -e /usr/local/sbin/uebungsbot-waechter
+sudo mkdir -p /etc/systemd/system/tradebot-uebung-waechter.service.d
+printf '[Service]\nEnvironment=GITHUB_ACTIONS=true PROBE_UHR=%s\n' $UHR | sudo tee /etc/systemd/system/tradebot-uebung-waechter.service.d/probe.conf >/dev/null
+# Für ihn und für ntfy ist es 10 Uhr an einem der nächsten Handelstage. Er muss in der Zukunft liegen: „status“ fragt ohne verstellte Uhr, und für die wäre alles andere zu alt
+TAG=$(env -C "$HIER" python3 -c 'from datetime import date, timedelta; from app.kalender import xetra_offen; print(next(t for t in (date.today() + timedelta(days=i) for i in range(2, 30)) if xetra_offen(t)))')
+es_ist "$TAG 10:00"
+sudo sh -c "python3 '$HIER/server/probe_ntfy.py' $W/t.crt $W/t.key $NTFY $UHR >/tmp/ntfy.log 2>&1 &"
+for _ in $(seq 30); do ntfy stand 2>/dev/null && break; sleep 1; done
+bot waechter 2>&1 | tee "$W/waechter.txt"
+muss grep -q "Wächter: Der Alarm steht auf" "$W/waechter.txt"
+muss test "$(alarm_in)" -ge 58
+muss test "$(systemctl is-enabled tradebot-uebung-waechter.timer) $(systemctl is-active tradebot-uebung-waechter.timer)" = "enabled active"
+muss test "$(stat -c '%a %U' /usr/local/sbin/uebungsbot-waechter /etc/systemd/system/tradebot-uebung-waechter.{service,timer} | sort -u)" = $'644 root\n755 root'
+
+schritt "waechter: Der Bot ist tot. Genau ein Alarm, danach genau eine Entwarnung"
+sudo systemctl stop tradebot-uebung                 # an uebungsbot.sh vorbei: Er soll laufen, tut es aber nicht
+nachsehen; bot status 0 | tee "$W/status.txt"
+muss grep -q "Wächter: KEIN LEBENSZEICHEN vom Bot. Der Alarm kommt" "$W/status.txt"
+es_ist "$TAG 10:55"; muss test -z "$(handy)"
+es_ist "$TAG 11:05"; muss test "$(handy)" = ALARM
+nachsehen; es_ist "$TAG 14:00"; nachsehen; muss test "$(handy) $(alarm_in)" = "ALARM -"
+bot starten 2>&1 | tee "$W/start.txt"               # er wacht gleich mit
+muss grep -q "Wächter: Der Alarm steht auf" "$W/start.txt"
+muss test "$(handy)" = "ALARM ENTWARNUNG"
+if grep -qE "probe-geheim|$THEMA" "$W/start.txt" "$W/waechter.txt" "$W/status.txt"; then echo "SCHLÜSSEL IN DER AUSGABE"; false; fi
+# Ab hier bleibt er an und sieht bei allem zu, was noch kommt: Fahrplan, Updates, stoppen. Klingeln darf davon nichts mehr
 
 schritt "plan: Punkte zu festen Zeiten"
 FAHRPLAN=/etc/tradebot-uebung-plan.csv
@@ -219,6 +260,9 @@ for _ in $(seq 60); do                                                         #
 done
 muss grep -q "letzter Durchlauf: vor" "$W/status.txt"
 
+nachsehen; muss test "$(handy)" = "ALARM ENTWARNUNG"                            # Neustart, „Netz weg“, Kill-Switch und Pause: Der Wächter blieb still
+muss test "$(alarm_in)" -ge 45                                                 # und passt wieder auf
+
 schritt "lesezugang: ein eigener Schlüssel, der nur nachsehen darf"
 [ -x /usr/sbin/sshd ] || { sudo apt-get update -qq; sudo apt-get install -y -qq openssh-server >/dev/null; }
 sudo systemctl start ssh
@@ -244,13 +288,14 @@ muss grep -q "Warnungen und Fehler im Log" "$W/lesen.txt"
 muss grep -q "Dienst tradebot-uebung: active" "$W/lesen.txt"
 muss grep -q "Eigenkapital –" "$W/lesen.txt"
 muss grep -q "Fahrplan: " "$W/lesen.txt"
-if grep -qiE "probe-geheim|bargeld|4321|4800" "$W/lesen.txt"; then echo "SCHLÜSSEL ODER KONTOSTAND IM STATUS"; false; fi
+muss grep -q "Wächter: Der Alarm steht auf" "$W/lesen.txt"
+if grep -qiE "probe-geheim|$THEMA|bargeld|4321|4800" "$W/lesen.txt"; then echo "SCHLÜSSEL ODER KONTOSTAND IM STATUS"; false; fi
 fern lesen daten > "$W/lesen.tar"
 tar -tf "$W/lesen.tar" | tee "$W/inhalt.txt"
 muss grep -qx "journal.db" "$W/inhalt.txt"
 if grep -qE "env|[.]log" "$W/inhalt.txt"; then echo "ZU VIEL IM PAKET"; false; fi
 mkdir "$W/gelesen"; tar -xf "$W/lesen.tar" -C "$W/gelesen"
-if grep -raq "probe-geheim" "$W/gelesen"; then echo "SCHLÜSSEL IM PAKET"; false; fi
+if grep -raqE "probe-geheim|$THEMA" "$W/gelesen"; then echo "SCHLÜSSEL IM PAKET"; false; fi
 muss test "$(python3 -c "import sqlite3; print(sqlite3.connect('$W/gelesen/journal.db').execute('pragma integrity_check').fetchone()[0])")" = ok
 ALT=$(prozess)
 darf_nicht "darf nur nachsehen" fern lesen "sudo systemctl stop tradebot-uebung"
@@ -324,6 +369,17 @@ bot aktualisieren "$GUT2" 2>&1 | {
 muss test "$(fassung)" = "$GUT2"
 muss systemctl is-active --quiet tradebot-uebung
 bot status
+nachsehen; muss test "$(handy)" = "ALARM ENTWARNUNG"  # Auch von den Updates merkt das Handy nichts, ob sie klappen oder nicht
+muss test "$(alarm_in)" -ge 45
+
+schritt "waechter_weg: Danach kommt kein Alarm mehr. Antwortet ntfy gerade nicht, steht das da"
+ntfy "stoerung?art=500"; bot waechter_weg 2>&1 | tee "$W/waechter.txt"; ntfy stoerung
+muss grep -q "ACHTUNG: Der Alarm ließ sich nicht absagen" "$W/waechter.txt"
+muss test "$(alarm_in)" -gt 0
+bot waechter; bot waechter_weg
+muss test "$(handy) $(alarm_in)" = "ALARM ENTWARNUNG -"
+for rest in /usr/local/sbin/uebungsbot-waechter /etc/systemd/system/tradebot-uebung-waechter.{service,timer} /var/lib/tradebot-uebung-waechter; do muss test ! -e $rest; done
+bot waechter
 
 schritt "Handschrift im Ordner: nicht überschreiben"
 echo "von Hand" | als tee -a "$ZIEL/watchlist.json" >/dev/null
@@ -331,7 +387,9 @@ darf_nicht "von Hand geändert" bot aktualisieren "$START"
 als git -C "$ZIEL" checkout --quiet -- watchlist.json
 
 schritt "stoppen: Der Bot beendet sich selbst und wird nicht abgewürgt"
-bot stoppen
+bot stoppen 2>&1 | tee "$W/stoppen.txt"
+muss grep -q "Wächter: Kein Alarm gestellt, denn der Bot ist mit Absicht aus" "$W/stoppen.txt"
+muss test "$(alarm_in)" = -
 muss test "$(systemctl is-active tradebot-uebung || true)" = inactive
 muss test "$(systemctl is-enabled tradebot-uebung || true)" = disabled
 sudo journalctl -u tradebot-uebung -n 30 --no-pager -o cat | tee "$W/ende.txt"
@@ -366,7 +424,9 @@ als mv "$ZIEL/.env.gut" "$ZIEL/.env"
 schritt "entfernen: nichts geht verloren, der vorhandene Klon bleibt unberührt"
 bot plan <<<"$(in_minuten 90);Freigeben"
 bot entfernen
-muss test ! -e $FAHRPLAN                            # ohne Bot kein Fahrplan
+muss test ! -e $FAHRPLAN                            # ohne Bot kein Fahrplan und kein Wächter
+muss test ! -e /usr/local/sbin/uebungsbot-waechter
+muss test "$(handy) $(alarm_in)" = "ALARM ENTWARNUNG -"
 muss sudo test ! -e "$ZIEL"
 muss test "$(im_korb)" = 5
 muss test "$(als git -C $BASIS/trading212-bot rev-parse HEAD)" = "$KLON_VORHER"

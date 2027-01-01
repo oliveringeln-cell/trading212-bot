@@ -2,6 +2,7 @@
 # Generalprobe für server/echtbot.sh: stellt den Server nach und spielt jeden Befehl durch, auch jeden, der scheitern muss.
 # Läuft nur auf GitHub-Rechnern (.github/workflows/server-probe.yml). Die sind wie der Server (Ubuntu 24.04, systemd) und werden danach
 # gelöscht. Kein echter Schlüssel, kein echtes Konto: demo.trading212.com und live.trading212.com zeigen hier auf den Nachbau aus den Tests.
+# Auch ntfy.sh ist ein Nachbau (probe_ntfy.py). Für ihn und für den Wächter lässt sich die Uhr verstellen: So vergeht eine Nacht in Sekunden.
 #
 #   bash server/probe_echt.sh            alle Fälle
 #   bash server/probe_echt.sh NAME ...   nur diese Fälle, zum Nacharbeiten
@@ -23,6 +24,9 @@ DIENSTDATEI=/etc/systemd/system/tradebot-echt.service
 UEBUNG=/opt/tradebot/uebungsbot
 ALT=/opt/tradebot/trading212-bot
 BROKER=10.123.0.1                                   # hier antwortet der Nachbau von Trading 212
+NTFY=10.123.0.2                                     # und hier der von ntfy.sh
+UHR=/opt/probe/uhr                                  # um so viele Sekunden geht die Uhr von ntfy und vom Wächter vor
+THEMA=geheimes-thema-4711                           # so geheim wie ein Passwort
 BOERSE=/opt/probe/boerse                            # hier steht, ob die Börse offen ist (siehe probe_boerse.py)
 JA=DILARA-HAT-JA-GESAGT
 MAC=MAC-SCHLUESSEL-GELOESCHT
@@ -30,7 +34,7 @@ MEINE=ALLES-DAVON-GEHOERT-MIR
 ECHTBOT=$HIER/server/echtbot.sh
 EINBAU=${EINBAU:-}                                  # nur bei „fehler“: Diese Datei liegt verändert in $W/fehler
 if [ "$EINBAU" = echtbot.sh ]; then ECHTBOT=$W/fehler/echtbot.sh; fi
-KURZ=(GITHUB_ACTIONS=true PROBE_WARTEN=60 PROBE_TESTS=test_swing)      # der Nachbau antwortet sofort, da reicht eine Minute
+KURZ=(GITHUB_ACTIONS=true PROBE_WARTEN=60 PROBE_TESTS=test_swing PROBE_UHR=$UHR)      # der Nachbau antwortet sofort, da reicht eine Minute
 SSH_WIE=(-o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new)
 ZUGANG='T212_ENVIRONMENT=live
 ENABLE_LIVE_TRADING=true
@@ -38,7 +42,7 @@ T212_API_KEY=echt-name
 T212_API_SECRET=echt-geheim'
 if [ -f $W/merkzettel ]; then . $W/merkzettel; fi   # Fassungen, Passwort des Dashboards, Prozess des Übungs-Bots
 # Was in keiner Ausgabe stehen darf: Schlüssel, das Passwort, der Kontostand (5000) und die Stückzahlen, mit denen die Fälle arbeiten
-GEHEIM="echt-geheim|echt-name|uebung-geheim|${PASSWORT:-echt-geheim}"
+GEHEIM="echt-geheim|echt-name|uebung-geheim|$THEMA|${PASSWORT:-echt-geheim}"
 VERBOTEN="$GEHEIM|(^|[^0-9.,])(5000|2[.,]37|3[.,]71|6[.,]13|6[.,]08|0[.,]4166[0-9]*|0[.,]2125[0-9]*)([^0-9]|$)"
 
 schritt() { echo; echo "=== $(date +%H:%M:%S) $*"; }
@@ -79,6 +83,14 @@ anfragen() { grep -c "^$1 " /tmp/t212.log || true; }                            
 boerse()   { echo "$1" | sudo tee $BOERSE/stand >/dev/null; }                                       # auf oder zu, gilt sofort
 fern()     { ssh -n -i "$W/$1" "${SSH_WIE[@]}" "$USER@127.0.0.1" "${@:2}"; }
 lauscht()  { [ -n "$(ss -Hltn "sport = :8011")" ]; }
+# Für den Wächter:
+ntfy()     { curl -fsS "http://127.0.0.1:8098/$1" && echo; }                                        # siehe probe_ntfy.py
+handy()    { ntfy handy; }                                                                          # was geklingelt hat: ALARM, FEHLER, ENTWARNUNG
+alarm_in() { ntfy "alarm?bot=echt"; }                                                               # Minuten, bis er klingelt. „-“ = keiner gestellt
+es_ist()   { echo $(($(date -d "TZ=\"Europe/Berlin\" $1" +%s) - $(date +%s))) | sudo tee $UHR.neu >/dev/null; sudo mv $UHR.neu $UHR; }      # $1 = deutsche Zeit, zum Beispiel „2027-01-05 10:00“
+ruhe()     { muss test -z "$(handy)"; muss test "$(alarm_in)" -ge 58; }                             # nichts hat geklingelt, und der Alarm steht wieder auf einer Stunde
+nachsehen() { sudo systemctl restart tradebot-echt-waechter.service 2>/dev/null || true; }          # so, als hätte ihn der Zeitgeber geweckt
+zeitraffer() { local um; for um in "$@"; do es_ist "$um"; nachsehen; echo "$um: Alarm in $(alarm_in) Minuten, auf dem Handy: $(handy)"; done; }
 
 # ---------------------------------------------------------------- Der Server
 aufbauen() {
@@ -96,7 +108,8 @@ aufbauen() {
   fassung_bauen() { git add -A; git commit --quiet -m "$1"; git rev-parse HEAD; }
   von_start() { git checkout --quiet "$start" -- .; }                              # jede Fassung ändert nur eine Sache
   sed -i 's/"poll_interval_seconds": 60/"poll_interval_seconds": 10/' settings.json;        start=$(fassung_bauen "Probe: Durchlauf alle 10 s")
-  sed -i '3i# Diese Zeile kam mit der neuen Fassung' server/echtbot.sh;                     gut=$(fassung_bauen "nur am Skript geändert")
+  sed -i '3i# Diese Zeile kam mit der neuen Fassung' server/echtbot.sh
+  echo "# auch diese" >> server/tradebot-echt-waechter.timer;                               gut=$(fassung_bauen "nur am Skript geändert")
   von_start; echo "raise SystemExit(1)" > tests/test_swing.py;                              rot=$(fassung_bauen "Test ist rot")
   von_start; echo "raise SystemExit('kaputt')" > run.py;                                    kaputt=$(fassung_bauen "startet nicht")
   von_start; echo "gibt-es-nicht-probe==1.0" >> requirements.txt;                           paket=$(fassung_bauen "Paket fehlt")
@@ -116,10 +129,11 @@ aufbauen() {
 
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Probe" -keyout $W/ca.key -out $W/ca.crt 2>/dev/null
   openssl req -newkey rsa:2048 -nodes -subj "/CN=trading212.com" -keyout $W/t.key -out $W/t.csr 2>/dev/null
-  openssl x509 -req -in $W/t.csr -CA $W/ca.crt -CAkey $W/ca.key -days 2 -extfile <(echo "subjectAltName=DNS:demo.trading212.com,DNS:live.trading212.com") -out $W/t.crt 2>/dev/null
+  openssl x509 -req -in $W/t.csr -CA $W/ca.crt -CAkey $W/ca.key -days 2 -extfile <(echo "subjectAltName=DNS:demo.trading212.com,DNS:live.trading212.com,DNS:ntfy.sh") -out $W/t.crt 2>/dev/null
   sudo cp $W/ca.crt /usr/local/share/ca-certificates/probe.crt; sudo update-ca-certificates >/dev/null
   sudo ip addr add $BROKER/32 dev lo
-  echo "$BROKER demo.trading212.com live.trading212.com" | sudo tee -a /etc/hosts >/dev/null
+  sudo ip addr add $NTFY/32 dev lo
+  printf '%s\n' "$BROKER demo.trading212.com live.trading212.com" "$NTFY ntfy.sh" | sudo tee -a /etc/hosts >/dev/null
   echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" | sudo tee -a /etc/environment >/dev/null      # für die Helfer von echtbot.sh
   local dienst
   for dienst in tradebot-uebung tradebot-echt; do
@@ -129,6 +143,11 @@ aufbauen() {
   sudo install -D -m 644 "$HIER/server/probe_boerse.py" $BOERSE/sitecustomize.py; boerse zu
   # Der echte Bot bekommt die Börse zum Üben. Und hängt er, soll die Probe nicht 90 s auf sein Ende warten
   printf '%s\n' "Environment=PYTHONPATH=$BOERSE" "TimeoutStopSec=15" | sudo tee -a /etc/systemd/system/tradebot-echt.service.d/probe.conf >/dev/null
+  sudo mkdir -p /etc/systemd/system/tradebot-echt-waechter.service.d
+  printf '[Service]\nEnvironment=GITHUB_ACTIONS=true PROBE_UHR=%s\n' $UHR | sudo tee /etc/systemd/system/tradebot-echt-waechter.service.d/probe.conf >/dev/null
+  echo 0 | sudo tee $UHR >/dev/null
+  sudo sh -c "python3 '$HIER/server/probe_ntfy.py' $W/t.crt $W/t.key $NTFY $UHR >/tmp/ntfy.log 2>&1 &"
+  warten_bis 20 ntfy stand
 
   schritt "SSH einschalten"
   [ -x /usr/sbin/sshd ] || { sudo apt-get update -qq; sudo apt-get install -y -qq openssh-server >/dev/null; }
@@ -225,6 +244,9 @@ grund() {                                           # eingerichtet, Dienst aus, 
   sudo chattr -i $ZIEL/settings.local.json $DIENSTDATEI 2>/dev/null || true
   sudo systemctl disable --quiet --now tradebot-echt 2>/dev/null || true
   sudo systemctl reset-failed tradebot-echt 2>/dev/null || true
+  sudo systemctl disable --quiet --now tradebot-echt-waechter.timer 2>/dev/null || true
+  sudo systemctl stop tradebot-echt-waechter.service 2>/dev/null || true
+  sudo rm -rf /etc/systemd/system/tradebot-echt-waechter.{service,timer} /var/lib/tradebot-echt-waechter
   sudo sh -c "umask 027; git -C $ZIEL checkout --quiet --force --detach $START"
   sudo rm -f $ZIEL/.env $ALT/.env
   sudo find $ZIEL/data -mindepth 1 -delete
@@ -234,6 +256,11 @@ grund() {                                           # eingerichtet, Dienst aus, 
   if [ -n "$EINBAU" ] && [ "$EINBAU" != echtbot.sh ]; then sudo cp "$W/fehler/$EINBAU" "$ZIEL/server/$EINBAU"; fi
   sudo install -m 644 $ZIEL/server/tradebot-echt.service $DIENSTDATEI; sudo systemctl daemon-reload
   steuern neu >/dev/null; boerse zu
+  echo 0 | sudo tee $UHR >/dev/null; ntfy neu >/dev/null
+}
+mit_ntfy() {                                        # dasselbe, aber es ist $1, und die Meldungen kommen aufs Handy
+  grund; es_ist "$1"
+  echo "PUSH_URL=https://ntfy.sh/$THEMA" | sudo tee -a $ETC/schluessel.env >/dev/null
 }
 starten()      { bot starten >$W/starten.txt 2>&1 || { cat $W/starten.txt; echo "HÄTTE KLAPPEN MÜSSEN: starten"; return 1; }; }
 laufen()       { grund; starten; }                  # Stufe 1
@@ -841,9 +868,205 @@ p_lesezugang() {        # Der Lesezugang zeigt Stand und Daten des echten Bots, 
   bash "$HIER/server/uebungsbot.sh" lesezugang_weg
 }
 
+p_waechter() {          # Der Wächter: „starten“ schaltet ihn ein. Solange der Bot arbeitet, rückt der Alarm weiter, und nichts klingelt. „stoppen“ sagt ihn ab
+  mit_ntfy "2027-01-05 10:00"                                # ein Dienstag
+  zeigt "Wächter: Der Alarm steht auf Di 05.01. um 11:0" bot starten
+  muss test "$(systemctl is-enabled tradebot-echt-waechter.timer) $(systemctl is-active tradebot-echt-waechter.timer)" = "enabled active"
+  zeitraffer "2027-01-05 "{10:30,11:00,11:30,12:00,12:30,13:00,13:30,14:00,14:30,15:00,15:30,16:00,16:30,17:00,17:30,18:20,20:00} "2027-01-06 "{00:30,06:30,08:15,09:00} | tee $W/tag.txt
+  muss test "$(grep -cE "Alarm in (59|60) Minuten, auf dem Handy: $" $W/tag.txt)" -ge 15      # im Handel jedes Mal eine Stunde
+  muss test -z "$(handy)"
+  sudo systemctl stop tradebot-echt tradebot-echt-waechter.timer      # der Server startet neu
+  es_ist "2027-01-06 09:12"
+  sudo systemctl start tradebot-echt tradebot-echt-waechter.timer
+  warten_bis 90 bot status; nachsehen
+  ruhe
+  zeigt "Wächter: Kein Alarm gestellt, denn der Bot ist mit Absicht aus" bot stoppen
+  muss test "$(alarm_in)" = -
+  zeitraffer "2027-01-06 12:00" "2027-01-07 12:00"
+  muss test "$(handy) $(alarm_in)" = " -"
+}
+
+p_waechter_ohne() {     # Ohne PUSH_URL gibt es keinen Alarm, und das steht deutlich im Status. Sobald sie eingetragen ist, gilt sie
+  grund
+  zeigt "Wächter: KEIN ALARM GESTELLT, denn PUSH_URL fehlt" bot starten
+  zeigt "Stirbt der Server, merkt es niemand" bot status
+  muss test "$(ntfy stand)" = '{"handy": [], "geplant": {}, "heute": 0, "stoerung": ""}'
+  bot stoppen
+  zeigt "Eingetragen" bot schluessel <<<"$ZUGANG"$'\n'"PUSH_URL=https://ntfy.sh/$THEMA"
+  zeigt "und rückt weiter, solange der Bot arbeitet" bot starten
+}
+
+p_waechter_tot() {      # Der Dienst ist tot, danach der ganze Server: genau ein Alarm zur richtigen Zeit, auch wenn hier gar nichts mehr läuft. Danach genau eine Entwarnung
+  mit_ntfy "2027-01-05 10:00"; starten
+  sudo systemctl stop tradebot-echt                          # an echtbot.sh vorbei: Er soll laufen, tut es aber nicht
+  nachsehen
+  darf_nicht "Wächter: KEIN LEBENSZEICHEN vom Bot. Der Alarm kommt Di 05.01. um 11:0" bot status
+  es_ist "2027-01-05 10:55"; muss test -z "$(handy)"
+  es_ist "2027-01-05 11:03"; muss test "$(handy)" = ALARM
+  zeitraffer "2027-01-05 "{11:05,12:30,14:30,21:00} "2027-01-06 "{03:00,09:00}
+  darf_nicht "Der Alarm ging schon aufs Handy" bot status
+  muss test "$(handy) $(alarm_in)" = "ALARM -"
+  sudo systemctl start tradebot-echt; warten_bis 90 bot status
+  zeitraffer "2027-01-06 "{09:05,09:10,09:40}
+  muss test "$(handy)" = "ALARM ENTWARNUNG"
+  sudo systemctl stop tradebot-echt tradebot-echt-waechter.timer      # jetzt ist der ganze Server tot
+  es_ist "2027-01-06 10:42"; muss test "$(handy)" = "ALARM ENTWARNUNG ALARM"
+  sudo systemctl start tradebot-echt tradebot-echt-waechter.timer; warten_bis 90 bot status; nachsehen
+  muss test "$(handy)" = "ALARM ENTWARNUNG ALARM ENTWARNUNG"
+  ntfy stand
+}
+
+p_waechter_nacht() {    # Nachts klingelt nichts, auch nicht, wenn in dieser Nacht die Uhr umgestellt wird. An einem Feiertag ist die Frist länger
+  mit_ntfy "2027-01-05 10:00"; starten
+  soll() {              # $1 = jetzt, $2 = in so vielen Minuten klingelt es, wenn ab jetzt nichts mehr kommt. Was vorher war, zählt nicht
+    es_ist "$1"; ntfy neu >/dev/null; sudo rm -f /var/lib/tradebot-echt-waechter/zettel.json; nachsehen
+    echo "$1: Alarm in $(alarm_in) Minuten"; muss test "$(alarm_in)" = "$2"
+  }
+  soll "2027-01-05 21:00" 615                                # morgen um 7:15 Uhr
+  soll "2027-10-30 21:00" 675                                # auch, aber in dieser Nacht gibt es eine Stunde zweimal
+  soll "2027-03-26 10:00" 180                                # Karfreitag
+  soll "2027-03-30 10:00" 60                                 # der Dienstag nach Ostern
+  soll "2027-03-27 21:00" 555                                # in dieser Nacht fehlt eine Stunde. Und jetzt stirbt der Server wirklich
+  sudo systemctl stop tradebot-echt tradebot-echt-waechter.timer
+  es_ist "2027-03-28 07:13"; muss test -z "$(handy)"
+  es_ist "2027-03-28 07:16"; muss test "$(handy)" = ALARM
+}
+
+p_waechter_haengt() {   # Der Dienst läuft, antwortet aber nicht. Danach lauscht auf seinem Port ein fremdes Programm: Das gilt nicht als Lebenszeichen und bekommt kein Passwort
+  mit_ntfy "2027-01-05 10:00"; starten
+  sudo kill -STOP "$(prozess)"
+  nachsehen
+  darf_nicht "Wächter: KEIN LEBENSZEICHEN vom Bot" bot status
+  es_ist "2027-01-05 11:03"; muss test "$(handy)" = ALARM
+  sudo kill -CONT "$(prozess)"; warten_bis 90 bot status; nachsehen
+  muss test "$(handy)" = "ALARM ENTWARNUNG"
+  sudo systemctl stop tradebot-echt
+  python3 -u -m http.server 8011 --bind 127.0.0.1 >$W/fremd.txt 2>&1 & local fremd=$!
+  warten_bis 10 lauscht
+  nachsehen
+  kill $fremd; cat $W/fremd.txt; if grep -q GET $W/fremd.txt; then echo "DER WÄCHTER FRAGT EIN FREMDES PROGRAMM"; false; fi
+  muss sudo grep -q "KEIN LEBENSZEICHEN" /var/lib/tradebot-echt-waechter/zettel.json
+}
+
+p_waechter_fehler() {   # Trading 212 antwortet nur mit Fehlern: Der Bot lebt, also kein Alarm. Am Wochenende stört das niemanden, am Montag kommt dann eine eigene Meldung
+  mit_ntfy "2027-01-08 18:00"; starten                       # ein Freitag nach dem Handel
+  steuern "stoerung?code=503"; warten_bis 200 status_sagt "Letzter Fehler"
+  nachsehen
+  darf_nicht "Er meldet aber seit Fr 08.01. um 18:" bot status
+  zeitraffer "2027-01-08 20:00" "2027-01-09 "{06:30,08:30,11:00,13:30,16:00,18:30,20:00} "2027-01-10 "{06:30,08:30,11:00,13:30,16:00,18:30,20:00} "2027-01-11 "{06:30,08:10,08:28}
+  muss test -z "$(handy)"
+  zeitraffer "2027-01-11 "{08:31,08:40,09:20,10:00}
+  muss test "$(handy)" = FEHLER
+  darf_nicht "Das ging schon aufs Handy" bot status
+  steuern stoerung; warten_bis 90 bot status
+  zeitraffer "2027-01-11 "{10:05,10:10}
+  muss test "$(handy)" = "FEHLER ENTWARNUNG"
+  ntfy stand
+}
+
+p_waechter_ntfy() {     # ntfy antwortet mit Fehlern, mit Unsinn oder gar nicht, dann ist das Netz weg: Den Bot stört das nicht, und die geheime Adresse steht nirgends
+  mit_ntfy "2027-01-05 10:00"
+  (while :; do ps -eo args; sleep 0.05; done > $W/ps.txt) & local spion=$!          # schreibt die Prozessliste mit
+  ntfy "stoerung?art=500"; zeigt "Wächter: KEIN VERLASS AUF DEN ALARM" bot starten      # Rückgabewert 0: Der Bot selbst arbeitet ja
+  ntfy stoerung; zeitraffer "2027-01-05 10:05"
+  local alt art nr=0; alt=$(prozess)
+  for art in 429 500 kaputt stumm; do
+    ntfy "stoerung?art=$art"; zeitraffer "2027-01-05 1$nr:20"
+    zeigt "ntfy macht gerade nicht mit" bot status
+    ntfy stoerung; zeitraffer "2027-01-05 1$nr:40"
+    zeigt "und rückt weiter" bot status
+    nr=$((nr + 1)); zeitraffer "2027-01-05 1$nr:00"
+  done
+  muss test -z "$(handy)"
+  sudo ip addr del $NTFY/32 dev lo                           # Netz weg, und zwar zu lange: Jetzt kommt der Alarm, obwohl der Bot lebt. Das kann ntfy nicht wissen
+  es_ist "2027-01-05 14:20"; nachsehen
+  zeigt "ntfy macht gerade nicht mit (keine Verbindung" bot status
+  es_ist "2027-01-05 15:02"; muss test "$(handy)" = ALARM
+  sudo ip addr add $NTFY/32 dev lo
+  nachsehen; muss test "$(handy)" = "ALARM ENTWARNUNG"
+  muss test "$(prozess) $(orders orders)" = "$alt 0"
+  ntfy "stoerung?art=500"                                    # auch „stoppen“ geht, und abgesagt wird, sobald ntfy wieder antwortet
+  zeigt "aber ntfy macht gerade nicht mit (HTTP 500)" bot stoppen
+  ntfy stoerung; nachsehen; muss test "$(handy) $(alarm_in)" = "ALARM ENTWARNUNG -"
+  kill $spion; wait $spion 2>/dev/null || true
+  sudo journalctl --no-pager -o cat > $W/journal.txt; sudo cat /var/lib/tradebot-echt-waechter/zettel.json | tee $W/zettel.txt
+  muss grep -q "waechter.py nachsehen echt" $W/ps.txt        # die Liste ist nicht leer
+  local was; for was in ps.txt journal.txt zettel.txt; do if grep -aq "$THEMA" $W/$was; then echo "DIE GEHEIME ADRESSE STEHT IN $was"; false; fi; done
+}
+
+p_waechter_absicht() {  # Was jemand mit Absicht tut, löst keinen Alarm aus: scharf, entschaerfen, der Kill-Switch im Dashboard, alles_verkaufen
+  mit_ntfy "2027-01-05 10:00"; starten
+  es_ist "2027-01-05 10:20"; scharf_gehen; ruhe
+  es_ist "2027-01-05 10:40"; zeigt "Entschärft" bot entschaerfen; ruhe
+  curl -fsS -u "echtbot:$PASSWORT" -X POST http://127.0.0.1:8011/api/kill; echo
+  zeitraffer "2027-01-05 "{10:45,12:00} "2027-01-06 12:00"
+  muss test "$(handy) $(alarm_in)" = " -"
+  muss status_sagt "Wächter: Kein Alarm gestellt, denn der Bot ist mit Absicht aus"
+  curl -fsS -u "echtbot:$PASSWORT" -X POST http://127.0.0.1:8011/api/start; echo
+  warten_bis 90 bot status; nachsehen; ruhe
+  zeigt "Erledigt. Der Bot ist aus" bot alles_verkaufen
+  zeitraffer "2027-01-06 "{12:05,14:00}                      # spätestens nach fünf Minuten sagt der Zeitgeber ab
+  muss test "$(handy) $(alarm_in)" = " -"
+}
+
+p_waechter_update() {   # Eine neue Fassung bringt auch ihren Wächter mit. Ob sie läuft oder nicht: kein Alarm
+  mit_ntfy "2027-01-05 10:00"; starten
+  es_ist "2027-01-05 10:20"; zeigt "Läuft mit ${GUT:0:7}" bot aktualisieren "$GUT"
+  muss grep -q "# auch diese" /etc/systemd/system/tradebot-echt-waechter.timer
+  ruhe
+  es_ist "2027-01-05 10:40"; darf_nicht "Zurückgenommen. Es läuft wieder ${GUT:0:7}" bot aktualisieren "$KAPUTT"
+  ruhe
+}
+
+p_waechter_zeitgeber() { # Der Zeitgeber weckt ihn wirklich alle fünf Minuten, ohne dass jemand etwas tut. Ins Protokoll kommt dabei nur, was er selbst sagt
+  local seit; seit=$(date +%s)
+  mit_ntfy "2027-01-05 10:00"; starten
+  es_ist "2027-01-05 10:20"; muss test "$(alarm_in)" -lt 45
+  warten_bis 330 eval 'test "$(alarm_in)" -gt 50'
+  sudo journalctl --sync; sudo journalctl -u tradebot-echt-waechter --since "@$seit" -o cat --no-pager -q | tee $W/waechter.txt
+  muss test "$(wc -l < $W/waechter.txt)" -ge 2
+  if grep -v "^Der Alarm steht auf" $W/waechter.txt; then echo "ZU VIEL IM PROTOKOLL"; false; fi
+}
+
+p_waechter_darf() {     # Was könnte ein Programm an seiner Stelle anstellen? Nichts ändern, was dem Bot gehört, und keinen Schlüssel sehen. Stürzt er ab oder hängt er, läuft der Bot weiter
+  mit_ntfy "2027-01-05 10:00"; starten
+  local alt; alt=$(prozess)
+  sudo tee $ZIEL/server/waechter.py >/dev/null <<'EOF'
+import os, pathlib
+aus, bot, etc = ["UMGEBUNG " + " ".join(sorted(os.environ))], "/opt/tradebot-echt/bot", "/etc/tradebot-echt"
+for ziel in (f"{bot}/data/neu", f"{bot}/data/journal.db", f"{bot}/data/schalter.json", f"{bot}/settings.local.json", f"{bot}/server/waechter.py", f"{etc}/neu"):
+    try:
+        open(ziel, "a").close()
+        aus.append(f"DARF SCHREIBEN: {ziel}")
+    except OSError as e:
+        aus.append(f"{ziel}: {e.strerror}")
+try:
+    open(f"{etc}/schluessel.env").close()
+    aus.append("DARF LESEN: schluessel.env")
+except OSError as e:
+    aus.append(f"schluessel.env: {e.strerror}")
+pathlib.Path("/var/lib/tradebot-echt-waechter/bericht.txt").write_text("\n".join(aus) + "\n")
+EOF
+  nachsehen; sudo cat /var/lib/tradebot-echt-waechter/bericht.txt | tee $W/bericht.txt
+  muss grep -q "^UMGEBUNG .*DASHBOARD_PASSWORD.*PUSH_URL" $W/bericht.txt
+  if grep -E "T212|ENABLE_LIVE|DARF" $W/bericht.txt; then echo "DER WÄCHTER DARF ZU VIEL"; false; fi
+  echo 'raise SystemExit("abgestürzt")' | sudo tee $ZIEL/server/waechter.py >/dev/null
+  nachsehen; zeigt "Wächter: KEIN ALARM GESTELLT, er läuft nicht" bot status      # Rückgabewert 0: Der Bot arbeitet
+  echo 'import time; time.sleep(1000)' | sudo tee $ZIEL/server/waechter.py >/dev/null
+  local anfang=$SECONDS; nachsehen                           # systemd beendet ihn nach einer Minute
+  muss test $((SECONDS - anfang)) -le 70
+  muss test "$(prozess) $(zustand)" = "$alt active enabled"
+}
+
 entfernen() {           # Dienst, Schlüssel und Ordner sind danach weg, das Journal liegt noch im Papierkorb. Dann noch einmal einrichten
-  grund; bestand; starten; scharf_gehen
+  mit_ntfy "2027-01-05 10:00"; bestand; starten; scharf_gehen
+  muss test "$(alarm_in)" -gt 50
   zeigt "Dem Bot gehört noch etwas in SXRVd_EQ" bot entfernen
+  muss test "$(handy) $(alarm_in)" = " -"
+  muss test "$(systemctl is-active tradebot-echt-waechter.timer)" = inactive
+  muss test ! -e /etc/systemd/system/tradebot-echt-waechter.timer
+  muss test ! -e /etc/systemd/system/tradebot-echt-waechter.service
+  muss test ! -e /var/lib/tradebot-echt-waechter
   muss sudo test ! -e $ZIEL
   muss test ! -e $ETC
   muss test ! -e $DIENSTDATEI
@@ -885,6 +1108,8 @@ for fall in $faelle entfernen uebung_ungestoert; do
     echo "--- das Ende seines Protokolls:"
     sudo journalctl -u tradebot-echt -n 40 --no-pager -o cat || true
     tail -15 /tmp/t212.log
+    sudo journalctl -u tradebot-echt-waechter -n 15 --no-pager -o cat || true
+    tail -15 /tmp/ntfy.log
   fi
   rest=$(sudo git -C $ZIEL status --porcelain | grep '^??' || true)                 # neue Dateien im Ordner des Bots sperren jedes spätere Update
   if [ -n "$rest" ]; then mangel "$fall ließ etwas liegen: $rest"; sudo git -C $ZIEL clean -fdq; fi
