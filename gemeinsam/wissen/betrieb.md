@@ -236,7 +236,7 @@ Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr ode
 ### Die Tage danach
 - **Die erste Order** kommt am nächsten Handelstag gegen 9:20 Uhr, und nur wenn die Taktik dann investiert sein will.
 - **Jeden Handelstag um 17:45 Uhr** kommt „Tagesmeldung, alles normal“ aufs Handy. Steht dort „WARNUNG“ oder kommt bis 18 Uhr nichts: `sudo echtbot status`.
-- **Jeden Abend** in der App nachsehen, ob dort genau die Orders stehen, die `status` im Journal zeigt. Steht dort mehr, handelt noch ein anderes Programm: Schlüssel löschen (`notfall.md`). Das Zeugnis aus dem Übungslauf kann diese Kontrolle noch nicht übernehmen, es nimmt nur das Übungskonto an.
+- **Jeden Abend** `ssh SERVER sudo echtbot pruefen`. Ganz unten muss stehen „Anderes Programm am Konto: keins“. Steht dort „JA“, handelt noch ein anderer Bot: `sudo echtbot entschaerfen`, und in der App jeden Schlüssel außer „Server“ löschen. Das Zeugnis aus dem Übungslauf kann diese Kontrolle noch nicht übernehmen, es nimmt nur das Übungskonto an.
 - **Einsatz und Not-Aus rechnen mit dem ganzen Konto,** also auch mit Aktien, die Dilara selbst gehören.
 - **Nach einer Woche,** wieder nur auf Dilaras Ansage: `sudo echtbot grenze 50 DILARA-HAT-JA-GESAGT` und `sudo echtbot scharf 50 DILARA-HAT-JA-GESAGT`. Ein neuer Einsatz gilt sofort: Ist die Börse offen, kauft oder verkauft der Bot gleich die Differenz. An diesem Tag sind also zwei Orders normal.
 

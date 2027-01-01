@@ -483,6 +483,24 @@ def test_18_meldungen_sagen_echtes_geld():
     print("OK 18: Auf dem Handy steht, dass es um echtes Geld geht")
 
 
+def test_19_ein_anderes_programm_nach_scharf():
+    """„scharf“ sucht nur einmal nach einem zweiten Bot. Kommt er später dazu, sagt es pruefen."""
+    def sagt(vorbereiten, **k):
+        b = broker(**k)
+        vorbereiten(b)
+        return gesagt(echt_konto.andere, b.client(), time.time() - 600)
+    for name, soll, vorbereiten, k in (
+            ("leeres Konto", "keins", lambda b: None, {}), ("nur der Bot selbst", "keins", lambda b: None, {"bot": 2.0}),
+            ("ein Mensch", "keins", lambda b: order(b, "IOS"), {}), ("vor dem Start", "keins", lambda b: order(b, vor_s=5000), {}),
+            ("ein Programm", "JA!", lambda b: order(b), {"bot": 2.0}), ("ohne Absender", "JA!", lambda b: order(b, None), {}),
+            ("noch offen", "JA!", lambda b: order(b, status="NEW"), {}),
+            ("eigene Order unterwegs", "gerade nicht", lambda b: (order(b), merken("etf_modus.json", {"absicht": {"order_id": None}})), {})):
+        r, text = sagt(vorbereiten, **k)
+        assert r == 0 and f"Anderes Programm am Konto: {soll}" in text, (name, r, text)
+        assert not re.search(r"\b(9000|1200|2\.0|1\.0)\b", text), text
+    print("OK 19: Handelt nach „scharf“ ein anderes Programm am selben Konto, sagt es pruefen")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -502,4 +520,5 @@ if __name__ == "__main__":
     test_16_worum_sich_niemand_mehr_kuemmert()
     test_17_nicht_gestartet_kommt_aufs_handy()
     test_18_meldungen_sagen_echtes_geld()
+    test_19_ein_anderes_programm_nach_scharf()
     print("ALLE TESTS BESTANDEN")

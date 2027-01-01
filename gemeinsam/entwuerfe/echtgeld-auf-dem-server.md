@@ -28,7 +28,7 @@ Am besten an einem Abend nach 17:30 Uhr oder am Wochenende, dann handelt niemand
 
 ## Danach
 - **Erste Woche mit 10 % Einsatz,** erst dann 50 %. Kosten und Tempo im echten Konto kennt noch niemand.
-- Jeden Abend dieselbe Kontrolle wie im Übungslauf. Dafür braucht das Zeugnis einen zweiten Schlüssel, der nur lesen darf (beim Anlegen auswählen), und es muss das echte Konto erst noch annehmen: `sim/uebung` fragt bisher nur das Übungskonto. Bis dahin vergleicht ein Mensch die Orders in der App mit `status`.
+- Jeden Abend dieselbe Kontrolle wie im Übungslauf. Dafür braucht das Zeugnis einen zweiten Schlüssel, der nur lesen darf (beim Anlegen auswählen), und es muss das echte Konto erst noch annehmen: `sim/uebung` fragt bisher nur das Übungskonto. Bis dahin sagt `sudo echtbot pruefen`, ob ein anderes Programm am Konto handelt, und ein Mensch vergleicht die Orders in der App mit dem Journal in `status`.
 - Der Übungs-Bot bleibt an. Neue Fassungen laufen zuerst bei ihm, frühestens eine Woche später im echten Konto.
 
 ## Was man wissen muss

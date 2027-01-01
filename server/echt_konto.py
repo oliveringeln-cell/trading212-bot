@@ -153,6 +153,21 @@ def bereit(client, start: float, bestaetigt: float) -> int:
     return 3
 
 
+def andere(client, start: float) -> int:
+    """Hat seit dem letzten „starten“ ein anderes Programm an diesem Konto gehandelt? Vor „scharf“ fragt das bereit(), aber nur dieses eine Mal."""
+    from app.trading212_client import _angelegt, _historie, von_mensch
+    orders = [*client.get_open_orders(), *(o for _, o, _ in _historie(client)[0])]
+    if unterwegs():                                     # sonst sähe die eigene Order, deren Nummer noch nicht feststeht, wie eine fremde aus
+        print("Anderes Programm am Konto: gerade nicht zu sagen, eine Order des Bots ist noch unterwegs. Bitte in ein paar Minuten noch einmal")
+        return 0
+    eigene = eigene_nummern()
+    fremd = [(o, _angelegt(o)) for o in orders if str(o.get("id")) not in eigene and not von_mensch(o)]
+    fremd = [(o, wann) for o, wann in fremd if not wann or wann >= start]
+    print("Anderes Programm am Konto: " + (f"JA! {beschreiben(fremd)}. Zwei Bots auf einem Konto kaufen doppelt. Sofort entschaerfen und den anderen suchen "
+                                           "(in der App: jeden Schlüssel außer „Server“ löschen)" if fremd else "keins seit dem letzten starten"))
+    return 0
+
+
 def notverkauf(client) -> int:
     """Derselbe Kill-Switch wie im Dashboard, nur in einem eigenen Prozess. Der Dienst muss vorher aus sein, sonst verkaufen zwei."""
     logging.basicConfig(filename=DATEN / "bot.log", encoding="utf-8", level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -204,6 +219,8 @@ def main() -> int:
             return stuecke(client, rest == ["eintragen"])
         if befehl == "bereit":
             return bereit(client, float(rest[0]), float(rest[1]))
+        if befehl == "andere":
+            return andere(client, float(rest[0]))
         if befehl == "notverkauf":
             return notverkauf(client)
         if befehl == "rest":

@@ -601,6 +601,9 @@ p_zweiter_bot() {       # Ein anderes Programm handelt an diesem Konto: Es gibt 
   bot stoppen; starten                                       # dort ausgeschaltet, hier neu angefangen: Dann zählt nur, was danach kommt
   darf_nicht "Davor schon: SXRVd_EQ vom" bot scharf 10 $JA
   scharf_gehen
+  zeigt "Anderes Programm am Konto: keins" bot pruefen
+  steuern "order?herkunft=API"                               # und wenn erst jetzt eins dazukommt, muss es auch jemand sagen
+  zeigt "Anderes Programm am Konto: JA" bot pruefen
 }
 
 p_wer_war_das() {       # Orders ohne Absender, offene Orders und Orders eines Menschen

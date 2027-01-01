@@ -276,6 +276,7 @@ pruefen() {
   else echo "Übungs-Bot: nicht eingerichtet"; fi
   echo "Port $PORT: $(belegt && echo belegt || echo frei)"
   if [ -d "$ZIEL" ]; then status || true; else echo "Echter Bot: nicht eingerichtet"; fi
+  if [ -f "$SCHLUESSEL" ] && [ -f "$ETC/gestartet" ]; then frage_konto andere "$(cat "$ETC/gestartet")" || true; fi       # nicht im status: Der soll auch bei einem Ausfall schnell sein
 }
 
 ohne_zusatzrechte() {                   # Manche Rechner geben allem Neuen unter /opt eigene Rechte mit (ACL). Bei GitHub heißen sie: Jeder darf schreiben.
