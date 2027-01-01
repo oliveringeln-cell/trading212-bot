@@ -1,5 +1,5 @@
 """Zufallstests: ein paar hundert zufaellige Ablaeufe mit festen Startwerten, Swing-Modus und ETF-Modus.
-Start:  python tests/test_zufall.py          (aus dem Projektordner, dauert 1 bis 3 Minuten)
+Start:  python tests/test_zufall.py          (aus dem Projektordner, dauert 2 bis 4 Minuten)
 
 Regeln und Ereignisse stehen in tests/nachbau_swing.py und tests/nachbau_etf.py. Dort lassen sich auch viel mehr Ablaeufe starten
 (vor einem Einsatz mit echtem Geld mindestens 2.000) und einzelne genau ansehen. Ein Verstoss gegen eine Regel macht diesen Test rot.
@@ -59,6 +59,12 @@ def test_etf_aktiensplits():
         lauf("nachbau_etf.py", "--profil", profil, "--ab", "1000020000", "--laeufe", "2")
 
 
+def test_etf_fahrplan():
+    """Wie im Uebungslauf auf dem Server: jeden Abend ein anderer Einsatz, zwei Wochen "Halten", dazu die zweite Kursquelle."""
+    lauf("nachbau_etf.py", "--profil", "sauber,orders,kill,alles", "--fahrplan", "--laeufe", "3")
+    lauf("nachbau_etf.py", "--profil", "yahoo", "--fahrplan", "--ab", "121", "--laeufe", "3")      # hier sind beide Kursquellen am selben Tag gestoert
+
+
 if __name__ == "__main__":
     test_swing_bekannte_startwerte()
     test_swing_gedraenge()
@@ -66,4 +72,5 @@ if __name__ == "__main__":
     test_swing_aktiensplits()
     test_etf()
     test_etf_aktiensplits()
+    test_etf_fahrplan()
     print("ALLE ZUFALLSTESTS BESTANDEN")
