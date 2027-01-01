@@ -51,11 +51,21 @@ class Broker(nachbau.FakeBroker):
         for zeile in self.historie[zeilen:]:
             zeile["sichtbar_ab"] = Uhr.jetzt.timestamp() + self.historie_nach
 
-    def get_portfolio(self):
+    def _sichtbar(self) -> dict:
+        """Der Bestand, wie ihn das Depot gerade zeigt: mit depot_nach noch der von vorher."""
         self.alt = [x for x in self.alt if x[0] > Uhr.jetzt.timestamp()]
+        return self.alt[0][1] if self.alt else self.pos
+
+    def get_account_cash(self):
+        """Hinkt das Depot hinterher, nennt auch der Kontostand so lange das Geld in Wertpapieren von vorher."""
+        konto = super().get_account_cash()
+        konto.invested = sum(stueck * Boerse.kurs for stueck, _ in self._sichtbar().values())
+        return konto
+
+    def get_portfolio(self):
         echt = self.pos
         try:
-            self.pos = self.alt[0][1] if self.alt else echt
+            self.pos = self._sichtbar()
             return super().get_portfolio()
         finally:
             self.pos = echt

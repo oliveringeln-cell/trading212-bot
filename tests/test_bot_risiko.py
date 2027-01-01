@@ -306,6 +306,7 @@ def test_16_pause():
 def test_17_kontostand_ohne_summe():
     """Fehlt die Gesamtsumme vom Broker, zaehlt freies Geld plus investiertes. Danach richtet sich die Groesse"""
     x = kaufsignal()
+    x.b.neu("HAND_US_EQ", 100.0); x.b.depot["HAND_US_EQ"] = [4.0, 100.0]      # darin stecken die 400 Euro: Stuecke eines Menschen in einem anderen Titel
     echt = x.e.client.get_account_cash
     def ohne_summe():
         c = echt()
