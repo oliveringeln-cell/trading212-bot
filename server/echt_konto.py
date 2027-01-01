@@ -7,6 +7,7 @@ Aufruf aus dem Ordner des Bots. Die Zugangsdaten kommen über die Eingabe, sonst
     python server/echt_konto.py stuecke eintragen        < ...               Alles, was nicht dem Bot gehört, als Eigentum eines Menschen eintragen
     python server/echt_konto.py bereit START BESTAETIGT  < ...               Spricht etwas dagegen, den Bot scharf zu schalten?
     python server/echt_konto.py notverkauf               < ...               Kill-Switch, wenn der Bot selbst nicht mehr antwortet
+    python server/echt_konto.py andere START             < ...               Hat seit dem letzten „starten“ ein anderes Programm an diesem Konto gehandelt?
     python server/echt_konto.py rest                     < ...               Nach einem Notverkauf: Liegt vom ETF des Bots noch etwas da?
 
 START: wann der Bot in Stufe 1 gestartet wurde. BESTAETIGT: wann ein Mensch zuletzt bestätigt hat, dass kein anderer Bot mehr an diesem Konto
