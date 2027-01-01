@@ -283,7 +283,7 @@ Stand 30.12.2026, Bot-Stand `33c327a` (PR #35). 116 neue Abläufe: `tests/test_b
 
 Nicht dabei waren die feinsten Fehler, leicht verschobene Zahlen wie 601 statt 600 Sekunden. Sie stecken im [ganzen Lauf](#ganzer-lauf).
 
-**3. Auch die eigenen Einstufungen noch einmal geprüft.** Von 333 waren 31 falsch, auch sie haben jetzt Tests. Die meisten fielen beim zweiten Lesen auf, der Rest in einem Vergleich: Ein Programm spielt 160 zufällige Abläufe (Kurse, Handel von Hand, Ausfälle, Neustarts, Kill-Switch) einmal mit und einmal ohne den Fehler und vergleicht Orders, Depot, Stops, Journal und Meldungen. 281 Fehler sind so geprüft (`zufall.py`, liegt bei Oliver neben der Liste), darunter 84 aus der ersten Runde. Auch dort fiel so noch eine falsche Einstufung auf, die beim Lesen richtig aussah: Der Kill-Switch hätte Stücke eines Menschen verkauft. Ein häufiger Denkfehler war „das räumt der nächste Durchlauf auf“: Kommt vorher ein Neustart oder der Kill-Switch, räumt niemand auf.
+**3. Auch die eigenen Einstufungen noch einmal geprüft.** Von 333 waren 31 falsch, auch sie haben jetzt Tests. Die meisten fielen beim zweiten Lesen auf, der Rest in einem Vergleich: Ein Programm spielt 160 zufällige Abläufe (Kurse, Handel von Hand, Ausfälle, Neustarts, Kill-Switch) einmal mit und einmal ohne den Fehler und vergleicht Orders, Depot, Stops, Journal und Meldungen. 281 Fehler sind so geprüft (`zufall.py`, liegt bei Oliver), darunter 84 aus der ersten Runde. Auch dort fiel so noch eine falsche Einstufung auf, die beim Lesen richtig aussah: Der Kill-Switch hätte Stücke eines Menschen verkauft. Ein häufiger Denkfehler war „das räumt der nächste Durchlauf auf“: Kommt vorher ein Neustart oder der Kill-Switch, räumt niemand auf.
 
 Dieselben Zufallsabläufe ohne eingebauten Fehler, 1.390 Stück, prüfen auch den Bot selbst: Aktien eines Menschen, die sofort eingetragen waren, hat er nie verkauft, und keinen eigenen Rest vergessen. Ausgenommen ist der bekannte Fall, dass ein Mensch genau so viele verkauft, wie der Bot hat.
 
@@ -320,7 +320,7 @@ Gehört zur großen Tabelle oben (Stand `4816c94`, vor der Härtung).
 In den übrigen Bereichen sind 103 offen. Fast alle sitzen in doppelten Absicherungen, bei denen die zweite Stelle den Fehler auffängt, oder in Zählern für Log und Anzeige.
 
 ## Gefundene Fehler im Bot
-23 Stück, jeder nachgestellt. 22 sind mit PR #19 und #26 behoben, `python tests/test_bot_fruehere_fehler.py` bewacht sie. Zeilen: Stand `4816c94` (PR #8), dort und auf `main` ist noch **keiner behoben**. Die letzte Spalte zeigt PR #19 (Bot-Härtung), Stand `c730722`. Was dort offen ist, steht dort auch in `fallen.md` › „Bekannt, nicht behoben“.
+23 Stück, jeder nachgestellt. 22 sind mit PR #19 und #26 behoben, `python tests/test_bot_fruehere_fehler.py` bewacht sie. Zeilen: Stand `4816c94` (PR #8), dort war noch **keiner behoben**. Die letzte Spalte zeigt PR #19 (Bot-Härtung), Stand `c730722`. Was dort offen ist, steht dort auch in `fallen.md` › „Bekannt, nicht behoben“.
 
 | Nr. | Schwere | Stelle | Was passiert | Vorschlag | Härtung |
 |---|---|---|---|---|---|
