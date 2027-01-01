@@ -1,4 +1,5 @@
-# Spielt die Skripte in server/ auf Wegwerf-Rechnern durch, die wie der Server aussehen. Nur wenn sich dort etwas ändert.
+# Spielt die Skripte in server/ auf Wegwerf-Rechnern durch, die wie der Server aussehen. Nur wenn sich dort etwas ändert, oder am Bot selbst:
+# Notverkauf, Status und „scharf“ rufen seinen Code direkt auf.
 # Kein Schlüssel, kein Konto, kein Zugriff auf den echten Server.
 # Von Hand:  gh workflow run server-probe.yml --ref ZWEIG            alle drei
 #            gh workflow run server-probe.yml --ref ZWEIG -f nur=echtbot
@@ -7,7 +8,7 @@ name: Server-Probe
 
 on:
   pull_request:
-    paths: ["server/**", ".github/workflows/server-probe.yml"]
+    paths: ["server/**", "app/**", "run.py", "requirements.txt", "settings.json", "tests/nachbau_t212.py", ".github/workflows/server-probe.yml"]
   workflow_dispatch:
     inputs:
       nur:
