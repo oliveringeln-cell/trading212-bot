@@ -170,6 +170,7 @@ Handelt die beste bisher bekannte Taktik (`strategy_mode: etf`, `h1_bremse`, hal
 | `entfernen` | verschiebt alles nach `/opt/tradebot/papierkorb`, löscht nichts |
 | `lesezugang < DATEI.pub`, `lesezugang_weg` | trägt einen eigenen SSH-Schlüssel ein, der nur nachsehen darf, oder nimmt ihn wieder heraus |
 | `plan < DATEI.csv`, `plan_weg` | richtet den Fahrplan des Übungslaufs ein oder stellt ihn ab |
+| `waechter`, `waechter_weg` | schaltet den Alarm aufs Handy ein oder ab (unten, „Wächter“) |
 
 **Lesezugang:** Für alles andere braucht es Olivers Passphrase, sie gilt 4 Stunden. Damit der Bot trotzdem alle paar Stunden angesehen wird, gibt es einen zweiten Schlüssel ohne Passphrase. Er hängt auf dem Server fest an `server/nur_lesen.sh` und kann genau zwei Dinge: `status` (Dienste, Stand des Übungs-Bots, letzte Warnungen, kein Kontostand) und `daten` (Kopie von `data/` für das Zeugnis, ohne `.env`). Für den echten Bot gibt es dasselbe als `status-echt` und `daten-echt` (unten). Starten, stoppen, ändern oder einen Tunnel öffnen geht damit nicht. Angelegt wird er nur auf Olivers Ansage. Drei Dinge zum Merken: In der Kopie von `data/` stehen Kontostände (Spielgeld), sie gehört nie ins Repo. Nach `aktualisieren` läuft weiter die alte Fassung von `nur_lesen.sh`, bis `lesezugang` noch einmal aufgerufen wird. Und `entfernen` nimmt den Schlüssel nicht mit heraus, das macht `lesezugang_weg`.
 
@@ -223,7 +224,7 @@ Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr ode
 | 3 | Dilara | Neuen Schlüssel „Server“ anlegen, nur für die Adresse des Servers, mit allen Rechten zum Lesen und dem Recht für Orders. Er geht direkt an Oliver |
 | 4 | Oliver | Skript aus dem frischen `main` hinüber: `scp server/echtbot.sh SERVER:`. Dort `bash echtbot.sh pruefen`, dann `bash echtbot.sh einrichten COMMIT` (bei GitHub dauert das gut drei Minuten, es startet nichts) |
 | 5 | Oliver | In Git Bash (PowerShell kennt das `<` nicht): `ssh SERVER sudo echtbot schluessel < echt.env`, danach `echt.env` löschen. Darin stehen `T212_ENVIRONMENT=live`, `ENABLE_LIVE_TRADING=true`, `T212_API_KEY=…`, `T212_API_SECRET=…` und `PUSH_URL=…` (Meldungen aufs Handy, siehe `.env.example`), sonst nichts |
-| 6 | Oliver | `sudo echtbot starten`. Jetzt läuft er in Stufe 1 |
+| 6 | Oliver | `sudo echtbot starten`. Jetzt läuft er in Stufe 1. In der Zeile „Wächter:“ muss stehen, bis wann der Alarm gestellt ist |
 | 7 | beide | Die Ausgabe mit der App vergleichen. Kam aufs Handy „ETF-Modus: kein Handel mit echtem Geld“? (Darin steht, man solle `etf_echtgeld` umstellen. Nie von Hand, das macht Schritt 8 und prüft dabei alles.) Liegen Stücke im Depot, die Dilara gehören: `sudo echtbot meine_stuecke ALLES-DAVON-GEHOERT-MIR`. Die verkauft der Bot nie |
 | 8 | Oliver, **nur auf Dilaras Ansage im Chat** | `sudo echtbot scharf 10 DILARA-HAT-JA-GESAGT MAC-SCHLUESSEL-GELOESCHT` |
 | 9 | Oliver | `../stand.md` und `../entscheidungen.md` nachtragen. Lesezugang erneuern (unten) |
@@ -235,7 +236,7 @@ Die erste Order kommt am nächsten Handelstag gegen 9:20 Uhr, und nur wenn die T
 |---|---|
 | `status` | nur ansehen. Nennt weder Kontostand noch Stückzahlen, darf also in den Chat |
 | `alles_verkaufen` | **Notfall.** Verkauft sofort alles, was dem Bot gehört, und lässt ihn aus. Hängt er, macht es ein eigener Prozess. Reißt dabei die Verbindung ab, läuft der Verkauf trotzdem zu Ende. Im Zweifel noch einmal aufrufen: Der zweite wartet auf den ersten und sieht dann nach. Geht auch das nicht, sagt das Skript, dass nur noch die App hilft (`notfall.md`) |
-| `stoppen` | Bot aus, die Position bleibt liegen |
+| `stoppen` | Bot aus, die Position bleibt liegen. Sagt auch den Alarm des Wächters ab (nächster Abschnitt) |
 | `entschaerfen` | zurück auf Stufe 1. Er läuft weiter und sieht zu |
 | `aktualisieren COMMIT` | wie beim Übungs-Bot: erst daneben testen, dann umschalten, bei einem Fehler zurück. Die Stufe bleibt |
 | `entfernen` | Dienst weg, Schlüssel gelöscht, alles andere samt Journal in den Papierkorb unter `/opt/tradebot-echt` |
@@ -244,6 +245,63 @@ Die erste Order kommt am nächsten Handelstag gegen 9:20 Uhr, und nur wenn die T
 - **Lesezugang:** `status-echt` zeigt dasselbe wie `status` oben, `daten-echt` holt `data/`. Darin steht der echte Kontostand: nie ins Repo, nie in den Chat. Damit der Server beides kennt, einmal `server/nur_lesen.sh` aus `main` neben `uebungsbot.sh` legen und `lesezugang` noch einmal aufrufen.
 - **Passwort des Dashboards:** auf dem Server mit `sudo cat /etc/tradebot-echt/dashboard.env` ansehen, nie in den Chat.
 - `server/probe_echt.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch jeden, der scheitern muss. `server/probe_echt_fehler.sh` nimmt dem Skript eine Kontrolle nach der anderen weg und zeigt, dass die Probe jede vermisst.
+
+## Wächter: Alarm, wenn ein Bot auf dem Server verstummt
+Ein totes Programm kann nicht mehr Bescheid sagen. Deshalb läuft es umgekehrt: Bei ntfy.sh liegt ständig ein fertiger Alarm, der erst in einer Stunde klingeln soll. Alle fünf Minuten sieht der Wächter (`server/waechter.py`) nach dem Bot und schiebt den Alarm weiter, solange er arbeitet. Stirbt das Programm, der Server oder das Netz, schiebt niemand mehr, und ntfy stellt den Alarm von selbst zu. Lebenszeichen heißt: Der letzte Durchlauf ist höchstens 15 Minuten her.
+
+| Was los ist | Handelstag, 8:30 bis 17:30 Uhr | Sonst |
+|---|---|---|
+| „Kein Lebenszeichen“: Bot, Server oder Netz tot | 45 bis 60 Minuten nach dem letzten Durchlauf | nach gut 2 bis 3 Stunden. Zwischen 22:00 und 7:15 Uhr klingelt nichts, dann kommt er um 7:15 Uhr |
+| „lebt, meldet aber seit … einen Fehler“ | nach 60 Minuten | am nächsten Handelstag um 8:30 Uhr |
+
+- Jede Meldung kommt einmal. Arbeitet der Bot wieder, kommt genau eine Entwarnung. Ein Betrag steht in keiner.
+- **Absicht löst nichts aus:** `stoppen`, `alles_verkaufen`, `entfernen` und der Kill-Switch sagen den Alarm ab. Ein Update, `scharf`, `entschaerfen` und ein Neustart des Servers sind fertig, bevor er klingelt. Wer den Dienst an den Skripten vorbei anhält (`systemctl stop`), bekommt einen Alarm, denn das sieht aus wie ein Absturz.
+- **Warum beim Dauerfehler 60 Minuten?** Kurze Aussetzer von Trading 212 oder Yahoo vergehen von selbst. Länger soll eine Position nicht ohne Aufsicht sein, egal ob der Bot tot ist oder nur nichts zustande bringt. Abends und am Wochenende kann er ohnehin nichts tun, und Trading 212 hat dann Wartungen, deren Dauer niemand nennt. Deshalb erst um 8:30 Uhr, eine Dreiviertelstunde vor der ersten möglichen Order.
+- **Grenzen:** Alles hängt an ntfy.sh, einem kostenlosen Dienst. Ist er während des Handels länger als eine Dreiviertelstunde nicht erreichbar, kommt ein falscher Alarm und danach die Entwarnung. Ist er genau dann weg, wenn der Bot stirbt, kommt der Alarm später oder gar nicht. Gehen nur seine Antworten verloren, kann dieselbe Meldung zwei- oder dreimal klingeln. Und ob der Bot richtig handelt, prüft der Wächter nicht, nur ob er läuft.
+- **Auf dem Weg zum Handy geht zurzeit manches verloren** (Stand 2027-01-01): ntfy.sh stößt in der ersten Hälfte jeder Stunde, bis etwa 24 nach, an eine Grenze bei Google. Was dann klingeln soll, kommt auf dem iPhone und auf Android ohne „Sofortnachrichten“ oft zu spät oder gar nicht an. Das trifft jede Meldung, auch die des Bots selbst. ntfy arbeitet daran (github.com/binwiederhier/ntfy/issues/2249). Was hilft, steht bei „Wächter einschalten“, Schritt 1.
+- **Rechnung:** ntfy.sh nimmt je Internet-Adresse 250 Meldungen am Tag an, und beide Bots teilen sich die des Servers. Jedes Verschieben zählt. Der Wächter verschiebt deshalb erst, wenn ein Fünftel der Frist um ist: im Handel alle 15 Minuten (9 Stunden mal 4 = 36), sonst alle 40 (rund 10). Das sind 46 am Handelstag, für beide Bots 92, an freien Tagen zusammen 46. Gut 150 bleiben für die Meldungen der Bots selbst. Mehr als 100 Anrufe am Tag macht kein Wächter, egal was schiefgeht.
+
+### Alarm vom Wächter
+**Kein Notfall, aber am selben Tag kümmern.** Ein Bot, der nicht läuft, gibt keine Order auf. Auf seine Position passt dann aber niemand auf: Er entscheidet einmal am Tag gegen 9:20 Uhr, und einen Stop im Markt gibt es nicht. Fehlt er einen Tag, bleibt die Position einen Tag länger liegen, als die Taktik will.
+
+**Dilara, vom Handy:**
+1. „vom Übungs-Bot“ ist Spielgeld und eilt nicht. Bei „vom echten Bot“ in der App nachsehen, ob er etwas hält. Hält er nichts, eilt es auch nicht.
+2. Oliver Bescheid geben. Kamen beide Alarme kurz nacheinander, das dazusagen: Dann ist der Server weg, nicht nur ein Bot.
+3. Kommt „Entwarnung“, ist alles vorbei.
+4. Dauert es länger, und die Position soll nicht unbeaufsichtigt liegen: erst den API-Schlüssel löschen, dann in der App verkaufen (`notfall.md`).
+
+**Oliver, am Computer:**
+1. `ssh SERVER`. Klappt das nicht, in der Hetzner-Konsole nachsehen und den Server dort aus- und wieder einschalten. Danach starten beide Bots von selbst, in derselben Stufe wie vorher, und nach rund zehn Minuten kommt die Entwarnung.
+2. Klappt die Anmeldung: `sudo echtbot status`, für den Übungs-Bot `bash uebungsbot.sh status`.
+
+   | Da steht | Was du tust |
+   |---|---|
+   | „Dienst: active“, aber „Bot antwortet nicht“, oder der letzte Durchlauf ist länger als 15 Minuten her | Er hängt. `sudo systemctl restart tradebot-echt` (Übungs-Bot: `tradebot-uebung`). Die Stufe bleibt |
+   | „Dienst: activating“, „failed“ oder „inactive“ | Er startet nicht. Der Grund steht unten bei den Warnungen, zum Beispiel „NICHT GESTARTET: …“. Beheben, dann derselbe Befehl |
+   | „Letzter Fehler: …“ | Er lebt, kommt aber nicht weiter. Ist Trading 212 auch in der App gestört: warten. Sonst in den Tabellen oben nach der Meldung suchen, meist ist es eine Sperre, die nur ein Mensch löst |
+   | Frischer Durchlauf, kein Fehler | Falscher Alarm. Warum, steht in der Zeile „Wächter:“. Heißt es dort „STEHT“: `sudo systemctl restart tradebot-echt-waechter.timer` |
+3. Hilft das nicht: `df -h /` (ist die Platte voll?), dann `sudo reboot`. Nichts löschen, vor allem nicht `data/`.
+4. Ist es danach noch unklar: die Ausgabe von `status` in den Chat. Darin steht weder ein Schlüssel noch der Kontostand.
+
+### Wächter einschalten
+- **Echter Bot:** Das macht `starten` von selbst, sobald `PUSH_URL` in `echt.env` steht (Umschalttag, Schritt 5).
+- **Übungs-Bot:** aus, bis ihn jemand auf Olivers Ansage einschaltet. Am Bot selbst ändert das nichts, er läuft dabei weiter.
+  1. Die App „ntfy“ aufs Handy, darin ein Thema mit langem, zufälligem Namen abonnieren (`.env.example`) und Mitteilungen erlauben. Beide Handys können dasselbe Thema nehmen. Wer den Namen kennt, liest mit, also nicht in den Chat und nicht ins Repo. Ist das Handy lautlos, ist es auch der Alarm.
+     - **Android:** das Thema öffnen und im Menü „Sofortnachrichten aktivieren“. Dann kommt jede Meldung gleich an.
+     - **iPhone:** App ab Fassung 1.10.1, dort in den Einstellungen „Firebase delivery“ auf „Directly to this device“. Am 2027-01-01 gab es sie erst zum Testen (TestFlight). Mit einer älteren ist auf den Alarm kein Verlass.
+  2. In `uebungskonto.env` die Zeile `PUSH_URL=https://ntfy.sh/THEMA` ergänzen.
+  3. In Git Bash, mit dem frischen `main`:
+     ```
+     scp server/uebungsbot.sh server/waechter.py server/tradebot-uebung-waechter.service server/tradebot-uebung-waechter.timer SERVER:
+     ssh SERVER bash uebungsbot.sh schluessel < uebungskonto.env
+     ssh SERVER bash uebungsbot.sh waechter
+     ```
+- **Ob er aufpasst,** zeigt `status` in der Zeile „Wächter:“. Richtig ist: „Der Alarm steht auf Di 05.01. um 11:04 Uhr und rückt weiter, solange der Bot arbeitet“. Bei „KEIN ALARM GESTELLT“ steht der Grund dahinter, meist fehlt die Adresse. Der Lesezugang zeigt die Zeile erst, wenn `lesezugang` mit der neuen `nur_lesen.sh` noch einmal aufgerufen wurde.
+- **Einmal ausprobieren,** am Wochenende beim Übungs-Bot, dann fehlt im Übungslauf nichts: `sudo systemctl stop tradebot-uebung`, gut 2 bis 3 Stunden auf den Alarm warten, `sudo systemctl start tradebot-uebung`. Nach ein paar Minuten kommt die Entwarnung. Nicht `stoppen` nehmen, das sagt den Alarm ja ab. Beide Handys müssen klingeln, sonst bei Schritt 1 nachsehen.
+- **Leere Meldung auf dem iPhone:** Nach `stoppen`, `waechter_weg` und dem Kill-Switch kann eine ohne Text auftauchen. Das ist ein Fehler der App (issues/1945) und heißt nur, dass der Alarm abgesagt ist.
+- **Im Übungslauf** klingelt bei „Netz weg“ (30 Minuten) und beim Kill-Switch nichts. Hat ein Mensch die Stücke des Bots verkauft, sperrt der Käufe. Dauert das im Handel länger als eine Stunde, kommt „lebt, meldet aber seit … einen Fehler“. Das ist richtig so.
+- **Anderes Thema:** erst `waechter_weg` (echter Bot: `stoppen`), dann `schluessel`, dann `waechter` (echter Bot: `starten`). Sonst klingelt auf dem alten Thema noch ein Alarm.
+- **Abschalten** beim Übungs-Bot: `waechter_weg`. Nach `aktualisieren` läuft dort weiter die alte Fassung des Wächters, bis `waechter` noch einmal aufgerufen wird. Beim echten Bot kommt er mit jeder Fassung neu.
 
 ## Umschaltung Mac → Server (nur wenn Dilara es entscheidet)
 Ablauf mit allen Befehlen: oben, „Der Umschalttag“. Der frühere Weg (`data/` und `.env` vom Mac übertragen) gilt nicht mehr: Der Bot auf dem Server hat eine andere Taktik, ein eigenes leeres Journal und einen eigenen Schlüssel.

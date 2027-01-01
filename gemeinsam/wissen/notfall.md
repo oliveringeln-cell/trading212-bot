@@ -27,6 +27,7 @@ Der Schlüssel ist dann sofort und endgültig weg. Trading 212 lehnt jede weiter
 | Meldung „NOT-AUS“ | nein | Der Bot kauft von selbst nichts mehr. In Ruhe entscheiden |
 | Meldung „Kauf … gesperrt“ | nein | Der Bot wartet auf einen Menschen, siehe `betrieb.md` |
 | Der Nasdaq fällt stark, der Bot tut nichts | nein | So ist die Taktik gebaut: Sie entscheidet einmal am Tag nach dem Schlusskurs und hat keinen Stop. Verkaufen dürft ihr trotzdem jederzeit |
+| Meldung „Kein Lebenszeichen vom … Bot“ | nein | Der Bot steht und gibt keine Order auf. Was zu tun ist: `betrieb.md`, „Alarm vom Wächter“ |
 | Server oder Mac nicht erreichbar | nein | Ohne Programm keine Orders. Die Position bleibt, wie sie ist |
 
 ## 4. Weniger hart, wenn Zeit ist
