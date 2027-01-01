@@ -134,15 +134,6 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._noch_im_depot",
-  "vorher": "erlaubt, vorher = self._eigene_bestaende(settings).get(t212_ticker, 0.0), self._stand.get(t212_ticker, (None,))[0]",
-  "nachher": "erlaubt, vorher = self._eigene_bestaende(settings).get(t212_ticker, -1.0), self._stand.get(t212_ticker, (None,))[0]",
-  "grund": "Kleiner als 0 ist wie 0: Liegt noch etwas im Depot, ist es in beiden Fällen mehr als erlaubt.",
-  "gegengelesen": "2026-12-30: stimmt",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._noch_im_depot",
   "vorher": "erlaubt = min(erlaubt, max(vorher[0] - gesendet, 0.0))",
   "nachher": [
    "erlaubt = min(erlaubt, (vorher[0] - gesendet))",
@@ -216,8 +207,7 @@
   "nachher": [
    "gespeichert += uhr if abs(uhr) > 6.0 else 0.0",
    "gespeichert += uhr if abs(uhr) > 4.0 else 0.0",
-   "gespeichert += uhr if abs(uhr) > 10.0 else 0.0",
-   "gespeichert += uhr if abs(uhr) > 0.0 else 0.0"
+   "gespeichert += uhr if abs(uhr) > 10.0 else 0.0"
   ],
   "grund": "Es geht um 5 Sekunden mehr oder weniger. Das zählt nur, wenn eine Order des Menschen und sein Speichern der Datei keine 10 Sekunden auseinanderliegen.",
   "gegengelesen": "2026-12-30: stimmt",
@@ -504,14 +494,6 @@
  },
  {
   "datei": "app/bot_engine.py",
-  "funktion": "BotEngine.kill",
-  "vorher": "self._pause_event.clear()",
-  "nachher": "pass",
-  "grund": "Der Start setzt oder löscht die Pause selbst.",
-  "gegengelesen": "2026-12-30: stimmt"
- },
- {
-  "datei": "app/bot_engine.py",
   "funktion": "BotEngine._tick_ohne_kontostand",
   "vorher": "if not trades or str(settings.get(\"strategy_mode\", \"intraday\")) not in (\"swing\", \"etf\"):",
   "nachher": "if str(settings.get(\"strategy_mode\", \"intraday\")) not in (\"swing\", \"etf\"):",
@@ -715,28 +697,12 @@
  {
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._handverkauf",
-  "vorher": "vorher = [o for o in orders if o[2] <= gespeichert]",
-  "nachher": "vorher = [o for o in orders if o[2] < gespeichert]",
-  "grund": "Zwei Zeitpunkte müssten auf die Mikrosekunde gleich sein.",
-  "gegengelesen": "2026-12-30: stimmt"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._handverkauf",
   "vorher": "if not kauf and offen > 1e-6:",
   "nachher": [
    "if not kauf and offen >= 1e-6:",
    "if not kauf and offen > 0.0:"
   ],
   "grund": "Unterschied nur um einen Rechenrest.",
-  "gegengelesen": "2026-12-30: stimmt"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._handverkauf",
-  "vorher": "if wann <= gespeichert:",
-  "nachher": "if wann < gespeichert:",
-  "grund": "Zwei Zeitpunkte müssten auf die Mikrosekunde gleich sein.",
   "gegengelesen": "2026-12-30: stimmt"
  },
  {
@@ -781,15 +747,6 @@
   ],
   "grund": "Toleranz beim Runden etwas enger oder weiter. Dazwischen liegt keine Menge, die sich handeln lässt.",
   "gegengelesen": "2026-12-30: stimmt"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._handverkauf",
-  "vorher": "gerundet = abs(belegt - fehlt) <= abs(fehlt) * 0.002 + 1e-6",
-  "nachher": "gerundet = abs(belegt - fehlt) <= abs(fehlt) * 0.004 + 1e-6",
-  "grund": "Toleranz beim Runden 0,4 statt 0,2 Prozent: Ein so kleiner Rest wird höchstens ein paar Minuten früher ausgetragen.",
-  "gegengelesen": "2026-12-30: stimmt",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
   "datei": "app/bot_engine.py",
@@ -1073,12 +1030,9 @@
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._kauf_nachsehen",
   "vorher": "if self.dry_run or not info or not isinstance(info.get(\"kauf\"), dict):",
-  "nachher": [
-   "if not info or not isinstance(info.get(\"kauf\"), dict):",
-   "if self.dry_run or not info:"
-  ],
-  "grund": "Im Trockenlauf gibt es keinen vorgemerkten Kauf, und ein kaputter Eintrag endet eine Zeile später im selben Fehler.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
+  "nachher": "if not info or not isinstance(info.get(\"kauf\"), dict):",
+  "grund": "Das Programm startet nie im Trockenlauf, und dort gibt es keinen vorgemerkten Kauf.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen",
   "zufallsvergleich": "160 Abläufe, kein Unterschied"
  },
  {
@@ -1560,15 +1514,6 @@
  },
  {
   "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._verwaiste_stops_stornieren",
-  "vorher": "return []",
-  "nachher": "return None",
-  "grund": "_kill_stops_pruefen fängt den Fehler ab und liefert dasselbe, sonst liest niemand das Ergebnis.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, kein Unterschied"
- },
- {
-  "datei": "app/bot_engine.py",
   "funktion": "BotEngine._uhr_falsch",
   "vorher": "if abstand is None or abs(abstand) <= UHR_FALSCH_AB_S:",
   "nachher": "if abstand is None or abs(abstand) < UHR_FALSCH_AB_S:",
@@ -1638,14 +1583,6 @@
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._ausgang_unklar",
   "vorher": "return eigene > 0 and time.time() - max(self._gestartet, self._eigene_gespeichert()) < self.broker_stops.UNGEKLAERT_S",
-  "nachher": "return eigene >= 0 and time.time() - max(self._gestartet, self._eigene_gespeichert()) < self.broker_stops.UNGEKLAERT_S",
-  "grund": "Ohne eigene Stücke sieht der Bot dann in den ersten zehn Minuten nach dem Start einmal mehr ins Depot. Er wartet nur, wenn eben jemand denselben Titel gehandelt hat, höchstens drei Minuten.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._ausgang_unklar",
-  "vorher": "return eigene > 0 and time.time() - max(self._gestartet, self._eigene_gespeichert()) < self.broker_stops.UNGEKLAERT_S",
   "nachher": "return eigene > 0 and time.time() - max(self._gestartet, self._eigene_gespeichert()) <= self.broker_stops.UNGEKLAERT_S",
   "grund": "Es geht um eine Sekunde von zehn Minuten.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
@@ -1657,15 +1594,6 @@
   "nachher": "if time.time() - (self._verkauf_unklar.get(t212_ticker) or {}).get(\"zeit\", 0.0) <= self.broker_stops.UNGEKLAERT_S:",
   "grund": "Es geht um eine Sekunde von zehn Minuten.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._abwarten",
-  "vorher": "except Exception: ...",
-  "nachher": "except Exception: raise",
-  "grund": "Der Fehler landet eine Ebene höher und wirkt dort genauso: nichts senden, Trade offen lassen. Nur der Text der Meldung ist ein anderer.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen",
-  "zufallsvergleich": "160 Abläufe, Unterschiede angesehen und ohne Folgen"
  },
  {
   "datei": "app/bot_engine.py",
@@ -1731,14 +1659,6 @@
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._verkaufen",
   "vorher": "if da <= 0 or (fehlt and da - eigene <= 1e-6 and not unklar):",
-  "nachher": "if da < 0 or (fehlt and da - eigene <= 1e-6 and not unklar):",
-  "grund": "Nur wenn der Ausgang des Stops nach zehn Minuten noch unklar ist und das Depot leer: Der Trade wird dann bis zu zehn Minuten später ausgetragen. Gesendet wird nichts, denn es ist nichts mehr da.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._verkaufen",
-  "vorher": "if da <= 0 or (fehlt and da - eigene <= 1e-6 and not unklar):",
   "nachher": "if da <= 0 or (fehlt and da - eigene < 1e-6 and not unklar):",
   "grund": "Genau ein Millionstel Stück gibt es nicht, und 0 zählt in beiden Fassungen.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
@@ -1750,14 +1670,6 @@
   "nachher": "if da <= ganz * 0.999 and not alles and (self._abwarten(t212_ticker)",
   "grund": "Es müssten auf den Punkt genau 0,1 % der Stücke fehlen. Bei einer Position von 200 Euro geht es dann um 20 Cent.",
   "gegengelesen": "2026-12-31: Stelle neu gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._verkaufen",
-  "vorher": "or self._teil_fehlt.get(t212_ticker, 0) < self._FEHLT_DURCHLAEUFE):",
-  "nachher": "or self._teil_fehlt.get(t212_ticker, 0) <= self._FEHLT_DURCHLAEUFE):",
-  "grund": "Der Bot verkauft den Rest eine Minute später.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
  },
  {
   "datei": "app/bot_engine.py",
@@ -2103,14 +2015,9 @@
   "datei": "app/bot_engine.py",
   "funktion": "BotEngine._liquidate_positions",
   "vorher": "if eigene or (da is not None and abs(menge - schon_weg - da) > 1e-4):",
-  "nachher": [
-   "if eigene or (da is not None and abs(menge + schon_weg - da) > 1e-4):",
-   "if eigene or (da is not None and abs(menge - schon_weg + da) > 1e-4):",
-   "if eigene or (da is not None and abs(menge - schon_weg - da) >= 1e-4):",
-   "if eigene or (da is not None):"
-  ],
-  "grund": "Fragt die Historie nur einmal öfter.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
+  "nachher": "if eigene or (da is not None and abs(menge - schon_weg - da) >= 1e-4):",
+  "grund": "Wirkt nur bei genau 0,0001 Stück Unterschied, dann fragt der Bot die Historie einmal öfter.",
+  "gegengelesen": "2026-12-31: Stelle neu gelesen"
  },
  {
   "datei": "app/bot_engine.py",
@@ -2286,14 +2193,6 @@
    "pass"
   ],
   "grund": "Nur eine Zahl im Protokoll.",
-  "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
- },
- {
-  "datei": "app/bot_engine.py",
-  "funktion": "BotEngine._tick_swing",
-  "vorher": "elif cooldown_days > 0:",
-  "nachher": "elif cooldown_days >= 0:",
-  "grund": "Mit 0 Tagen Pause ist seit jedem Ausstieg schon genug Zeit vergangen.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
  },
  {
@@ -2765,17 +2664,6 @@
  {
   "datei": "app/etf_modus.py",
   "funktion": "EtfModus.not_aus",
-  "vorher": "betroffen |= {tk for tk, q in self._not_bestand().items() if q > 0}",
-  "nachher": [
-   "betroffen |= {tk for tk, q in self._not_bestand().items() if q >= 0}",
-   "betroffen |= {tk for tk, q in self._not_bestand().items() if q > -1}"
-  ],
-  "grund": "Einen Titel mit 0 Stück liefert _not_bestand nie: Er zählt nur offene Journal-Einträge und ausgeführte Käufe",
-  "gegengelesen": "2026-12-30: stimmt"
- },
- {
-  "datei": "app/etf_modus.py",
-  "funktion": "EtfModus.not_aus",
   "vorher": "bis = max(bis, be.time.monotonic() + KILL_GEDULD_S) if fehlt else bis",
   "nachher": "bis = (be.time.monotonic() + KILL_GEDULD_S) if fehlt else bis",
   "grund": "Der neue Zeitpunkt liegt immer nach dem alten.",
@@ -2832,22 +2720,6 @@
   "vorher": "if not bestand and not unterwegs:",
   "nachher": "if not bestand:",
   "grund": "Spart oder kostet nur eine Anfrage, verkauft wird dasselbe.",
-  "gegengelesen": "2026-12-30: stimmt"
- },
- {
-  "datei": "app/etf_modus.py",
-  "funktion": "EtfModus._not_mengen",
-  "vorher": "if not bestand and not unterwegs:",
-  "nachher": "if not bestand and unterwegs:",
-  "grund": "Hat der Bot nichts, kommt mit und ohne diese Abkürzung dasselbe heraus. Sie spart nur eine Anfrage.",
-  "gegengelesen": "2026-12-30: stimmt"
- },
- {
-  "datei": "app/etf_modus.py",
-  "funktion": "EtfModus._not_mengen",
-  "vorher": "return {}, pos, False",
-  "nachher": "pass",
-  "grund": "Hat der Bot nichts, kommt mit und ohne diese Abkürzung dasselbe heraus. Sie spart nur eine Anfrage.",
   "gegengelesen": "2026-12-30: stimmt"
  },
  {
