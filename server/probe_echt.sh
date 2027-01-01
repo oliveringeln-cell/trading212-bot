@@ -901,7 +901,9 @@ p_lesezugang() {        # Der Lesezugang zeigt Stand und Daten des echten Bots, 
 
 entfernen() {           # Dienst, Schlüssel und Ordner sind danach weg, das Journal liegt noch im Papierkorb. Dann noch einmal einrichten
   grund; bestand; starten; scharf_gehen
-  zeigt "Dem Bot gehört noch etwas in SXRVd_EQ" bot entfernen
+  darf_nicht "Erst: alles_verkaufen" bot entfernen
+  muss test "$(zustand) $(stufe)" = "active enabled true"
+  zeigt "Dem Bot gehört noch etwas in SXRVd_EQ" bot entfernen STUECKE-BLEIBEN-LIEGEN
   muss sudo test ! -e $ZIEL
   muss test ! -e $ETC
   muss test ! -e $DIENSTDATEI

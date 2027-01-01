@@ -21,7 +21,8 @@
 #   grenze ZAHL DILARA-HAT-JA-GESAGT
 #                           Der höchste erlaubte Einsatz in Prozent. In der ersten Woche 10, danach höchstens 50.
 #   aktualisieren COMMIT    Neue Fassung erst daneben testen, dann umschalten. Läuft sie nicht, zurück zur alten. Die Stufe bleibt, wie sie ist.
-#   entfernen               Dienst abmelden, Schlüssel löschen, Ordner in den Papierkorb schieben. Löscht keine Daten.
+#   entfernen               Dienst abmelden, Schlüssel löschen, Ordner in den Papierkorb schieben. Löscht keine Daten. Gehört dem Bot noch etwas,
+#                           erst nach alles_verkaufen, oder mit STUECKE-BLEIBEN-LIEGEN dahinter.
 #
 # COMMIT muss in main stehen, und derselbe Handelscode muss vorher an 7 Tagen beim Übungs-Bot gelaufen sein.
 # Die anderen Bots (tradebot, tradebot-sim, tradebot-uebung) fasst dieses Skript nicht an. Nachsehen ohne Rechte: nur_lesen.sh.
@@ -66,6 +67,7 @@ TESTS="test_engine_paths test_swing test_haertung test_kalender test_etf_modus t
 JA=DILARA-HAT-JA-GESAGT
 MAC=MAC-SCHLUESSEL-GELOESCHT
 MEINE=ALLES-DAVON-GEHOERT-MIR
+LIEGT=STUECKE-BLEIBEN-LIEGEN
 OHNE_EINSTELLUNGEN="ALARM: Die Einstellungen fehlen ($EINSTELLUNGEN). Hat sie jemand gelöscht: entschaerfen legt sie neu an, dann gilt Stufe 1. Wurde das Einrichten unterbrochen: entfernen, dann einrichten COMMIT"
 APP="Jetzt hilft nur noch die App von Trading 212: erst den Schlüssel „Server“ löschen, dann dort verkaufen (gemeinsam/wissen/notfall.md)."
 if [ "${GITHUB_ACTIONS:-}" = true ]; then WARTEN=${PROBE_WARTEN:-$WARTEN}; TESTS=${PROBE_TESTS:-$TESTS}; fi      # nur für probe_echt.sh
@@ -541,6 +543,11 @@ aktualisieren() {
 
 entfernen() {
   [ -d "$ZIEL" ] || stop "Der echte Bot ist nicht eingerichtet."
+  if [ -e "$ZIEL/data/journal.db" ] && [ "${1:-}" != "$LIEGT" ]; then       # danach gibt es kein alles_verkaufen mehr
+    local titel
+    titel=$(helfer echt_status.py gehoert) || titel="unbekannt, das Journal ist nicht lesbar"
+    [ -z "$titel" ] || stop "Dem Bot gehört noch etwas in $titel. Erst: alles_verkaufen. Soll es liegen bleiben (verkaufen geht dann nur noch in der App): entfernen $LIEGT. Nichts geändert"
+  fi
   stoppen
   rm -f "/etc/systemd/system/$DIENST.service" "$KURZ" "$SCHLUESSEL" "$SCHLUESSEL.neu"
   systemctl daemon-reload
