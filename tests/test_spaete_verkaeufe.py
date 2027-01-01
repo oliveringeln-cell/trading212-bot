@@ -235,6 +235,130 @@ def test_04_kein_kauf_nach_einem_sprung():
     print("OK 04: nach einem Sprung wird nicht gekauft, auch nicht, wenn beide Kurse zusammenpassen")
 
 
+# ================================================================ E11: Serverfehler beim Verkauf
+def test_05_verkauf_ohne_antwort():
+    """Trading 212 antwortet auf den Verkauf mit einem Serverfehler, und er kam nie an. Zwei Stunden lang ist nichts von ihm zu sehen, also geht er noch
+    einmal raus. Dasselbe, wenn das Programm genau beim Senden endete."""
+    for soll in (20, 0):
+        w = welt(50, soll); w.b.antwort = ["post_504_weg"]
+        bis(w, "09:30")
+        assert titel(w) == [f"VERKAUF {n.TK} unklar"] and "zwei Stunden" in text(w, "unklar") and w.zustand["absicht"], w.meldungen
+        bis(w, "11:14")
+        assert len(orders(w)) == 1, orders(w)
+        bis(w, "11:25")
+        [erste, zweite] = orders(w)
+        assert 7200 <= (zweite - erste).total_seconds() < 7200 + 300, orders(w)
+        assert nahe(w, soll) and w.zustand["erledigt"] and titel(w)[1:] == [f"VERKAUF {n.TK} geklärt", f"Verkauf {n.TK}"], (anteil(w), w.meldungen)
+        bis(w, "17:03", pause=300); bis(w, "10:00", MORGEN, 300)
+        assert len(orders(w)) == 2 and len(w.meldungen) == 3, w.meldungen
+        sauber(w)
+
+    w = welt(50, 20); stirbt(w, w.tick)
+    bis(w, "11:10")
+    assert not orders(w) and "zwei Stunden" in text(w, "noch ungeklärt"), w.meldungen
+    bis(w, "11:25")
+    assert len(orders(w)) == 1 and nahe(w, 20), (orders(w), anteil(w))
+    sauber(w)
+    print("OK 05: Serverfehler beim Verkauf -> nach zwei Stunden ohne jede Spur geht er am selben Tag noch einmal raus")
+
+
+def test_06_im_zweifel_erst_morgen():
+    """Gibt es irgendein Zeichen, dass der erste Verkauf doch lief, oder könnte ein zweiter Stücke eines Menschen treffen, bleibt es dabei: Erst am
+    nächsten Handelstag entscheidet der Bestand. Und nie geht mehr als ein zweiter raus."""
+    def versteckt(w):                # ausgeführt, aber Depot und Historie zeigen es bis zum Abend nicht. Nur das Geld ist da
+        w.b.antwort, w.b.verzug = ["post_504_da"], {"pos": 50000.0, "bar": 0.0, "hist": 50000.0}
+
+    def mensch(w):                   # er hält denselben ETF und hat es eingetragen
+        w.b.mensch_handelt(0.1)
+        (w.ordner / "eigene_bestaende.json").write_text(json.dumps({n.TK: 0.1}), encoding="utf-8")
+        w.b.antwort = ["post_504_weg"]
+
+    def uebertrag(w):                # er bekommt Stücke von einer anderen Bank: mehr im Depot, aber keine Order und kein Geld
+        w.b.antwort = ["post_504_weg"]
+        n.Uhr.wecker.append((n.Uhr.mono + 3000, lambda: (setattr(w.b, "mensch", 0.1), w.b._stand())))
+
+    def verschluckt(w):              # Trading 212 nennt eine Nummer, danach ist die Order nirgends mehr zu finden
+        w.b.naechste = ["nie"]
+        w.b.bei_post = lambda o: n.Uhr.wecker.append((n.Uhr.mono + 30, lambda: o.update(status="WEG")))
+
+    def geld(betrag):
+        def f(w):
+            w.b.antwort = ["post_504_weg"]
+            n.Uhr.wecker.append((n.Uhr.mono + 3000, lambda: w.b.einzahlen(betrag)))
+        return f
+    weg = lambda w: setattr(w.b, "antwort", ["post_504_weg"])
+    for name, stoerung, ab, verkaeufe, danach in (
+            ("ausgeführt, aber lange nicht zu sehen", versteckt, "09:15", 1, 1), ("ein Mensch hält denselben ETF", mensch, "09:15", 1, 2),
+            ("ein Mensch überträgt Stücke", uebertrag, "09:15", 1, 2), ("angenommen und verschluckt", verschluckt, "09:15", 1, 2),
+            ("Geld eingezahlt", geld(2.0), "09:15", 1, 2), ("Geld ausgezahlt", geld(-2.0), "09:15", 1, 2), ("ein paar Cent Zinsen", geld(0.4), "09:15", 2, 2),
+            ("gesendet um 14:55", weg, "14:55", 2, 2), ("gesendet um 15:05, zu spät für heute", weg, "15:05", 1, 2)):
+        w = welt(50, 20)
+        w.uhr(HEUTE, minute(ab)); stoerung(w); w.tick()
+        assert len(orders(w)) == 1, name
+        bis(w, "17:40", pause=120)
+        assert len(orders(w)) == verkaeufe and bool(w.zustand["absicht"]) == (verkaeufe == 1), (name, orders(w), w.meldungen)
+        assert name[:10] != "angenommen" or "bis zum nächsten Handelstag" in text(w, "noch ungeklärt"), w.meldungen
+        bis(w, "09:40", MORGEN)
+        assert len(orders(w)) == danach and nahe(w, 20), (name, orders(w), anteil(w), w.meldungen)
+        assert w.b.mensch == (0.1 if name.startswith("ein Mensch") else 0), (name, w.b.mensch)
+        sauber(w)
+    # Auch auf den zweiten kommt keine Antwort: Das sagt er noch einmal, und ein dritter geht heute nicht mehr raus
+    w = welt(50, 20); w.b.antwort = ["post_504_weg", "post_504_weg"]
+    bis(w, "17:40", pause=120)
+    assert len(orders(w)) == 2 and titel(w) == [f"VERKAUF {n.TK} unklar", f"VERKAUF {n.TK} geklärt", f"VERKAUF {n.TK} unklar"], (orders(w), w.meldungen)
+    bis(w, "09:18", MORGEN)
+    assert len(orders(w)) == 3 and nahe(w, 20), (orders(w), anteil(w))
+    sauber(w)
+    # Vorher zweimal abgelehnt: Das aendert nichts. Nach dem dritten Fehlschlag gilt dann die Pause von einer Stunde
+    w = welt(50, 20); w.b.antwort = ["post_abgelehnt", "post_abgelehnt", "post_504_weg", "post_504_weg"]
+    bis(w, "17:40", pause=120)
+    zeiten = orders(w)
+    assert len(zeiten) == 4 and 3 * 3600 <= (zeiten[3] - zeiten[2]).total_seconds() < 3 * 3600 + 400, zeiten
+    # Alles soll raus, der Verkauf kam nie an, und das Depot kommt stundenlang leer an. Das heißt nicht, dass er ausgeführt ist
+    w = welt(50, 0); w.b.antwort = ["post_504_weg"]; w.tick()
+    w.b.get_antwort = lambda pfad: httpx.Response(200, json=[]) if pfad == "/equity/portfolio" else None
+    bis(w, "13:00")
+    assert len(orders(w)) == 1 and w.zustand["absicht"] and w.journal == w.b.bot > 0, (orders(w), w.journal, w.meldungen)
+    # Genau in der Minute, bevor der zweite rausginge, taucht der erste doch noch in der Historie auf. Depot und Geld zeigen ihn noch nicht
+    w = welt(50, 20); w.b.antwort, w.b.verzug = ["post_504_da"], dict.fromkeys(("pos", "bar", "hist"), 30000.0)
+    while n.berlin().hour < 13 and not w.zustand.get("neu_gesendet"):
+        w.tick()
+    w.b.verzug["hist"] = 0.0; w.tick(3); w.b.verzug = dict.fromkeys(("pos", "bar", "hist"), 0.0)
+    bis(w, "17:04", pause=120)
+    assert w.zustand["neu_gesendet"] and len(orders(w)) == 1 and nahe(w, 20), (orders(w), anteil(w), w.meldungen)
+    sauber(w)
+    # Ein Kauf geht am selben Tag nie noch einmal raus
+    w = welt(20, 50); w.b.antwort = ["post_504_weg"]
+    bis(w, "17:40", pause=120)
+    assert len(w.b.posts) == 1 and "zwei Stunden" not in text(w, "unklar"), (w.b.posts, w.meldungen)
+    # Die Zustandsdatei kennt das Bargeld von damals nicht
+    w = welt(50, 20); w.b.antwort = ["post_504_weg"]; w.tick()
+    w.e._etf_modus().st["absicht"]["bargeld"] = None
+    bis(w, "17:40", pause=120)
+    assert len(orders(w)) == 1 and not w.programmfehler, (orders(w), w.programmfehler)
+    print("OK 06: bei jedem Zweifel wartet er wie bisher bis zum nächsten Handelstag, und höchstens einmal am Tag sendet er neu")
+
+
+def test_07_nur_der_gewoehnliche_verkauf():
+    """Die Ausnahme gilt nicht für Käufe und nicht für den Kill-Switch. Endet das Programm genau bei deren Order oder fehlt die Antwort, wartet der Bot
+    wie bisher bis zum nächsten Handelstag und sagt es so."""
+    for name, vorher, soll, tut in (("Kauf", 20, 50, lambda w: w.tick()), ("Kill-Switch", 50, 50, lambda w: w.e.kill())):
+        for art in ("Absturz", "keine Antwort"):
+            w = welt(vorher, soll)
+            if art == "Absturz":
+                stirbt(w, lambda: tut(w))
+            else:
+                w.b.antwort = ["post_504_weg"]; tut(w); w.neustart()
+            gesendet = len(w.b.posts)
+            bis(w, "17:40", pause=120)
+            assert len(w.b.posts) == gesendet and (w.zustand["absicht"] or w.zustand["notverkauf"]), (name, art, w.b.posts, w.zustand)
+            assert not any("zwei Stunden" in x for _, _, x in w.meldungen) and not any("geklärt" in x and "ungeklärt" not in x for x in titel(w)), (name, art, w.meldungen)
+            if art == "Absturz":
+                assert "bis zum nächsten Handelstag" in text(w, "noch ungeklärt"), (name, w.meldungen)
+            assert not w.programmfehler, w.programmfehler
+    print("OK 07: für Käufe und den Kill-Switch bleibt alles, wie es war")
+
+
 # ================================================================ E15: dreimal abgelehnt
 def test_08_verkauf_dreimal_abgelehnt():
     """Nach drei Ablehnungen versucht er einen Verkauf weiter, einmal in der Stunde, bis das Handelsfenster zu ist."""

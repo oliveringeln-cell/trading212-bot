@@ -18,9 +18,10 @@ ABLAUF je Durchlauf der Engine (jede Minute)
 SICHERHEIT
   - Nie zwei Orders fuer dasselbe: Vor dem Senden wird die Absicht in data/etf_modus.json gespeichert. Nach einem
     Absturz oder einer verlorenen Antwort zaehlt, was beim Broker wirklich liegt (Bestand, offene Orders, Order-Historie),
-    nicht was der Bot glaubt. „Nirgends zu finden“ heisst nicht „nichts passiert“: Dieselbe Order geht am selben Tag nie
-    noch einmal raus, erst am naechsten entscheidet der Bestand. Ist die Datei unlesbar, kauft der Bot nichts, bis ein
-    Mensch nachgesehen hat.
+    nicht was der Bot glaubt. „Nirgends zu finden“ heisst nicht „nichts passiert“: Dieselbe Order geht am selben Tag nicht
+    noch einmal raus, erst am naechsten entscheidet der Bestand. Einzige Ausnahme: ein Verkauf ohne Antwort, von dem zwei
+    Stunden lang jede Spur fehlt (siehe _verkauf_neu). Ist die Datei unlesbar, kauft der Bot nichts, bis ein Mensch
+    nachgesehen hat.
   - Der Bot verwaltet nur Stuecke, die in seinem Journal stehen. Was ein Mensch in data/eigene_bestaende.json als seines
     eingetragen hat, fasst er nie an. Liegt mehr da, als beides erklaert, kauft er nichts (siehe BotEngine._bestand_pruefen).
   - Pause, Tagesverlust-Grenze, Not-Aus oder Kaufsperre aktiv: Es wird nur noch verkauft, nie gekauft. Fehlen Stuecke und wartet der
@@ -71,6 +72,7 @@ KILL_GEDULD_S = 40              # so lange sieht er noch nach, ob Stuecke auftau
 KILL_BLICKE = 3                 # fehlt ein Titel im Depot, muss das der Kill-Switch so oft nacheinander sehen (sonst MIN_BLICKE)
 VOR_SCHLUSS_MIN = 30            # so lange vor Handelsschluss geht keine Order mehr raus
 NEUER_DATENVERSUCH_S = 600      # Kurse noch nicht da: alle 10 Minuten neu versuchen
+VERKAUF_NEU_S = 2 * 3600        # fehlt von einem Verkauf ohne Antwort so lange jede Spur, geht er am selben Tag noch einmal raus (siehe _verkauf_neu)
 VERKAUF_PAUSE_S = 3600          # nach MAX_VERSUCHE Fehlschlaegen versucht der Bot einen Verkauf nur noch in diesem Abstand, einen Kauf erst morgen
 XETRA_AUF = 9 * 60              # vorher geht keine Order raus, egal was in etf_handel_von steht
 MAX_KURSSPRUNG = 0.15           # Kurs weicht mehr vom letzten Schluss ab: Datenfehler vermuten, nicht handeln
@@ -91,6 +93,8 @@ MAX_KURSALTER_MIN = 45          # Yahoo liefert Xetra rund 15 Minuten verzoegert
 MAX_VERSUCHE = 3                # so oft darf derselbe Schritt am Tag scheitern
 NOTVERKAUF = "Kill-Switch: Notfall-Liquidation"
 FREIGABE = "Danach data/order_unklar.json löschen."
+BIS_MORGEN = "Findet er bis zum nächsten Handelstag nichts, entscheidet der Bestand im Depot."
+NOCH_EINMAL = "Findet er nichts, geht der Verkauf frühestens nach zwei Stunden, spätestens am nächsten Handelstag noch einmal raus."
 
 
 def _zeit(text: str) -> int:
@@ -1326,9 +1330,8 @@ class EtfModus:
             self._speichern()
             if not verkauf:
                 self.e._kaufsperre_setzen(tk, str(exc))              # keine Kaeufe, bis der Ausgang feststeht (siehe _sperre_loesen)
-            self._melden(f"unklar-{art}", f"ETF-Modus: {art} {tk} unklar", "Die Antwort von Trading 212 fehlte. Der Bot sieht jede Minute nach, "
-                         "was daraus wurde, und handelt so lange nicht. Findet er bis zum nächsten Handelstag nichts, entscheidet der Bestand "
-                         "im Depot.", settings)
+            self._melden(f"unklar-{art}-{self.st.get('versuche')}", f"ETF-Modus: {art} {tk} unklar", "Die Antwort von Trading 212 fehlte. Der Bot "
+                         f"sieht jede Minute nach, was daraus wurde, und handelt so lange nicht. {NOCH_EINMAL if verkauf else BIS_MORGEN}", settings)
             return
         except Trading212ApiError as exc:                             # eindeutig abgelehnt: nichts passiert
             self._versuch_gescheitert(f"{art} {tk}", f"Trading 212 lehnt ab: {exc}.", settings)
@@ -1492,7 +1495,10 @@ class EtfModus:
             if not glatt and any(x is not a and x["ticker"] == a["ticker"] and not self._ueberfaellig(x, jetzt) for x in self._offene()):
                 self._noch_abwarten(a, was, menge, jetzt, settings, not_aus)      # sagt es dem Menschen
                 return                         # vielleicht war es die andere Order, erst zum Teil ausgefuehrt. Das zeigt nur die Historie
-            if self._noch_abwarten(a, was, menge, jetzt, settings, not_aus):
+            if glatt and menge <= 1e-6 and self._verkauf_neu(a, jetzt):
+                self.st["neu_gesendet"] = self.st.get("tag")
+                self._durchgesehen = False     # bevor er noch einmal sendet, sucht er noch einmal nach Verkaeufen, die er nicht kennt
+            elif self._noch_abwarten(a, was, menge, jetzt, settings, not_aus):
                 return
             # Da hat eben noch jemand gehandelt, oder jemand genau so viel, wie die Order wollte: Die Historie zeigt es gleich
             offen = "raetsel" if not glatt else "bewegt" if menge > 1e-6 and not self._angekommen(a) else ""
@@ -1582,6 +1588,7 @@ class EtfModus:
         dieselbe Order ein zweites Mal raus. Kam sie wirklich nie an, kostet das Warten einen Tag, also fast nichts.
         Gezaehlt wird ab dem letzten Lebenszeichen: Eine Order, die ueber Nacht wartet, wird erst am Morgen ausgefuehrt.
         Nur der Kill-Switch wartet nicht so lange, er soll ja verkaufen: Einen Verkauf, den Trading 212 nie bestaetigt hat, sendet er neu.
+        Ein gewoehnlicher Verkauf geht manchmal noch am selben Tag ein zweites Mal raus, siehe _verkauf_neu.
         menge: so viel hat sich laut Bestand bewegt. Ist das nur ein Teil, hat Trading 212 die Order angenommen, oder ein Mensch hat gehandelt,
         und die Historie zeigt es noch nicht."""
         angenommen = self._angekommen(a) or (menge > 1e-6 and not _voll(menge, a["stueck"]))
@@ -1590,9 +1597,20 @@ class EtfModus:
         if angenommen or not a["unklar"]:      # fehlte die Antwort, weiss der Mensch es schon (siehe _order)
             warum = "Trading 212 hat die Order angenommen, zeigt sie aber nirgends." if angenommen else \
                 "Das Programm endete genau beim Senden, und bei Trading 212 ist die Order nicht zu finden."
-            self._melden("verschwunden", f"ETF-Modus: {was} noch ungeklärt", f"{warum} Der Bot wartet. Findet er bis zum nächsten Handelstag "
-                         "nichts, entscheidet der Bestand im Depot.", settings)
+            dann = NOCH_EINMAL if a["art"] == "VERKAUF" and a is self.st.get("absicht") and not angenommen else BIS_MORGEN
+            self._melden("verschwunden", f"ETF-Modus: {was} noch ungeklärt", f"{warum} Der Bot wartet. {dann}", settings)
         return True
+
+    def _verkauf_neu(self, a: dict, jetzt: float) -> bool:
+        """Auf einen Verkauf kam keine Antwort, und weder Depot noch offene Orders noch Historie zeigen etwas von ihm. Darf er heute noch einmal raus?
+        Nur, wenn das seit zwei Stunden so ist (gemessen sind 3 bis 4 Sekunden, bis eine Ausfuehrung zu sehen ist), und nur, wenn auch das freie Geld
+        noch dasselbe ist: Ein ausgefuehrter Verkauf haette es vermehrt. Lag beim Senden mehr im Depot als die Stuecke des Bots, wartet er bis
+        morgen, sonst traefe ein zweiter Verkauf vielleicht die eines Menschen. Und hoechstens einmal am Tag."""
+        frei, damals = zahl((self.e.state.snapshot().get("account_cash") or {}).get("free")), zahl(a.get("bargeld"))
+        return (a is self.st.get("absicht") and a["art"] == "VERKAUF" and not self._angekommen(a)
+                and self.st.get("neu_gesendet") != self.st.get("tag") and jetzt - self._lebte(a) >= VERKAUF_NEU_S
+                and self._handelstag_ab(jetzt) == datetime.fromtimestamp(jetzt, BERLIN).date() and a["vorher"] <= a["journal_vorher"] + GENAU
+                and None not in (frei, damals) and abs(frei - damals) < MINDESTWERT)
 
     def _ueberfaellig(self, a: dict, jetzt: float) -> bool:
         """Ist seit dem letzten Lebenszeichen der Order der Handelstag vorbei, an dem sie spaetestens ausgefuehrt worden waere?"""
