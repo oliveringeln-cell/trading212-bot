@@ -201,6 +201,7 @@ einrichten() {                                      # $1 = Tests, die dabei lauf
 
   schritt "einrichten: nur eine Fassung, die in main steht und 7 Tage beim Übungs-Bot lief"
   darf_nicht "gibt es nicht" bot einrichten 0123456789012345678901234567890123456789
+  darf_nicht "COMMIT ist die Nummer einer Fassung" bot einrichten main
   darf_nicht "steht nicht in main" bot einrichten "$ZWEIG"
   darf_nicht "ist älter als dieses Skript" bot einrichten "$URALT"
   darf_nicht "lief der Übungs-Bot erst an 0 Tagen" bot einrichten "$START"
@@ -797,6 +798,7 @@ p_fassung() {           # Welche Fassung darf ins echte Konto? Dazu: GitHub weg,
   grund
   darf_nicht "Aufruf: aktualisieren COMMIT" bot aktualisieren
   darf_nicht "gibt es nicht" bot aktualisieren 0123456789012345678901234567890123456789
+  darf_nicht "COMMIT ist die Nummer einer Fassung" bot aktualisieren main
   darf_nicht "steht nicht in main" bot aktualisieren "$ZWEIG"
   darf_nicht "ist älter als dieses Skript" bot aktualisieren "$URALT"
   darf_nicht "lief der Übungs-Bot erst an 0 Tagen" bot aktualisieren "$NEU"

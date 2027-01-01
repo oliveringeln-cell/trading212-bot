@@ -159,6 +159,8 @@ tage_beim_uebungsbot() {                # $1 = Handelscode, so wie git rev-parse
 
 commit_holen() {                        # $1 = Commit. Gibt seinen vollen Namen aus
   local voll code tage
+  # „main“ meinte hier den Stand von damals, als dieser Klon entstand, und das wäre ein stiller Rückschritt. Das ^ heißt: die Fassung davor
+  [[ $1 =~ ^[0-9a-f]{7,40}\^?$ ]] || stop "COMMIT ist die Nummer einer Fassung, zum Beispiel 61d7541. „$1“ ist keine"
   if [ ! -d "$KLON" ]; then             # erst daneben: Ein halber Klon (Verbindung oder Strom weg) stünde sonst für immer im Weg
     rm -rf "$KLON.neu"
     git clone --quiet --no-checkout "$GITHUB" "$KLON.neu" >&2 && mv "$KLON.neu" "$KLON" || stop "GitHub nicht erreichbar"
