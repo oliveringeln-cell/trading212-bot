@@ -6,7 +6,7 @@ Stand: 2026-12-30 · Wo der Bot gerade läuft: `../stand.md`
 1. Vor einem Start woanders den laufenden Bot beenden und prüfen, dass kein Python-Prozess mehr läuft.
 2. Auf jedem Rechner, der nicht handeln soll: `ENABLE_LIVE_TRADING=false` in der `.env` und `auto_start=false`.
 3. Neustarts möglichst ohne offene Position. Der Software-Stop wirkt nur, solange der Bot läuft.
-4. Beenden mit Strg+C oder über den Dienst, nicht über den Task-Manager. Das Programm wartet dann bis zu 50 Sekunden, bis eine laufende Order fertig ist. Einmal drücken genügt.
+4. Beenden mit Strg+C oder über den Dienst, nicht über den Task-Manager. Das Programm wartet dann bis zu 50 Sekunden, bis eine laufende Order fertig ist. Einmal drücken genügt. **Nicht auf dem Mac:** Dort startet `Bot-starten.command` den Bot nach 15 Sekunden neu. Sobald im Fenster „Bot beendet“ steht, noch einmal drücken.
 
 ## Neues Konto: `data/` umbenennen
 Journal, Stops und Zustand in `data/` gehören zu genau einem Konto. Vor dem Wechsel (z. B. Übungskonto → echtes Konto): Bot beenden, den Ordner `data/` umbenennen, z. B. in `data-uebung-2027-01`, nichts löschen. Dann die neuen Schlüssel eintragen und starten. Der Bot legt `data/` neu an.

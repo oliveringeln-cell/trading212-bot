@@ -1,6 +1,6 @@
 # Notfall: den Bot sofort anhalten
 
-Stand: 2026-12-30 · Für Dilara und Oliver, ohne Claude und ohne Computer · Gilt für das Übungskonto und für das echte Konto
+Stand: 2027-01-01 · Für Dilara und Oliver, ohne Claude und ohne Computer · Gilt für das Übungskonto und für das echte Konto
 
 **Kurz: In der Trading-212-App den API-Schlüssel löschen.** Danach kann kein Programm mehr handeln, egal auf welchem Rechner es läuft. Das geht vom Handy und dauert eine Minute.
 
@@ -31,7 +31,7 @@ Der Schlüssel ist dann sofort und endgültig weg. Trading 212 lehnt jede weiter
 
 ## 4. Weniger hart, wenn Zeit ist
 - **Kill-Switch** im Dashboard: verkauft alles, was dem Bot gehört, und hält ihn an. **Pause:** keine neuen Käufe. Auf dem Mac unter http://127.0.0.1:8000, auf dem Server nur mit Olivers Freigabe.
-- **Mac:** im Terminal-Fenster von `Bot-starten.command` Strg+C drücken, einmal reicht.
+- **Mac, zweimal drücken:** im Terminal-Fenster von `Bot-starten.command` Strg+C drücken (Taste „ctrl“, nicht „cmd“) und warten, bis dort „Bot beendet … Neustart in 15 Sekunden“ steht. Das kann 50 Sekunden dauern. Dann gleich noch einmal Strg+C, sonst startet der Bot neu (gemessen am 2027-01-01, bis dahin stand hier „einmal reicht“).
 - **Server ganz aus:** Oliver, in der Hetzner-Konsole „Power off“.
 
 ## 5. Vorbeugen: gilt für jeden neuen Schlüssel
