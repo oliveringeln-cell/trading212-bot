@@ -6,7 +6,7 @@ Aufruf aus dem Ordner des Bots. Das Passwort seines Dashboards kommt über die E
     python server/echt_status.py gesund  < ...                                  dasselbe ohne Ausgabe, nur der Rückgabewert
     python server/echt_status.py start   < ...                                  Knopf „Start“ (nötig nach einem Notverkauf)
     python server/echt_status.py kill    < ...                                  Kill-Switch: verkauft alles, was dem Bot gehört
-    python server/echt_status.py gehoert                                        Titel, von denen dem Bot laut Journal etwas gehört
+    python server/echt_status.py gehoert                                        Titel, von denen dem Bot etwas gehört oder die er gerade kauft
     python server/echt_status.py neu_planen                                     verwirft seinen Plan für heute. Nur bei stehendem Dienst
     python server/echt_status.py filtern < LOG                                  gibt einen Text ohne Beträge und Stückzahlen wieder aus
 
@@ -83,6 +83,16 @@ def stuecke_des_bots() -> dict[str, float]:
     for t in journal("select ticker, quantity from trades where status = 'open'"):
         summe[t["ticker"]] = summe.get(t["ticker"], 0.0) + abs(t["quantity"])
     return summe
+
+
+def gehoert() -> list[str]:
+    """Worum sich niemand mehr kümmert, wenn der Bot nicht mehr handelt: was ihm laut Journal gehört, und ein Kauf, dessen Ausgang noch offen ist"""
+    stand = lies("etf_modus.json")
+    kauf = stand.get("absicht") if isinstance(stand, dict) else None
+    titel = {tk: tk for tk in stuecke_des_bots()}
+    if kauf and kauf.get("art") == "KAUF":
+        titel[str(kauf.get("ticker"))] = f"{kauf.get('ticker')} (ein Kauf ist noch unterwegs)"
+    return sorted(titel.values())
 
 
 def stuecke_des_menschen() -> dict[str, float]:
@@ -266,7 +276,7 @@ def main() -> int:
             print(ohne_zahlen(zeile.rstrip())[:400])
         return 0
     if befehl == "gehoert":
-        print(", ".join(sorted(stuecke_des_bots())))
+        print(", ".join(gehoert()))
         return 0
     sys.path.insert(0, str(BOT))
     if befehl == "neu_planen":

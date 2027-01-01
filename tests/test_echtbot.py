@@ -419,6 +419,20 @@ def test_15_nach_dem_notverkauf_zaehlt_das_depot():
     print("OK 15: Nach dem Notverkauf zählt das Depot, nicht das Journal")
 
 
+def test_16_worum_sich_niemand_mehr_kuemmert():
+    """Nach „entschaerfen“, „stoppen“ und einem gescheiterten „scharf“ sagt das Skript, was noch daliegt. Auch ein Kauf, der gerade erst unterwegs ist."""
+    broker()
+    assert echt_status.gehoert() == []
+    for absicht, soll in (({"art": "KAUF", "ticker": ETF, "order_id": "9"}, [f"{ETF} (ein Kauf ist noch unterwegs)"]), ({"art": "VERKAUF", "ticker": ETF, "order_id": "9"}, []), (None, [])):
+        merken("etf_modus.json", {"absicht": absicht})
+        assert echt_status.gehoert() == soll, (absicht, echt_status.gehoert())
+    broker(2.0)
+    assert echt_status.gehoert() == [ETF]
+    (DATA_DIR / "etf_modus.json").write_text("{halb", encoding="utf-8")
+    assert echt_status.gehoert() == [ETF]
+    print("OK 16: Auch ein Kauf, der noch unterwegs ist, wird genannt")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -435,4 +449,5 @@ if __name__ == "__main__":
     test_13_programm_gehoert_root()
     test_14_kontrolle_bei_jedem_durchlauf()
     test_15_nach_dem_notverkauf_zaehlt_das_depot()
+    test_16_worum_sich_niemand_mehr_kuemmert()
     print("ALLE TESTS BESTANDEN")

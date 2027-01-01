@@ -406,8 +406,12 @@ scharf() {
     rm -f "$EINSTELLUNGEN.vorher.tmp" || true
   fi
   still systemctl stop "$DIENST" || true
-  still hochfahren || stop "Nicht scharf geschaltet (Grund darüber). Es gilt: $(was_gilt). Der Bot läuft gerade aber auch damit nicht sauber. Ansehen: status"
-  stop "Nicht scharf geschaltet (Grund darüber). Der Bot läuft wieder. Es gilt: $(was_gilt)."
+  if still hochfahren; then
+    ist_scharf || gehoert_ihm           # in den Minuten bis hierher war er scharf und hat vielleicht schon gekauft
+    stop "Nicht scharf geschaltet (Grund darüber). Der Bot läuft wieder. Es gilt: $(was_gilt)."
+  fi
+  gehoert_ihm
+  stop "Nicht scharf geschaltet (Grund darüber). Es gilt: $(was_gilt). Der Bot läuft gerade aber auch damit nicht sauber. Ansehen: status"
 }
 
 entschaerfen() {
@@ -528,7 +532,7 @@ aktualisieren() {
   fi
   sag "Die neue Fassung läuft nicht sauber. Zurück zu ${alt:0:7}"
   still systemctl stop "$DIENST" || true
-  still umschalten "$alt" "$alte_pakete" || stop "Auch das Zurückschalten ging nicht (Grund darüber). Der Bot ist aus."
+  still umschalten "$alt" "$alte_pakete" || { gehoert_ihm; stop "Auch das Zurückschalten ging nicht (Grund darüber). Der Bot ist aus."; }
   if [ $lief = nein ]; then stop "Zurückgenommen. Der Bot war aus und bleibt aus."; fi
   still hochfahren || stop "Zurückgenommen, aber auch die alte Fassung läuft nicht (Grund darüber oder im status). Liegt es am Netz oder an Trading 212, versucht der Dienst es weiter."
   stop "Zurückgenommen. Es läuft wieder ${alt:0:7}."

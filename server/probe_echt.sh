@@ -541,6 +541,21 @@ p_scharf_gescheitert() { # Nach dem Umschalten läuft er nicht sauber: zurück a
   bot status
 }
 
+p_scharf_gekauft() {    # Gleich nach dem Umschalten kauft er, und im selben Moment stirbt er und kommt nicht wieder hoch. „scharf“ gibt auf, aber der Kauf läuft: Das muss es sagen
+  laufen; boerse auf
+  { until [ "$(orders offen)$(im_depot)" != 0 ]; do sleep 0.05; done; sudo chown tradebot-echt $ETC/grenze; sudo systemctl kill --signal=KILL tradebot-echt; } >/dev/null 2>&1 &
+  darf_nicht "Dem Bot gehört noch etwas in SXRVd_EQ" bot scharf 10 $JA $MAC
+  muss test "$(stufe)" = false
+}
+
+p_kauf_unterwegs() {    # Er kauft, und danach zeigt Trading 212 das Depot nicht mehr. Im Journal steht also noch nichts. Wer ihn jetzt anhält, muss trotzdem von dem Kauf hören
+  laufen; boerse auf
+  { until [ "$(orders offen)$(im_depot)" != 0 ]; do sleep 0.05; done; steuern "stoerung?pfad=/equity/portfolio&code=503"; } >/dev/null 2>&1 &
+  scharf_gehen
+  zeigt "SXRVd_EQ (ein Kauf ist noch unterwegs)" bot entschaerfen
+  zeigt "SXRVd_EQ (ein Kauf ist noch unterwegs)" bot stoppen
+}
+
 p_stuecke_fremd() {     # Im Depot liegt etwas, mit dem der Bot nie handelt: erst klären, dann scharf
   grund
   steuern "kauf?ticker=TUI1d_EQ&stueck=6.13"
