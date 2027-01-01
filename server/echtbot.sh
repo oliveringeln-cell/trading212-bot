@@ -84,7 +84,7 @@ da()   { [ -f "$EINSTELLUNGEN" ] || stop "Der echte Bot ist nicht eingerichtet. 
 still() {                               # führt einen Befehl aus und zeigt seine Ausgabe erst danach, und nur bei einem Fehler. Ohne das
   local aus                             # schreibt git in eine abgerissene Verbindung und stirbt daran, mitten im Umschalten
   if aus=$("$@" 2>&1); then return 0; fi
-  sag "$aus"
+  if [ -n "$aus" ]; then sag "$aus"; fi
   return 1
 }
 zeig() {                                # dasselbe für Befehle, deren Ausgabe immer wichtig ist
