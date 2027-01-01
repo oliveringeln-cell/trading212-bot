@@ -48,6 +48,7 @@ ETC=/etc/tradebot-echt
 SCHLUESSEL=$ETC/schluessel.env          # Zugangsdaten des echten Kontos. Darf nur root lesen
 DASHBOARD=$ETC/dashboard.env            # Name und Passwort des Dashboards. Darf nur root lesen
 GRENZE=$ETC/grenze                      # höchster erlaubter Einsatz in Prozent
+UMBAU=$ETC/umbau                        # liegt nur da, während „aktualisieren“ den Ordner umstellt. Darin steht, wohin es zurückginge: COMMIT UMGEBUNG
 EINSTELLUNGEN=$ZIEL/settings.local.json
 DIENST=tradebot-echt
 BENUTZER=tradebot-echt
@@ -155,7 +156,10 @@ tage_beim_uebungsbot() {                # $1 = Handelscode, so wie git rev-parse
 
 commit_holen() {                        # $1 = Commit. Gibt seinen vollen Namen aus
   local voll code tage
-  if [ ! -d "$KLON" ]; then git clone --quiet --no-checkout "$GITHUB" "$KLON" >&2 || stop "GitHub nicht erreichbar"; fi
+  if [ ! -d "$KLON" ]; then             # erst daneben: Ein halber Klon (Verbindung oder Strom weg) stünde sonst für immer im Weg
+    rm -rf "$KLON.neu"
+    git clone --quiet --no-checkout "$GITHUB" "$KLON.neu" >&2 && mv "$KLON.neu" "$KLON" || stop "GitHub nicht erreichbar"
+  fi
   [ "$(git -C "$KLON" config --get remote.origin.url)" = "$GITHUB" ] || stop "$KLON holt seinen Code nicht von $GITHUB"
   git -C "$KLON" fetch --quiet --prune origin || stop "GitHub nicht erreichbar"
   voll=$(git -C "$KLON" rev-parse --verify --quiet "$1^{commit}") || stop "Commit $1 gibt es nicht"
@@ -181,7 +185,7 @@ umgebung() {                            # $1 = Ordner mit requirements.txt. Gibt
   if [ ! -f "$ort/fertig" ]; then
     sag "Python-Pakete holen (Umgebung ${ort##*/})"
     # Anlegen muss sie der Bot, denn beim Installieren läuft fremder Code. Danach gehört sie root.
-    { install -d -m 2750 -o root -g "$BENUTZER" "$PAKETE" && echo "$liste" > "$ort.txt" && install -d -m 2750 -o "$BENUTZER" -g "$BENUTZER" "$ort" &&
+    { rm -rf "$ort" && install -d -m 2750 -o root -g "$BENUTZER" "$PAKETE" && echo "$liste" > "$ort.txt" && install -d -m 2750 -o "$BENUTZER" -g "$BENUTZER" "$ort" &&
       als python3.12 -m venv --clear "$ort" &&
       als "$ort/bin/python" -m pip install --quiet --disable-pip-version-check --no-cache-dir -r "$1/requirements.txt" -c "$ort.txt" >&2 &&
       chown -hR "root:$BENUTZER" "$ort" && chmod -R g-w,o= "$ort" && touch "$ort/fertig"; } ||
@@ -217,8 +221,14 @@ dienst_anmelden() {                     # die Dienst-Datei kommt immer aus der F
   install -m 644 "$ZIEL/server/$DIENST.service" "/etc/systemd/system/$DIENST.service" && systemctl daemon-reload
 }
 
+umbau_beginnt() {                       # $1 = Commit, $2 = Python-Umgebung, zu denen es zurückginge
+  echo "$1 $2" > "$UMBAU.tmp" && sync "$UMBAU.tmp" && mv "$UMBAU.tmp" "$UMBAU" && sync "$ETC" || { rm -f "$UMBAU.tmp"; return 1; }
+}
 umschalten() {                          # $1 = Commit, $2 = seine Python-Umgebung. Der Dienst muss stehen. Braucht kein Netz
-  git -C "$ZIEL" checkout --quiet --detach "$1" && ln -sfn "$2" "$PAKETE/aktuell" && dienst_anmelden
+  # Fällt hier der Strom aus, liegt alter Code neben neuem. Dann bleibt $UMBAU liegen, der Bot startet nicht (pruefe_echt.py), und das nächste
+  # „aktualisieren“ baut den Ordner neu auf. Darum --force, und darum muss ein Schloss weg, das git dabei liegen ließ
+  rm -f "$(git -C "$ZIEL" rev-parse --absolute-git-dir)/index.lock" &&
+    git -C "$ZIEL" checkout --quiet --force --detach "$1" && ln -sfn "$2" "$PAKETE/aktuell" && dienst_anmelden && sync && rm -f "$UMBAU"
 }
 
 hochfahren() {                          # startet und wartet auf einen Durchlauf ohne Fehler. $1 = start: drückt dabei einmal den Knopf „Start“
@@ -288,6 +298,7 @@ einrichten() {
   sag "Teste Fassung ${voll:0:7}"
   pakete=$(vorbereiten "$voll") || exit 1
   echo 10 > "$GRENZE"
+  rm -f "$ETC"/{gestartet,bestaetigt,erstmals-scharf,umbau}        # Reste eines „entfernen“, bei dem der Strom ausfiel. Mit ihnen fragte „scharf“ nicht nach dem Mac
   install -m 600 -o root -g root /dev/stdin "$DASHBOARD" <<<"DASHBOARD_USERNAME=echtbot
 DASHBOARD_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   git -C "$KLON" worktree add --quiet --detach "$ZIEL" "$voll"
@@ -295,6 +306,7 @@ DASHBOARD_PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   ln -sfn "$pakete" "$PAKETE/aktuell"
   dienst_anmelden
   ln -sfn "$ZIEL/server/echtbot.sh" "$KURZ"
+  sync                                  # was bis hier entstand, soll auch einen Stromausfall gleich danach überstehen
   entwaffnen                            # zuletzt: Daran erkennt das Skript, dass alles da ist (siehe da)
   sag "Eingerichtet in $ZIEL. Es läuft noch nichts. Weiter mit: schluessel, dann starten. Ab jetzt genügt „sudo echtbot BEFEHL“"
 }
@@ -500,6 +512,7 @@ status() {                              # Rückgabewert: 0 = er arbeitet, 1 = er
   echo "Dienst: $(systemctl is-active "$DIENST" || true), startet mit dem Server: $(systemctl is-enabled "$DIENST" 2>/dev/null || true)," \
        "läuft seit $(systemctl show -p ActiveEnterTimestamp --value "$DIENST"), Neustarts: $(systemctl show -p NRestarts --value "$DIENST")"
   echo "Fassung: $(git -C "$ZIEL" log -1 --format='%h %cs %s')"
+  if [ -e "$UMBAU" ]; then echo "ALARM: Der Ordner des Bots ist nur halb umgestellt. Läuft nicht gerade ein aktualisieren, wurde es unterbrochen (Stromausfall?). So startet der Bot nicht. Neu aufbauen: aktualisieren COMMIT"; fi
   if verkauft_gerade; then echo "NOTVERKAUF: läuft gerade noch"; fi
   if antwortet_der_bot; then helfer echt_status.py status < "$DASHBOARD" || ergebnis=$?
   else helfer echt_status.py status < /dev/null || ergebnis=$?; fi
@@ -512,22 +525,34 @@ status() {                              # Rückgabewert: 0 = er arbeitet, 1 = er
 aktualisieren() {
   [ $# = 1 ] || stop "Aufruf: aktualisieren COMMIT"
   da
-  local neu alt neue_pakete alte_pakete geaendert lief=nein
+  local neu alt neue_pakete alte_pakete geaendert lief=nein unterbrochen=nein
   neu=$(commit_holen "$1") || exit 1
-  alt=$(git -C "$ZIEL" rev-parse HEAD)
-  alte_pakete=$(readlink "$PAKETE/aktuell")
-  if [ "$neu" = "$alt" ]; then sag "Diese Fassung liegt schon da (${neu:0:7})"; return; fi
-  geaendert=$(git -C "$ZIEL" status --porcelain)
-  [ -z "$geaendert" ] || stop "In $ZIEL wurden Dateien von Hand geändert. Erst klären, was das ist: $geaendert"
-  if laeuft && ! frage_bot gesund; then      # sonst wäre nachher nicht zu unterscheiden, ob es an der neuen Fassung liegt
-    stop "Der Bot meldet gerade einen Fehler oder antwortet nicht. Ansehen: status. Trotzdem aktualisieren: stoppen, aktualisieren, starten, scharf"
+  if [ -e "$UMBAU" ]; then              # Dann stimmt nichts von dem, was im Ordner liegt: keine Fassung, keine „von Hand“ geänderte Datei, kein gesunder Bot
+    unterbrochen=ja
+    read -r alt alte_pakete < "$UMBAU" || stop "$UMBAU ist nicht lesbar. Neu anfangen: entfernen, einrichten COMMIT"
+    sag "Das letzte aktualisieren wurde unterbrochen (Stromausfall?). Der Ordner des Bots wird jetzt neu aufgebaut"
+  else
+    alt=$(git -C "$ZIEL" rev-parse HEAD)
+    alte_pakete=$(readlink "$PAKETE/aktuell")
+    if [ "$neu" = "$alt" ]; then sag "Diese Fassung liegt schon da (${neu:0:7})"; return; fi
+    geaendert=$(git -C "$ZIEL" status --porcelain)
+    [ -z "$geaendert" ] || stop "In $ZIEL wurden Dateien von Hand geändert. Erst klären, was das ist: $geaendert"
+    if laeuft && ! frage_bot gesund; then    # sonst wäre nachher nicht zu unterscheiden, ob es an der neuen Fassung liegt
+      stop "Der Bot meldet gerade einen Fehler oder antwortet nicht. Ansehen: status. Trotzdem aktualisieren: stoppen, aktualisieren, starten, scharf"
+    fi
   fi
   sag "Teste ${neu:0:7} neben dem laufenden Bot"
   neue_pakete=$(vorbereiten "$neu") || exit 1
   # Bis hier lief der alte Bot ungestört weiter. Ab jetzt wird nichts mehr aus dem Netz geholt, und eine abgerissene
   # Verbindung (SSH) hält das Skript nicht mehr an. Sonst bliebe der Bot aus.
   unaufhaltsam
-  if laeuft; then lief=ja; still systemctl stop "$DIENST" || stop "Der Dienst ließ sich nicht stoppen. Es bleibt bei ${alt:0:7}."; fi
+  if [ $unterbrochen = nein ]; then     # Auf einer vollen Platte geht schon das nicht. Dann hat der laufende Bot davon nichts gemerkt
+    umbau_beginnt "$alt" "$alte_pakete" || { rm -f "$UMBAU"; stop "$UMBAU ließ sich nicht anlegen (Platte voll?). Es bleibt bei ${alt:0:7}."; }
+  fi
+  if laeuft; then
+    lief=ja
+    still systemctl stop "$DIENST" || { [ $unterbrochen = ja ] || rm -f "$UMBAU"; stop "Der Dienst ließ sich nicht stoppen. Es bleibt bei ${alt:0:7}."; }
+  fi
   if still umschalten "$neu" "$neue_pakete"; then
     if [ $lief = nein ]; then sag "Umgeschaltet auf ${neu:0:7}. Der Bot war aus und bleibt aus."; return; fi
     if still hochfahren; then sag "Läuft mit ${neu:0:7}"; status || true; return; fi
@@ -535,6 +560,7 @@ aktualisieren() {
   fi
   sag "Die neue Fassung läuft nicht sauber. Zurück zu ${alt:0:7}"
   still systemctl stop "$DIENST" || true
+  umbau_beginnt "$alt" "$alte_pakete" || true           # geht das nicht, trotzdem zurück
   still umschalten "$alt" "$alte_pakete" || { gehoert_ihm; stop "Auch das Zurückschalten ging nicht (Grund darüber). Der Bot ist aus."; }
   if [ $lief = nein ]; then stop "Zurückgenommen. Der Bot war aus und bleibt aus."; fi
   still hochfahren || stop "Zurückgenommen, aber auch die alte Fassung läuft nicht (Grund darüber oder im status). Liegt es am Netz oder an Trading 212, versucht der Dienst es weiter."

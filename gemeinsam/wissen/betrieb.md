@@ -250,7 +250,7 @@ Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr ode
 | `starten` | Stufe 1, nach `stoppen` und `alles_verkaufen` (nach dem Kill-Switch im Dashboard erst `stoppen`). Danach wieder `scharf` |
 | `meine_stuecke` | zeigt, was im Depot wem gehört |
 | `schluessel < DATEI` | neuer Schlüssel oder neue `PUSH_URL`. Vorher `stoppen` |
-| `aktualisieren COMMIT` | wie beim Übungs-Bot: erst daneben testen, dann umschalten, bei einem Fehler zurück. Die Stufe bleibt |
+| `aktualisieren COMMIT` | wie beim Übungs-Bot: erst daneben testen, dann umschalten, bei einem Fehler zurück. Die Stufe bleibt. Fällt mitten im Umschalten der Strom aus, startet der Bot nicht, `status` sagt ALARM, und aufs Handy kommt „NICHT GESTARTET“: dann denselben Befehl noch einmal |
 | `entfernen` | Dienst weg, Schlüssel gelöscht, alles andere samt Journal in den Papierkorb unter `/opt/tradebot-echt`. Gehört dem Bot noch etwas, erst `alles_verkaufen` |
 
 - **Verbindung weg, während ein Befehl läuft:** neu anmelden und `status`. `scharf`, `entschaerfen`, `stoppen`, `alles_verkaufen` und `aktualisieren` laufen von selbst zu Ende, sobald sie am Bot etwas ändern. Die anderen einfach noch einmal aufrufen, sie sagen selbst, wenn dafür erst etwas anderes nötig ist.

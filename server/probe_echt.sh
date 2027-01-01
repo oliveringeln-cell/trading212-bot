@@ -226,6 +226,7 @@ grund() {                                           # eingerichtet, Dienst aus, 
   sudo chattr -i $ZIEL/settings.local.json $DIENSTDATEI 2>/dev/null || true
   sudo systemctl disable --quiet --now tradebot-echt 2>/dev/null || true
   sudo systemctl reset-failed tradebot-echt 2>/dev/null || true
+  sudo rm -f $BASIS/klon/.git/worktrees/bot/index.lock
   sudo sh -c "umask 027; git -C $ZIEL checkout --quiet --force --detach $START"
   sudo rm -f $ZIEL/.env $ALT/.env
   sudo find $ZIEL/data -mindepth 1 -delete
@@ -749,6 +750,7 @@ p_klemmt() {            # Etwas lässt sich nicht ändern, wie bei voller Platte
   sudo chattr +i $DIENSTDATEI
   darf_nicht "Auch das Zurückschalten ging nicht" bot aktualisieren "$GUT"
   muss test "$(fassung) $(systemctl is-active tradebot-echt || true)" = "$START inactive"
+  muss sudo test -e $ETC/umbau                               # so startet er auch nach einem Neustart des Servers nicht
 }
 
 p_fassung() {           # Welche Fassung darf ins echte Konto? Dazu: GitHub weg, Pakete weg
@@ -801,6 +803,7 @@ p_update_kaputt() {     # Die neue Fassung startet nicht: zurück zur alten, und
   laufen; scharf_gehen
   darf_nicht "Zurückgenommen. Es läuft wieder ${START:0:7}" bot aktualisieren "$KAPUTT"
   muss test "$(fassung) $(zustand) $(stufe)" = "$START active enabled true"
+  muss sudo test ! -e $ETC/umbau
   bot status
 }
 
@@ -810,6 +813,27 @@ p_update_gestoert() {   # Der Bot meldet schon vorher einen Fehler: kein Update,
   warten_bis 200 status_sagt "Letzter Fehler"
   darf_nicht "meldet gerade einen Fehler" bot aktualisieren "$GUT"
   muss test "$(fassung)" = "$START"
+}
+
+p_strom_weg() {         # Strom weg mitten im Umschalten: Halb alter, halb neuer Code läuft nicht an, und das nächste „aktualisieren“ räumt auf
+  laufen; scharf_gehen
+  sudo systemctl stop tradebot-echt
+  echo "$START $(sudo readlink $BASIS/pakete/aktuell)" | sudo tee $ETC/umbau >/dev/null      # so liegt es dann da: die Marke,
+  sudo sh -c "umask 027; git -C $ZIEL checkout --quiet $GUT -- server/echtbot.sh; git -C $ZIEL reset --quiet; truncate -s 0 $ZIEL/app/etf_modus.py"      # ein Teil der
+  sudo touch $BASIS/klon/.git/worktrees/bot/index.lock                                        # Dateien schon neu, eine leer, und das Schloss von git
+  darf_nicht "" sudo systemctl start tradebot-echt
+  status_sagt "nur halb umgestellt"
+  status_sagt "aktualisieren wurde unterbrochen"
+  zeigt "Läuft mit ${GUT:0:7}" bot aktualisieren "$GUT"
+  muss test "$(fassung) $(zustand) $(stufe)" = "$GUT active enabled true"
+  muss test -z "$(sudo git -C $ZIEL status --porcelain)$(sudo ls $ETC | grep umbau || true)"
+
+  grund                                             # Der Code ist schon ganz der neue, nur die Dienst-Datei noch die alte. „liegt schon da“ wäre falsch
+  echo "$START $(sudo readlink $BASIS/pakete/aktuell)" | sudo tee $ETC/umbau >/dev/null
+  sudo sh -c "umask 027; git -C $ZIEL checkout --quiet --detach $GUT"; echo "# die alte" | sudo tee -a $DIENSTDATEI >/dev/null
+  zeigt "Der Bot war aus und bleibt aus" bot aktualisieren "$GUT"
+  muss sudo cmp $DIENSTDATEI $ZIEL/server/tradebot-echt.service
+  zeigt "Diese Fassung liegt schon da" bot aktualisieren "$GUT"
 }
 
 p_abriss() {            # Die Verbindung reißt mitten im Umschalten ab. Der Bot muss trotzdem wieder laufen
@@ -912,7 +936,9 @@ entfernen() {           # Dienst, Schlüssel und Ordner sind danach weg, das Jou
   muss test -z "$(sudo grep -rl echt-geheim --exclude-dir=server $BASIS || true)"
   muss test "$(sudo stat -c '%a %U' $BASIS/papierkorb)" = "2700 root"
   darf_nicht "nicht eingerichtet" bot entfernen
+  sudo mkdir -m 2750 $ETC; sudo touch $ETC/{bestaetigt,erstmals-scharf}                 # Reste, wie nach einem Stromausfall beim letzten Schritt von „entfernen“
   zeigt "Eingerichtet in" bot einrichten "$GUT"
+  muss sudo test ! -e $ETC/bestaetigt -a ! -e $ETC/erstmals-scharf
   muss sudo test ! -e $ZIEL/data/journal.db                  # fängt bei null an
   darf_nicht "Zugangsdaten fehlen" bot starten
 }

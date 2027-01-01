@@ -17,6 +17,7 @@ ECHT = "https://live.trading212.com/api/v0"            # nur diese Adresse ist e
 PORT = 8011
 TAKTIK = "h1_bremse"                                   # nur sie lief im Übungslauf
 GRENZE = pathlib.Path("/etc/tradebot-echt/grenze")     # höchster erlaubter Einsatz in Prozent. Ändern kann das nur root (echtbot.sh grenze)
+UMBAU = GRENZE.with_name("umbau")                      # liegt nur da, während echtbot.sh aktualisieren den Ordner umstellt
 HOECHSTENS = 50                                        # mehr war nie vereinbart, egal was in der Datei steht
 PFLICHT = ("T212_ENVIRONMENT", "ENABLE_LIVE_TRADING", "T212_API_KEY", "T212_API_SECRET")
 FREIWILLIG = ("PUSH_URL",)
@@ -141,6 +142,8 @@ def pruefen() -> int:
             m.append(f"{fremd[0]} könnte jemand anderes als root ändern" + (f" (und {len(fremd) - 1} weitere)" if fremd[1:] else ""))
         if fremd := fremde_trades(set(DEFAULT_SETTINGS["etf_ticker"].values())):
             m.append(f"im Journal stehen offene Trades in {', '.join(fremd)}, damit handelt dieser Bot nie. Kommt data/ von einem anderen Rechner? Er muss mit leerem Journal anfangen")
+        if UMBAU.exists():
+            m.append("das letzte aktualisieren wurde unterbrochen, hier liegt vielleicht alter Code neben neuem. Neu aufbauen: aktualisieren COMMIT")
         if (BOT / ".env").exists():
             m.append("im Ordner des Bots liegt eine .env. Hier gilt nur, was echtbot.sh schluessel eingetragen hat")
     except Exception as exc:
