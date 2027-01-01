@@ -335,8 +335,11 @@ waechter_weg() {
   if [ ! -f "$WAECHTERSKRIPT" ]; then sag "Der Wächter ist schon aus"; return; fi
   sudo systemctl disable --quiet --now "$WAECHTER.timer" 2>/dev/null || true
   sudo systemctl stop "$WAECHTER.service" 2>/dev/null || true               # sieht er gerade nach, stellte er den Alarm sonst gleich wieder
-  waechter_python absagen uebung || sag "ACHTUNG: Der Alarm ließ sich nicht absagen (Grund darüber). Kommt in den nächsten Stunden einer, ist er falsch"
-  sudo rm -rf "/etc/systemd/system/$WAECHTER.service" "/etc/systemd/system/$WAECHTER.timer" "$WAECHTERSKRIPT" "/var/lib/$WAECHTER"
+  if waechter_python absagen uebung; then sudo rm -rf "/var/lib/$WAECHTER"
+  else                                  # sein Zettel bleibt: Nur darauf steht, unter welcher Kennung der Alarm bei ntfy liegt
+    sag "ACHTUNG: Der Alarm ließ sich nicht absagen (Grund darüber). Kommt in den nächsten Stunden einer, ist er falsch. Verhindern: gleich noch einmal waechter und waechter_weg"
+  fi
+  sudo rm -f "/etc/systemd/system/$WAECHTER.service" "/etc/systemd/system/$WAECHTER.timer" "$WAECHTERSKRIPT"
   sudo systemctl daemon-reload
   sag "Der Wächter ist aus. Stirbt der Übungs-Bot, merkt es niemand"
 }

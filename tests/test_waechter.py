@@ -495,25 +495,26 @@ def test_10_zwei_bots():
 
 # ---------------------------------------------------------------- ntfy macht nicht mit
 def test_11_ntfy_gestoert():
-    for art, grund in (("429", "HTTP 429"), ("500", "HTTP 500"), ("403", "HTTP 403"), ("weg", "keine Verbindung, OSError"),
+    for art, grund in (("429", "HTTP 429"), ("403", "HTTP 403"), ("weg", "keine Verbindung, OSError"), ("503", "HTTP 503"), ("500", "HTTP 500"),
                        ("kaputt", "JSONDecodeError"), ("anders", "unverständliche Antwort"), ("stumm", "TimeoutError"), ("verloren", "TimeoutError")):
+        ohne = art in ("500", "verloren")                   # Dann klingelt hier nichts: Der Alarm ist weg, oder er rückt weiter, obwohl die Antwort fehlt
         with Welt("2027-01-04 10:00") as welt:
             def stoerung(an):
                 welt.ntfy.stoerung, welt.netz = ("" if art == "weg" or not an else art), not (an and art == "weg")
             welt.vor(60)
             stoerung(True)
             welt.vor(30)
-            zeile, sicher = w.zustand("echt"), grund[:4] in ("HTTP", "kein")      # nur dann ist klar, dass es beim alten Alarm blieb
+            zeile, sicher = w.zustand("echt"), grund[:6] in ("HTTP 4", "keine ")      # nur dann ist klar, dass es beim alten Alarm blieb
             assert welt.code == 1 and f"ntfy macht gerade nicht mit ({grund})" in zeile and ("Der Alarm steht auf" if sicher else "KEIN VERLASS AUF DEN ALARM") in zeile, zeile
             stoerung(False)
             welt.vor(60)
             assert welt.handy() == [] and "rückt weiter" in w.zustand("echt") and welt.code == 0, "eine halbe Stunde macht nichts"
             stoerung(True)
-            welt.vor(12 * 60)                               # den ganzen Tag: Dann kommt der Alarm, obwohl der Bot lebt. Nur wenn bloß die Antworten fehlen, rückt er weiter
-            assert "KEIN VERLASS AUF DEN ALARM" in w.zustand("echt") and welt.arten() == ["ALARM"] * (art != "verloren"), (art, welt.handy(), w.zustand("echt"))
+            welt.vor(12 * 60)                               # den ganzen Tag: Dann kommt der Alarm, obwohl der Bot lebt
+            assert "KEIN VERLASS AUF DEN ALARM" in w.zustand("echt") and welt.arten() == ["ALARM"][ohne:], (art, welt.handy(), w.zustand("echt"))
             stoerung(False)
             welt.bis("2027-01-05 09:00")
-            assert welt.arten() == ["ALARM", "ENTWARNUNG"][art == "verloren":] and welt.alarm(), (art, welt.handy())
+            assert welt.arten() == ["ALARM", "ENTWARNUNG"][ohne:] and welt.alarm(), (art, welt.handy())
 
             welt.vor(60)
             stoerung(True)                                  # und jemand schaltet den Bot aus, während es nicht geht
@@ -523,10 +524,21 @@ def test_11_ntfy_gestoert():
             welt.vor(20)
             assert welt.alarm() is None and "mit Absicht aus" in w.zustand("echt"), "dann sagt ein späterer Lauf ab"
             welt.vor(1440)
-            assert len(welt.handy()) == 2 - (art == "verloren")
+            assert len(welt.handy()) == 2 - ohne
             welt.bots["echt"].an = "enabled"                # eingeschaltet, aber er kommt nicht hoch
             welt.vor(70)
-            assert welt.arten()[2 - (art == "verloren"):] == ["ALARM"], ("auch der nächste klingelt", art, welt.handy())
+            assert welt.arten()[2 - ohne:] == ["ALARM"], ("auch der nächste klingelt", art, welt.handy())
+
+        # Der Bot stirbt, während ntfy nicht mitmacht. Der Alarm kommt trotzdem rechtzeitig, auch wenn ntfy den alten schon gelöscht und den neuen nicht gespeichert hat
+        with Welt("2027-01-04 10:00") as welt:
+            welt.vor(30)
+            stoerung(True)
+            welt.vor(20)
+            welt.bots["echt"].antwortet = False
+            welt.vor(5)
+            stoerung(False)
+            welt.vor(2 * 1440)
+            assert welt.arten() == ["ALARM"] and zwischen(welt.handy()[0][0][11:], "11:15", "11:50"), (art, welt.handy())
 
     for zwischendurch_aus in (False, True):                 # Der Alarm klingelt, weil ntfy nicht antwortet. Vielleicht schaltet dann auch noch jemand den Bot aus und wieder an
         with Welt("2027-01-04 10:00") as welt:
@@ -556,7 +568,7 @@ def test_11_ntfy_gestoert():
             welt.vor(1440)
             assert welt.handy() == []
 
-    for art, oft in (("429", 1), ("stumm", 1), ("verloren", 2)):      # Die Meldung über den Fehler und die Entwarnung kommen an. Fehlt nur die Antwort, lieber zweimal als gar nicht
+    for art, oft in (("429", 1), ("503", 1), ("stumm", 1), ("500", 2), ("verloren", 2)):      # Die Meldung über den Fehler und die Entwarnung kommen an. Fehlt nur die Antwort, lieber zweimal als gar nicht
         with Welt("2027-01-04 09:00") as welt:
             welt.vor(5)
             welt.bots["echt"].fehler = "API-Fehler"
@@ -586,7 +598,7 @@ def test_11_ntfy_gestoert():
 
     # Der Bot ist tot, und es liegt noch kein Alarm bereit. Egal, was ntfy tut: Er kommt, sobald es geht. Weiß niemand, ob er schon da war, kommt er nach einer Stunde noch einmal
     for art, dauer, von, bis, oft in (("verloren", 300, "11:05", "11:05", 6), ("verloren", 30, "11:05", "11:05", 1), ("stumm", 40, "11:05", "11:05", 1), ("stumm", 120, "12:50", "13:20", 1),
-                                      ("429", 120, "13:00", "13:05", 1)):
+                                      ("429", 120, "13:00", "13:05", 1), ("503", 120, "12:50", "13:20", 1), ("500", 30, "11:05", "11:50", 1), ("500", 120, "12:50", "13:20", 1)):
         with Welt("2027-01-04 10:00") as welt:
             welt.bots["echt"].antwortet, welt.ntfy.stoerung = False, art
             welt.vor(dauer)
@@ -781,7 +793,7 @@ def test_15_der_anruf_selbst():
         assert gesehen.pop() == ("POST", "/gut/k", "60s", "high", "Kein Lebenszeichen „Übung“")
         assert w.anrufen("DELETE", f"{basis}/gut/k") and gesehen.pop()[0] == "DELETE"
         assert w.anrufen("POST", f"{basis}/liste", "x") == {}
-        for art, typ, grund in (("404", w.Abgelehnt, "HTTP 404"), ("500", w.Abgelehnt, "HTTP 500"), ("302", w.Abgelehnt, "HTTP 302"), ("kaputt", w.NtfyFehler, "JSONDecodeError"),
+        for art, typ, grund in (("404", w.Abgelehnt, "HTTP 404"), ("499", w.Abgelehnt, "HTTP 499"), ("500", w.NtfyFehler, "HTTP 500"), ("302", w.Abgelehnt, "HTTP 302"), ("kaputt", w.NtfyFehler, "JSONDecodeError"),
                                 ("stumm", w.NtfyFehler, "TimeoutError"), ("zu", w.NtfyFehler, "RemoteDisconnected")):
             e = scheitert(f"{basis}/{art}/geheim")
             assert type(e) is typ and str(e) == grund, (art, type(e), e)
@@ -954,7 +966,7 @@ def test_19_zufall(laeufe: int = 40):
                     b.an, b.lebt, b.antwortet, s.aus, s.an_seit = "enabled", True, True, None, welt.jetzt
                     welt.knopf("echt", "start")
                 elif was == "ntfy weg":
-                    art = zufall.choice(("429", "500", "stumm", "kaputt", "verloren", "weg"))
+                    art = zufall.choice(("429", "500", "503", "stumm", "kaputt", "verloren", "weg"))
                     welt.netz, welt.ntfy.stoerung = art != "weg", art * (art != "weg")
                 elif was == "ntfy da":
                     welt.netz, welt.ntfy.stoerung = True, ""

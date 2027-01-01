@@ -201,7 +201,8 @@ def anrufen(methode: str, url: str, text: str = "", kopf: dict | None = None) ->
             inhalt = json.loads(antwort.read(100_000))
         return inhalt if isinstance(inhalt, dict) else {}
     except urllib.error.HTTPError as e:
-        raise Abgelehnt(f"HTTP {e.code}") from None
+        # Ab 500 klemmt es bei ntfy selbst. Dann kann der alte Alarm schon gelöscht sein und der neue nicht gespeichert (so steht es in seinem Code)
+        raise (Abgelehnt if e.code < 500 else NtfyFehler)(f"HTTP {e.code}") from None
     except urllib.error.URLError as e:
         raise Abgelehnt(f"keine Verbindung, {type(e.reason).__name__}") from None
     except Exception as e:                              # Es kam keine oder keine lesbare Antwort. Ob ntfy es getan hat, weiß niemand
@@ -221,7 +222,7 @@ class Zettel:
     Unrecht, denn seine Kennung kennt niemand mehr."""
     kennung: str = dataclasses.field(default_factory=neue_kennung)
     gestellt: datetime | None = None                    # dann stellt ntfy den Alarm zu, wenn ihn niemand mehr verschiebt
-    unklar: bool = True                                 # aber vielleicht liegt dort auch keiner oder ein anderer, denn eine Antwort ging verloren
+    unklar: bool = True                                 # aber vielleicht liegt dort auch keiner oder ein anderer, denn ntfy hat nicht klar geantwortet
     tot_gemeldet: bool = False                          # der Alarm ist zugestellt, und seitdem gab es kein Lebenszeichen
     fehler_seit: datetime | None = None                 # der Bot lebt, meldet aber seitdem einen Fehler …
     fehler_gemeldet: bool = False                       # … und das steht schon auf dem Handy

@@ -372,10 +372,11 @@ bot status
 nachsehen; muss test "$(handy)" = "ALARM ENTWARNUNG"  # Auch von den Updates merkt das Handy nichts, ob sie klappen oder nicht
 muss test "$(alarm_in)" -ge 45
 
-schritt "waechter_weg: Danach kommt kein Alarm mehr. Antwortet ntfy gerade nicht, steht das da"
-ntfy "stoerung?art=500"; bot waechter_weg 2>&1 | tee "$W/waechter.txt"; ntfy stoerung
+schritt "waechter_weg: Danach kommt kein Alarm mehr. Macht ntfy gerade nicht mit, steht das da, und der zweite Versuch nimmt ihn zurück"
+ntfy "stoerung?art=503"; bot waechter_weg 2>&1 | tee "$W/waechter.txt"; ntfy stoerung
 muss grep -q "ACHTUNG: Der Alarm ließ sich nicht absagen" "$W/waechter.txt"
 muss test "$(alarm_in)" -gt 0
+muss test ! -e /usr/local/sbin/uebungsbot-waechter
 bot waechter; bot waechter_weg
 muss test "$(handy) $(alarm_in)" = "ALARM ENTWARNUNG -"
 for rest in /usr/local/sbin/uebungsbot-waechter /etc/systemd/system/tradebot-uebung-waechter.{service,timer} /var/lib/tradebot-uebung-waechter; do muss test ! -e $rest; done

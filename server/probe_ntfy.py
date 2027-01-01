@@ -54,12 +54,14 @@ class Ntfy:
     def beantworten(self, methode: str, pfad: str, kopf, text: str) -> tuple[int, object]:
         """(HTTP-Code, Antwort). Code 0: Es kommt keine Antwort.
 
-        stoerung   eine Zahl: dieser Fehler statt einer Antwort     „stumm“: nichts geschieht, und keine Antwort
-                   „verloren“: es geschieht, aber keine Antwort     „kaputt“: irgendeine Webseite, zum Beispiel von einem Hotel-WLAN
-                   „anders“: eine Antwort, die nicht zur Frage passt     „sofort“: kann nicht mehr planen"""
+        stoerung   eine Zahl: dieser Fehler statt einer Antwort, und nichts geschieht     „stumm“: nichts geschieht, und keine Antwort
+                   „500“: Seine Datenbank klemmt mittendrin. Was gleich kommen soll, kommt an, aber planen geht nicht, und die alte geplante
+                   Meldung ist dann schon gelöscht (handlePublishInternal in server.go)     „verloren“: es geschieht, aber keine Antwort
+                   „kaputt“: irgendeine Webseite, zum Beispiel von einem Hotel-WLAN     „anders“: eine Antwort, die nicht zur Frage passt
+                   „sofort“: kann nicht mehr planen und stellt alles gleich zu"""
         self.zustellen()
         ziel = PFAD.fullmatch(pfad.split("?")[0])
-        if self.stoerung.isdigit():
+        if self.stoerung.isdigit() and self.stoerung != "500":
             return int(self.stoerung), {"http": int(self.stoerung), "error": "Störung"}
         if self.stoerung == "stumm":
             return 0, None
@@ -88,9 +90,12 @@ class Ntfy:
             m.update(event="message", message=text, priority=kopf.get("Priority") or "default")
             if kopf.get("In") and self.stoerung != "sofort":
                 m["time"] += int(spaeter[1])
-                self.geplant[thema, kennung] = m
+                if self.stoerung != "500":
+                    self.geplant[thema, kennung] = m
             else:
                 self.klingeln(m)
+        if self.stoerung == "500":
+            return 500, {"code": 50001, "http": 500, "error": "internal server error"}
         return (0, None) if self.stoerung == "verloren" else (200, m)
 
 

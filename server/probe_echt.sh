@@ -974,7 +974,7 @@ p_waechter_ntfy() {     # ntfy antwortet mit Fehlern, mit Unsinn oder gar nicht,
     ntfy "stoerung?art=$art"; zeitraffer "2027-01-05 1$nr:20"
     zeigt "ntfy macht gerade nicht mit" bot status
     ntfy stoerung; zeitraffer "2027-01-05 1$nr:40"
-    zeigt "und rückt weiter" bot status
+    zeigt "und rückt weiter" bot status; muss test "$(alarm_in)" -ge 58       # und er liegt wirklich dort
     nr=$((nr + 1)); zeitraffer "2027-01-05 1$nr:00"
   done
   muss test -z "$(handy)"
@@ -985,9 +985,10 @@ p_waechter_ntfy() {     # ntfy antwortet mit Fehlern, mit Unsinn oder gar nicht,
   sudo ip addr add $NTFY/32 dev lo
   nachsehen; muss test "$(handy)" = "ALARM ENTWARNUNG"
   muss test "$(prozess) $(orders orders)" = "$alt 0"
-  ntfy "stoerung?art=500"                                    # auch „stoppen“ geht, und abgesagt wird, sobald ntfy wieder antwortet
-  zeigt "aber ntfy macht gerade nicht mit (HTTP 500)" bot stoppen
-  ntfy stoerung; nachsehen; muss test "$(handy) $(alarm_in)" = "ALARM ENTWARNUNG -"
+  ntfy "stoerung?art=503"                                    # auch „stoppen“ geht, und abgesagt wird, sobald ntfy wieder mitmacht
+  zeigt "denn ntfy macht gerade nicht mit (HTTP 503)" bot stoppen
+  muss test "$(alarm_in)" -gt 0
+  ntfy stoerung; zeitraffer "2027-01-05 15:25"; muss test "$(handy) $(alarm_in)" = "ALARM ENTWARNUNG -"
   kill $spion; wait $spion 2>/dev/null || true
   sudo journalctl --no-pager -o cat > $W/journal.txt; sudo cat /var/lib/tradebot-echt-waechter/zettel.json | tee $W/zettel.txt
   muss grep -q "waechter.py nachsehen echt" $W/ps.txt        # die Liste ist nicht leer
