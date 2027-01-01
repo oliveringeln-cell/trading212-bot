@@ -324,12 +324,14 @@ p_rechte() {            # Wem gehört was? Der Bot darf nur nach data/ schreiben
 }
 
 p_einstellung_weg() {   # Verschwindet settings.local.json im Betrieb, darf er nicht in den Swing-Modus aus settings.json fallen, und jemand muss es merken
-  laufen
+  mit_ntfy "2027-01-05 10:00"; starten
   sudo mv $ZIEL/settings.local.json $W/weg.json
   sleep 25
   sudo journalctl -u tradebot-echt -n 60 -o cat --no-pager > $W/weg.log
   muss grep -q "strategy_mode ist 'swing', erlaubt ist nur 'etf'" $W/weg.log
   muss test "$(orders orders)" = 0
+  darf_nicht "Letzter Fehler: settings.json oder settings.local.json ist fehlerhaft" bot status      # er lebt und nennt den Grund, statt mit „Fehler 500“ zu antworten
+  nachsehen; muss status_sagt "Er meldet aber seit Di 05.01. um 10:0"                                # auch für den Wächter ist er nicht tot
   darf_nicht "ALARM: Die Einstellungen fehlen" bot status
   darf_nicht "ALARM: Die Einstellungen fehlen" env SSH_ORIGINAL_COMMAND=status-echt bash "$HIER/server/nur_lesen.sh"
   darf_nicht "ALARM: Die Einstellungen fehlen" bot scharf 10 $JA $MAC

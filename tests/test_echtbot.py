@@ -559,6 +559,62 @@ def test_21_volle_platte():
     print("OK 21: Auf einer vollen Platte steht beim Notverkauf nur das Ergebnis da")
 
 
+def test_22_der_status_antwortet_trotzdem():
+    """Fehlen im Betrieb die Einstellungen, arbeitet der Bot weiter. Antwortete er im Status mit „Fehler 500“, hielte ihn der Wächter für tot. Und wer ihn
+    deshalb neu startet, macht aus einem lebenden Bot einen toten: Ohne Einstellungen startet er nicht."""
+    import app.config
+    import app.notifications as meldungen
+    import lauf_echt
+    import waechter
+    from fastapi.testclient import TestClient
+    env, zugang = app.config.env_settings, ("echtbot", "x" * 48)
+    neu = dict(t212_environment="live", enable_live_trading=True, t212_api_key="k", t212_api_secret="g", dashboard_host="127.0.0.1", dashboard_port=8011,
+               dashboard_username=zugang[0], dashboard_password=zugang[1])
+    alt, echt, geladen = {k: getattr(env, k) for k in neu}, (pruefe_echt.GRENZE, app.config.load_settings, be.BotEngine, meldungen._push), sys.modules.pop("app.main", None)
+    pruefe_echt.GRENZE = DATA_DIR.parent / "grenze"
+    pruefe_echt.GRENZE.write_text("10\n", encoding="utf-8")
+    try:
+        for k, w in neu.items():
+            setattr(env, k, w)
+        b = broker()
+        LOCAL_SETTINGS_FILE.write_text(VORLAGE % ("10", "true"), encoding="utf-8")
+        lauf_echt.einhaengen()                                                       # genau so startet ihn der Dienst
+        import app.main as haupt
+        haupt._client = b.client()
+        engine = haupt.get_engine()
+        engine.is_running = lambda: True
+        engine._einstellungen()                                                      # der erste Durchlauf, da war noch alles gut
+        for text, fehler in ((None, "strategy_mode ist 'swing'"), ("{halb", "fehlerhaft"), (VORLAGE % ("50", "true"), "höchstens 10 %"), (VORLAGE % ("10", "true"), None)):
+            LOCAL_SETTINGS_FILE.unlink(missing_ok=True)
+            if text:
+                LOCAL_SETTINGS_FILE.write_text(text, encoding="utf-8")
+            engine._einstellungen()
+            haupt.state.touch_loop(engine._settings_fehler)
+            antwort = TestClient(haupt.app, raise_server_exceptions=False).get("/api/status", auth=zugang)
+            assert antwort.status_code == 200, (text, antwort.status_code)
+            stand = antwort.json()
+            assert waechter.lebenszeichen(stand, waechter.jetzt()) and "etf" in stand, (text, stand)
+            assert fehler in stand["last_error"] if fehler else stand["last_error"] is None, (text, stand["last_error"])      # verschwiegen wird er nicht
+            s = haupt._waechter.settings()
+            assert s["tagesbericht_enabled"] is s["etf_echtgeld"] is True and s["etf_einsatz_pct"] == 10, "auch die Tagesmeldung geht weiter raus"
+        LOCAL_SETTINGS_FILE.unlink()
+        lauf_echt.letzter_guter = {}
+        try:
+            haupt.load_settings()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Gab es noch nie einen guten Stand, ist das ein Fehler. Leere Einstellungen hießen: Er startet still nicht")
+    finally:
+        pruefe_echt.GRENZE, app.config.load_settings, be.BotEngine, meldungen._push = echt
+        for k, w in alt.items():
+            setattr(env, k, w)
+        sys.modules.pop("app.main", None)
+        if geladen:
+            sys.modules["app.main"] = geladen
+    print("OK 22: Fehlen im Betrieb die Einstellungen, antwortet der Status trotzdem und nennt den Fehler, und die Tagesmeldung kommt")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -581,4 +637,5 @@ if __name__ == "__main__":
     test_19_ein_anderes_programm_nach_scharf()
     test_20_notverkauf_trotz_kaputter_einstellungen()
     test_21_volle_platte()
+    test_22_der_status_antwortet_trotzdem()
     print("ALLE TESTS BESTANDEN")

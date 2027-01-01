@@ -78,7 +78,9 @@ fehler "Der Ordner über dem Bot gehört nicht root allein" pruefe_echt.py p_kon
 fehler "Er startet, obwohl im Journal noch offene Aktien-Trades stehen" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: offene Trades in AAPL_US_EQ" \
   'm.append(f"im Journal stehen offene Trades' 'str(f"im Journal stehen offene Trades'
 fehler "Fehlen im Betrieb die Einstellungen, handelt er Aktien" lauf_echt.py p_einstellung_weg "FEHLT: grep -q strategy_mode" \
-  'app.config.load_settings = geprueft ' 'pass '
+  '"settings_getter": geprueft' '"settings_getter": lesen'
+fehler "Fehlen im Betrieb die Einstellungen, antwortet er nur noch mit „Fehler 500“ und gilt als tot" lauf_echt.py p_einstellung_weg "GRUND, erwartet: Letzter Fehler" \
+  'app.config.load_settings = zum_ansehen' 'app.config.load_settings = geprueft'
 fehler "Fehlen im Betrieb die Einstellungen, sagt es niemand" echtbot.sh p_einstellung_weg "GRUND, erwartet: ALARM: Die Einstellungen fehlen" \
   '[ -f "$EINSTELLUNGEN" ] || echo "$OHNE_EINSTELLUNGEN"' 'true'
 

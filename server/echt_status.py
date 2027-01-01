@@ -162,9 +162,10 @@ def status() -> int:
         s, grenze = {}, "?"
         print("Einstellungen oder Grenze nicht lesbar:", type(exc).__name__)
     scharf = s.get("etf_echtgeld") is True
-    falsch = s.get("strategy_mode") != "etf"            # dann gelten nicht die Werte aus echtbot.sh, und „etf_echtgeld“ hält ihn nicht auf
+    falsch = s.get("strategy_mode") != "etf"            # dann fehlen die Werte aus echtbot.sh. Ein laufender Bot hält sich an die letzten guten (lauf_echt.py)
     if falsch:
-        print("ALARM: Hier gelten nicht die Einstellungen von echtbot.sh. Ein laufender Bot könnte mit echtem Geld Aktien handeln. Sofort: stoppen")
+        print("ALARM: Die Einstellungen aus echtbot.sh fehlen oder sind nicht lesbar. Läuft der Bot noch, arbeitet er mit den letzten guten weiter, vielleicht "
+              "auch scharf. Nach einem Neustart bleibt er aus. Jetzt: entschaerfen, das legt sie neu an")
     else:
         print("Stufe:", "2, SCHARF. Er handelt mit echtem Geld" if scharf else "1. Er sieht nur zu und handelt nicht",
               f"| Einsatz höchstens {s.get('etf_einsatz_pct')} %, vereinbarte Grenze {grenze} %")

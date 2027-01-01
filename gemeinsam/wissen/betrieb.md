@@ -211,7 +211,7 @@ Zurück, falls nötig: `settings.local.json` in den Papierkorb, `data/settings-v
 Dieselbe Taktik wie beim Übungs-Bot, aber im echten Konto. Ob und wann es losgeht, entscheidet nur Dilara (`../entwuerfe/echtgeld-auf-dem-server.md`). Alles läuft über `server/echtbot.sh`: Dienst `tradebot-echt`, Ordner `/opt/tradebot-echt`, eigener Benutzer, eigenes leeres Journal, Dashboard Port 8011 nur über den SSH-Tunnel.
 - **Zwei Stufen.** Nach `starten` sieht er Konto, Depot und Ziel, handelt aber nicht. Erst `scharf` schaltet den Handel ein. Nach `stoppen`, `starten` und `alles_verkaufen` gilt immer wieder Stufe 1. Einen Absturz und einen Neustart des Servers übersteht „scharf“.
 - **Von selbst scharf werden kann er nicht,** auch nicht über das Dashboard. Code, Einstellungen und Schlüssel gehören root, ändern kann sie nur das Skript.
-- **Vor jedem Start** prüft `server/pruefe_echt.py`: echtes Konto, ETF-Modus, `h1_bremse`, Einsatz nicht über der Grenze, Not-Aus bei 10 %, Dashboard nur lokal, und außer root kann niemand das Programm ändern. Passt etwas nicht, startet der Dienst nicht, und aufs Handy kommt „NICHT GESTARTET“. Die Einstellungen prüft er danach in jedem Durchlauf neu (`server/lauf_echt.py`): Passen sie nicht mehr, gelten die letzten guten weiter, und aufs Handy kommt „Einstellungen fehlerhaft“.
+- **Vor jedem Start** prüft `server/pruefe_echt.py`: echtes Konto, ETF-Modus, `h1_bremse`, Einsatz nicht über der Grenze, Not-Aus bei 10 %, Dashboard nur lokal, und außer root kann niemand das Programm ändern. Passt etwas nicht, startet der Dienst nicht, und aufs Handy kommt „NICHT GESTARTET“. Die Einstellungen prüft er danach in jedem Durchlauf neu (`server/lauf_echt.py`): Passen sie nicht mehr, gelten die letzten guten weiter, und aufs Handy kommt „Einstellungen fehlerhaft“. Dann hilft `entschaerfen`, das legt sie neu an. **Nicht neu starten:** Ohne gute Einstellungen bleibt er danach aus.
 - **Neue Fassungen** nimmt das Skript nur aus `main`, und nur wenn derselbe Handelscode (`app/`, `run.py`, `requirements.txt`, `settings.json`, `watchlist.json`) vorher an 7 Tagen beim Übungs-Bot lief. Das liest es aus dessen Git-Verlauf und Protokoll. Eine Ausnahme gibt es mit Absicht nicht.
 
 ### Der Umschalttag
@@ -293,6 +293,7 @@ Ein totes Programm kann nicht mehr Bescheid sagen. Deshalb läuft es umgekehrt: 
 
    | Da steht | Was du tust |
    |---|---|
+   | „ALARM: …“ | Zuerst genau das, was dahinter steht (`entschaerfen` oder `aktualisieren COMMIT`). Ein Neustart hilft hier nicht: Auch ein Bot, der noch läuft, bliebe danach aus |
    | „Dienst: active“, aber „Bot antwortet nicht“, oder der letzte Durchlauf ist länger als 15 Minuten her | Er hängt. `sudo systemctl restart tradebot-echt` (Übungs-Bot: `tradebot-uebung`). Die Stufe bleibt |
    | „Dienst: activating“, „failed“ oder „inactive“ | Er startet nicht. Der Grund steht unten bei den Warnungen, zum Beispiel „NICHT GESTARTET: …“. Beheben, dann derselbe Befehl |
    | „Letzter Fehler: …“ | Er lebt, kommt aber nicht weiter. Ist Trading 212 auch in der App gestört: warten. Sonst in den Tabellen oben nach der Meldung suchen, meist ist es eine Sperre, die nur ein Mensch löst |
