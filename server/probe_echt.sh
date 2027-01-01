@@ -433,6 +433,10 @@ p_kontrolle() {         # Jemand ändert etwas von Hand, an echtbot.sh vorbei: D
   verdorben "die Grenze für den Einsatz"          sudo sed -i 's/10/100/' $ETC/grenze
   verdorben "könnte jemand anderes als root"      sudo chown tradebot-echt $ETC/grenze
   verdorben "könnte jemand anderes als root"      sudo chmod 660 $e
+  swing() { als tradebot-echt env -C $ZIEL $BASIS/pakete/aktuell/bin/python -c "
+from app.journal import Journal
+Journal('data/journal.db').log_entry(ticker='AAPL_US_EQ', yf_symbol='AAPL', quantity=1, entry_price=200.0, entry_reason='vom Mac', stop_loss=190.0, take_profit=230.0, t212_entry_order_id='78')"; }
+  verdorben "offene Trades in AAPL_US_EQ"         swing; sudo rm $ZIEL/data/journal.db
   verdorben "liegt eine .env"                     sudo touch $ZIEL/.env
   local teil
   for teil in $ZIEL/app/etf_modus.py $ZIEL/server $BASIS/pakete $ETC; do      # Der Bot könnte sein Programm ändern

@@ -104,6 +104,16 @@ def maengel(env, s: dict, grenze: str, etf_ticker: dict) -> list[str]:
     return m
 
 
+def fremde_trades(etf: set[str]) -> list[str]:
+    """Offene Trades im Journal in Titeln, mit denen dieser Bot nie handelt. Dann stammt data/ von einem anderen Rechner, und der Bot verwaltete auch diese
+    Trades mit echten Orders, sogar in Stufe 1. Mit einem unlesbaren Journal geht er selbst um."""
+    try:
+        from echt_status import stuecke_des_bots
+        return sorted(set(stuecke_des_bots()) - etf)
+    except Exception:
+        return []
+
+
 def pruefen() -> int:
     from app.config import DEFAULT_SETTINGS, env_settings, load_settings
     try:
@@ -113,6 +123,8 @@ def pruefen() -> int:
         fremd = [p for p in (GRENZE, GRENZE.parent, BOT.parent, pakete.parent) if not nur_root(p)] + fremd_aenderbar(BOT, pakete)
         if fremd:                                      # dann könnte sich der Bot selbst scharf schalten oder sein Programm ändern
             m.append(f"{fremd[0]} könnte jemand anderes als root ändern" + (f" (und {len(fremd) - 1} weitere)" if fremd[1:] else ""))
+        if fremd := fremde_trades(set(DEFAULT_SETTINGS["etf_ticker"].values())):
+            m.append(f"im Journal stehen offene Trades in {', '.join(fremd)}, damit handelt dieser Bot nie. Kommt data/ von einem anderen Rechner? Er muss mit leerem Journal anfangen")
         if (BOT / ".env").exists():
             m.append("im Ordner des Bots liegt eine .env. Hier gilt nur, was echtbot.sh schluessel eingetragen hat")
     except Exception as exc:

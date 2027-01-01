@@ -370,6 +370,11 @@ def test_13_programm_gehoert_root():
                 assert [p.relative_to(bot).as_posix() for p in pruefe_echt.fremd_aenderbar(bot)] == erwartet, (nicht_root, erwartet)
         finally:
             pruefe_echt.BOT, pruefe_echt.nur_root = echt
+    broker(2.0)
+    assert pruefe_echt.fremde_trades({ETF}) == [] and pruefe_echt.fremde_trades(set()) == [ETF]
+    (DATA_DIR / "journal.db").write_bytes(b"kaputt" * 100)
+    assert pruefe_echt.fremde_trades({ETF}) == []
+    (DATA_DIR / "journal.db").unlink()
     print("OK 13: Die Kontrolle vor dem Start findet jede Datei des Programms, die jemand anderes als root ändern könnte")
 
 
