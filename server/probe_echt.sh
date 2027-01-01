@@ -641,7 +641,7 @@ p_helfer_stirbt() {     # NOTFALL: Die Einstellungen sind weg, und das Programm,
   muss test "$(zustand) $(stufe)" = "inactive disabled false"
 }
 
-p_boerse_zu() {         # NOTFALL bei geschlossener Börse: Es bleibt genau eine Verkaufsorder liegen, egal wie oft man drückt
+p_boerse_zu() {         # NOTFALL bei geschlossener Börse: Es bleibt genau eine Verkaufsorder liegen, egal wie oft man drückt. Am Morgen danach ist verkauft
   grund; bestand
   steuern boerse_zu
   darf_nicht "Liegt dort ein Verkauf" bot alles_verkaufen    # hier ist der Dienst aus
@@ -650,6 +650,20 @@ p_boerse_zu() {         # NOTFALL bei geschlossener Börse: Es bleibt genau eine
   bot starten || true
   darf_nicht "Liegt dort ein Verkauf" bot alles_verkaufen    # und hier läuft er vielleicht
   muss test "$(orders orders) $(orders offen)" = "1 1"
+  steuern boerse_auf                                         # am Morgen führt Trading 212 sie aus
+  zeigt "Erledigt. Der Bot ist aus" bot alles_verkaufen      # und wer dann zur Sicherheit noch einmal drückt, verkauft nichts ein zweites Mal
+  nur_mensch
+}
+
+p_morgen_danach() {     # Dasselbe, aber am Morgen startet jemand gleich wieder den Bot: Er trägt den Verkauf selbst nach, und es kann weitergehen
+  grund; bestand
+  steuern boerse_zu
+  darf_nicht "Liegt dort ein Verkauf" bot alles_verkaufen
+  steuern boerse_auf
+  starten
+  warten_bis 60 status_sagt "Im Depot: SXRVd_EQ (gehört einem Menschen); TUI1d_EQ (gehört einem Menschen)"
+  scharf_gehen
+  nur_mensch
 }
 
 p_schluessel_weg() {    # NOTFALL, aber der Schlüssel ist in der App gelöscht: Das Skript sagt, dass jetzt nur noch die App hilft

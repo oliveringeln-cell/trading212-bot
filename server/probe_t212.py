@@ -57,6 +57,7 @@ def steuern(was: str, ticker: str = "SXRVd_EQ", stueck: str = "1", herkunft: str
                                                   herkunft: API, IOS oder leer (Trading 212 schreibt es nicht dazu). Das Depot ändert sie nicht
       stoerung?pfad=…&code=…                      auf diese Frage (oder auf alles) kommt nur ein Fehler. Ohne code ist die Störung vorbei
       boerse_zu                                   neue Orders bleiben liegen
+      boerse_auf                                  was liegen blieb, wird jetzt ausgeführt, und neue Orders gleich
       depot                                       zeigt nur, was da ist"""
     konto = KONTEN["live.trading212.com"]
     broker = konto.broker
@@ -75,6 +76,10 @@ def steuern(was: str, ticker: str = "SXRVd_EQ", stueck: str = "1", herkunft: str
         konto.antworten[pfad] = int(code or 0)
     elif was == "boerse_zu":
         broker.fuellplan = lambda o: []
+    elif was == "boerse_auf":
+        broker.fuellplan = nachbau.T212({}).fuellplan
+        for o in broker.offen():
+            broker.fuelle(o, abs(o["quantity"]) - o["filledQuantity"])
     elif was != "depot":
         raise ValueError(was)
     return {"depot": {t: q for t, (q, _) in konto.broker.pos.items() if q}, "offen": len(konto.broker.offen()), "orders": len(konto.broker.posts)}
