@@ -83,7 +83,9 @@ fehler "Mehr als 10 % in der ersten Woche" echtbot.sh p_grenze "HÄTTE SCHEITERN
 fehler "Zwei Befehle zugleich" echtbot.sh p_schloss "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
   'flock -n 9 || stop' 'true || stop'
 fehler "Schon in Stufe 1 wird gehandelt" echtbot.sh p_handel "FEHLT: test 2 = 0" \
-  'entwaffnen() { einstellungen false' 'entwaffnen() { einstellungen true'
+  'einstellungen false "$(cat' 'einstellungen true "$(cat'
+fehler "Ein Entschärfen im zweiten Fenster geht verloren" echtbot.sh p_entschaerfen_gilt "FEHLT: test active enabled true" \
+  'gilt_noch()  { [ ! -e "$HALT" ]; }' 'gilt_noch()  { true; }'
 fehler "Nach einem neuen Einsatz gilt noch der alte Plan" echtbot.sh p_handel "VERGEBLICH GEWARTET: eval test" \
   ' && still helfer echt_status.py neu_planen' ''
 

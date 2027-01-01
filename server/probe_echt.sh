@@ -510,7 +510,7 @@ p_handel() {            # Die Börse ist offen, und die Taktik will kaufen: In S
 p_scharf_gescheitert() { # Nach dem Umschalten läuft er nicht sauber: zurück auf Stufe 1
   laufen
   sudo sed -i 's/^import uvicorn/import json, uvicorn; assert not json.load(open("settings.local.json"))["etf_echtgeld"]/' $ZIEL/run.py      # stürzt nur ab, wenn er scharf ist
-  darf_nicht "Der Bot läuft wieder wie vorher" bot scharf 10 $JA $MAC
+  darf_nicht "Der Bot läuft wieder. Es gilt: Stufe 1, er handelt nicht" bot scharf 10 $JA $MAC
   muss test "$(zustand) $(stufe)" = "active enabled false"
   bot status
 }
@@ -779,6 +779,21 @@ p_zweites_fenster() {   # Während im ersten Fenster umgeschaltet wird, hält je
   if wait $erstes; then echo "HÄTTE SCHEITERN MÜSSEN: aktualisieren"; false; fi
   tail -5 $W/fenster.txt
   muss test "$(zustand) $(stufe)" = "inactive disabled false"
+}
+
+p_entschaerfen_gilt() { # Im ersten Fenster wartet ein neues „scharf“, denn Trading 212 antwortet nicht. Im zweiten entschärft jemand: Das gilt, auch wenn das erste aufgibt
+  laufen; scharf_gehen
+  local erstes
+  { trap - ERR; bot scharf 5 $JA; } >$W/fenster.txt 2>&1 & erstes=$!
+  warten_bis 60 eval 'test "$(prozess)" = 0'                 # er ist gerade aus und startet gleich neu
+  steuern "stoerung?code=503"
+  warten_bis 60 eval 'test "$(prozess)" != 0'
+  zeigt "Entschärft" bot entschaerfen                        # wartet genauso lange wie das erste, nur etwas später
+  sleep 10; steuern "stoerung"                               # das erste hat also aufgegeben und fährt den Bot mit der alten Einstellung hoch
+  if wait $erstes; then echo "HÄTTE SCHEITERN MÜSSEN: scharf"; false; fi
+  tail -4 $W/fenster.txt; sauber "$(cat $W/fenster.txt)"
+  muss test "$(zustand) $(stufe)" = "active enabled false"
+  muss grep -qF "In einem anderen Fenster wurde inzwischen entschärft" $W/fenster.txt
 }
 
 p_schloss() {           # Zwei Befehle zugleich: Der zweite wartet nicht und ändert nichts. Anhalten geht trotzdem

@@ -52,6 +52,7 @@ DIENST=tradebot-echt
 BENUTZER=tradebot-echt
 PORT=8011
 NOTVERKAUF=/run/$DIENST.notverkauf      # gesperrt, solange ein Notverkauf läuft
+HALT=/run/$DIENST.halt                  # entsteht bei jedem Entschärfen, Anhalten und Notverkauf (siehe gilt_noch)
 KURZ=/usr/local/sbin/echtbot            # Verweis auf dieses Skript, damit „sudo echtbot BEFEHL“ genügt
 UEBUNG=/opt/tradebot/uebungsbot         # der Übungs-Bot: Hier läuft jede Fassung zuerst
 UEBUNG_PAKETE=/opt/tradebot/uebungsbot-pakete
@@ -101,7 +102,7 @@ allein() {                              # nie zwei Befehle zugleich, die etwas �
   flock -n 9 || stop "Gerade läuft schon ein anderer Befehl von echtbot.sh. Bitte warten, bis er fertig ist."
   if verkauft_gerade; then stop "Gerade läuft ein Notverkauf. Bitte warten, bis er fertig ist (zu sehen im status)."; fi
 }
-verkauft_gerade() { ! flock -n "$NOTVERKAUF" true; }                        # vielleicht noch aus einer abgerissenen Verbindung
+verkauft_gerade() { ! flock -n -s "$NOTVERKAUF" true; }                     # vielleicht noch aus einer abgerissenen Verbindung
 unaufhaltsam() { trap '' HUP INT QUIT TERM TSTP PIPE; }                     # ab hier hält weder eine abgerissene Verbindung (SSH) noch Strg+C das Skript an
 
 vergessen() { systemctl reset-failed "$DIENST" 2>/dev/null || true; }       # Ließ er sich nur gewaltsam beenden, stünde im status sonst „failed“
@@ -121,7 +122,13 @@ einstellungen() {                       # $1 = handeln (true oder false), $2 = E
 }
 ist_scharf() { grep -q '"etf_echtgeld": true' "$EINSTELLUNGEN"; }
 einsatz()    { sed -n 's/.*"etf_einsatz_pct": \([0-9]*\).*/\1/p' "$EINSTELLUNGEN"; }
-entwaffnen() { einstellungen false "$(cat "$GRENZE" 2>/dev/null || echo 10)"; }             # Stufe 1. Der Einsatz ist dann nur zur Ansicht
+was_gilt()   { if ist_scharf; then echo "scharf mit höchstens $(einsatz) %"; else echo "Stufe 1, er handelt nicht"; fi; }
+entwaffnen() {                          # Stufe 1. Der Einsatz ist dann nur zur Ansicht
+  touch "$HALT" || true                 # zuerst die Marke, dann die Einstellung. „scharf“ macht es umgekehrt, so geht kein Entschärfen verloren
+  einstellungen false "$(cat "$GRENZE" 2>/dev/null || echo 10)"
+}
+# Läuft hier „scharf“, und jemand entschärft inzwischen in einem anderen Fenster oder hält an? Das geht immer vor
+gilt_noch()  { [ ! -e "$HALT" ]; }
 
 # Die nächsten fünf geben ein Ergebnis aus und werden deshalb als x=$(...) aufgerufen. Dort bricht bash bei Fehlern nicht von
 # selbst ab, darum steht hinter jedem Schritt, was bei einem Fehler passiert.
@@ -353,6 +360,7 @@ meine_stuecke() {
 
 scharf() {
   da
+  rm -f "$HALT"                         # ab jetzt zählt, was in einem anderen Fenster passiert (siehe gilt_noch)
   [[ ${1:-} =~ ^[1-9][0-9]?$ ]] || stop "Aufruf: scharf EINSATZ $JA. EINSATZ ist eine ganze Zahl in Prozent, zum Beispiel 10. Nichts geändert."
   local grenze start bestaetigt=0 ergebnis=0
   grenze=$(cat "$GRENZE")
@@ -372,7 +380,7 @@ scharf() {
   unaufhaltsam
   if [ $ergebnis = 3 ]; then date +%s > "$ETC/bestaetigt"; fi
   # Erst anhalten, dann umstellen, und den Plan von heute verwerfen: Sonst handelte er noch nach dem alten Einsatz (siehe echt_status.py)
-  if still systemctl stop "$DIENST" && still einstellungen true "$1" && still helfer echt_status.py neu_planen && still hochfahren; then
+  if still systemctl stop "$DIENST" && still einstellungen true "$1" && gilt_noch && still helfer echt_status.py neu_planen && still hochfahren && gilt_noch; then
     [ -f "$ETC/erstmals-scharf" ] || date +%s > "$ETC/erstmals-scharf"
     rm -f "$EINSTELLUNGEN.vorher.tmp"
     sag "SCHARF: Der Bot handelt ab jetzt mit höchstens $1 % des Kontos, an Handelstagen von 9:15 bis 17 Uhr. Ist die Börse gerade offen, geht es in ein paar Minuten los. Zurück: entschaerfen, stoppen oder alles_verkaufen"
@@ -380,10 +388,15 @@ scharf() {
     return
   fi
   protokoll
-  still mv "$EINSTELLUNGEN.vorher.tmp" "$EINSTELLUNGEN" || still entwaffnen || true
+  # Zurück auf die Einstellung von vorher. War er da schon scharf, und jemand hat inzwischen entschärft oder angehalten, dann gilt das
+  if ! { gilt_noch && still mv "$EINSTELLUNGEN.vorher.tmp" "$EINSTELLUNGEN" && gilt_noch; }; then
+    if ! gilt_noch; then sag "In einem anderen Fenster wurde inzwischen entschärft oder angehalten. Das gilt"; fi
+    still entwaffnen || true
+    rm -f "$EINSTELLUNGEN.vorher.tmp" || true
+  fi
   still systemctl stop "$DIENST" || true
-  still hochfahren || stop "Nicht scharf geschaltet, es gilt wieder die Einstellung von vorher. Der Bot läuft gerade aber auch damit nicht sauber. Ansehen: status"
-  stop "Nicht scharf geschaltet (Grund darüber). Der Bot läuft wieder wie vorher."
+  still hochfahren || stop "Nicht scharf geschaltet (Grund darüber). Es gilt: $(was_gilt). Der Bot läuft gerade aber auch damit nicht sauber. Ansehen: status"
+  stop "Nicht scharf geschaltet (Grund darüber). Der Bot läuft wieder. Es gilt: $(was_gilt)."
 }
 
 entschaerfen() {
