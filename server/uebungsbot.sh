@@ -12,6 +12,10 @@
 #   stoppen                 Dienst ausschalten. Offene Positionen bleiben, wie sie sind.
 #   aktualisieren COMMIT    Neue Fassung erst daneben testen, dann umschalten. Läuft sie nicht, zurück zur alten.
 #   entfernen               Dienst abmelden, Ordner nach /opt/tradebot/papierkorb verschieben. Löscht nichts.
+#   lesezugang < DATEI.pub  Einen eigenen SSH-Schlüssel eintragen, der nur nachsehen darf (nur_lesen.sh: status, daten).
+#   lesezugang_weg          Diesen Schlüssel wieder austragen.
+#   plan < DATEI.csv        Fahrplan für den Übungslauf: Einsatz umstellen und Störungen zu festen Zeiten (uebung_plan.py). Ersetzt den bisherigen.
+#   plan_weg                Den Fahrplan abstellen. Was er schon gemacht hat, bleibt, wie es ist.
 #
 # COMMIT muss in main stehen. Für eine Fassung, die noch nicht gemergt ist, „ungemergt“ dahinter schreiben.
 # Den vorhandenen Bot (Dienst tradebot) und die Papier-Simulation (tradebot-sim) fasst dieses Skript nicht an.
@@ -29,6 +33,9 @@ PRUEFORDNER=$BASIS/uebungsbot-pruefung  # nur kurz da, während eine neue Fassun
 KORB=$BASIS/papierkorb
 DIENST=tradebot-uebung
 BENUTZER=tradebot
+LESEN=/usr/local/sbin/uebungsbot-lesen  # hier liegt nur_lesen.sh, wenn es einen Lesezugang gibt. Gehört root, der Bot kann es nicht ändern
+PLAN=tradebot-uebung-plan               # Dienst und Zeitgeber des Fahrplans. Er selbst liegt in /etc/$PLAN.csv
+PLANSKRIPT=/usr/local/sbin/uebungsbot-plan                # hier liegt uebung_plan.py. Gehört root, der Bot kann es nicht ändern
 WARTEN=180                              # so viele Sekunden darf der erste Durchlauf nach einem Start brauchen
 TESTS="test_engine_paths test_swing test_haertung test_kalender test_etf_modus test_etf_befunde test_not_aus"
 if [ "${GITHUB_ACTIONS:-}" = true ]; then WARTEN=${PROBE_WARTEN:-$WARTEN}; TESTS=${PROBE_TESTS:-$TESTS}; fi      # nur für probe.sh
@@ -87,8 +94,9 @@ vorbereiten() {                         # $1 = voller Commit. Holt seine Pakete,
   als git -C "$KLON" worktree add --quiet --detach "$PRUEFORDNER" "$1" >&2 || stop "$PRUEFORDNER lässt sich nicht anlegen"
   ort=$(umgebung "$PRUEFORDNER") || exit 1
   aus=$(mktemp)
-  for t in $TESTS; do                   # die Tests benutzen Wegwerf-Ordner, nie data/, und kein Konto
-    if als env -C "$PRUEFORDNER" PYTHONIOENCODING=utf-8 "$ort/bin/python" -W ignore "tests/$t.py" >"$aus" 2>&1; then
+  als mkdir "$PRUEFORDNER/wegwerf" || stop "$PRUEFORDNER/wegwerf lässt sich nicht anlegen"
+  for t in $TESTS; do                   # die Tests benutzen Wegwerf-Ordner, nie data/, und kein Konto. Sie verschwinden mit dem Prüfordner
+    if als env -C "$PRUEFORDNER" TMPDIR="$PRUEFORDNER/wegwerf" PYTHONIOENCODING=utf-8 "$ort/bin/python" -W ignore "tests/$t.py" >"$aus" 2>&1; then
       sag "Test $t grün"
     else
       tail -25 "$aus" >&2; rm -f "$aus"; stop "Test $t ist rot. Am Übungs-Bot wurde nichts geändert."
@@ -221,6 +229,7 @@ status() {
        "läuft seit $(systemctl show -p ActiveEnterTimestamp --value "$DIENST"), Neustarts: $(systemctl show -p NRestarts --value "$DIENST")"
   echo "Fassung: $(als git -C "$ZIEL" log -1 --format='%h %cs %s')"
   bot_python server/uebung_status.py "${1:-8}" || true
+  if [ -f "/etc/$PLAN.csv" ]; then plan_python zeigen || true; fi
 }
 
 aktualisieren() {
@@ -253,6 +262,7 @@ aktualisieren() {
 
 entfernen() {
   sudo test -d "$ZIEL" || stop "Der Übungs-Bot ist nicht eingerichtet."
+  if [ -f "/etc/$PLAN.csv" ]; then plan_weg; fi
   stoppen
   sudo rm -f "/etc/systemd/system/$DIENST.service"     # nur die Kopie, das Original liegt im Ordner
   sudo systemctl daemon-reload
@@ -262,9 +272,90 @@ entfernen() {
   sag "Verschoben nach $weg (samt Journal und Zugangsdaten)"
 }
 
+plan_python() { python3 -I -X utf8 "$PLANSKRIPT" "$@"; }
+
+plan() {
+  da
+  [ ! -t 0 ] || stop "Der Plan kommt aus der Eingabe: plan < DATEI.csv"
+  local neben inhalt zeiten
+  neben=$(dirname "$SKRIPT")
+  [ -f "$neben/uebung_plan.py" ] && [ -f "$neben/$PLAN.service" ] || stop "uebung_plan.py oder $PLAN.service fehlt neben diesem Skript. Nichts geändert."
+  inhalt=$(tr -d '\r')
+  # Geprüft wird mit der neuen Fassung, bevor sie gilt. Und nicht im Ordner daneben, denn da darf der Benutzer des Bots vielleicht nicht hineinsehen
+  sudo install -m 755 -o root -g root "$neben/uebung_plan.py" "$PLANSKRIPT.neu"
+  als python3 -I -X utf8 "$PLANSKRIPT.neu" pruefen <<<"$inhalt" || { sudo rm -f "$PLANSKRIPT.neu"; stop "Der Plan passt nicht (Grund darüber). Es bleibt, wie es war."; }
+  sudo mv "$PLANSKRIPT.neu" "$PLANSKRIPT"
+  zeiten=$(plan_python zeitgeber <<<"$inhalt")
+  sudo install -m 644 "$neben/$PLAN.service" "/etc/systemd/system/$PLAN.service"
+  sudo install -m 644 /dev/stdin "/etc/$PLAN.csv" <<<"$inhalt"
+  sudo install -m 644 /dev/stdin "/etc/systemd/system/$PLAN.timer" <<<"$zeiten"
+  sudo systemctl daemon-reload
+  sudo systemctl enable --quiet "$PLAN.timer"
+  sudo systemctl restart "$PLAN.timer"
+  sag "Der Fahrplan gilt. Der nächste Punkt ist dran am $(systemctl show -p NextElapseUSecRealtime --value "$PLAN.timer")"
+  plan_python zeigen
+}
+
+plan_weg() {
+  sudo systemctl disable --quiet --now "$PLAN.timer" 2>/dev/null || true
+  sudo systemctl stop "$PLAN.service" 2>/dev/null || true      # läuft gerade „Netz weg“, darf der Bot damit wieder ins Internet
+  als python3 -I -X utf8 "$PLANSKRIPT" abschied || true
+  sudo rm -f "/etc/systemd/system/$PLAN.timer" "/etc/systemd/system/$PLAN.service" "/etc/$PLAN.csv" "$PLANSKRIPT"      # nur Kopien, die Originale liegen im Repo
+  sudo systemctl daemon-reload
+  sag "Der Fahrplan ist aus. Was er schon gemacht hat, steht noch in /var/lib/$PLAN/erledigt.csv"
+}
+
+# authorized_keys entscheidet, wer auf den Server kommt. Deshalb: neue Fassung daneben schreiben, mit einem zweiten Werkzeug nachzählen,
+# dass kein anderer Schlüssel fehlt, die alte mit Datum aufheben, erst dann tauschen.
+# LC_ALL=C und -a: Steht irgendwo in der Datei ein Zeichen, das kein Text ist, gibt grep sonst keine einzige Zeile aus.
+nur_lesen()  { LC_ALL=C grep -aF "$LESEN" "$1" || true; }               # die Zeile des Lesezugangs
+ohne_lesen() { LC_ALL=C grep -avF "$LESEN" "$1" || true; }              # alle anderen Zeilen
+gueltige()   { { ssh-keygen -lf "$1" 2>/dev/null || true; } | awk '{print $2}' | sort; }     # Fingerabdrücke der Schlüssel, die SSH darin erkennt
+
+schluessel_tauschen() {                 # $1 = neue Zeile für den Lesezugang oder nichts
+  local datei=$HOME/.ssh/authorized_keys neu bleibt lesend
+  neu=$(mktemp "$datei.XXXXXX")
+  ohne_lesen "$datei" > "$neu"
+  bleibt=$(gueltige "$neu")
+  if [ -z "$bleibt" ]; then rm -f "$neu"; stop "In authorized_keys bliebe kein Schlüssel für die normale Anmeldung. Nichts geändert."; fi
+  lesend=$(nur_lesen "$datei" | gueltige /dev/stdin)
+  if [ "$(gueltige "$datei" | { grep -vxF -- "$lesend" || true; })" != "$bleibt" ]; then
+    rm -f "$neu"; stop "authorized_keys ließ sich nicht sauber ändern. Nichts geändert."
+  fi
+  if [ -n "$1" ]; then echo "$1" >> "$neu"; fi
+  cp -p "$datei" "$datei.vorher-$(date +%Y%m%d-%H%M%S)"
+  mv "$neu" "$datei"
+}
+
+lesezugang() {
+  [ ! -t 0 ] || stop "Der öffentliche Schlüssel kommt aus der Eingabe: lesezugang < DATEI.pub"
+  local zeile quelle datei=$HOME/.ssh/authorized_keys
+  quelle=$(dirname "$SKRIPT")/nur_lesen.sh
+  [ -f "$quelle" ] || stop "nur_lesen.sh fehlt neben diesem Skript. Nichts geändert."
+  zeile=$(tr -d '\r')
+  [[ $zeile =~ ^ssh-ed25519\ [A-Za-z0-9+/=]{60,100}(\ [A-Za-z0-9@._-]+)?$ ]] ||
+    stop "Das ist kein öffentlicher ed25519-Schlüssel (eine Zeile, beginnt mit ssh-ed25519). Nichts geändert."
+  [ -s "$datei" ] || stop "authorized_keys fehlt. Nichts geändert."
+  # Steht derselbe Schlüssel schon ohne Einschränkung da, gilt die erste Zeile, und er dürfte weiter alles.
+  if [ "$(ohne_lesen "$datei" | { LC_ALL=C grep -acF -- "$(cut -d' ' -f2 <<<"$zeile")" || true; })" != 0 ]; then
+    stop "Dieser Schlüssel darf auf dem Server schon mehr. Für den Lesezugang einen eigenen erzeugen. Nichts geändert."
+  fi
+  sudo install -m 755 -o root -g root "$quelle" "$LESEN"
+  # restrict: kein Tunnel, kein Terminal, keine Weitergabe des Schlüssels. command: Egal, was der Aufrufer schickt, es läuft nur das.
+  schluessel_tauschen "restrict,command=\"$LESEN\" $zeile"
+  sag "Lesezugang eingetragen. Er kann nur: status, daten"
+  sag "Diese Verbindung bitte offen lassen und in einem zweiten Fenster prüfen, dass die normale Anmeldung noch geht. Falls nicht: Die vorige Fassung liegt daneben, authorized_keys.vorher-DATUM."
+}
+
+lesezugang_weg() {
+  schluessel_tauschen ""
+  sudo rm -f "$LESEN"
+  sag "Der Lesezugang ist ausgetragen."
+}
+
 befehl=${1:-hilfe}
 shift || true
 case "$befehl" in
-  pruefen|einrichten|schluessel|einspielen|starten|status|stoppen|aktualisieren|entfernen) "$befehl" "$@" ;;
+  pruefen|einrichten|schluessel|einspielen|starten|status|stoppen|aktualisieren|entfernen|lesezugang|lesezugang_weg|plan|plan_weg) "$befehl" "$@" ;;
   *) sed -n '2,/^set /p' "$SKRIPT" | sed '$d; s/^# \{0,1\}//' ;;
 esac

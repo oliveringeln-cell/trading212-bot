@@ -1,0 +1,34 @@
+# Zweiter Fahrplan des Übungslaufs, für den Fall, dass die echte Taktik 0 % will und es deshalb keine Orders gäbe. Deutsche Zeit.
+# Er ersetzt uebung_plan.csv, beide zusammen gehen nicht. Warum und wann: gemeinsam/wissen/uebungslauf.md
+# Vom 5. bis zum 18. Januar gilt die Übungstaktik „Halten“ (immer Nasdaq, mal Einsatz), davor und danach die echte.
+# Am Montag, dem 4., verkauft der Bot noch nach der echten Taktik, was er hat. Am Abend wird umgestellt.
+2027-01-04 18:10;Einsatz 50
+2027-01-04 18:15;Taktik halten_nasdaq
+2027-01-05 18:10;Einsatz 10
+2027-01-06 18:10;Einsatz 50
+# Donnerstag kauft der Bot. Mitten in dieser Order wird er abgewürgt.
+2027-01-07 09:05;Neustart
+2027-01-07 18:10;Einsatz 10
+2027-01-08 18:10;Einsatz 50
+# Montag kauft er wieder, kommt aber erst um 9:35 Uhr ins Internet.
+2027-01-11 09:05;Netz weg 30
+2027-01-11 18:10;Einsatz 10
+2027-01-12 18:10;Einsatz 50
+# Mittwoch kauft er am Morgen, das ist die achte Order. Um 11 Uhr verkauft der Kill-Switch alles.
+2027-01-13 11:00;Kill-Switch
+2027-01-14 08:30;Start
+# Einmal verkauft ein Mensch in der App die Stücke des Bots, am 14., 15. oder 18. Januar. Das kann kein Programm. Danach kauft der
+# Bot nichts, bis jemand die Sperre löst. Das macht der Plan am nächsten Morgen, egal an welchem Tag der Mensch dazu kam.
+2027-01-15 08:25;Freigeben
+2027-01-18 08:25;Freigeben
+# Ab Dienstag, dem 19., gilt wieder die echte Taktik. Mit dem 4. Januar sind das zehn Tage.
+2027-01-18 18:15;Taktik h1_bremse
+2027-01-19 08:25;Freigeben
+2027-01-20 08:25;Freigeben
+2027-01-21 08:25;Freigeben
+2027-01-22 08:25;Freigeben
+2027-01-25 08:25;Freigeben
+2027-01-26 08:25;Freigeben
+2027-01-27 08:25;Freigeben
+2027-01-28 08:25;Freigeben
+2027-01-29 08:25;Freigeben

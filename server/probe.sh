@@ -4,7 +4,7 @@
 # werden danach gelöscht. Kein Schlüssel, kein Konto: demo.trading212.com zeigt hier auf den Nachbau aus den Tests.
 set -Eeuo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "Nur für GitHub-Rechner: Das Skript verändert das System."; exit 1; }
-trap 'echo "PROBE GESCHEITERT in Zeile $LINENO"; sudo journalctl -u tradebot-uebung -n 40 --no-pager -o cat || true; tail -20 /tmp/t212.log || true' ERR
+trap 'echo "PROBE GESCHEITERT in Zeile $LINENO"; sudo journalctl -u tradebot-uebung -n 40 --no-pager -o cat || true; sudo journalctl -u tradebot-uebung-plan -n 20 --no-pager || true; tail -20 /tmp/t212.log || true' ERR
 
 HIER=$(readlink -f "$(dirname "${BASH_SOURCE[0]}")/..")
 BASIS=/opt/tradebot
@@ -56,7 +56,9 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Probe" -keyout "$W/
 openssl req -newkey rsa:2048 -nodes -subj "/CN=demo.trading212.com" -keyout "$W/t.key" -out "$W/t.csr" 2>/dev/null
 openssl x509 -req -in "$W/t.csr" -CA "$W/ca.crt" -CAkey "$W/ca.key" -days 2 -extfile <(echo "subjectAltName=DNS:demo.trading212.com") -out "$W/t.crt" 2>/dev/null
 sudo cp "$W/ca.crt" /usr/local/share/ca-certificates/probe.crt; sudo update-ca-certificates >/dev/null
-echo "127.0.0.1 demo.trading212.com live.trading212.com" | sudo tee -a /etc/hosts >/dev/null
+BROKER=10.123.0.1                                   # nicht 127.0.0.1: Den eigenen Rechner darf der Bot auch bei „Netz weg“ noch fragen
+sudo ip addr add $BROKER/32 dev lo
+echo "$BROKER demo.trading212.com live.trading212.com" | sudo tee -a /etc/hosts >/dev/null
 sudo mkdir -p /etc/systemd/system/tradebot-uebung.service.d
 printf '[Service]\nEnvironment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n' | sudo tee /etc/systemd/system/tradebot-uebung.service.d/probe.conf >/dev/null
 
@@ -70,13 +72,14 @@ darf_nicht "gibt es nicht" bot einrichten 01234567890123456789012345678901234567
 darf_nicht "älter als dieses Skript" bot einrichten "$URALT"
 darf_nicht "steht noch nicht in main" bot einrichten "$ROT"
 bot einrichten "$START"
+muss test "$(sudo find /tmp -maxdepth 1 -user tradebot | wc -l)" = 0           # die Tests haben hinter sich aufgeräumt
 darf_nicht "gibt es schon" bot einrichten "$START"
 muss test "$(fassung)" = "$START"
 muss test "$(systemctl is-active tradebot-uebung || true)" = inactive
 darf_nicht "Zugangsdaten fehlen" bot starten
 
 schritt "Broker-Nachbau starten"
-sudo "$PAKETE/aktuell/bin/python" "$HIER/server/probe_t212.py" "$W/t.crt" "$W/t.key" >/tmp/t212.log 2>&1 &
+sudo "$PAKETE/aktuell/bin/python" "$HIER/server/probe_t212.py" "$W/t.crt" "$W/t.key" $BROKER >/tmp/t212.log 2>&1 &
 for _ in $(seq 30); do curl -s -o /dev/null https://demo.trading212.com/api/v0/equity/account/info && break; sleep 1; done
 muss test "$(curl -s -o /dev/null -w '%{http_code}' https://demo.trading212.com/api/v0/equity/account/info)" = 401
 
@@ -126,6 +129,168 @@ muss test "$(prozess)" != "$ALT"
 muss test "$(prozess)" != 0
 sleep 20; bot status | tee "$W/status.txt"
 muss grep -q "Neustarts: 1" "$W/status.txt"
+
+schritt "plan: Punkte zu festen Zeiten"
+FAHRPLAN=/etc/tradebot-uebung-plan.csv
+NOTIZEN=/var/lib/tradebot-uebung-plan/erledigt.csv
+SPERRE=$ZIEL/data/order_unklar.json
+in_minuten() { TZ=Europe/Berlin date -d "+$1 minutes" '+%Y-%m-%d %H:%M'; }
+gesperrt() { echo "{\"gesperrt\": true, \"art\": \"etf\", \"ticker\": \"SXRVd_EQ\", \"grund\": \"$1\"}" | als tee "$SPERRE" >/dev/null; }
+netz_zu() { systemctl show -p IPAddressDeny --value tradebot-uebung; }
+anfragen() { grep -c "/api/v0/equity" /tmp/t212.log; }
+darf_nicht "nicht lesbar" bot plan <<<"morgen;Einsatz 10"
+darf_nicht "Kein Punkt liegt in der Zukunft" bot plan <<<"2026-01-05 18:10;Einsatz 10"
+darf_nicht "erlaubt sind 10 bis 50" bot plan <<<"2028-01-05 18:10;Einsatz 100"
+muss test ! -e $FAHRPLAN
+muss test ! -e /etc/systemd/system/tradebot-uebung-plan.timer
+gesperrt "In SXRVd_EQ wurden 0.1 Stück außerhalb des Bots verkauft."
+bot plan <<<"$(in_minuten 2);Freigeben
+$(in_minuten 90);Freigeben"
+systemctl list-timers --all tradebot-uebung-plan.timer --no-pager
+for _ in $(seq 40); do sudo test -e "$SPERRE" || break; sleep 5; done          # jetzt muss der Zeitgeber von selbst kommen
+muss sudo test ! -e "$SPERRE"
+sleep 2; cat $NOTIZEN
+muss grep -q "Freigeben;.*;Kaufsperre nach dem Verkauf eines Menschen gelöst" $NOTIZEN
+muss test "$(stat -c %U "/etc/systemd/system/tradebot-uebung-plan.timer" /usr/local/sbin/uebungsbot-plan | sort -u)" = root
+bot status | tee "$W/status.txt"
+muss grep -q "Fahrplan: 1 von 2 Punkten vorbei" "$W/status.txt"
+
+schritt "plan: der Einsatz"
+einsatz() { als env -C "$ZIEL" "$PAKETE/aktuell/bin/python" -c "from app.config import load_settings; print(load_settings()['etf_einsatz_pct'])"; }
+muss test "$(einsatz)" = 50.0
+als python3 -I -X utf8 /usr/local/sbin/uebungsbot-plan umstellen Einsatz 10 2027-01-08T18:10      # die echte Uhr zeigt vielleicht gerade Handelszeit
+muss test "$(einsatz)" = 10.0
+muss sudo grep -qx "2027-01-11;Einsatz 10;ja" "$ZIEL/data/stoerungen.csv"
+muss test "$(sudo stat -c %U "$ZIEL/settings.local.json" "$ZIEL/data/stoerungen.csv" | sort -u)" = tradebot
+darf_nicht "nicht als root" sudo python3 -I -X utf8 /usr/local/sbin/uebungsbot-plan umstellen Einsatz 50 2027-01-08T18:10
+
+schritt "plan: die Störungen"
+# Der Plan kommt hier von Hand an seinen Platz: Am Wochenende lehnt „plan“ Störungen ab. Und statt auf eine Order, die es nur zur
+# Handelszeit gibt, wartet „Neustart“ auf eine Anfrage nach dem Depot.
+sudo mkdir -p /etc/systemd/system/tradebot-uebung-plan.service.d
+printf '[Service]\nEnvironment=GITHUB_ACTIONS=true PROBE_ORDER=equity/portfolio\n' | sudo tee /etc/systemd/system/tradebot-uebung-plan.service.d/probe.conf >/dev/null
+sudo systemctl daemon-reload
+jetzt_dran() {
+  while grep -qF "$(in_minuten 0);$1" $NOTIZEN; do sleep 5; done                # derselbe Punkt zweimal in einer Minute wäre schon erledigt
+  echo "$(in_minuten 0);$1" | sudo tee $FAHRPLAN; sudo systemctl start tradebot-uebung-plan.service || true; tail -1 $NOTIZEN
+}
+mensch_drueckt() { curl -fsS -X POST http://127.0.0.1:8010/api/$1; echo; }      # start, pause oder resume im Dashboard
+jetzt_dran "Einsatz 50"                                                        # mitten im Handel lehnt er ab, sonst stellt er um. Beides zeigt: Der Wert kommt an
+muss grep -Eq "Einsatz 50;.*(Einsatz neu: 50, gilt ab|Der Bot handelt gerade)" $NOTIZEN
+ALT=$(prozess)
+jetzt_dran Neustart
+muss grep -q "Neustart;.*mitten in einer Order abgewürgt" $NOTIZEN
+muss test "$(prozess)" != "$ALT"
+muss test "$(prozess)" != 0
+ALT=$(prozess); sudo systemctl start tradebot-uebung-plan.service              # derselbe Plan noch einmal: Es darf nichts passieren
+muss test "$(prozess)" = "$ALT"
+VORHER=$(anfragen); sleep 90; muss test "$(anfragen)" -gt "$VORHER"            # so lange Zeit ohne Anfrage gibt es sonst nicht
+jetzt_dran "Netz weg 3" & STOERUNG=$!
+sleep 15; muss test -n "$(netz_zu)"
+VORHER=$(anfragen); sleep 90; muss test "$(anfragen)" = "$VORHER"              # beim Broker kommt nichts mehr an
+wait $STOERUNG
+muss grep -q "Netz weg 3;.*3 Minuten ohne Internet" $NOTIZEN
+muss test -z "$(netz_zu)"
+sleep 90; muss test "$(anfragen)" -gt "$VORHER"
+jetzt_dran Kill-Switch
+muss grep -q "Kill-Switch;.*Notverkauf" $NOTIZEN
+bot status 0 | tee "$W/status.txt"
+muss grep -q "Bot: STOPPED" "$W/status.txt"
+darf_nicht "in diesem fehlt der Start" bot plan <<<"2028-01-05 18:10;Einsatz 10"       # sonst bliebe der Bot aus, und niemand merkte es
+muss test ! -e /usr/local/sbin/uebungsbot-plan.neu
+mensch_drueckt start; sleep 5; mensch_drueckt pause                            # ein Mensch greift ein: Dann drückt der Plan keinen Start mehr
+jetzt_dran Start
+muss grep -q "Start;.*GESCHEITERT: nicht gemacht" $NOTIZEN
+bot status 0 | tee "$W/status.txt"
+muss grep -q "Bot: PAUSED" "$W/status.txt"
+mensch_drueckt resume
+jetzt_dran Kill-Switch
+sudo systemctl stop tradebot-uebung                                            # wie nach einem Stromausfall: Der Plan ist schneller da als der Bot
+(sleep 20; sudo systemctl start tradebot-uebung) & SPAETER=$!
+jetzt_dran Start
+wait $SPAETER
+muss grep -q "Start;.*Der Bot läuft wieder" $NOTIZEN
+bot status 0 | tee "$W/status.txt"
+muss grep -q "Bot: RUNNING" "$W/status.txt"
+for _ in $(seq 60); do                                                         # bis zum ersten Durchlauf nach dem Neustart meldet der Lesezugang zu Recht: steht
+  bot status 0 > "$W/status.txt"
+  if grep -q "letzter Durchlauf: vor" "$W/status.txt"; then break; fi
+  sleep 5
+done
+muss grep -q "letzter Durchlauf: vor" "$W/status.txt"
+
+schritt "lesezugang: ein eigener Schlüssel, der nur nachsehen darf"
+[ -x /usr/sbin/sshd ] || { sudo apt-get update -qq; sudo apt-get install -y -qq openssh-server >/dev/null; }
+sudo systemctl start ssh
+mkdir -p ~/.ssh; chmod 700 ~/.ssh
+for s in haupt lesen lesen2; do ssh-keygen -q -t ed25519 -N '' -C "$s" -f "$W/$s"; done
+printf '# Rest aus PowerShell: \0s\0s\0h\0\n# falscher Umlaut: \374\n' >> ~/.ssh/authorized_keys      # Zeichen, die kein Text sind: Daran darf kein Schlüssel verloren gehen
+printf '%s' "$(cat "$W/haupt.pub")" >> ~/.ssh/authorized_keys      # absichtlich ohne Zeilenumbruch am Ende: Der nächste Schlüssel darf nicht daran kleben
+chmod 600 ~/.ssh/authorized_keys
+SSH_WIE=(-o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new)
+fern() { ssh -n -i "$W/$1" "${SSH_WIE[@]}" "$USER@127.0.0.1" "${@:2}"; }
+muss test "$(fern haupt 'echo da')" = da
+darf_nicht "kein öffentlicher" bot lesezugang < "$W/lesen"         # der private Schlüssel
+darf_nicht "darf auf dem Server schon mehr" bot lesezugang < "$W/haupt.pub"
+cp ~/.ssh/authorized_keys "$W/vorher.keys"
+bot lesezugang < "$W/lesen.pub"
+muss test "$(fern haupt 'echo da')" = da                           # der eigentliche Zugang geht noch
+muss cmp <(head -c "$(stat -c %s "$W/vorher.keys")" ~/.ssh/authorized_keys) "$W/vorher.keys"       # alles andere steht Byte für Byte noch da
+echo '{"ts": '"$(date +%s)"', "title": "Probe", "message": "Eigenkapital 4321.00 (Hoch 4800.00)"}' | als tee -a "$ZIEL/data/notifications.jsonl" >/dev/null
+muss test "$(stat -c '%a %U %G' /usr/local/sbin/uebungsbot-lesen)" = "755 root root"
+fern lesen | tee "$W/lesen.txt"
+muss grep -q "Umgebung: PRACTICE" "$W/lesen.txt"
+muss grep -q "Warnungen und Fehler im Log" "$W/lesen.txt"
+muss grep -q "Dienst tradebot-uebung: active" "$W/lesen.txt"
+muss grep -q "Eigenkapital –" "$W/lesen.txt"
+muss grep -q "Fahrplan: " "$W/lesen.txt"
+if grep -qiE "probe-geheim|bargeld|4321|4800" "$W/lesen.txt"; then echo "SCHLÜSSEL ODER KONTOSTAND IM STATUS"; false; fi
+fern lesen daten > "$W/lesen.tar"
+tar -tf "$W/lesen.tar" | tee "$W/inhalt.txt"
+muss grep -qx "journal.db" "$W/inhalt.txt"
+if grep -qE "env|[.]log" "$W/inhalt.txt"; then echo "ZU VIEL IM PAKET"; false; fi
+mkdir "$W/gelesen"; tar -xf "$W/lesen.tar" -C "$W/gelesen"
+if grep -raq "probe-geheim" "$W/gelesen"; then echo "SCHLÜSSEL IM PAKET"; false; fi
+muss test "$(python3 -c "import sqlite3; print(sqlite3.connect('$W/gelesen/journal.db').execute('pragma integrity_check').fetchone()[0])")" = ok
+ALT=$(prozess)
+darf_nicht "darf nur nachsehen" fern lesen "sudo systemctl stop tradebot-uebung"
+darf_nicht "darf nur nachsehen" fern lesen "status; id"
+darf_nicht "darf nur nachsehen" fern lesen "cat $ZIEL/.env"
+muss scp -q -i "$W/haupt" "${SSH_WIE[@]}" "$USER@127.0.0.1:/etc/hostname" "$W/kopie"          # mit dem normalen Schlüssel geht Kopieren
+darf_nicht "Connection closed" scp -i "$W/lesen" "${SSH_WIE[@]}" "$USER@127.0.0.1:/etc/hostname" "$W/kopie2"      # den Grund zeigt scp nicht an
+darf_nicht "Connection closed" scp -i "$W/lesen" "${SSH_WIE[@]}" "$W/kopie" "$USER@127.0.0.1:/tmp/untergeschoben"
+muss test ! -e "$W/kopie2"
+muss test ! -e /tmp/untergeschoben
+muss test "$(prozess)" = "$ALT"
+# Erst zeigen, dass derselbe Tunnel mit dem normalen Schlüssel geht. Sonst wäre der nächste Schritt auch bei einem Tippfehler grün
+tunnel() { ssh -n -N -i "$W/$1" "${SSH_WIE[@]}" -L 9999:127.0.0.1:8010 "$USER@127.0.0.1" >/dev/null 2>&1 & TUNNEL=$!; sleep 3; }
+durch_den_tunnel() { curl -s -o /dev/null --max-time 5 http://127.0.0.1:9999/api/status; }
+tunnel haupt; muss durch_den_tunnel
+kill $TUNNEL; wait $TUNNEL 2>/dev/null || true
+tunnel lesen; if durch_den_tunnel; then echo "DER TUNNEL GEHT"; false; fi
+kill $TUNNEL 2>/dev/null || true; wait $TUNNEL 2>/dev/null || true
+bot lesezugang < "$W/lesen2.pub"                                   # ein neuer Schlüssel ersetzt den alten
+muss test "$(grep -c uebungsbot-lesen ~/.ssh/authorized_keys)" = 1
+darf_nicht "Permission denied" fern lesen status
+fern lesen2 status >/dev/null
+bot lesezugang_weg
+darf_nicht "Permission denied" fern lesen2 status
+muss test "$(fern haupt 'echo da')" = da
+muss test ! -e /usr/local/sbin/uebungsbot-lesen
+muss cmp ~/.ssh/authorized_keys <(cat "$W/vorher.keys"; echo)      # wieder genau wie vorher, nur mit Zeilenumbruch am Ende
+cp ~/.ssh/authorized_keys "$W/sichern.keys"
+echo "restrict,command=\"/usr/local/sbin/uebungsbot-lesen\" $(cat "$W/lesen.pub")" > ~/.ssh/authorized_keys   # nur noch der Lesezugang steht darin
+darf_nicht "kein Schlüssel für die normale Anmeldung" bot lesezugang_weg
+cp "$W/sichern.keys" ~/.ssh/authorized_keys
+
+schritt "plan_weg: mitten in „Netz weg“. Der Bot muss sofort wieder ins Internet dürfen"
+(jetzt_dran "Netz weg 9" || true) & STOERUNG=$!
+sleep 15; muss test -n "$(netz_zu)"
+bot plan_weg
+wait $STOERUNG
+muss test -z "$(netz_zu)"
+for rest in $FAHRPLAN /etc/systemd/system/tradebot-uebung-plan.timer /etc/systemd/system/tradebot-uebung-plan.service /usr/local/sbin/uebungsbot-plan; do muss test ! -e $rest; done
+muss grep -q "Netz weg 9;.*begonnen" $NOTIZEN       # die Notizen bleiben
 
 export PROBE_TESTS="test_engine_paths test_swing"   # ab hier reichen die kurzen Tests
 schritt "aktualisieren: gute Fassung"
@@ -185,7 +350,7 @@ bot stoppen
 darf_nicht "nicht heil angekommen" bot einspielen < "$W/schlecht.tar"
 bot einspielen < "$W/data.tar"
 muss test "$(marke)" = 1
-muss test "$(im_korb)" = 3
+muss test "$(im_korb)" = 4
 bot starten >/dev/null
 muss test "$(marke)" = 1
 bot stoppen
@@ -199,9 +364,11 @@ muss test "$(systemctl is-enabled tradebot-uebung || true)" = disabled
 als mv "$ZIEL/.env.gut" "$ZIEL/.env"
 
 schritt "entfernen: nichts geht verloren, der vorhandene Klon bleibt unberührt"
+bot plan <<<"$(in_minuten 90);Freigeben"
 bot entfernen
+muss test ! -e $FAHRPLAN                            # ohne Bot kein Fahrplan
 muss sudo test ! -e "$ZIEL"
-muss test "$(im_korb)" = 4
+muss test "$(im_korb)" = 5
 muss test "$(als git -C $BASIS/trading212-bot rev-parse HEAD)" = "$KLON_VORHER"
 muss test -z "$(als git -C $BASIS/trading212-bot status --porcelain)"
 darf_nicht "nicht eingerichtet" bot status
