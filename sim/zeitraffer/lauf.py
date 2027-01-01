@@ -37,6 +37,7 @@ from sim import marketdata, zielgewichte
 from sim.etf_papier import BERLIN, xetra_offen
 from sim.replay import pruefer_etf, umgebung
 from sim.replay.broker import BASIS_URL
+from sim.replay.kurse import NOTENBANK
 from sim.replay.lauf import Plan, Replay
 from sim.replay.uhr import BotHaengt, Neustart, UhrSperre
 from sim.uebung import __main__ as uebung
@@ -50,7 +51,6 @@ VORHER_PCT = 12.0               # so viel hält der Bot am ersten Morgen, aus ei
 # Abkürzung, damit 20 Tage in Sekunden vergehen: Zu anderen Zeiten schläft der Bot, und in ruhigen Stunden schaut er alle 5 Minuten nach statt jede
 WACH = ((time(8, 20), time(8, 40)), (time(8, 50), time(17, 50)), (time(18, 5), time(18, 25)))
 MORGENS, RUHIG_S = (time(8, 50), time(9, 50)), 300.0
-NOTENBANK_NACH_S = 7.7 * 3600   # so lange nach US-Schluss steht der Kurs bei der US-Notenbank, das ist gegen 5:40 Uhr deutscher Zeit
 AUS_MAIN = ("get_engine", "_engine_fuer", "_journal_lesen", "_auto_start_if_configured", "_tagesbericht_daten", "api_status", "etf_stand", "api_start",
             "api_kill")
 MEIN_KONTO = "T212_ENVIRONMENT=practice\nT212_API_KEY=nachgebaut\nT212_API_SECRET=nachgebaut\n"
@@ -196,7 +196,6 @@ class Zeitraffer(Replay):
         self.engine = None
         self.stoerer = self.broker.stoerer = Pannen(self)
         self.kurse.stoerung = lambda symbol, zeitraum: "leer" if self.stoerer.ohne_netz() else None
-        self._von_yahoo, self.kurse.fetch_candles = self.kurse.fetch_candles, self._kursabruf
         self._knopf, self._einstellungen_alt, self._zuletzt_los = False, True, 0.0
         self.broker.bei_order.append(lambda *_: self._es_ist_was_los())
         self.passiert: dict[str, dict] = {}                   # Störung -> an welchem Tag, und was der Bot dazu sagte
@@ -267,22 +266,6 @@ class Zeitraffer(Replay):
             self._einstellungen_alt = False
         return dict(self.einstellungen)
 
-    def _kursabruf(self, symbol: str, timeframe: str, lookback_period: str | None = None, timeout_seconds: int = 20) -> pd.DataFrame:
-        """Yahoo kann der Replay schon. Dazu kommt die zweite Quelle des Bots für Schlusskurse, die US-Notenbank."""
-        if not symbol.startswith("fred:"):
-            return self._von_yahoo(symbol, timeframe, lookback_period, timeout_seconds)
-        self.uhr.sleep(self.kurse.dauer_s)
-        if self.stoerer.ohne_netz():
-            raise self.kurse.Fehler(f"US-Notenbank: Reihe {symbol} nicht abrufbar (kein Netz)")
-        schluss = self._notenbank()
-        return pd.DataFrame({s: schluss for s in ("open", "high", "low", "close")} | {"volume": 0.0})
-
-    def _notenbank(self) -> pd.Series:
-        """Die Schlusskurse, die gerade bei der US-Notenbank stehen: dieselben wie bei Yahoo, nur etwas später."""
-        T = self.kurse.titel[NASDAQ]
-        fertig = sum(zu + NOTENBANK_NACH_S <= self.uhr.jetzt for zu in T.zu[-600:]) + max(len(T.zu) - 600, 0)
-        return pd.Series(T.werte[:fertig, 3], index=pd.DatetimeIndex([date.fromordinal(t) for t in T.tage[:fertig]]))
-
     def _meldung(self, titel: str, text: str) -> None:
         super()._meldung(titel, text)
         with open(self.bot_ordner / "data" / "notifications.jsonl", "a", encoding="utf-8") as f:      # wie app/notifications.py
@@ -313,8 +296,12 @@ class Zeitraffer(Replay):
             self.uhr.wecker(self.uhr.jetzt + 5, self._plan_ist_dran)
             return
         self._es_ist_was_los()
+        sperre = self.bot_ordner / "data" / "order_unklar.json"
         with self._auf_der_platte():
+            war_gesperrt = sperre.exists()
             self.skript.faellig(self.punkte)
+            if war_gesperrt and not sperre.exists():
+                self.pruefer.sperre_geloest("etf")           # sonst hält der Prüfer den nächsten Kauf für verboten. Eine andere Sperre löst der Plan nie
         self._einstellungen_alt = True
 
     @contextlib.contextmanager
@@ -397,7 +384,7 @@ class Zeitraffer(Replay):
     def _abruf(self, adresse: str, params: dict | None = None, **_):
         """Was das Zeugnis im Netz abfragt: das Übungskonto und die US-Notenbank."""
         if "stlouisfed" in adresse:
-            schluss = self._notenbank()
+            schluss = self.kurse.notenbankkurse(next(name for name, titel in NOTENBANK.items() if titel == NASDAQ))["close"]
             schluss = schluss[schluss.index >= pd.Timestamp(params["cosd"])]
             return SimpleNamespace(raise_for_status=lambda: SimpleNamespace(text=schluss.rename("NASDAQ100").to_csv(index_label="observation_date")))
         weg = adresse.removeprefix(quellen.UEBUNG).partition("?")[0]
