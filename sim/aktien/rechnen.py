@@ -42,7 +42,7 @@ def merkmale(close_roh: np.ndarray, art: str, w: int) -> tuple[np.ndarray, np.nd
         ret[1:] = close_roh[1:] / close_roh[:-1] - 1.0     # nur echte aufeinanderfolgende Kurse
         vol = _rolling(ret, w, "std")
         hoch = _rolling(close_roh, w, "max")
-        nah = close_roh / hoch
+        nah = np.divide(close_roh, hoch)                    # statt /: siehe fallen.md, numpy 1.26 auf Python 3.14
         if art == "schwankung":
             return -vol, gueltig & ~np.isnan(vol)
         if art == "hoch":
