@@ -27,7 +27,7 @@ Der Schlüssel ist dann sofort und endgültig weg. Trading 212 lehnt jede weiter
 | Meldung „NOT-AUS“ | nein | Der Bot kauft von selbst nichts mehr. In Ruhe entscheiden |
 | Meldung „Kauf … gesperrt“ | nein | Der Bot wartet auf einen Menschen, siehe `betrieb.md` |
 | Der Nasdaq fällt stark, der Bot tut nichts | nein | So ist die Taktik gebaut: Sie entscheidet einmal am Tag nach dem Schlusskurs und hat keinen Stop. Verkaufen dürft ihr trotzdem jederzeit |
-| Server oder Mac nicht erreichbar | nein | Ohne Programm keine Orders. Die Position bleibt, wie sie ist |
+| Server oder Mac nicht erreichbar | nein | Ohne Programm keine Orders. Die Position bleibt, wie sie ist. Kommt der Server nicht wieder: `server-verloren.md` |
 
 ## 4. Weniger hart, wenn Zeit ist
 - **Kill-Switch** im Dashboard: verkauft alles, was dem Bot gehört, und hält ihn an. **Pause:** keine neuen Käufe. Auf dem Mac unter http://127.0.0.1:8000, auf dem Server nur mit Olivers Freigabe.
