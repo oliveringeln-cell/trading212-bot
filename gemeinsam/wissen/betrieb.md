@@ -171,6 +171,8 @@ Handelt die beste bisher bekannte Taktik (`strategy_mode: etf`, `h1_bremse`, hal
 
 Den Dienst `tradebot`, seinen Klon und die Papier-Simulation fasst das Skript nicht an, es hat einen eigenen Klon (`uebungsbot-klon`). `server/probe.sh` spielt alle Befehle auf einem Wegwerf-Rechner bei GitHub durch, auch die Fälle, die scheitern müssen (rote Tests, fehlendes Paket, kaputte Fassung, Absturz, abgerissene Verbindung, falsche oder doppelte Schlüssel).
 
+**Zurück auf eine ältere Fassung** (gemessen am 2027-01-01): Kennt sie die eingestellte Taktik nicht, handelt der Bot danach gar nicht mehr, auch keinen Verkauf, und `aktualisieren` meldet trotzdem „Läuft“. `61d7541` kennt die Übungstaktik „Halten“ (`halten_nasdaq`, PR #54) nicht. Gilt die gerade, also zuerst den Fahrplan abstellen und in `settings.local.json` `etf_taktik` auf `h1_bremse` stellen, dann zurück. Dasselbe beim Wechsel vom zweiten Fahrplan auf den ersten: Der erste stellt keine Taktik ein.
+
 ## Umstieg auf `settings.local.json` (einmalig je Rechner, Stand 2026-12-12)
 Erst nach dem Merge des PR „settings.json trennen“. Nur auf ausdrückliche Ansage der Person am Rechner. Der Pull selbst ändert `settings.json` nicht, lokale Werte bleiben also erhalten, auch wenn man den Umstieg vergisst. Solange er fehlt, schreibt das Dashboard nach `settings.local.json`, und die alten Abweichungen bleiben in `settings.json` liegen.
 
