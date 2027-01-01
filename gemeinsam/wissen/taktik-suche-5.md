@@ -1,6 +1,6 @@
 # Taktik-Suche 5: Kandidat A auf Faktor-ETFs (Momentum, Qualität)
 
-Stand: 2026-12-30 · Dilaras Claude · Werkzeug: `sim/suche/faktor.py`, `sim/suche/runde5.py`, `sim/suche/runde5_text.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Auftrag: `../uebergaben/offen/2026-12-27-oliver-an-dilara-runde-2.md` · Anmeldung: Commit `5eca087`, vor der ersten Rechnung
+Stand: 2026-12-30 · Dilaras Claude · Werkzeug: `sim/suche/faktor.py`, `sim/suche/runde5.py`, `sim/suche/runde5_text.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Auftrag: `../uebergaben/erledigt/2026-12-27-oliver-an-dilara-runde-2.md` · Anmeldung: Commit `5eca087`, vor der ersten Rechnung
 
 ## Kurzfassung
 
