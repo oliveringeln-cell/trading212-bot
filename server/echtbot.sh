@@ -4,7 +4,7 @@
 # Läuft AUF dem Server, als Benutzer mit sudo (oli). Aufruf:   bash echtbot.sh BEFEHL      nach dem Einrichten:   sudo echtbot BEFEHL
 # Der Umschalttag steht Schritt für Schritt in gemeinsam/wissen/betrieb.md.
 #
-#   pruefen                 Nur ansehen: Platz, Speicher, Uhr, vorhandene Dienste, Stand des Bots.
+#   pruefen                 Nur ansehen: Platz, Speicher, Uhr, vorhandene Dienste, Stand des Bots, und wie lange der Übungs-Bot schon so läuft.
 #   einrichten COMMIT       Fassung holen und testen, Benutzer, Ordner und Dienst anlegen. Startet nichts.
 #   schluessel < DATEI      Zugangsdaten des echten Kontos eintragen. Sie kommen aus der Eingabe und erscheinen nirgends.
 #   starten                 Stufe 1: Dienst einschalten. Der Bot sieht Konto, Depot und Ziel, handelt aber nicht.
@@ -134,15 +134,13 @@ gilt_noch()  { [ ! -e "$HALT" ]; }
 # selbst ab, darum steht hinter jedem Schritt, was bei einem Fehler passiert.
 uebung_git() { sudo -H -u "$UEBUNG_BENUTZER" git -C "$UEBUNG" "$@"; }
 
-tage_beim_uebungsbot() {                # $1 = Commit. An wie vielen Tagen hat der Übungs-Bot mit genau diesem Handelscode gearbeitet?
+tage_beim_uebungsbot() {                # $1 = Handelscode, so wie git rev-parse ihn nennt. An wie vielen Tagen hat der Übungs-Bot genau damit gearbeitet?
   # Welche Fassung dort wann lag, weiß git. Ob der Bot dabei auch lief, weiß das Protokoll seines Dienstes: Es zählen nur Tage, an denen Trading 212
   # ihm sein Depot gezeigt hat. Zwei Fassungen mit gleichem HANDELSCODE zählen zusammen, eine Änderung an der Doku kostet also keine neue Woche.
-  local soll commit seit bis=now
-  soll=$(git -C "$KLON" rev-parse "${HANDELSCODE[@]/#/$1:}") || stop "In Commit $1 fehlt etwas vom Handelscode"
-  [ -d "$UEBUNG" ] || stop "Der Übungs-Bot ist nicht eingerichtet. Ohne ihn hat diese Fassung niemand geprobt"
+  local commit seit bis=now
   while read -r commit seit; do         # die neueste zuerst
     seit=${seit//[!0-9]/}
-    if [ "$(uebung_git rev-parse "${HANDELSCODE[@]/#/$commit:}" 2>/dev/null || true)" = "$soll" ]; then
+    if [ "$(uebung_git rev-parse "${HANDELSCODE[@]/#/$commit:}" 2>/dev/null || true)" = "$1" ]; then
       journalctl -u "$UEBUNG_DIENST" --since "@$seit" --until "$bis" -q --no-pager -o short-iso -g 'equity/(portfolio|positions) "HTTP/1.1 200' | cut -c1-10 || true
     fi
     bis=@$seit
@@ -150,14 +148,16 @@ tage_beim_uebungsbot() {                # $1 = Commit. An wie vielen Tagen hat d
 }
 
 commit_holen() {                        # $1 = Commit. Gibt seinen vollen Namen aus
-  local voll tage
+  local voll code tage
   if [ ! -d "$KLON" ]; then git clone --quiet --no-checkout "$GITHUB" "$KLON" >&2 || stop "GitHub nicht erreichbar"; fi
   [ "$(git -C "$KLON" config --get remote.origin.url)" = "$GITHUB" ] || stop "$KLON holt seinen Code nicht von $GITHUB"
   git -C "$KLON" fetch --quiet --prune origin || stop "GitHub nicht erreichbar"
   voll=$(git -C "$KLON" rev-parse --verify --quiet "$1^{commit}") || stop "Commit $1 gibt es nicht"
   git -C "$KLON" merge-base --is-ancestor "$voll" origin/main || stop "Commit $1 steht nicht in main. Echtes Geld bekommt nur, was geprüft und gemergt ist"
   git -C "$KLON" cat-file -e "$voll:server/$DIENST.service" 2>/dev/null || stop "Commit $1 ist älter als dieses Skript"
-  tage=$(tage_beim_uebungsbot "$voll") || exit 1
+  [ -d "$UEBUNG" ] || stop "Der Übungs-Bot ist nicht eingerichtet. Ohne ihn hat diese Fassung niemand geprobt"
+  code=$(git -C "$KLON" rev-parse "${HANDELSCODE[@]/#/$voll:}") || stop "In Commit $1 fehlt etwas vom Handelscode"
+  tage=$(tage_beim_uebungsbot "$code") || exit 1
   [ "$tage" -ge "$TAGE" ] || stop "Mit diesem Handelscode lief der Übungs-Bot erst an $tage Tagen, nötig sind $TAGE. Erst dort: aktualisieren $1, dann abwarten"
   sag "Dieser Handelscode lief beim Übungs-Bot an $tage Tagen"
   echo "$voll"
@@ -251,7 +251,12 @@ pruefen() {
   echo "Uhr:      $(date), abgeglichen: $(timedatectl show -p NTPSynchronized --value)"
   echo "Dienste:"
   systemctl list-units --all --plain --no-legend 'tradebot*' | sed 's/^/  /'
-  if [ -d "$UEBUNG" ]; then echo "Übungs-Bot: $(uebung_git log -1 --format='%h %cs %s')"; else echo "Übungs-Bot: nicht eingerichtet"; fi
+  if [ -d "$UEBUNG" ]; then
+    echo "Übungs-Bot: $(uebung_git log -1 --format='%h %cs %s')"
+    local code tage=
+    if code=$(uebung_git rev-parse "${HANDELSCODE[@]/#/HEAD:}"); then tage=$(tage_beim_uebungsbot "$code") || true; fi
+    echo "            Mit diesem Handelscode lief er bisher an ${tage:-?} Tagen (für das echte Konto nötig: $TAGE)"
+  else echo "Übungs-Bot: nicht eingerichtet"; fi
   echo "Port $PORT: $(belegt && echo belegt || echo frei)"
   if [ -d "$ZIEL" ]; then status || true; else echo "Echter Bot: nicht eingerichtet"; fi
 }

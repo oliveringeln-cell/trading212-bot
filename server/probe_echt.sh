@@ -205,6 +205,7 @@ einrichten() {                                      # $1 = Tests, die dabei lauf
   sudo journalctl -u tradebot-uebung -o cat --no-pager > $W/uebung.log
   muss grep -q 'equity/portfolio "HTTP/1.0 200' $W/uebung.log                      # so schreibt er es ins Protokoll. Der Nachbau spricht nur HTTP/1.0, deshalb zählt heute nicht
   vergangenheit
+  zeigt "Mit diesem Handelscode lief er bisher an 7 Tagen" bot pruefen             # so lässt sich das Tage vorher ansehen
   zeigt "lief beim Übungs-Bot an 7 Tagen" sudo env GITHUB_ACTIONS=true PROBE_TESTS="$1" bash "$ECHTBOT" einrichten "$START"
   darf_nicht "gibt es schon" bot einrichten "$START"
   muss test "$(fassung) $(zustand) $(stufe)" = "$START inactive disabled false"

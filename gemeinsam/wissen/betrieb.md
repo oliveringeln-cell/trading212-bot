@@ -192,7 +192,7 @@ Dieselbe Taktik wie beim Übungs-Bot, aber im echten Konto. Ob und wann es losge
 - **Neue Fassungen** nimmt das Skript nur aus `main`, und nur wenn derselbe Handelscode (`app/`, `run.py`, `requirements.txt`, `settings.json`, `watchlist.json`) vorher an 7 Tagen beim Übungs-Bot lief. Das liest es aus dessen Git-Verlauf und Protokoll. Eine Ausnahme gibt es mit Absicht nicht.
 
 ### Der Umschalttag
-Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr oder am Wochenende. `SERVER` steht für Olivers Anmeldung, `COMMIT` für einen Stand von `main` mit demselben Handelscode wie beim Übungs-Bot (dort seit mindestens 7 Tagen). Er muss dieses Skript schon enthalten. Passt er nicht, sagt es das Skript.
+Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr oder am Wochenende. `SERVER` steht für Olivers Anmeldung, `COMMIT` für einen Stand von `main` mit demselben Handelscode wie beim Übungs-Bot (dort seit mindestens 7 Tagen). Er muss dieses Skript schon enthalten. Passt er nicht, sagt es das Skript. Ob das Zählen der Tage auf dem Server klappt, am besten schon eine Woche vorher ansehen: Skript wie in Schritt 4 hinüberkopieren und nur `bash echtbot.sh pruefen` aufrufen. Das ändert nichts.
 
 | | Wer | Was |
 |---|---|---|
