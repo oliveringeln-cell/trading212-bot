@@ -25,7 +25,7 @@ Bot-Kapital = freies Bargeld + ETF-Stücke aus dem Journal des Bots. Es gibt kei
 | `etf_einsatz_pct` | 50 | höchster Anteil am Bot-Kapital. 100 = voll, mehr geht nicht (kein Hebel) |
 | `etf_ticker` | `SXRV.DE` → `SXRVd_EQ` | Yahoo-Symbol → Trading-212-Ticker. Der Bot prüft ISIN und Währung selbst |
 | `etf_handel_von`, `etf_handel_bis` | 09:15, 17:00 | Handelsfenster, deutsche Zeit. Vor 9 Uhr geht nie eine Order raus |
-| `etf_echtgeld` | `false` | `true` = der Modus darf mit echtem Geld handeln. Nur auf Dilaras Wort |
+| `etf_echtgeld` | `false` | `true` = der Modus darf mit echtem Geld handeln. Nur auf Dilaras Wort. Auf dem Server nie von Hand, sondern mit `sudo echtbot scharf` (`betrieb.md`) |
 
 Not-Aus bei 10 % unter dem Hoch, Tagesgrenze und Pause gelten wie sonst: Dann verkauft der Bot noch, kauft aber nicht. Achtung: Auch eine Auszahlung zählt wie ein Verlust und kann den Not-Aus auslösen (`betrieb.md`).
 

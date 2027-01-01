@@ -202,7 +202,7 @@ Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr ode
 | 4 | Oliver | Skript aus dem frischen `main` hinüber: `scp server/echtbot.sh SERVER:`. Dort `bash echtbot.sh pruefen`, dann `bash echtbot.sh einrichten COMMIT` (bei GitHub dauert das gut drei Minuten, es startet nichts) |
 | 5 | Oliver | In Git Bash (PowerShell kennt das `<` nicht): `ssh SERVER sudo echtbot schluessel < echt.env`, danach `echt.env` löschen. Darin stehen `T212_ENVIRONMENT=live`, `ENABLE_LIVE_TRADING=true`, `T212_API_KEY=…`, `T212_API_SECRET=…` und `PUSH_URL=…` (Meldungen aufs Handy, siehe `.env.example`), sonst nichts |
 | 6 | Oliver | `sudo echtbot starten`. Jetzt läuft er in Stufe 1 |
-| 7 | beide | Die Ausgabe mit der App vergleichen. Kam aufs Handy „ETF-Modus: kein Handel mit echtem Geld“? Liegen Stücke im Depot, die Dilara gehören: `sudo echtbot meine_stuecke ALLES-DAVON-GEHOERT-MIR`. Die verkauft der Bot nie |
+| 7 | beide | Die Ausgabe mit der App vergleichen. Kam aufs Handy „ETF-Modus: kein Handel mit echtem Geld“? (Darin steht, man solle `etf_echtgeld` umstellen. Nie von Hand, das macht Schritt 8 und prüft dabei alles.) Liegen Stücke im Depot, die Dilara gehören: `sudo echtbot meine_stuecke ALLES-DAVON-GEHOERT-MIR`. Die verkauft der Bot nie |
 | 8 | Oliver, **nur auf Dilaras Ansage im Chat** | `sudo echtbot scharf 10 DILARA-HAT-JA-GESAGT MAC-SCHLUESSEL-GELOESCHT` |
 | 9 | Oliver | `../stand.md` und `../entscheidungen.md` nachtragen. Lesezugang erneuern (unten) |
 
