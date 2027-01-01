@@ -1,6 +1,16 @@
 # Taktik-Suche 12: Erholung auf A
 
-Stand: 2027-01-01 · Oliver · **angemeldet, noch keine echte Variante gerechnet** · Werkzeug: `sim/suche/runde12.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv`
+Stand: 2027-01-01 · Oliver · **Kandidat steht fest, 2013–2020 noch nicht gerechnet** · Werkzeug: `sim/suche/runde12.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv`
+
+## Kandidat, festgehalten vor „Prüfen“
+
+**Ab 15 % Einbruch, Ampel „über dem 20-Tage-Schnitt“, mindestens drei Drittel mit Bremse** (Soll bei Grün in der Phase: min(1, 20 / s), sonst A).
+- Bis 2012 liegt der glatte Wert bei keiner der 24 Varianten über null. Nach der angemeldeten Regel ist der Kandidat dann die beste: −0,004 Punkte im Monat.
+- Sein eigener Vorsprung vor A ist −0,010 (erste Hälfte der Zeit +0,046, zweite −0,054), vorn liegt er in 4 von 10 Märkten. Verlangt waren beide Hälften und 7 Märkte.
+- Probe 1: 31 %, erlaubt sind 5 (A unverändert 14 %).
+- Damit sind Bedingung 1 und Probe 1 verfehlt, die Antwort heißt schon jetzt Nein. 2013–2020 wird trotzdem gerechnet, wie angemeldet.
+
+## Anmeldung (Commit `dc5d3e9`)
 
 **Frage:** Kandidat A hält vom Nasdaq-ETF den Anteil Trend-Drittel × min(1, 20 / s), s = Schwankung aus 20 Tagen (Regeltext: `taktik-suche-1.md`). Seine größte gemessene Schwäche: Nach kurzen Einbrüchen kommt er zu spät zurück (`a-auf-branchen.md`). Hilft eine Regel, die nach einem tiefen Einbruch früher wieder einsteigt, ohne in langen Bärenmärkten auf jede Zwischenerholung hereinzufallen?
 
