@@ -65,6 +65,13 @@ fehler "Der Bot könnte seine Grenze selbst ändern" pruefe_echt.py p_kontrolle 
 fehler "Der Bot könnte sein Programm und seine Einstellungen selbst ändern" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: könnte jemand anderes als root" \
   ' + fremd_aenderbar(BOT, pakete)' ''
 
+fehler "Er startet, obwohl im Journal noch offene Aktien-Trades stehen" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: offene Trades in AAPL_US_EQ" \
+  'm.append(f"im Journal stehen offene Trades' 'str(f"im Journal stehen offene Trades'
+fehler "Fehlen im Betrieb die Einstellungen, handelt er Aktien" lauf_echt.py p_einstellung_weg "FEHLT: grep -q strategy_mode" \
+  'app.config.load_settings = geprueft ' 'pass '
+fehler "Fehlen im Betrieb die Einstellungen, sagt es niemand" echtbot.sh p_einstellung_weg "GRUND, erwartet: ALARM: Die Einstellungen fehlen" \
+  '[ -f "$EINSTELLUNGEN" ] || echo "$OHNE_EINSTELLUNGEN"' 'true'
+
 schritt "Scharf schalten"
 fehler "Ohne Dilaras Ja" echtbot.sh p_scharf "HÄTTE SCHEITERN MÜSSEN: bot scharf 10" \
   'stop "Das schaltet den Handel' ': "Das schaltet den Handel'
@@ -72,22 +79,31 @@ fehler "Mehr als vereinbart" echtbot.sh p_scharf_worte "erwartet: Vereinbart sin
   'stop "Vereinbart sind höchstens' ': "Vereinbart sind höchstens'
 fehler "Ohne die Frage nach dem Mac" echtbot.sh p_scharf_worte "HÄTTE SCHEITERN MÜSSEN: bot scharf 10 DILARA" \
   'stop "Nie zwei Bots auf einem Konto. Ist' ': "Nie zwei Bots auf einem Konto. Ist'
+fehler "Nach dem Anhalten fragt niemand mehr nach dem Mac" echtbot.sh p_mac_wieder_an "HÄTTE SCHEITERN MÜSSEN: bot scharf 10" \
+  'rm -f "$ETC/bestaetigt"' 'true'
 fehler "Ungeklärte Stücke im Depot" echt_konto.py p_stuecke_fremd "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
   'nein.append(f"Im Depot ist ungeklärt' 'str(f"Im Depot ist ungeklärt'
 fehler "Ein anderes Programm handelt mit" echt_konto.py p_zweiter_bot "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
   'nein.append(f"Ein ANDERES Programm' 'str(f"Ein ANDERES Programm'
+fehler "Kommt das andere Programm erst nach „scharf“ dazu, sagt es niemand" echt_konto.py p_zweiter_bot "AUSGABE, erwartet: Anderes Programm am Konto: JA" \
+  'if fremd else "keins seit' 'if False else "keins seit'
 fehler "Eine Order ohne Absender zählt als die eines Menschen" echt_konto.py p_wer_war_das "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
-  'not in eigene and not von_mensch(o)]' 'not in eigene and von_mensch(o) is False]'
+  '_historie(client)[0] if str(o.get("id")) not in eigene and not von_mensch(o)]' '_historie(client)[0] if str(o.get("id")) not in eigene and von_mensch(o) is False]'
 fehler "Mehr als 10 % in der ersten Woche" echtbot.sh p_grenze "HÄTTE SCHEITERN MÜSSEN: bot grenze 11" \
   'stop "Die erste Woche gelten höchstens 10 %. Sie begann' ': "Die erste Woche gelten höchstens 10 %. Sie begann'
 fehler "Zwei Befehle zugleich" echtbot.sh p_schloss "HÄTTE SCHEITERN MÜSSEN: bot scharf" \
   'flock -n 9 || stop' 'true || stop'
 fehler "Schon in Stufe 1 wird gehandelt" echtbot.sh p_handel "FEHLT: test 2 = 0" \
-  'einstellungen false "$(cat' 'einstellungen true "$(cat'
+  'einstellungen false "$zahl"' 'einstellungen true "$zahl"'
 fehler "Ein Entschärfen im zweiten Fenster geht verloren" echtbot.sh p_entschaerfen_gilt "FEHLT: test active enabled true" \
   'gilt_noch()  { [ ! -e "$HALT" ]; }' 'gilt_noch()  { true; }'
 fehler "Nach einem neuen Einsatz gilt noch der alte Plan" echtbot.sh p_handel "VERGEBLICH GEWARTET: eval test" \
   ' && still helfer echt_status.py neu_planen' ''
+
+fehler "Ein gescheitertes „scharf“ verschweigt, dass der Bot schon gekauft hat" echtbot.sh p_scharf_gekauft "GRUND, erwartet: Dem Bot gehört noch etwas" \
+  $'  gehoert_ihm\n  stop "Nicht scharf geschaltet (Grund darüber). Es gilt' $'  stop "Nicht scharf geschaltet (Grund darüber). Es gilt'
+fehler "Ein Kauf, der noch unterwegs ist, wird beim Anhalten verschwiegen" echt_status.py p_kauf_unterwegs "AUSGABE, erwartet: SXRVd_EQ (ein Kauf ist noch unterwegs)" \
+  'if kauf and kauf.get("art") == "KAUF":' 'if False:'
 
 schritt "Neue Fassung"
 fehler "Sie lief nicht beim Übungs-Bot" echtbot.sh p_fassung "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
@@ -97,17 +113,30 @@ fehler "Sie ist nicht gemergt" echtbot.sh p_fassung "HÄTTE SCHEITERN MÜSSEN: b
 fehler "Jemand hat von Hand etwas geändert" echtbot.sh p_update_rot "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
   'stop "In $ZIEL wurden Dateien von Hand geändert' ': "In $ZIEL wurden Dateien von Hand geändert'
 fehler "Sie startet nicht, und es geht nicht zurück" echtbot.sh p_update_kaputt "erwartet: Zurückgenommen. Es läuft wieder" \
-  'still umschalten "$alt" "$alte_pakete" || stop' 'true || stop'
+  'still umschalten "$alt" "$alte_pakete" ||' 'true ||'
 fehler "Die Verbindung reißt ab, und das Skript stirbt mit" echtbot.sh p_abriss "FEHLT: test" \
   $'Sonst bliebe der Bot aus.\n  unaufhaltsam\n' $'Sonst bliebe der Bot aus.\n'
 fehler "Was im zweiten Fenster gestoppt wurde, startet im ersten wieder" echtbot.sh p_zweites_fenster "FEHLT: test active disabled" \
   'systemctl is-enabled --quiet "$DIENST" ||' 'true ||'
 
+fehler "Beim Übungs-Bot lief von Hand geänderter Code" echtbot.sh p_fassung "HÄTTE SCHEITERN MÜSSEN: bot aktualisieren" \
+  'stop "Beim Übungs-Bot wurde der Handelscode' ': "Beim Übungs-Bot wurde der Handelscode'
+fehler "Nach einem Stromausfall startet er mit halb altem, halb neuem Code" pruefe_echt.py p_strom_weg "HÄTTE SCHEITERN MÜSSEN: sudo systemctl start" \
+  'if UMBAU.exists():' 'if False:'
+fehler "Nach einem Stromausfall baut „aktualisieren“ den Ordner nicht neu auf" echtbot.sh p_strom_weg "HÄTTE KLAPPEN MÜSSEN: bot aktualisieren" \
+  'if [ -e "$UMBAU" ]; then              # Dann stimmt' 'if false; then              # Dann stimmt'
+
 schritt "Notfall und Ausgabe"
-fehler "Kein Ersatz, wenn der Bot hängt" echtbot.sh p_haengt "FEHLT: test 0 0 SXRVd_EQ 6.08 TUI1d_EQ 6.13" \
+fehler "Kein Ersatz, wenn der Bot hängt" echtbot.sh p_haengt "HÄTTE KLAPPEN MÜSSEN: bot alles_verkaufen" \
   'ergebnis=0; zeig frage_konto notverkauf || ergebnis=$?' 'ergebnis=0'
 fehler "Die Verbindung reißt im Notverkauf ab, und er stirbt mit" echtbot.sh p_abriss_ssh "MIT DER VERBINDUNG GESTORBEN, oder zu früh fertig: alles_verkaufen" \
   $'  unaufhaltsam\n  sag "NOTFALL' '  sag "NOTFALL'
+fehler "Nach einem Notverkauf ohne Journal heißt es „Erledigt“, obwohl noch Stücke daliegen" echtbot.sh p_journal_weg "HÄTTE SCHEITERN MÜSSEN: bot alles_verkaufen" \
+  'zeig frage_konto rest || ergebnis=$?' 'true'
+fehler "Ist die Grenze leer, schreibt das Skript kaputte Einstellungen" echtbot.sh p_kaputte_werte "FEHLT: sudo python3 -c import json" \
+  '[[ $zahl =~ ^[1-9][0-9]?$ ]] || zahl=10' 'true'
+fehler "Kaputte Einstellungen halten den Notverkauf auf" echt_konto.py p_kaputte_werte "HÄTTE KLAPPEN MÜSSEN: bot alles_verkaufen" \
+  'return dict(DEFAULT_SETTINGS)' 'raise'
 fehler "Zwei Notverkäufe laufen zugleich" echtbot.sh p_noch_einmal "erwartet: Ein Notverkauf läuft schon" \
   'if exec 8>"$NOTVERKAUF" && ! flock -n 8; then' 'if false; then'
 fehler "Stirbt das fragende Programm, verkauft niemand" echtbot.sh p_helfer_stirbt "Der Notverkauf ging nicht" \
@@ -116,6 +145,9 @@ fehler "Der Notverkauf verkauft auch Stücke eines Menschen" echt_status.py p_ve
   '{"liquidate_all": False}' '{"liquidate_all": True}'
 fehler "Eine Stückzahl steht im Status" echt_status.py p_stuecke_etf "GEHEIM: In dieser Ausgabe" \
   'print("Letzter Fehler:", ohne_zahlen(antwort["last_error"]))' 'print("Letzter Fehler:", antwort["last_error"])'
+# als Letztes, denn dieser Fall räumt ihn wirklich weg
+fehler "Der Bot lässt sich wegräumen, obwohl ihm noch Stücke gehören" echtbot.sh entfernen "HÄTTE SCHEITERN MÜSSEN: bot entfernen" \
+  'stop "Dem Bot gehört noch etwas in $titel' ': "Dem Bot gehört noch etwas in $titel'
 
 echo
 echo "Eingebaut: $((gefunden + ${#uebersehen[@]})), gefunden: $gefunden"
