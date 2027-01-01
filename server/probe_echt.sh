@@ -998,7 +998,7 @@ p_waechter_absicht() {  # Was jemand mit Absicht tut, löst keinen Alarm aus: sc
   mit_ntfy "2027-01-05 10:00"; starten
   es_ist "2027-01-05 10:20"; scharf_gehen; ruhe
   es_ist "2027-01-05 10:40"; zeigt "Entschärft" bot entschaerfen; ruhe
-  curl -fsS -u "echtbot:$PASSWORT" -X POST http://127.0.0.1:8011/api/kill; echo
+  curl -fsS -u "echtbot:$PASSWORT" -H "Content-Type: application/json" -d '{"liquidate_all": false}' http://127.0.0.1:8011/api/kill; echo
   zeitraffer "2027-01-05 "{10:45,12:00} "2027-01-06 12:00"
   muss test "$(handy) $(alarm_in)" = " -"
   muss status_sagt "Wächter: Kein Alarm gestellt, denn der Bot ist mit Absicht aus"
@@ -1063,7 +1063,7 @@ entfernen() {           # Dienst, Schlüssel und Ordner sind danach weg, das Jou
   muss test "$(alarm_in)" -gt 50
   zeigt "Dem Bot gehört noch etwas in SXRVd_EQ" bot entfernen
   muss test "$(handy) $(alarm_in)" = " -"
-  muss test "$(systemctl is-active tradebot-echt-waechter.timer)" = inactive
+  muss test "$(systemctl is-active tradebot-echt-waechter.timer || true)" = inactive
   muss test ! -e /etc/systemd/system/tradebot-echt-waechter.timer
   muss test ! -e /etc/systemd/system/tradebot-echt-waechter.service
   muss test ! -e /var/lib/tradebot-echt-waechter
