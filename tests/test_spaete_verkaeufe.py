@@ -235,6 +235,49 @@ def test_04_kein_kauf_nach_einem_sprung():
     print("OK 04: nach einem Sprung wird nicht gekauft, auch nicht, wenn beide Kurse zusammenpassen")
 
 
+# ================================================================ E15: dreimal abgelehnt
+def test_08_verkauf_dreimal_abgelehnt():
+    """Nach drei Ablehnungen versucht er einen Verkauf weiter, einmal in der Stunde, bis das Handelsfenster zu ist."""
+    for name, art in (("sofort abgelehnt", "post_abgelehnt"), ("angenommen und verworfen", "verworfen")):
+        w = welt(50, 20); w.b.p = {art: 1.0}
+        bis(w, "17:04")
+        zeiten = orders(w)
+        abstaende = [(b - a).total_seconds() for a, b in zip(zeiten, zeiten[1:])]
+        assert len(zeiten) == 10 and max(abstaende[:2]) < 600 and all(3600 <= x < 4300 for x in abstaende[2:]), (name, zeiten)
+        assert titel(w) == [f"VERKAUF {n.TK} klappt nicht", "heute nicht gehandelt"], (name, w.meldungen)
+        assert "einmal in der Stunde" in text(w, "klappt nicht") and "Schluss" not in text(w, "klappt nicht"), w.meldungen
+        assert f"VERKAUF {n.TK}: Trading 212 " in text(w, "nicht gehandelt"), w.meldungen
+        w.b.p = {}
+        bis(w, "09:18", MORGEN)
+        assert nahe(w, 20) and len(orders(w)) == 11, (name, orders(w))
+        sauber(w)
+    # Mittags nimmt Trading 212 wieder an
+    w = welt(50, 0); w.b.p = {"post_abgelehnt": 1.0}
+    bis(w, "12:00"); w.b.p = {}
+    bis(w, "13:10")
+    assert w.b.bot == 0 and len(orders(w)) == 3 + 3 and w.zustand["erledigt"], orders(w)
+    bis(w, "17:04", pause=300)
+    assert titel(w) == [f"VERKAUF {n.TK} klappt nicht", f"Verkauf {n.TK}"], w.meldungen
+    sauber(w)
+    # Jedes Mal wird nur die Hälfte ausgeführt: Er verkauft nie zu viel und kommt Stück für Stück ans Ziel
+    w = welt(50, 20); w.b.naechste = [[(1, 0.5, None), (20, 0, "CANCELLED")]] * 4
+    bis(w, "11:40")
+    assert nahe(w, 20) and anteil(w) > 0.195 and len(orders(w)) == 4 + 1, (orders(w), anteil(w))
+    sauber(w)
+    print("OK 08: dreimal abgelehnt -> ein Verkauf wird bis zum Ende des Handelsfensters stündlich weiter versucht")
+
+
+def test_09_kauf_dreimal_abgelehnt():
+    """Bei Käufen bleibt es bei drei Versuchen am Tag."""
+    w = welt(20, 50); w.b.p = {"post_abgelehnt": 1.0}
+    bis(w, "17:04")
+    assert len(w.b.posts) == 3 and titel(w) == [f"KAUF {n.TK} klappt nicht"] and "Für heute ist Schluss" in text(w, "klappt nicht"), (w.b.posts, w.meldungen)
+    w.b.p = {}
+    bis(w, "09:18", MORGEN)
+    assert nahe(w, 50) and len(w.b.posts) == 4
+    print("OK 09: dreimal abgelehnt -> ein Kauf wird erst morgen wieder versucht")
+
+
 # ================================================================ E16: das Programm war aus
 def aus(w, von, an, tag=HEUTE):
     """Der Strom ist weg, von dieser bis zu jener Uhrzeit. Danach läuft der Bot bis 19 Uhr."""

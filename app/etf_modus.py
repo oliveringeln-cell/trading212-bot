@@ -12,6 +12,7 @@ ABLAUF je Durchlauf der Engine (jede Minute)
   4. Im Handelsfenster (Xetra, 09:15 bis 17:00, an kurzen Tagen bis 30 Minuten vor Schluss) hoechstens EINE Order je
      Durchlauf. Verkaeufe zuerst. Gehandelt wird nur, wenn das Konto um mehr als die Schwelle der Taktik vom Ziel abweicht.
      Ist das Ziel 0, wird immer alles verkauft.
+     Ein Verkauf, der dreimal scheitert, wird bis zum Ende des Fensters stuendlich weiter versucht, ein Kauf erst am naechsten Tag.
   5. Alle Schritte erledigt: fuer heute fertig. Ist das Fenster vorbei und der Plan nicht erledigt, kommt eine Meldung.
 
 SICHERHEIT
@@ -70,6 +71,7 @@ KILL_GEDULD_S = 40              # so lange sieht er noch nach, ob Stuecke auftau
 KILL_BLICKE = 3                 # fehlt ein Titel im Depot, muss das der Kill-Switch so oft nacheinander sehen (sonst MIN_BLICKE)
 VOR_SCHLUSS_MIN = 30            # so lange vor Handelsschluss geht keine Order mehr raus
 NEUER_DATENVERSUCH_S = 600      # Kurse noch nicht da: alle 10 Minuten neu versuchen
+VERKAUF_PAUSE_S = 3600          # nach MAX_VERSUCHE Fehlschlaegen versucht der Bot einen Verkauf nur noch in diesem Abstand, einen Kauf erst morgen
 XETRA_AUF = 9 * 60              # vorher geht keine Order raus, egal was in etf_handel_von steht
 MAX_KURSSPRUNG = 0.15           # Kurs weicht mehr vom letzten Schluss ab: Datenfehler vermuten, nicht handeln
 MAX_KURSSPRUNG_YAHOO = 0.07     # dasselbe, wenn der Kurs nur von Yahoo kommt: Ein falscher machte den Kauf entsprechend zu gross
@@ -1244,14 +1246,20 @@ class EtfModus:
         logger.info("ETF-Modus: fuer heute fertig, Ziel %s", self._ziel_text())
 
     def _versuch_gescheitert(self, was: str, warum: str, settings: dict) -> None:
-        """Zaehlt Fehlversuche. Nach MAX_VERSUCHE ist fuer heute Schluss, morgen wird neu geplant."""
+        """Zaehlt Fehlversuche. Nach MAX_VERSUCHE ist bei einem Kauf fuer heute Schluss, morgen wird neu geplant. Einen Verkauf versucht der Bot
+        bis zum Ende des Handelsfensters weiter, aber nur noch einmal in der Stunde."""
         self.st["absicht"] = None
         self.st["versuche"] = int(self.st.get("versuche") or 0) + 1
         self._hindernis = f"{was}: {warum}"
         logger.warning("ETF-Modus: %s gescheitert (%s), Versuch %d von %d", was, warum, self.st["versuche"], MAX_VERSUCHE)
         if self.st["versuche"] >= MAX_VERSUCHE:
-            self.st.update(schritte=[], erledigt=True)
-            self._melden("gescheitert", f"ETF-Modus: {was} klappt nicht", f"{warum} Für heute ist Schluss, morgen neuer Versuch.", settings)
+            if was.startswith("VERKAUF"):
+                self._naechster_versuch = be.time.time() + VERKAUF_PAUSE_S
+                dann = "Bis zum Ende der Handelszeit versucht es der Bot etwa einmal in der Stunde wieder."
+            else:
+                self.st.update(schritte=[], erledigt=True)
+                dann = "Für heute ist Schluss, morgen neuer Versuch."
+            self._melden("gescheitert", f"ETF-Modus: {was} klappt nicht", f"{warum} {dann}", settings)
         self._speichern()
 
     # ------------------------------------------------------------------ Order senden

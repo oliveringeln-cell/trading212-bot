@@ -624,12 +624,13 @@ def test_20_teilausfuehrung():
     w = halten("tief"); w.b.plan = ["teil"]; w.tick(8)
     w.gleich()
     assert w.orders == [5.0, -2.5, -2.5] and not w.lose and w.zustand["erledigt"], w.orders
-    # Aber nicht endlos: Nach drei Orders ist fuer heute Schluss, mit Meldung.
+    # Aber nicht jede Minute: Nach drei Orders kommt eine Meldung, und danach geht nur noch einmal in der Stunde eine raus.
     w = halten("tief"); w.b.plan = ["teil"] * 9; w.tick(30)
     w.gleich()
-    assert w.b.nr == 1 + 3 and 0 < w.broker < 0.7 and w.zustand["erledigt"] and meldung("klappt nicht") and meldung("hat nur"), (w.orders, MELDUNGEN)
-    w.b.plan = []; w.am("2027-01-14 10:00", 5)
-    assert w.broker < 0.01, "der Rest geht am naechsten Tag"
+    assert w.b.nr == 1 + 3 and 0 < w.broker < 0.7 and not w.zustand["erledigt"] and meldung("klappt nicht") and meldung("hat nur"), (w.orders, MELDUNGEN)
+    w.b.plan = []; w.am("2027-01-13 11:30", 5)
+    w.gleich()
+    assert w.b.nr == 1 + 4 and w.broker < 0.01 and w.zustand["erledigt"], "der Rest geht noch am selben Tag"
     print("OK 20: nur zur Haelfte ausgefuehrt -> genau diese Stuecke gebucht, beim Verkauf geht der Rest am selben Tag raus")
 
 

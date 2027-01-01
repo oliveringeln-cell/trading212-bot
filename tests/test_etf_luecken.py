@@ -2898,13 +2898,13 @@ def test_183_order_wartet_ueber_nacht_und_hinkt_dann_nach():
 def test_184_nach_der_antwort_ist_es_ein_normaler_tag():
     """Dem Bot fehlen Stuecke, er fragt, und der Mensch berichtigt seine Zahl. Danach rechnet der Bot einmal neu und ist fuer heute fertig:
     Steigt der Kurs mittags um 14 %, handelt er nicht noch einmal, und abends meldet er nicht, es sei nichts passiert. Lehnt Trading 212
-    seine Order ab, versucht er es so oft wie an jedem anderen Tag, dreimal."""
+    seinen Verkauf ab, versucht er es so oft wie an jedem anderen Tag: dreimal, dann nur noch einmal in der Stunde."""
     w = gefragt(halten("mitte")); w.tick(3); w.eigene(2.0); w.tick(4)
     assert w.b.nr == 3 and vom_bot(w) == 1.67, w.orders
     Boerse.kurs = 114.0; w.am("2027-01-13 12:00", 5); w.am("2027-01-13 17:05", 2)
     assert w.b.nr == 3 and not meldung("heute nicht gehandelt"), (w.orders, MELDUNGEN)
     w = gefragt(halten("mitte")); w.tick(3); w.eigene(2.0); vorher = w.b.nr; w.b.plan = ["abgelehnt"] * 9; w.tick(12)
-    assert w.b.nr - vorher == 3 and meldung("Für heute ist Schluss"), (w.b.nr, MELDUNGEN)
+    assert w.b.nr - vorher == 3 and meldung("einmal in der Stunde"), (w.b.nr, MELDUNGEN)
     print("OK 184: nach der Antwort rechnet der Bot einmal neu, mehr nicht")
 
 
