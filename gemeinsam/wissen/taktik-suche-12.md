@@ -6,7 +6,7 @@ Stand: 2027-01-01 · Oliver · Werkzeug: `sim/suche/runde12.py` · Regeln: `such
 
 **Frage:** Kandidat A, unsere beste Taktik, kommt nach kurzen Einbrüchen zu spät zurück. Hilft eine Regel, die nach einem tiefen Einbruch früher wieder einsteigt, ohne in langen Bärenmärkten auf jede Zwischenerholung hereinzufallen?
 
-**Antwort: Nein.** Beim Nasdaq lag die ausgewählte Regel zwar vor A. In sechs von zehn Märkten war sie je Risiko aber schlechter, und über alle Märkte gesehen war ihr Einstiegssignal seit 2013 schlechter als fast alle gewürfelten. A bleibt, wie es ist. Das Siegel (die zurückgehaltenen Kurse ab 2021) bleibt zu.
+**Antwort: Nein.** Beim Nasdaq lag die ausgewählte Regel zwar vor A. In sechs von zehn Märkten war sie je Risiko aber schlechter, und im Mittel aller Märkte blieb bis 2012 bei gleicher Schwankung kein Vorsprung. Auf ihr Einstiegssignal ist kein Verlass: Bis 2012 war es besser als 98 von 100 gewürfelten, seit 2013 (nur drei Einbrüche) schlechter als 96 von 100. A bleibt, wie es ist. Das Siegel (die zurückgehaltenen Kurse ab 2021) bleibt zu.
 
 | Ø Monat / größter Rücksetzer / Calmar, in Euro, nach Kosten | 2013–2020, SXRV.DE | 1972–2020, Nachbau |
 |---|---|---|
@@ -19,10 +19,10 @@ Stand: 2027-01-01 · Oliver · Werkzeug: `sim/suche/runde12.py` · Regeln: `such
 
 **Warum nicht?**
 1. **Es klappt beim Nasdaq, aber nicht allgemein.** Der Calmar lag nur in 4 von 10 Märkten über dem von A. In Japan wäre der größte Rücksetzer von 28 auf 53 % gewachsen.
-2. **Jeder zweite Wiedereinstieg war ein Fehlstart.** In den zehn Märkten gab es 1.996. Davon brachten 914 mehr als A und 1.077 weniger. Beim Nasdaq seit 1972 stand es 94 zu 95.
+2. **Mehr Ertrag, aber auch mehr Auf und Ab.** Die 1.996 Wiedereinstiege in den zehn Märkten brachten zusammen mehr als A: 914 brachten mehr (im Mittel 1,7 Punkte), 1.077 weniger (im Mittel 1,1). Dafür schwankte das Konto stärker. Rechnet man das heraus, blieb bis 2012 nichts übrig.
 3. **Seit 2013 half mehr Halten, nicht die Ampel.** Es gab seitdem nur drei Einbrüche, alle kurz. Ohne Ampel lief es da sogar besser als mit. In langen Bärenmärkten geht genau das schief: Ohne Ampel wäre das Konto 1972–2020 zwischendurch um 57 % gefallen. Ob ein Einbruch kurz oder lang wird, weiß man erst hinterher.
 
-**Wie sicher ist das Nein?** Beim Kandidaten sicher: Er scheitert schon an den echten Kursen, bis 2012 lag er bei gleicher Schwankung nur in 4 von 10 Märkten vorn (verlangt waren 7). Für die Idee an sich gilt: Einen Vorteil von 3 bis 6 € im Monat bei 10.000 € hätten wir meist bemerkt. Eine Ampel, die die nächsten zwei Wochen nur zu einem Zehntel kennt, besteht unsere drei Bedingungen zur Ampel in 87 von 100 Fällen. Weiß sie erst zehn Tage nach dem Tief etwas, sind es nur 36, sie bringt dann aber auch nur 2 bis 4 €. So kleine Vorteile übersieht die Probe also oft. Beim Nasdaq allein bleibt ein Rest Zweifel (nächster Abschnitt).
+**Wie sicher ist das Nein?** Dass der Kandidat die vorher festgelegte Hürde verfehlt, ist sicher: Bis 2012 lag er bei gleicher Schwankung nur in 4 von 10 Märkten vorn (nicht dieselben vier wie oben, verlangt waren 7). Auch keine andere der 24 Varianten schafft es: Höchstens 6 Märkte lagen vorn, und in der zweiten Hälfte der Zeit bis 2012 waren alle 24 schlechter als A. Wie groß der Vor- oder Nachteil des Kandidaten wirklich ist, wissen wir nur grob: bis 2012 irgendwo zwischen −6 und +4 € im Monat bei 10.000 € (Jahre neu gezogen, 90 von 100 Fällen). Für die Idee an sich gilt: Einen Vorteil von 3 bis 6 € im Monat bei 10.000 € hätten wir meist bemerkt. Eine Ampel, die die nächsten zwei Wochen nur zu einem Zehntel kennt, besteht unsere drei Bedingungen zur Ampel in 87 von 100 Fällen. Weiß sie erst zehn Tage nach dem Tief etwas, sind es nur 36, sie bringt dann aber auch nur 2 bis 4 €. So kleine Vorteile übersieht die Probe also oft. Beim Nasdaq allein bleibt ein Rest Zweifel (nächster Abschnitt).
 
 **Was hieße das für 10.000 €?** Mit dem Kandidaten 119 statt 108 € im Monat (2013–2020) und 92 statt 83 € (1972–2020). Mit etwa halbem Einsatz bleiben davon rund 4 €: 60 statt 56 € (2013–2020), beides bei 8 % größtem Rücksetzer.
 
@@ -30,7 +30,7 @@ Stand: 2027-01-01 · Oliver · Werkzeug: `sim/suche/runde12.py` · Regeln: `such
 
 ## Beim Nasdaq war der Kandidat doch besser. Warum nehmen wir ihn nicht?
 
-**Weil der Zufall dort oft genauso gut aussieht.** Wir haben die ganze Suche 2.000-mal mit gewürfelten Ampeln wiederholt (in den Tabellen „Würfel-Ampel“). Eine gewürfelte Ampel kann nichts wissen. Im Einbruch hält sie aber ungefähr so viel wie die echte, nur zu anderen Zeiten. In 52 % dieser Suchen schaffte die ausgewählte Variante beim Nasdaq alles, was wir dort verlangen (Bedingung 4 und 5 unten), in 84 % mindestens eine der 24. Mit genau der Variante des Kandidaten sieht es so aus:
+**Weil dort auch ein gewürfeltes Signal oft besser als A aussieht.** Wir haben die ganze Suche 2.000-mal mit gewürfelten Ampeln wiederholt (in den Tabellen „Würfel-Ampel“). Eine gewürfelte Ampel kann nichts wissen. Im Einbruch hält sie aber ungefähr so viel wie die echte, nur zu anderen Zeiten. In 52 % dieser Suchen schaffte die ausgewählte Variante beim Nasdaq alles, was wir dort verlangen (Bedingung 4 und 5 unten), in 84 % mindestens eine der 24. Mit der Variante des Kandidaten schaffen es 13 %. So weit vorn wie er lagen aber nur wenige (letzte Zeilen der Tabelle):
 
 | So viele Würfel-Ampeln hätten mit dieser Variante einen höheren Calmar als A | Anteil |
 |---|---|
@@ -63,7 +63,7 @@ Stand: 2027-01-01 · Oliver · Werkzeug: `sim/suche/runde12.py` · Regeln: `such
 | Nasdaq in Euro 1972–2020 | 189 | 94 | 95 |
 | zehn Märkte zusammen, bis 2020 | 1.996 | 914 | 1.077 |
 
-**Ein Rest Zweifel bleibt.** Beim ETF und in der langen Zeit zugleich so weit vorn wie der Kandidat waren nur 0,5 % der gewürfelten Ampeln. Rechnet man ein, dass wir 24 Varianten probiert haben, sind es 10 %. Das ist auffällig, aber kein Beleg: Wir sehen es erst im Nachhinein und nur in einem von zehn Märkten. Ein kleiner echter Vorteil beim Nasdaq ist damit nicht ausgeschlossen. Mit diesen Kursen lässt er sich nicht belegen.
+**Ein Rest Zweifel bleibt.** Beim ETF und in der langen Zeit zugleich so weit vorn wie der Kandidat waren nur 0,5 bis 3 % der gewürfelten Ampeln, je nach ihrer Bauart. Rechnet man ein, dass wir 24 Varianten probiert haben, sind es 10 bis 16 %. In der Tabelle oben stehen die niedrigen Werte, warum sie eher zu niedrig sind, steht unter „Grenzen“. Das ist auffällig, aber kein Beleg: Wir sehen es erst im Nachhinein und nur in einem von zehn Märkten. Ein kleiner echter Vorteil beim Nasdaq ist damit nicht ausgeschlossen. Mit diesen Kursen lässt er sich nicht belegen.
 
 ## Drei weitere Fragen in Alltagssprache
 
@@ -101,8 +101,8 @@ Wer mehr hält, bekommt in steigenden Märkten fast immer mehr Rendite, aber auc
 | So viele gewürfelte waren mindestens so gut wie die echte | 1,8 % | 96 % |
 
 - **Je mehr im Einbruch gehalten wurde, desto schlechter lief es bis 2012 und desto besser seit 2013.** Das liegt an den Einbrüchen: Bis 2012 waren lange dabei, seitdem nur kurze.
-- **Die Ampel macht beides kleiner.** Bis 2012 holte sie gerade wieder herein, was das Mehr an Halten kostete. Seit 2013 nahm sie den größten Teil des Gewinns wieder weg, 96 % der gewürfelten waren da besser.
-- **Auch für sich allein weiß keine der drei Ampeln verlässlich etwas.** Keine war in beiden Zeiträumen besser als gewürfelt. *Zufall* = so viele gewürfelte Ampeln zeigten mindestens so einen großen Unterschied:
+- **Die Ampel macht beides kleiner.** Bis 2012 holte sie gerade wieder herein, was das Mehr an Halten kostete, und war damit besser als 98 % der gewürfelten. Seit 2013 nahm sie den größten Teil des Gewinns wieder weg, 96 % der gewürfelten waren da besser.
+- **Auch für sich allein weiß keine der drei Ampeln verlässlich etwas.** Keine war nach diesem Maß in beiden Zeiträumen besser als gewürfelt. *Zufall* = so viele gewürfelte Ampeln zeigten mindestens so einen großen Unterschied:
 
 | Der Markt stieg am Tag nach Grün mehr als am Tag nach Rot, Punkte im Jahr | bis 2012 | Würfel-Ampel | Zufall | 2013–2020 | Würfel-Ampel | Zufall |
 |---|---|---|---|---|---|---|
@@ -125,12 +125,12 @@ Wir zählen **29 unabhängige Einbrüche, 26 bis 2012 und 3 danach**. In 22 davo
 | 2011-08 bis 2012-09 | +0,1 | +9,4 |
 | 2015-08 bis 2016-10 | −0,6 | +8,9 |
 | 2018-12 bis 2019-04 | +3,7 | +7,2 |
-| 2020-03 bis 2020-12 | +2,5 | +7,7 |
+| 2020-02 bis 2020-12 | +2,5 | +7,7 |
 | davon Februar bis Juni 2020 | +2,5 | +2,8 |
 
 ## Bedingungen, vorab festgelegt
 
-*Gates* = die sechs Mindestanforderungen aus `suchregeln.md`. *Nachbarn* = dieselbe Regel, eine Zahl einen Schritt anders. *Probe 1* = So oft war eine ganze Suche mit gewürfelten Ampeln mindestens so gut. *Probe 2* = So oft lag dort der Gewählte mindestens so weit vor der mittleren gewürfelten Ampel, im schlechteren der zwei Zeiträume. Die Bedingungen 1 bis 3 fragen, ob die Ampel etwas weiß, 4 und 5, ob es sich beim Nasdaq lohnt.
+*Gates* = die sechs Mindestanforderungen aus `suchregeln.md`. *Nachbarn* = dieselbe Regel, eine Zahl einen Schritt anders. *Probe 1* = So oft war eine ganze Suche mit gewürfelten Ampeln mindestens so gut. *Probe 2* = Die echte Ampel soll in beiden Zeiträumen besser sein als eine mittlere gewürfelte. Gezählt wird, wie viele gewürfelte Suchen das mindestens so gut schaffen. Die Bedingungen 1 bis 3 fragen, ob die Ampel etwas weiß, 4 und 5, ob es sich beim Nasdaq lohnt.
 
 | Vorab verlangt | Ergebnis | erfüllt |
 |---|---|---|
@@ -141,7 +141,7 @@ Wir zählen **29 unabhängige Einbrüche, 26 bis 2012 und 3 danach**. In 22 davo
 | 4. alle sechs Gates 2013–2020 | Calmar 0,961, bei doppelten Kosten 0,923 (Halten 0,835), Rücksetzer −15,8 %, schwächster Nachbar bei 80 % | ja |
 | 5. höherer Calmar als A, auch bei doppelten Kosten | ETF 0,961 gegen 0,883, bei doppelten Kosten 0,923 gegen 0,846. 1972–2020 0,400 gegen 0,338, bei doppelten Kosten 0,350 gegen 0,294. ETF, wenn von Februar bis Juni 2020 A gilt: 0,971 | ja |
 
-**Nach der Anmeldung heißt das Nein,** denn 1 bis 3 sind nicht erfüllt. Dass er 4 und 5 erfüllt, beweist wenig: In 52 % der gewürfelten Suchen schafft der dort Gewählte das auch.
+**Nach der Anmeldung heißt das Nein,** denn 1 bis 3 sind nicht erfüllt. Dass er 4 und 5 erfüllt, beweist wenig: In 52 % der gewürfelten Suchen schafft der dort Gewählte das auch, mit der Variante des Kandidaten in 13 %. Die 100 % bei Probe 2 klingen schlimmer, als sie sind: Auf die Größe des Eingriffs umgerechnet sind es 92 %. Klar verfehlt bleibt sie.
 
 | 2013–2020, SXRV.DE | Kandidat | ohne Ampel | A | Halten |
 |---|---|---|---|---|
@@ -158,7 +158,8 @@ Wir zählen **29 unabhängige Einbrüche, 26 bis 2012 und 3 danach**. In 22 davo
 | Ø Monat bei gleichem größten Rücksetzer (−8,1 %) | 0,60 % | 0,61 % | 0,56 % | 0,31 % |
 | US-Gesamtmarkt 1927–2020: Calmar ohne / mit Zins auf freies Geld | 0,26 / 0,32 | 0,12 / 0,13 | 0,25 / 0,28 |  |
 
-- **Startmonate** sind keine 85 einzelnen Belege: In allen stecken dieselben Einbrüche von 2018/19 und 2020.
+- **Startmonate:** Start Januar 2011 bis Januar 2018, Ende immer Dezember 2020. Sie sind keine 85 einzelnen Belege: In allen stecken dieselben Einbrüche von 2018/19 und 2020.
+- **Halten bei gleichem Rücksetzer:** einmal 7,8 % gekauft und nie nachgestellt. Stellt man den Anteil laufend nach wie bei A, sind es 0,50 statt 0,31 %.
 - **Nachbarn** sind beim Kandidaten 15: die acht von A und sieben der neuen Regel.
 
 ## Die zehn Märkte
@@ -204,7 +205,7 @@ Je Feld: Vorsprung vor A bis 2012 / 2013–2020 in Punkten im Monat · Calmar 20
 | ohne Ampel, ab 15 % | −0,042 / +0,080 · 0,91 / 0,20 | −0,153 / +0,149 · 0,87 / 0,14 |  | −0,162 / +0,177 · 0,97 / 0,18 |
 | ohne Ampel, ab 20 % | −0,036 / +0,081 · 0,93 / 0,19 | −0,138 / +0,153 · 0,96 / 0,13 |  |  |
 
-- **Bis 2012 lag keine vorn.** Der beste gemittelte Wert war −0,004. Für diesen Fall stand vorher fest: Dann ist die beste der Kandidat. Mit dem 20-Tage-Schnitt und einem Drittel ist die Regel praktisch gleich gut wie A.
+- **Bis 2012 lag keine nennenswert vorn.** Drei lagen einzeln hauchdünn über null (höchstens +0,002), mit den Nachbarn gemittelt keine (beste −0,004). Für diesen Fall stand vorher fest: Dann ist die beste der Kandidat. Mit dem 20-Tage-Schnitt und einem Drittel ist die Regel praktisch gleich gut wie A.
 - **Offene Spur: keine.** So hieße eine andere Variante, die alles erfüllt. Bedingung 4 und 5 erfüllen acht der 24, die Bedingungen 1 bis 3 zusammen keine.
 - **Die dritte Ampel („8 % über dem Tief“) fällt auf, nützt aber nichts.** Ihre acht Fassungen bestehen als einzige Probe 2, waren also in beiden Zeiträumen besser als ihre gewürfelten Gegenstücke. Dass acht oder mehr das schaffen, kommt bei gewürfelten Suchen in 8 % der Fälle vor. Ein Grund: Sie war bis 2012 seltener grün als gewürfelt (59 gegen 62 % der Tage in der Phase) und seit 2013 öfter (71 gegen 60 %), und genau so herum half es. Besser als A war sie trotzdem nicht. Bis 2012 lagen alle acht dahinter (0,02 bis 0,10 Punkte im Monat), und 1972–2020 wäre das Konto zwischendurch um 43 bis 65 % gefallen.
 
@@ -219,7 +220,7 @@ Je Feld: Vorsprung vor A bis 2012 / 2013–2020 in Punkten im Monat · Calmar 20
 
 - **Reihenfolge:** angemeldet, bevor eine echte Variante gerechnet wurde (Commit `dc5d3e9`), Kandidat festgehalten vor „Prüfen“ (`c98376f`). Der volle Wortlaut steht dort in dieser Datei. Erst nach den Ergebnissen kamen dazu: der Vergleich „ohne Ampel“ mit Bremse (angemeldet waren nur Fassungen ohne Bremse), die Kennzahlen je Markt, die einzelnen Wiedereinstiege und die Tabelle mit den gewürfelten Ampeln beim Nasdaq. Am Urteil ändern sie nichts.
 - **Erholungs-Phase:** An mindestens einem der letzten 60 Handelstage lag der Schluss mindestens 10, 15 oder 20 % unter dem höchsten Schluss aus 250 Handelstagen.
-- **Drei Ampeln.** Grün heißt: Schluss über dem Durchschnitt der letzten 20 Tage. Oder: Zuletzt kam ein 20-Tage-Hoch, nicht ein 20-Tage-Tief. Oder: Schluss mindestens 8 % über dem tiefsten Schluss seit dem 250-Tage-Hoch.
+- **Drei Ampeln.** Grün heißt: Schluss über dem Durchschnitt der letzten 20 Tage. Oder: Zuletzt kam ein 20-Tage-Hoch, nicht ein 20-Tage-Tief. Oder: Schluss mindestens 8 % über dem tiefsten Schluss seit dem Tag mit dem höchsten Schluss der letzten 250 Tage.
 - **24 Varianten:** Gilt die Phase und steht die Ampel auf Grün, hält die Taktik mindestens einen festen Anteil, sonst ist sie genau A. 18 ohne Bremse (drei Ampeln, Tiefe 10, 15, 20 %, mindestens ein oder zwei Drittel), 6 mit Bremse (drei Ampeln, Tiefe 15 %, mindestens zwei oder drei Drittel, mal min(1, 20 / s), s = Schwankung aus 20 Tagen). „Drei Drittel mit Bremse“ heißt also: so viel, wie die Bremse erlaubt.
 - **Handel wie bei A:** Signal vom Schluss, Handel zur nächsten Eröffnung (in den zehn Märkten zum nächsten Schluss, wo es keine Eröffnung gibt), Schwelle 10 Punkte, 0,1 % je Rundreise, kein Zins auf freies Geld, nie über 100 %.
 - **Auswahl bis 2012** nach dem Vorsprung, gemittelt über US-Gesamtmarkt (ab 1927), S&P 500, Nasdaq, DAX, FTSE, CAC, SMI, AEX, Nikkei und Hang Seng (je eine Stimme) und zehn US-Branchen (zusammen eine). Kandidat ist unter allen Varianten mit mindestens 70 % des besten Werts die mit dem kleinsten Eingriff. Liegt keine über null, ist es die beste.
@@ -239,7 +240,7 @@ Je Feld: Vorsprung vor A bis 2012 / 2013–2020 in Punkten im Monat · Calmar 20
 | weiß 10 %, erst zehn Tage nach dem Tief | +0,019 / +0,041 | 81 % | 96 % | 43 % | 57 % | 36 % | 59 % | 23 % |
 | weiß 20 %, erst zehn Tage nach dem Tief | +0,029 / +0,048 | 97 % | alle | 73 % | 81 % | 69 % | 67 % | 50 % |
 
-- **Mehr ist nicht zu holen:** Selbst eine Ampel, die zwei Wochen in die Zukunft sieht, bringt bei gleicher Schwankung nur rund 9 € im Monat bei 10.000 €, mit dem größten Eingriff rund 20 €.
+- **Was mit Vorwissen drin wäre:** Stünde heute schon fest, wie die Ampel in zehn Handelstagen steht, brächte das bei gleicher Schwankung rund 20 € im Monat bei 10.000 €, mit dem größten Eingriff rund 32 €. Das kann keine echte Ampel. Die erfundenen Ampeln in der Tabelle tragen zusätzlich das Gefälle der gewürfelten Kurse und wissen deshalb etwas weniger, als ihr Name sagt. Ohne das Gefälle brächte volles Wissen mit derselben Variante +0,199 / +0,198 statt +0,094 / +0,088. Die Probe bleibt so empfindlich wie behauptet: Mit 10 % Vorwissen bestehen dann 89 statt 87 von 100.
 - **Fehlalarm:** Die 24 echten Regeln liefen auch auf 600 ganz neu gewürfelten Märkten. In den Stücken von 1 Woche gibt es nichts zu finden. In denen von 4 Wochen stecken kurze Erholungen aus den echten Kursen noch drin. Die drei Bedingungen zur Ampel zusammen schaffen in beiden nur 1,3 %:
 
 | Zufallsmärkte, in denen es nichts zu finden gibt | Zahl | 1 breit | Probe 1 | Probe 2 | 3 kein Einbruch trägt es allein | 1 bis 3 zusammen |
@@ -249,12 +250,13 @@ Je Feld: Vorsprung vor A bis 2012 / 2013–2020 in Punkten im Monat · Calmar 20
 
 - **Dreimal geändert, vor der Anmeldung und nur nach den erfundenen Ampeln:** Zuerst sollte einfach der höchste Wert gewinnen. Dann fiel sogar die Ampel mit vollem Wissen durch. Probe 2 zählte zuerst den rohen Vorsprung, und Bedingung 3 verlangte nach 2013 nur „über null“. Das schaffte dort fast jede gewürfelte Ampel.
 - **Siegel:** wäre nur bei allen fünf Bedingungen aufgegangen, und nur nach einer eigenen Entscheidung des Auftraggebers.
-- **Nachgerechnet** mit einem zweiten, einfachen Programm ohne `sim/suche`: A, alle 24 Varianten und der Kandidat ohne Ampel stimmen beim ETF und 1972–2020 bis auf die letzte Stelle, der Vorsprung in den zehn Märkten für alle 24 ebenso (`trading212-daten/forschung/suche-12/` auf Olivers PC). Der ETF kam dabei direkt aus den Rohdaten, die anderen Kursreihen fertig aus `sim/suche`. Nicht nachgebaut sind die gewürfelten Ampeln. Das Nein hängt nicht an ihnen, denn Bedingung 1 scheitert schon an den echten Kursen.
+- **Nachgerechnet** mit einem zweiten, einfachen Programm ohne `sim/suche`: A, alle 24 Varianten und der Kandidat ohne Ampel stimmen beim ETF und 1972–2020 bis auf die letzte Stelle, der Vorsprung in den zehn Märkten für alle 24 ebenso (`trading212-daten/forschung/suche-12/` auf Olivers PC). Der ETF kam dabei direkt aus den Rohdaten, die anderen Kursreihen fertig aus `sim/suche`. Das Nein hängt nicht an den gewürfelten Ampeln, denn Bedingung 1 scheitert schon an den echten Kursen.
+- **Unabhängig geprüft** am 2027-01-01 von einem anderen Agenten mit eigenem Programm, nur aus den Rohkursen: alle Tabellen mit echten Kursen gleich. Die gewürfelten Ampeln hat er in zwei anderen Bauarten nachgebaut, gleiches Bild: bis 2012 waren 1,0 und 0,7 % mindestens so gut wie die echte (hier 1,8 %), seit 2013 96 und 85 % (hier 96 %). Auch ganz ohne Kosten und mit Kauf zum selben Schluss schafft keine der 24 Bedingung 1.
 
 **Grenzen**
 - **Wenige Fälle.** 29 unabhängige Einbrüche sind wenig, und seit 2013 war kein langer dabei.
 - **Keine unberührten Kurse.** Die Idee stammt aus dem US-Gesamtmarkt seit 1980, und schnelle Erholungen wie 2009, Anfang 2019 und 2020 kennt jeder, der solche Regeln vorschlägt. Das hätte ein Ja geschwächt. Ein Nein schwächt es nicht.
-- **Die gewürfelten Ampeln halten nicht genau gleich viel** (nachträglich gemessen). Mit der Regel des Kandidaten war ihr Mehr gegen A bis 2012 rund 10 % größer als bei der echten und seit 2013 rund 8 % kleiner. Bei der dritten Ampel sind es bis 25 % mehr und bis 22 % weniger. Beides begünstigt die echten Ampeln, das Nein wird dadurch also eher sicherer. In der Anmeldung stand es für die dritte Ampel versehentlich andersherum.
+- **Die gewürfelten Ampeln halten nicht genau gleich viel** (nachträglich gemessen). Mit der Regel des Kandidaten war ihr Mehr gegen A bis 2012 rund 10 % größer als bei der echten und seit 2013 rund 8 % kleiner. Bei der dritten Ampel sind es bis 24 % mehr und bis rund 30 % weniger. Beides begünstigt die echten Ampeln, das Nein wird dadurch also eher sicherer. In der Anmeldung stand es für die dritte Ampel versehentlich andersherum. Beim ETF war ihr Mehr seit 2013 sogar ein Viertel kleiner, und im Mittel der Märkte steigen sie rund 15 % seltener ein. Die 0,5 % im Nasdaq-Abschnitt sind deshalb zu niedrig. Mit genau gleich viel Zeit im Markt sind es rund 3 %.
 - **Kosten in der Panik:** Auch im März 2020 sind 0,1 % je Rundreise gerechnet. In Wirklichkeit ist der Abstand zwischen Kauf- und Verkaufskurs an solchen Tagen größer. Das träfe den Kandidaten mehr als A.
 - **Steuern** sind wie in allen Suchen nicht gerechnet.
 

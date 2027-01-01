@@ -86,6 +86,7 @@ def _einbrueche(L: dict, D: dict) -> list[str]:
     for x in (a, b):
         x[n - 2] += x[n - 1] if D["einbrueche"][n - 2][1] > D["einbrueche"][n - 1][0] else 0
     zeilen = [[f"{von[:7]} bis {bis[:7]}", z(a[i], 1, True), z(b[i], 1, True)] for i, (von, bis) in enumerate(D["einbrueche"][:-1]) if von.startswith(GROSS)]
+    zeilen = [[x[0].replace("2020-03 bis", "2020-02 bis"), *x[1:]] for x in zeilen]                # der letzte Einbruch beginnt im März, der Februar zählt hier aber schon mit
     zeilen.append(["davon Februar bis Juni 2020", z(a[n - 1], 1, True), z(b[n - 1], 1, True)])
     return tabelle(["Einbruch (mehr als ein Drittel der Märkte in der Phase)", "Kandidat", "ohne Ampel"], zeilen)
 
