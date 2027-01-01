@@ -311,8 +311,9 @@ schluessel() {
     done
   done
   helfer echt_konto.py schluessel <<<"$angaben" || stop "Damit kommt der Bot nicht an das echte Konto (Grund darüber). Nichts eingetragen."
+  # Der alte wird überschrieben, eine Kopie wäre nur ein Risiko. Fällt zwischen den beiden Befehlen der Strom aus, bleibt eine: entfernen löscht auch sie
   install -m 600 -o root -g root /dev/stdin "$SCHLUESSEL.neu" <<<"$angaben"
-  mv "$SCHLUESSEL.neu" "$SCHLUESSEL"    # der alte wird überschrieben, eine Kopie wäre nur ein Risiko
+  mv "$SCHLUESSEL.neu" "$SCHLUESSEL"
   if sudo -u "$UEBUNG_BENUTZER" cat "$SCHLUESSEL" >/dev/null 2>&1; then
     rm -f "$SCHLUESSEL"; stop "Der Benutzer $UEBUNG_BENUTZER konnte den Schlüssel lesen. Er ist wieder gelöscht. Bitte die Rechte von $ETC ansehen."
   fi
@@ -532,7 +533,7 @@ aktualisieren() {
 entfernen() {
   [ -d "$ZIEL" ] || stop "Der echte Bot ist nicht eingerichtet."
   stoppen
-  rm -f "/etc/systemd/system/$DIENST.service" "$KURZ" "$SCHLUESSEL"
+  rm -f "/etc/systemd/system/$DIENST.service" "$KURZ" "$SCHLUESSEL" "$SCHLUESSEL.neu"
   systemctl daemon-reload
   local weg
   weg=$(in_den_korb bot)
