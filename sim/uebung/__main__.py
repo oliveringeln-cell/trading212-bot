@@ -101,9 +101,11 @@ def messlatte(daten: dict, tage: list[dict], orders: list[dict], falsch_gebucht:
                    + (f", verschieden: {', '.join(anders[:25])}" if anders else ""), ()))
 
     kosten, zur_eroeffnung = rundreise("kosten_bp"), rundreise("zur_eroeffnung_bp")
+    teuer = (kosten or 0) > KOSTEN_BP          # Sind es erst wenige Orders, reicht dafür eine einzige schlecht geschätzte. Dann ist es noch offen
     punkt("Kosten", "zu wenige Orders gemessen" if kosten is None else f"{kosten:.1f} Basispunkte je Rundreise gegenüber dem Kurs im Moment der Order "
           f"(höchstens {KOSTEN_BP}), schlechteste Order {max(werte('kosten_bp')):.1f}. Gegenüber dem Eröffnungskurs: "
-          + ("–" if zur_eroeffnung is None else f"{zur_eroeffnung:.1f}"), ["zu teuer"] if (kosten or 0) > KOSTEN_BP else (), offen=kosten is None)
+          + ("–" if zur_eroeffnung is None else f"{zur_eroeffnung:.1f}"), ["zu teuer"] if teuer and len(orders) >= ORDERS else (),
+          offen=kosten is None or teuer)
     uhr = [o["zeit"].time() for o in orders if o["anlass"] == "Ziel"]
     punkte.append(("Tempo", "nur berichtet", f"Order bis Ausführung: {sekunden('sekunden_bis_ausgefuehrt')}. Ausführung bis Meldung des Bots: "
                    + sekunden("sekunden_bis_gemeldet")

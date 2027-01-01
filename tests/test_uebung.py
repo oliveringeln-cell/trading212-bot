@@ -454,6 +454,9 @@ def test_kontowert():
 
 def test_rest():
     nur(lauf(spread=6.0), "Kosten", "verletzt", "zu teuer")
+    assert "| Genug Orders | erfüllt | 8 ausgeführt" in nur(lauf(spread=6.0, wechsel=[1, 3]), "Kosten", "verletzt", "zu teuer nach acht Orders")
+    wenig = zeugnis(mit_meldung(lauf(spread=6.0, wechsel=[1, 3], mensch=None), MENSCH, time(11, 2), f"unbekannte Stücke {T}"))[1]
+    assert {p: e for p, e in wenig.items() if e != "erfüllt"} == {"Genug Orders": "noch offen", "Kosten": "noch offen"}, "Nach sieben Orders ist es zu früh"
     # Hier kauft der Mensch eigene Stücke, statt die des Bots zu verkaufen. Der meldet es, handelt danach aber nicht noch einmal
     nur(mit_meldung(lauf(wechsel=[1, 3], mensch=None), MENSCH, time(11, 2), f"unbekannte Stücke {T}"), "Genug Orders", "noch offen", "nur 7 Orders")
     nur(kaputt(lambda l: l["stoerungen"].insert(1, f"{TAGE[2]};server;ja")), "Dauer", "noch offen", "erst 18 Tage, 16 davon auf dem Server", bis=TAGE[17])
