@@ -5,9 +5,12 @@ Start (aus dem Projektordner):
     python tests/alle.py swing etf       nur Dateien, deren Name eines der Woerter enthaelt
     python tests/alle.py --prozesse 3    nie mehr als drei Prozesse zugleich (sonst bis zu 8 Dateien). Dauerhaft fuer einen Rechner: Umgebungsvariable
                                          TEST_PROZESSE=3. Jede Datei hat dann 90 statt 30 Minuten Zeit, etwa fuer die Sparkerne eines Macs
+    python tests/alle.py --seit COMMIT   laesst die Tests der Taktik-Suche weg, wenn sich seit diesem Commit nichts geaendert hat, wovon sie
+                                         abhaengen. Alle anderen laufen immer
 
 Am Ende steht, was rot ist, mit den letzten Zeilen der Ausgabe. Rueckgabewert 0 = alles gruen, sonst die Zahl der roten Dateien.
-Dasselbe laeuft auf GitHub bei jedem Pull Request (.github/workflows/tests.yml), dort unter Linux mit den Versionen des Servers.
+Dasselbe laeuft auf GitHub bei jedem Pull Request, der mehr als Texte aendert (.github/workflows/tests.yml), dort unter Linux mit den
+Versionen des Servers.
 """
 import os
 import pathlib
@@ -21,6 +24,9 @@ WURZEL = pathlib.Path(__file__).resolve().parents[1]
 ALLEIN = ("test_marktdaten_prozess.py",)        # misst Zeiten, darf nicht unter Last laufen
 MEHRERE = ("test_zufall.py",)                   # startet selbst mehrere Prozesse, laeuft bei einer festen Grenze deshalb auch allein
 MINUTEN, MINUTEN_MIT_GRENZE = 30, 90            # laenger darf keine Datei brauchen
+# Die Tests der Taktik-Suche brauchen ein Drittel der Rechenzeit und haengen nur an diesen Dateien. test_alle.py prueft, dass hier keine fehlt.
+SUCHE, SUCHE_BRAUCHT = "test_suche", ("sim/suche/", "sim/kerzen/", "sim/marketdata.py", "sim/__init__.py", "tests/test_suche", "tests/alle.py",
+                                      "requirements.txt", ".github/workflows/tests.yml", "gemeinsam/wissen/suchprotokoll.csv")
 
 
 def lauf(datei: pathlib.Path, grenze: int = 0) -> tuple[str, bool, float, str]:
@@ -52,9 +58,21 @@ def aufruf(argv: list[str], umgebung) -> tuple[list[str], int]:
     return woerter, int(grenze or 0)
 
 
+def suche_betroffen(seit: str) -> bool:
+    """Hat sich seit diesem Commit etwas geaendert, wovon die Tests der Taktik-Suche abhaengen? Im Zweifel ja."""
+    r = subprocess.run(["git", "diff", "--name-only", seit, "HEAD", "--"], cwd=WURZEL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.returncode != 0 or any(zeile.startswith(SUCHE_BRAUCHT) for zeile in r.stdout.splitlines())
+
+
 def main() -> int:
-    woerter, grenze = aufruf(sys.argv[1:], os.environ)
+    zeile = sys.argv[1:]
+    seit = zeile.pop(zeile.index("--seit") + 1) if "--seit" in zeile[:-1] else ""
+    woerter, grenze = aufruf([w for w in zeile if w != "--seit"], os.environ)
     dateien = [d for d in sorted((WURZEL / "tests").glob("test_*.py")) if not woerter or any(w in d.name for w in woerter)]
+    if seit and not suche_betroffen(seit):
+        weg = [d for d in dateien if d.name.startswith(SUCHE)]
+        dateien = [d for d in dateien if d not in weg]
+        print(f"Ausgelassen: {len(weg)} Dateien der Taktik-Suche, seit {seit[:7]} hat sich dort nichts geaendert", flush=True)
     if not dateien:
         print(f"Keine Testdatei passt zu: {' '.join(woerter)}")
         return 1

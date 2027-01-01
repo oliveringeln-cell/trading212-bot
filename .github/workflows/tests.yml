@@ -1,12 +1,18 @@
-# Laesst bei jedem Pull Request und jedem Merge nach main alle Tests laufen. Umgebung wie auf dem Server: Ubuntu 24.04,
+# Laesst bei jedem Pull Request und jedem Merge nach main die Tests laufen. Um Rechenzeit zu sparen: Hat sich nur Text geaendert, laeuft
+# nichts, und die Tests der Taktik-Suche laufen nur, wenn sich dort etwas geaendert hat. Am Sonntag frueh und auf Knopfdruck laufen alle.
+# Umgebung wie auf dem Server: Ubuntu 24.04,
 # Python 3.12, Pakete nach requirements.txt. Vier davon sind dort nicht festgelegt (pydantic, pydantic-settings, yfinance, tzdata),
 # die koennen hier neuer sein als auf dem Server. Kein Schluessel, kein Konto, kein Zugriff auf den Server.
 name: Tests
 
 on:
   pull_request:
+    paths: ["**", "!gemeinsam/**", "!claude/**", "!.claude/**", "!**.md", "gemeinsam/wissen/suchprotokoll.csv"]
   push:
     branches: [main]
+    paths: ["**", "!gemeinsam/**", "!claude/**", "!.claude/**", "!**.md", "gemeinsam/wissen/suchprotokoll.csv"]
+  schedule:
+    - cron: "23 3 * * 0"
   workflow_dispatch:
 
 permissions:
@@ -28,4 +34,9 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python tests/alle.py
+      - name: Tests
+        env:
+          VORHER: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$VORHER" ] && git fetch --quiet --depth=1 origin "$VORHER"; then python tests/alle.py --seit "$VORHER"
+          else python tests/alle.py; fi

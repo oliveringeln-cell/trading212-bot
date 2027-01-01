@@ -96,7 +96,7 @@ Nur im Dashboard, ohne Meldung: **„Tagesdaten veraltet“** heißt, Yahoo lief
 
 ## Bevor ein neuer Bot-Stand läuft
 Für Übungskonto und Server, vor jedem Neustart mit neuem Code:
-1. Alle Tests in `tests/` grün, mindestens `test_engine_paths.py` und `test_swing.py`.
+1. Alle Tests in `tests/` grün, mindestens `test_engine_paths.py` und `test_swing.py`. Auf GitHub laufen sie bei jedem Pull Request und jedem Merge von selbst. Ausnahmen, um Rechenzeit zu sparen: Haben sich nur Texte geändert, läuft nichts, und die Tests der Taktik-Suche laufen nur, wenn sich dort etwas geändert hat. Jeden Sonntag früh laufen alle. Grund: Ist das Repo privat, sind im Monat nur 2.000 Minuten frei, und am 2026-12-30 waren es an einem Tag 1.100.
 2. **Generalprobe:** `python -m sim.generalprobe --stand <Commit> --plan kurz`. Dauert rund 55 Minuten, braucht kein Konto und muss mit „Alles in Ordnung“ enden. Anleitung: `generalprobe.md`.
 3. Nach Änderungen am ETF-Modus dazu die Störungsläufe aus `replay.md` (rund 35 Minuten).
 
