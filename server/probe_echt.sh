@@ -764,6 +764,9 @@ p_fassung() {           # Welche Fassung darf ins echte Konto? Dazu: GitHub weg,
   als tradebot mkdir -p "$dort/bin"; printf '#!/bin/sh\necho idna==3.7\n' | als tradebot tee "$dort/bin/python" >/dev/null; als tradebot chmod +x "$dort/bin/python"
   darf_nicht "ließen sich nicht holen" bot aktualisieren "$PAKET"
   als tradebot rm -r "$dort"
+  echo "# von Hand" | als tradebot tee -a $UEBUNG/app/main.py >/dev/null
+  darf_nicht "Beim Übungs-Bot wurde der Handelscode von Hand geändert" bot aktualisieren "$GUT"
+  als tradebot git -C $UEBUNG checkout --quiet -- app/main.py
   sudo mv /opt/probe/github.git /opt/probe/weg
   darf_nicht "GitHub nicht erreichbar" bot aktualisieren "$GUT"
   sudo mv /opt/probe/weg /opt/probe/github.git
@@ -910,6 +913,17 @@ entfernen() {           # Dienst, Schlüssel und Ordner sind danach weg, das Jou
   zeigt "Eingerichtet in" bot einrichten "$GUT"
   muss sudo test ! -e $ZIEL/data/journal.db                  # fängt bei null an
   darf_nicht "Zugangsdaten fehlen" bot starten
+}
+
+p_verlauf_bleibt() {     # Räumt git beim Übungs-Bot auf, müssen die Tage weiter zählen, auch wenn dieselbe Fassung dort seit Wochen liegt
+  local log klon vorher
+  log=$(als tradebot git -C $UEBUNG rev-parse --path-format=absolute --git-path logs/HEAD); klon=$(als tradebot git -C $UEBUNG rev-parse --path-format=absolute --git-common-dir)
+  als tradebot cp "$log" "$log.sicher"
+  printf '%040d %s Probe <probe@example.invalid> %s +0000\tProbe\n' 0 "$START" "$(($(date +%s) - 35 * 86400))" | als tradebot tee "$log" >/dev/null
+  vorher=$(bot pruefen | grep "Mit diesem Handelscode")
+  als tradebot git --git-dir="$klon" gc --quiet
+  muss test "$(bot pruefen | grep "Mit diesem Handelscode")" = "$vorher"
+  als tradebot mv "$log.sicher" "$log"
 }
 
 uebung_ungestoert() {   # Der Übungs-Bot lief die ganze Zeit weiter: derselbe Prozess, dieselben Dateien, und er fragt noch Trading 212

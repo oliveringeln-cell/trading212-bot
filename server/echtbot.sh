@@ -161,6 +161,7 @@ commit_holen() {                        # $1 = Commit. Gibt seinen vollen Namen 
   git -C "$KLON" cat-file -e "$voll:server/$DIENST.service" 2>/dev/null || stop "Commit $1 ist älter als dieses Skript"
   [ -d "$UEBUNG" ] || stop "Der Übungs-Bot ist nicht eingerichtet. Ohne ihn hat diese Fassung niemand geprobt"
   code=$(git -C "$KLON" rev-parse "${HANDELSCODE[@]/#/$voll:}") || stop "In Commit $1 fehlt etwas vom Handelscode"
+  [ -z "$(uebung_git status --porcelain --untracked-files=no -- "${HANDELSCODE[@]}")" ] || stop "Beim Übungs-Bot wurde der Handelscode von Hand geändert. Dann sagen seine Tage nichts"
   tage=$(tage_beim_uebungsbot "$code") || exit 1
   [ "$tage" -ge "$TAGE" ] || stop "Mit diesem Handelscode lief der Übungs-Bot erst an $tage Tagen, nötig sind $TAGE. Erst dort: aktualisieren $1, dann abwarten"
   sag "Dieser Handelscode lief beim Übungs-Bot an $tage Tagen"
