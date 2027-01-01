@@ -460,6 +460,10 @@ alles_verkaufen() {
   fi
   still systemctl stop "$DIENST" || sag "ACHTUNG: Der Dienst lässt sich nicht beenden. Kaufen kann er nichts mehr"
   vergessen
+  if [ $ergebnis = 0 ]; then            # Verkauft wird nach dem Journal. Fehlt es oder ist es leer, „gehörte dem Bot nichts“. Deshalb zählt zuletzt das Depot
+    zeig frage_konto rest || ergebnis=$?
+    case $ergebnis in 0|2) ;; *) ergebnis=0; sag "ACHTUNG: Ob wirklich nichts mehr daliegt, ließ sich gerade nicht nachsehen (Grund darüber)" ;; esac
+  fi
   if [ $ergebnis = 0 ]; then sag "Erledigt. Der Bot ist aus und bleibt es. Bitte zur Sicherheit in der App nachsehen"; return; fi
   if [ $ergebnis = 2 ]; then
     stop "NICHT alles ist verkauft (siehe NOCH OFFEN). Der Bot ist aus. Bitte sofort in der App nachsehen: Liegt dort ein Verkauf, wird er ausgeführt, sobald die Börse öffnet. Liegt dort keiner, hilft nur noch die App: dort verkaufen."

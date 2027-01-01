@@ -7,18 +7,20 @@ Aufruf aus dem Ordner des Bots. Die Zugangsdaten kommen über die Eingabe, sonst
     python server/echt_konto.py stuecke eintragen        < ...               Alles, was nicht dem Bot gehört, als Eigentum eines Menschen eintragen
     python server/echt_konto.py bereit START BESTAETIGT  < ...               Spricht etwas dagegen, den Bot scharf zu schalten?
     python server/echt_konto.py notverkauf               < ...               Kill-Switch, wenn der Bot selbst nicht mehr antwortet
+    python server/echt_konto.py rest                     < ...               Nach einem Notverkauf: Liegt vom ETF des Bots noch etwas da?
 
 START: wann der Bot in Stufe 1 gestartet wurde. BESTAETIGT: wann ein Mensch zuletzt bestätigt hat, dass kein anderer Bot mehr an diesem Konto
 hängt (0 = nie). Beides in Sekunden seit 1970.
 
 Nur „notverkauf“ gibt Orders. Nur „stuecke eintragen“ schreibt etwas (data/eigene_bestaende.json). Stückzahlen und Beträge stehen nie in der
 Ausgabe, sie landet in Chats. Rückgabewert: 0 = in Ordnung, 1 = nein (Grund in der Ausgabe). Dazu bei stuecke 3 = etwas ist ungeklärt, bei
-bereit 3 = nur die Frage nach dem anderen Bot ist noch offen, bei notverkauf 2 = nicht alles verkauft.
+bereit 3 = nur die Frage nach dem anderen Bot ist noch offen, bei notverkauf und rest 2 = nicht alles verkauft.
 """
 import logging
 import os
 import sys
 import threading
+import time
 from datetime import datetime
 
 from echt_status import BERLIN, BOT, DATEN, bericht, journal, lies, ohne_zahlen, stuecke_des_bots, stuecke_des_menschen, ungeklaert, wem
@@ -165,6 +167,22 @@ def notverkauf(client) -> int:
     return ergebnis
 
 
+def nachsehen(client) -> int:
+    """Der Notverkauf richtet sich nach dem Journal. Hier zählt nur das Depot: Liegt dort vom ETF des Bots noch etwas, das nicht als Eigentum eines
+    Menschen eingetragen ist? Ein eben ausgeführter Verkauf ist dort erst nach ein paar Sekunden zu sehen, deshalb bis zu viermal."""
+    from app.config import load_settings
+    etf, mensch, da = set(load_settings()["etf_ticker"].values()), stuecke_des_menschen(), []
+    for versuch in range(4):
+        time.sleep(6 if versuch else 0)
+        depot = {p.ticker: (p.quantity, p.current_price) for p in client.get_portfolio()}
+        da = [tk for tk, menge in ungeklaert(depot, {}, mensch, etf).items() if tk in etf and menge > 0]
+        if not da:
+            return 0
+    print(f"NOCH OFFEN: Im Depot liegen Stücke von {', '.join(da)}, die keinem Menschen zugeordnet sind. Hat der Bot sie gekauft, fehlen sie in seinem "
+          "Journal. Dann bitte in der App verkaufen")
+    return 2
+
+
 def main() -> int:
     werte, m = angaben(sys.stdin.read())
     if m:
@@ -185,6 +203,8 @@ def main() -> int:
             return bereit(client, float(rest[0]), float(rest[1]))
         if befehl == "notverkauf":
             return notverkauf(client)
+        if befehl == "rest":
+            return nachsehen(client)
     except Trading212ApiError as exc:
         print("Trading 212 antwortet gerade nicht so, wie es soll:", ohne_zahlen(exc)[:300])
         return 1

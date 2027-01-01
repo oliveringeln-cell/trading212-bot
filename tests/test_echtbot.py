@@ -249,7 +249,7 @@ def test_10_notverkauf():
     assert r == 0 and "Verkauft: SXRVd_EQ" in text and b.bestand(ETF) == 1.5 and b.bestand(AKTIE) == 5.0, (r, text, b.pos)
     assert echt_status.stuecke_des_bots() == {} and echt_status.lies("schalter.json")["zuletzt"] == "kill"
     r, text = gesagt(echt_konto.notverkauf, b.client())
-    assert r == 0 and "dem Bot gehörte nichts" in text and b.bestand(ETF) == 1.5, text
+    assert r == 0 and "gehörte dem Bot nichts" in text and b.bestand(ETF) == 1.5, text
     b = broker(2.0)
     b.fuellplan = lambda o: []                                                       # Börse zu: Die Order bleibt liegen
     r, text = gesagt(echt_konto.notverkauf, b.client())
@@ -400,6 +400,25 @@ def test_14_kontrolle_bei_jedem_durchlauf():
     print("OK 14: Fehlt die Einstellung im Betrieb oder liegt sie über der Grenze, bleibt es beim letzten guten Stand, und der Bot meldet es")
 
 
+def test_15_nach_dem_notverkauf_zaehlt_das_depot():
+    """Ohne Journal „gehörte dem Bot nichts“. Dass seine Stücke trotzdem daliegen, muss jemand sagen."""
+    for wie in ("fehlt", "leer", "heil"):
+        b = broker(2.0, {ETF: 1.5, AKTIE: 5.0})
+        merken("eigene_bestaende.json", {ETF: 1.5, AKTIE: 5.0})
+        if wie == "fehlt":
+            (DATA_DIR / "journal.db").unlink()
+        elif wie == "leer":
+            (DATA_DIR / "journal.db").write_bytes(b"")
+        assert gesagt(echt_konto.notverkauf, b.client())[0] == 0
+        r, text = gesagt(echt_konto.nachsehen, b.client())
+        assert (r, b.bestand(ETF)) == ((0, 1.5) if wie == "heil" else (2, 3.5)), (wie, r, text, b.pos)
+        assert ("NOCH OFFEN" in text) == (wie != "heil") and not re.search(r"\b(2|1\.5|3\.5|5)\b", text), text
+    b = broker(2.0)
+    b.verzug = 10.0                                                                 # das Depot zeigt den Verkauf erst nach 10 s
+    assert gesagt(echt_konto.notverkauf, b.client())[0] == 0 and gesagt(echt_konto.nachsehen, b.client()) == (0, "")
+    print("OK 15: Nach dem Notverkauf zählt das Depot, nicht das Journal")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -415,4 +434,5 @@ if __name__ == "__main__":
     test_12_neu_planen()
     test_13_programm_gehoert_root()
     test_14_kontrolle_bei_jedem_durchlauf()
+    test_15_nach_dem_notverkauf_zaehlt_das_depot()
     print("ALLE TESTS BESTANDEN")

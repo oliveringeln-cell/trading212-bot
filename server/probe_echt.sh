@@ -630,6 +630,17 @@ p_verkauf() {           # NOTFALL: Die Stücke des Bots sind verkauft, die eines
   zeigt "Bot: RUNNING" bot starten                           # der Kill-Switch hat „Stop“ gedrückt und gemerkt. „starten“ drückt „Start“
 }
 
+p_journal_weg() {       # NOTFALL: Das Journal fehlt. Verkaufen kann er dann nichts, aber er muss sagen, dass noch etwas daliegt
+  local lauf
+  for lauf in aus an; do
+    grund; bestand
+    sudo rm $ZIEL/data/journal.db
+    if [ $lauf = an ]; then sudo systemctl enable --quiet --now tradebot-echt; warten_bis 60 eval '[[ $(bot status 2>&1 || true) == *"Bot: RUNNING"* ]]'; fi
+    darf_nicht "NOCH OFFEN: Im Depot liegen Stücke von SXRVd_EQ" bot alles_verkaufen
+    muss test "$(zustand) $(stufe)" = "inactive disabled false"
+  done
+}
+
 p_haengt() {            # NOTFALL: Der Bot hängt. Verkaufen und anhalten gehen trotzdem
   grund; bestand; haengt
   local anfang=$SECONDS
