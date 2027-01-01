@@ -42,6 +42,12 @@ Zusammen gehören nur #58 und #68, #49 und #52, und der Plan mit „Halten“ br
 - **#69 lesen** (nur Tests, neun Lücken).
 - **Tagesmeldung:** Ein Verkauf, der zwei Käufe schließt, steht dort zweimal. Beim Broker ist es eine Order (`app/tagesbericht.py`, ein Eintrag je Zeile im Journal). Bitte erst nach dem Update mergen.
 - **Neu, Gegenrechnung „Was ist normal?“** mit eurem eigenen Code (`sim/gegen/kandidat_a.py`): Kandidat A mit 50 % Einsatz, 2013 bis 2020 mit dem echten ETF. Wie oft stand er nach einer Woche, einem Monat, drei Monaten und einem Jahr im Minus, und wie viel war es im schlechtesten Fall? Unsere Zahlen stehen in #72, bitte erst danach ansehen. Die Tabelle soll später verhindern, dass jemand aus Schreck abschaltet.
+- **Neu, Taktik-Suche 13 „Konjunktur“,** wenn euer Kontingent reicht (rechnet wenig). Kandidat A steigt auch in kurzen Einbrüchen ohne Rezession aus und kommt zu spät zurück (`wissen/a-auf-branchen.md`). Idee ([Philosophical Economics, 2016](https://www.philosophicaleconomics.com/?p=6785)): auf einen fallenden Trend nur hören, wenn auch die Wirtschaft schwächelt. Solange die US-Arbeitslosenquote unter ihrem Schnitt der letzten zwölf Monate liegt, hält A mindestens ein oder zwei Drittel. Steigt sie darüber, gilt A unverändert. Ablauf nach `wissen/suchregeln.md`, zuerst anmelden. Worauf es ankommt:
+  - Die Quote eines Monats kommt erst Anfang des nächsten heraus, und alte Werte werden später geändert. Nur benutzen, was damals bekannt war. Quelle: das US-Arbeitsamt (BLS), monatlich ab 1948, frei verwendbar.
+  - Bei gleichem Risiko mit A vergleichen. Mehr zu halten bringt in einem steigenden Markt fast immer mehr.
+  - Bekannte Gegenbeispiele: 1962, 1966 und 1987 fielen die Kurse ohne Rezession um 22 bis 34 %, 2022 auch. Das Siegel ab 2021 wäre hier also kein blinder Test und bleibt zu.
+  - [Newfound Research](https://blog.thinknewfound.com/2019/10/macro-timing-with-trend-following/) fand einen Vorteil, hält ihn aber nicht für robust. Ein sauberes Nein ist auch ein Ergebnis.
+  - Bei uns laufen Suche 11 (Dollar absichern) und Suche 12 (derselbe Schwachpunkt von A, aber nur mit Kursen).
 - **Mac:** das venv des Bots auf Python 3.12 oder auf ein numpy ab 2.3 umstellen (Grund in `wissen/fallen.md`). Erst fragen, der Mac ist die Live-Maschine.
 - **Nächste Woche zum Lesen:** das Skript für den echten Bot auf dem Server (Branch `oliver/echtbot`, noch kein PR). Bei uns prüft es gerade ein eigener Agent.
 
