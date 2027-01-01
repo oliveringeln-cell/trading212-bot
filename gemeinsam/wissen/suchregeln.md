@@ -54,6 +54,7 @@ Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil s
 
 ## Kosten und Ausführung
 - EUR-ETF an Xetra: 0,1 % je Rundreise. US-Aktie vom EUR-Konto: 0,5 % je Rundreise.
+- **Hängt ein Ja oder Nein nur an den Kosten,** zusätzlich mit den gemessenen 0,026 % rechnen und beides in den Bericht schreiben (SXRV an Xetra, bisher nur an einem ruhigen Tag gemessen). So war es bei Suche 11. Das Gate bleibt bei 0,1 %.
 - Signal aus dem Tagesschluss, Handel frühestens zur nächsten Eröffnung. Nie zum selben Schluss.
 - US-Index gegen EUR-ETF: Der EUR-Kurs enthält den Wechselkurs. Endergebnis immer in EUR rechnen.
 
