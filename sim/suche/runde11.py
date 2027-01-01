@@ -3,6 +3,8 @@
   python -m sim.suche.runde11 eichen      Schritt 1: Könnte ein guter Fund die Proben überhaupt bestehen? Erfundene Wechselkurse, keine echte Variante
   python -m sim.suche.runde11 lernen      Schritt 2: die 20 echten Varianten bis 2012
   python -m sim.suche.runde11 pruefen     Schritt 3: 2013–2020 mit dem ETF und die lange Zeit bis 2020, alle Proben
+  python -m sim.suche.runde11 nachtrag    Für den Bericht, entscheidet nichts: Was brächte die Regel, wenn der Dollar wirklich so stark in Trends liefe? Und was sagen
+                                          die Proben zu jedem Zeitraum für sich?
   python -m sim.suche.runde11 text        Tabellen für den Bericht (runde11_text.py)
 
 Varianten, Proben und „besser als A“ stehen in gemeinsam/wissen/taktik-suche-11.md und waren angemeldet, bevor hier gerechnet wurde. Jeder
@@ -263,6 +265,11 @@ def vorsprung(x: dict, teile, a: int) -> np.ndarray:
     return 2100 * (m * s[:, [a]] / s - m[:, [a]])
 
 
+def ueber_alles(kurz: dict, lang: dict, a: int) -> np.ndarray:
+    """Vorsprung vor A über alle Tage zusammen: 1972–2012 im Nachbau, 2013–2020 im ETF."""
+    return vorsprung({k: np.concatenate([lang[k][:2], kurz[k][2:]]) for k in ("summe", "quadrat", "tage")}, (0, 1, 2), a)
+
+
 MASSE = ("calmar", "vorsprung", "gesamt")
 
 
@@ -274,8 +281,7 @@ def werte(kurz: dict, lang: dict, a: int) -> dict[str, np.ndarray]:
                Zeiträumen über null liegt, sonst gilt der schlechtere der zwei"""
     c = np.minimum(*(zu_a(x["calmar"], x["calmar"][:, [a]]) for x in (kurz, lang)))
     v = np.minimum(vorsprung(kurz, (2,), a), vorsprung(lang, (0, 1), a))
-    alle = {k: np.concatenate([lang[k][:2], kurz[k][2:]]) for k in ("summe", "quadrat", "tage")}
-    return dict(calmar=c, vorsprung=v, gesamt=np.where(v > 0, vorsprung(alle, (0, 1, 2), a), v))
+    return dict(calmar=c, vorsprung=v, gesamt=np.where(v > 0, ueber_alles(kurz, lang, a), v))
 
 
 # ---------------------------------------------------------------------------
@@ -343,15 +349,15 @@ MIT_A = VARIANTEN + [A]                       # A steht immer in der letzten Spa
 VOR = JAHR                                    # so viele Kurse braucht das längste Signal
 
 
-def ohne_trend(R: dict, art: str, n: int = WELTEN, paket: int = 100, sag=print) -> dict[str, np.ndarray]:
-    """Probe 2: die drei Maße aller 20 Varianten in n Welten ohne lange Trends, je (Welt, Variante)."""
+def ohne_trend(R: dict, art: str, n: int = WELTEN, paket: int = 100, sag=print, messen=werte) -> dict[str, np.ndarray]:
+    """Probe 2: die drei Maße aller 20 Varianten in n Welten ohne lange Trends, je (Welt, Variante). messen: andere Maße, nur für den Nachtrag."""
     o, bb, teile = OhneTrend(R, art), buehnen(R), []
     for i in range(0, n, paket):
         lk = o.welten(range(i, min(i + paket, n)))
         h = alle_anteile(lk, o.zins, MIT_A)
-        teile.append(werte(*(rechne(b, h[b.wissen], lk) for b in bb), a=len(VARIANTEN)))
+        teile.append(messen(*(rechne(b, h[b.wissen], lk) for b in bb), a=len(VARIANTEN)))
         sag(f"{art}: {min(i + paket, n)} von {n}")
-    return {m: np.concatenate([x[m] for x in teile])[:, :-1].astype(np.float32) for m in MASSE}
+    return {m: np.concatenate([x[m] for x in teile])[:, :-1].astype(np.float32) for m in teile[0]}
 
 
 def verschieben(tage: int, rng, n: int) -> np.ndarray:
@@ -359,13 +365,13 @@ def verschieben(tage: int, rng, n: int) -> np.ndarray:
     return rng.integers(JAHR, tage - VOR - JAHR + 1, n)
 
 
-def falsche_zeit(h: np.ndarray, lk: np.ndarray, bb, um: np.ndarray) -> dict[str, np.ndarray]:
+def falsche_zeit(h: np.ndarray, lk: np.ndarray, bb, um: np.ndarray, messen=werte) -> dict[str, np.ndarray]:
     """Probe 1: dieselben Muster zur falschen Zeit, Kurse bleiben. h: Anteile (Kurstag, Muster), lk: (Kurstag, 1). Ergebnis je (Verschiebung, Muster)."""
     x = []
     for b in bb:
         wo = VOR + (b.wissen[:, None] - VOR - um[None]) % (len(h) - VOR)
         x.append(rechne(b, np.concatenate([h[wo], np.zeros((*wo.shape, 1), np.uint8)], 2), np.repeat(lk, len(um), 1)))
-    return {m: y[:, :-1] for m, y in werte(*x, a=h.shape[1]).items()}
+    return {m: y[:, :-1] for m, y in messen(*x, a=h.shape[1]).items()}
 
 
 # ---------------------------------------------------------------------------
@@ -779,6 +785,40 @@ def pruefen(R: dict, null: dict, eichung: dict, n: int = VERSCHIEBUNGEN, sag=pri
                 **zusatzfragen(R, o, bb, h[:, 0], n))
 
 
+def nutzen(R: dict, eichung: dict, n: int = ERFUNDENE, paket: int = 20) -> dict:
+    """Nachtrag, entscheidet nichts: Wie viel brächte die Regel in den erfundenen Dollarkursen der Eichung, und wie viel brächte es dort, stur immer die Hälfte abzusichern?
+    Je Stärke der mittlere Vorsprung vor A über alle Tage und wie oft die Regel vor der sturen Hälfte liegt. Dazu dasselbe mit dem echten Kurs."""
+    o, bb = OhneTrend(R, "zufall"), buehnen(R)
+
+    def messen(lk):
+        h = alle_anteile(lk, o.zins, [KANDIDAT, FEST["immer zur Hälfte"], A])
+        return ueber_alles(*(rechne(b, h[b.wissen], lk) for b in bb), 2)[:, :2]
+    out = {}
+    for name, x in eichung["trends"].items():
+        d, ab = x["punkte_im_jahr"] / (100 * JAHR), 1000000 + 10000 * list(STAERKEN).index(name)                          # dieselben Welten wie in eiche_trends
+        v = np.concatenate([messen(o.welten(q, d * erfundene_phasen(len(o.tage), x["laenge"], q))) for q in (range(ab + i, ab + min(i + paket, n)) for i in range(0, n, paket))])
+        out[name] = dict(kandidat=float(np.median(v[:, 0])), haelfte=float(np.median(v[:, 1])), besser=float((v[:, 0] > v[:, 1]).mean()))
+    k, h = messen(o.lk[:, None])[0]
+    return {**out, "echter Dollarkurs": dict(kandidat=float(k), haelfte=float(h), besser=None)}
+
+
+def einzeln(kurz: dict, lang: dict, a: int) -> dict[str, np.ndarray]:
+    """Der Vorsprung vor A in jedem Zeitraum für sich, ohne die Regel „der schlechtere zählt“."""
+    return {"1972–2012": vorsprung(lang, (0, 1), a), "2013–2020": vorsprung(kurz, (2,), a), "1972–2020": ueber_alles(kurz, lang, a)}
+
+
+def je_zeitraum(R: dict, n: int = WELTEN, n1: int = VERSCHIEBUNGEN) -> dict:
+    """Nachtrag, entscheidet nichts: beide Proben für jeden Zeitraum für sich. Die angemeldeten Proben zählen den schlechteren, und das ist 2013–2020. Ist der Vorsprung
+    wenigstens in der langen Zeit mehr als Zufall? Verschiebungen und Welten sind dieselben wie in `pruefen`. Je Zeitraum: [falsche Zeit, 4 Wochen, 12 Wochen]."""
+    o, bb, V = OhneTrend(R), buehnen(R), len(VARIANTEN)
+    lk = o.lk[:, None]
+    h, um = alle_anteile(lk, o.zins, MIT_A), verschieben(len(o.tage), np.random.default_rng([SAAT, 6]), n1)
+    echt = {k: x[0, :V] for k, x in einzeln(*(rechne(b, h[b.wissen], lk) for b in bb), V).items()}
+    schief = [falsche_zeit(h[:, 0, :V], lk, bb, um[i:i + 100], einzeln) for i in range(0, n1, 100)]
+    null = [{k: np.concatenate([x[k] for x in schief]) for k in echt}, *(ohne_trend(R, art, n, sag=lambda *x: None, messen=einzeln) for art in GRENZE_2)]
+    return {k: dict(vorsprung=float(e[0]), kandidat=[float(anteil(x[k][:, 0], e[0])) for x in null], beste=[float(anteil(x[k].max(1), e.max())) for x in null]) for k, e in echt.items()}
+
+
 # ---------------------------------------------------------------------------
 # 8 Schritte
 def angemeldet() -> bool:
@@ -834,7 +874,14 @@ def schritt_pruefen() -> dict:
     return pruefen(waehrung.alle_reihen(), {a: _null(a) for a in GRENZE_2}, protokoll.lade(FAMILIE, "eichen"), sag=lambda *x: print(*x, flush=True))
 
 
-SCHRITTE = {"eichen": schritt_eichen, "lernen": schritt_lernen, "pruefen": schritt_pruefen}
+def schritt_nachtrag() -> dict:
+    if not protokoll.lade(FAMILIE, "pruefen"):
+        raise SystemExit("Erst `pruefen`, das hier ist nur ein Nachtrag.")
+    R = waehrung.alle_reihen()
+    return dict(nutzen=nutzen(R, protokoll.lade(FAMILIE, "eichen")), je_zeitraum=je_zeitraum(R))
+
+
+SCHRITTE = {"eichen": schritt_eichen, "lernen": schritt_lernen, "pruefen": schritt_pruefen, "nachtrag": schritt_nachtrag}
 
 
 def main() -> int:

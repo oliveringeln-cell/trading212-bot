@@ -238,6 +238,7 @@ def bericht(R: dict) -> list[str]:
     out.append(f"Frankfurt minus Euribor, gemeinsame Monate: {float(beide.mean()):+.3f} Punkte, größter Abstand {float(beide.abs().max()):.2f}")
     u = (us - de).dropna().loc["1971-01":]
     out.append("Zins USA minus Deutschland je Jahr: " + ", ".join(f"{j} {v:+.1f}" for j, v in u.groupby(u.index.year).mean().items()))
+    out.append(f"Zins USA minus Deutschland im Mittel: 1972–2012 {u.loc['1972':'2012'].mean():+.2f}, 2013–2020 {u.loc['2013':'2020'].mean():+.2f} Punkte, dazu kommt der Aufschlag von {AUFSCHLAG} %")
     fx = R["eur_je_usd"]
     k = pd.Series(fx.close, daten.kalender(fx.tage))
     hoch, tief = k["1985"].idxmax(), k["2008"].idxmin()

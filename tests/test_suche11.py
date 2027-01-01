@@ -313,10 +313,16 @@ assert D["echter_etf"]["tage"] == len(TAGE[(TAGE >= "2018-09-10") & (TAGE <= "20
 assert D["aufschlag"]["0.2"][1]["monat"] > k["zahlen"][1]["monat"] > D["aufschlag"]["0.8"][1]["monat"] and D["andere"]["Dollar, Nasdaq"]["p"] == 1 / 121 and D["andere"]["Yen, Nikkei"]["p"] > 0.05
 x = pd.Series(r.wette(o2.lk[:, None], zins0, r.alle_anteile(o2.lk[:, None], o2.zins, [r.KANDIDAT])[:, :, 0], start)[:, 0], daten.kalender(o2.tage[start + 1:]))["2013":"2020"]
 assert nah(D["trends"]["2013–2020"]["echt"], x.mean() / x.std(ddof=0) * 252 ** 0.5) and nah(D["trends"]["1972–2020"]["echt"], echt_guete) and D["trends"]["1972–2020"]["p"] == 1 / 21
+assert geht_nicht(SystemExit, r.schritt_nachtrag)
 protokoll.speichere(r.FAMILIE, "pruefen", D)
+N, je = r.nutzen(R2, E, 40), r.je_zeitraum(R2, 120, 120)
+assert nah(N["echter Dollarkurs"]["kandidat"], k["werte"]["gesamt"], 1e-7) and N["echter Dollarkurs"]["haelfte"] < 0.2 < N["echter Dollarkurs"]["kandidat"] and abs(N["ohne lange Trends"]["kandidat"]) < 0.3
+assert nah(je["1972–2020"]["vorsprung"], k["werte"]["gesamt"], 1e-7) and all(nah(je[n]["vorsprung"], v, 1e-7) for n, v in (("1972–2012", k["vorsprung"]["1972–2012"]), ("2013–2020", k["vorsprung"]["2013–2020, ETF"])))
+assert je["1972–2020"]["kandidat"] == je["1972–2020"]["beste"] == [1 / 121] * 3                                                              # mit eingebauten Trends ist auch jeder Zeitraum für sich kein Zufall
+protokoll.speichere(r.FAMILIE, "nachtrag", dict(nutzen=N, je_zeitraum=je))
 zeilen = [x for x in runde11_text.text().splitlines() if x]
 trenner = [set(x) == set("|-") for x in zeilen] + [False]
-assert sum(trenner) == 14 and all(x.count("|") == y.count("|") or trenner[i + 2] for i, (x, y) in enumerate(zip(zeilen, zeilen[1:])))         # jede Zeile so breit wie ihr Kopf
+assert sum(trenner) == 18 and all(x.count("|") == y.count("|") or trenner[i + 2] for i, (x, y) in enumerate(zip(zeilen, zeilen[1:])))         # jede Zeile so breit wie ihr Kopf
 x = D["a"]["zahlen"]
 assert any(z.startswith(f"| **A unverändert** | {runde11_text.mdc(x[0]['monat'], x[0]['dd'], x[0]['calmar'])} | {runde11_text.mdc(x[1]['monat'], x[1]['dd'], x[1]['calmar'])} |") for z in zeilen)
 print(f"OK 8: Mit eingebauten langen Trends besteht der Kandidat alles, die Schritte laufen nur in ihrer Reihenfolge, der Bericht zeigt dieselben Zahlen ({time.time() - T0:.0f} s)")

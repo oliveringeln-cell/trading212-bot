@@ -38,9 +38,24 @@ def _trends(E: dict) -> list[str]:
     """Wie oft besteht der Kandidat in erfundenen Dollarkursen mit eingebauten Trends? Gezählt mit dem gewählten Maß."""
     m = E["mass"]
     return tabelle(["Erfundener Dollarkurs", "Sharpe-Zahl der Regel", "Vorsprung im Monat", "Calmar über A in beiden Zeiten", "alle Gates", "Umgebung", "Probe 1", "Probe 2", "alles zusammen"],
-                   [[n, z(x["sharpe"]), f"{z(x['vorsprung'], 2, True)} Punkte", *(proz(x["bedingungen"][b]) for b in ("Calmar über A", "alle Gates", "Umgebung")),
+                   [[n, f"{z(x['sharpe'])} ± {z(x['sharpe_streuung'])}", f"{z(x['vorsprung'], 2, True)} Punkte", *(proz(x["bedingungen"][b]) for b in ("Calmar über A", "alle Gates", "Umgebung")),
                      proz(x["proben"][m]["Probe 1"]), proz(x["proben"][m]["Probe 2"]), proz(x["proben"][m]["alles"])]
                     for n, x in sorted(E["trends"].items(), key=lambda y: (y[1]["laenge"] != 252, y[1]["ziel"]))])
+
+
+def _nutzen(E: dict, N: dict) -> list[str]:
+    """Nachtrag: Was brächte die Regel, und was brächte es, stur immer die Hälfte abzusichern?"""
+    namen = [n for n, _ in sorted(E["trends"].items(), key=lambda y: (y[1]["laenge"] != 252, y[1]["ziel"]))] + ["echter Dollarkurs"]
+    return tabelle(["Vorsprung vor A bei gleicher Schwankung, alle Tage 1972–2020, Punkte im Monat", "Kandidat", "immer zur Hälfte", "Kandidat vor „immer zur Hälfte“"],
+                   [[f"**{n}**" if n not in E["trends"] else n, z(N[n]["kandidat"], 2, True), z(N[n]["haelfte"], 2, True), "" if N[n]["besser"] is None else proz(N[n]["besser"])] for n in namen])
+
+
+def _je_zeitraum(Z: dict) -> list[str]:
+    """Nachtrag: beide Proben für jeden Zeitraum für sich."""
+    def zeilen(wer, k):
+        return [[f"{wer}, falsche Zeit", *(proz(x[k][0]) for x in Z.values())], [f"{wer}, Dollar ohne lange Trends, 4 und 12 Wochen", *(f"{proz(x[k][1])} und {proz(x[k][2])}" for x in Z.values())]]
+    return tabelle(["Jeder Zeitraum für sich: So oft wäre der Zufall mindestens so gut", *Z], [["Vorsprung des Kandidaten, Punkte im Monat", *(z(x["vorsprung"], 2, True) for x in Z.values())],
+                                                                                            *zeilen("Kandidat", "kandidat"), *zeilen("beste der 20", "beste")])
 
 
 def _ohne_koennen(E: dict) -> list[str]:
@@ -114,6 +129,13 @@ def _alle(D: dict) -> list[str]:
     return tabelle(["Abgesichert, solange der Euro …", "Kassakurs", "Kurs mit Zins"], [[name(VARIANTEN[i]).rsplit(", ", 1)[0], zelle(v[i]), zelle(v[i + halb])] for i in range(halb)])
 
 
+def _zerlegt(D: dict) -> list[str]:
+    """Woraus besteht der Unterschied zu A? Erst nur umschichten (zweimal derselbe normale ETF), dann das Absichern dazu."""
+    a, g, k = ([x["monat"] for x in y] for y in (D["a"]["zahlen"], [x["Kandidat mit zwei gleichen"] for x in D["zwei_gleiche"]], D["varianten"][0]["zahlen"]))
+    return tabelle(["Unterschied zwischen Kandidat und A, Punkte im Monat", "2013–2020, SXRV.DE", "1972–2020, Nachbau"], [
+        [t, *(z(y - x, 2, True) for x, y in zip(von, bis))] for t, von, bis in (("nur umschichten, zwischen zwei gleichen normalen ETFs", a, g), ("das Absichern dazu", g, k), ("zusammen", a, k))])
+
+
 def _extra(D: dict) -> list[str]:
     g, e, a, s = D["zwei_gleiche"], D["echter_etf"], D["aufschlag"], D["ab_1975"]
     return tabelle(["Zum Nachschlagen (Ø Monat / größter Rücksetzer / Calmar)", "2013–2020, SXRV.DE", "1972–2020, Nachbau"],
@@ -128,6 +150,14 @@ def _andere(D: dict) -> list[str]:
                    [[n, x["ab"][:4], proz(x["abgesichert"]), z(x["regel"]["calmar"]), z(x["immer_gleich"]["calmar"]), *(z(x["vorsprung"][k], 2, True) for k in ("bis 1994", "ab 1995", "ganz")), proz(x["p"])] for n, x in D["andere"].items()])
 
 
+def _knapp(D: dict) -> list[str]:
+    """Wer alles erfüllt außer Probe 2. Das ist keine offene Spur, aber es gehört gesagt."""
+    return tabelle(["Alles erfüllt außer Probe 2", "Calmar 2013–2020 / 1972–2020", "Ø Monat bei gleichem Rücksetzer", "Probe 1", "Probe 2, 4 und 12 Wochen"],
+                   [[v["name"], f"{z(v['zahlen'][0]['calmar'])} / {z(v['zahlen'][1]['calmar'])}", f"{z(v['gleich_tief'][0])} und {z(v['gleich_tief'][1])} %", proz(v["probe1"]), " und ".join(proz(x) for x in v["probe2"].values())]
+                    for v in D["varianten"][:len(VARIANTEN)] if all(x for n, x in v["erfuellt"].items() if "Probe 2" not in n) and not all(v["erfuellt"].values())]
+                   + [["A unverändert", f"{z(D['a']['zahlen'][0]['calmar'])} / {z(D['a']['zahlen'][1]['calmar'])}", f"{z(D['a']['gleich_tief'][0])} und {z(D['a']['gleich_tief'][1])} %", "", ""]])
+
+
 def _im_dollar(D: dict) -> list[str]:
     return tabelle(["Die Regel allein auf dem Dollar, ohne Nasdaq", *D["trends"]], [["Sharpe-Zahl", *(z(x["echt"]) for x in D["trends"].values())],
                    ["in Welten ohne lange Trends", *(z(x["ohne_trends"]) for x in D["trends"].values())], ["so viele davon sind mindestens so gut", *(proz(x["p"]) for x in D["trends"].values())]])
@@ -139,10 +169,10 @@ def _dollar(D: dict) -> list[str]:
 
 
 def text() -> str:
-    E, L, D = (protokoll.lade(FAMILIE, x) for x in ("eichen", "lernen", "pruefen"))
+    E, L, D, N = (protokoll.lade(FAMILIE, x) for x in ("eichen", "lernen", "pruefen", "nachtrag"))
     if not E:
         raise SystemExit("Erst `eichen`, dann gibt es Tabellen.")
     teile = [_wissen(E), _trends(E), _ohne_koennen(E)] if E["mass"] else [_wissen(E)]
     if L and D:
-        teile = [_haupt(D), _bedingungen(D), _proben(D), _zeiten(D), _pflicht(D), _alle(D), _im_dollar(D), _andere(D), _dollar(D), _extra(D)] + teile
+        teile = [_haupt(D), _bedingungen(D), _proben(D), _zeiten(D), _pflicht(D), _alle(D), _knapp(D), _im_dollar(D), _andere(D), _dollar(D), _zerlegt(D), _extra(D)] + ([_je_zeitraum(N["je_zeitraum"]), _nutzen(E, N["nutzen"])] if N else []) + teile
     return "\n".join(x for t in teile for x in t)
