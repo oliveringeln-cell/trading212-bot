@@ -124,7 +124,7 @@ def melden() -> None:
             return
         from app.notifications import _push, _push_url
         if _push_url():
-            _push(_push_url(), "Echter Bot: NICHT GESTARTET. Auf dem Server nachsehen: status")
+            _push(_push_url(), "ECHTES GELD: NICHT GESTARTET. Auf dem Server nachsehen: status")
             marke.touch()
     except Exception as exc:                            # die Nachricht darf an der Kontrolle nichts ändern
         print("Keine Nachricht verschickt:", type(exc).__name__)

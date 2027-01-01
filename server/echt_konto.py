@@ -156,9 +156,12 @@ def bereit(client, start: float, bestaetigt: float) -> int:
 def notverkauf(client) -> int:
     """Derselbe Kill-Switch wie im Dashboard, nur in einem eigenen Prozess. Der Dienst muss vorher aus sein, sonst verkaufen zwei."""
     logging.basicConfig(filename=DATEN / "bot.log", encoding="utf-8", level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    import app.notifications
     from app.bot_engine import BotEngine
     from app.config import load_settings, load_watchlist
     from app.state import BotState
+    from lauf_echt import mit_namen
+    app.notifications._push = mit_namen
     bot = BotEngine(client=client, state=BotState(), settings_getter=load_settings, watchlist_getter=load_watchlist)
     ergebnis = bericht(bot.kill(liquidate_all=False))
     for t in threading.enumerate():                     # die Meldung aufs Handy geht nebenher raus und braucht einen Moment

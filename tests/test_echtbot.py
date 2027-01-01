@@ -465,6 +465,24 @@ def test_17_nicht_gestartet_kommt_aufs_handy():
     print("OK 17: Hält die Kontrolle den Start auf, kommt das aufs Handy, höchstens alle sechs Stunden")
 
 
+def test_18_meldungen_sagen_echtes_geld():
+    """Übungs-Bot und echter Bot melden sich mit denselben Überschriften. Wer „NOT-AUS“ liest, muss sofort wissen, um welches Konto es geht."""
+    import app.notifications as meldungen
+    import lauf_echt
+    echt = meldungen._push, lauf_echt.verschicken
+    verschickt = []
+    lauf_echt.verschicken = lambda url, titel: verschickt.append(titel)
+    try:
+        assert gesagt(echt_konto.notverkauf, broker(2.0).client())[0] == 0
+        meldungen._push("https://push.invalid/x", "Trading212-Bot: KILL-SWITCH ausgelöst")      # so ruft es notify() auf
+        assert verschickt == ["ECHTES GELD: KILL-SWITCH ausgelöst"], verschickt
+    finally:
+        meldungen._push, lauf_echt.verschicken = echt
+    quelle = (WURZEL / "server" / "lauf_echt.py").read_text(encoding="utf-8")
+    assert quelle.index("app.notifications._push = mit_namen") < quelle.index("runpy.run_path("), "auch der laufende Bot"
+    print("OK 18: Auf dem Handy steht, dass es um echtes Geld geht")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -483,4 +501,5 @@ if __name__ == "__main__":
     test_15_nach_dem_notverkauf_zaehlt_das_depot()
     test_16_worum_sich_niemand_mehr_kuemmert()
     test_17_nicht_gestartet_kommt_aufs_handy()
+    test_18_meldungen_sagen_echtes_geld()
     print("ALLE TESTS BESTANDEN")
