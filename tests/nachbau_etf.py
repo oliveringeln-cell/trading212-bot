@@ -310,6 +310,7 @@ class T212:
         self.haken = lambda wann, m, pfad: None             # wird vor und nach jeder Anfrage gerufen (Absturz, Kill ...)
         self.journal, self.genommen = lambda: 0.0, 0.0      # Stuecke im Journal des Bots, siehe mensch_handelt
         self.aufgefuellt = 0.0                              # so viele davon hat er wieder nachgekauft, siehe pruefe_bestand
+        self.ungebucht = lambda: 0.0                        # Stuecke aus Orders des Bots, die ausgefuehrt sind, aber noch nicht im Journal stehen
         self.bewegt = []                                    # (Zeit, Betrag): So hat der Mensch das Bargeld veraendert, siehe eben_bewegt
         self.bei_post = lambda o: None                      # Pruefung jeder Order, die beim Broker ankommt (Regeln R2, R3)
         self.protokoll = []
@@ -353,13 +354,18 @@ class T212:
         self.protokoll.append(f"{berlin():%d.%m. %H:%M:%S}  {text}")
 
     # ---- Mensch
+    def schuld_kuerzen(self):
+        """Hat der Bot den Verkauf durch den Menschen ausgetragen, ist die Schuld (genommen) erledigt. Ein Kauf des Bots, der ausgefuehrt, aber noch
+        nicht gebucht ist, zaehlt schon mit. Sonst sieht es so aus, als waere bereits ausgetragen (Saat 1201000049)."""
+        self.genommen = min(self.genommen, max(self.journal() + self.ungebucht() - self.bot, 0.0))
+
     def mensch_handelt(self, dq, teile=1):
         """teile: in so vielen Teilen wird seine Order ausgefuehrt."""
         k = self.kurs
         self.nid += 1
         # Hat der Mensch vorher Stuecke des Bots verkauft und kauft jetzt nach, bevor der Bot es gebucht hat, fuellt er sie wieder auf
         # (Stuecke haben keinen Namen). genommen: so viele Stuecke des Bots hat der Mensch verkauft, ohne dass das Journal es weiss.
-        self.genommen = min(self.genommen, max(self.journal() - self.bot, 0.0))
+        self.schuld_kuerzen()
         self.bewegt.append((Uhr.mono, -dq * k))
         if dq > 0:
             zurueck = min(dq, self.genommen)
@@ -809,7 +815,7 @@ class Lauf:
         self.platte_voll = self.journal_zu = False
         self.etf_weg_bis = None
         self.daneben = 0
-        b.journal = lambda: self.w.journal
+        b.journal, b.ungebucht = lambda: self.w.journal, self.ungebucht
         self.freigegeben = 0.0                              # wann der Mensch zuletzt order_unklar.json geloescht hat
         self.genannt, self.genannt_nr = 0.0, 0              # so viele Stuecke, von denen er nichts weiss, nannte der letzte Kill-Switch, und die Nummer der Order davor
         self.schon_gewarnt = set()
@@ -925,7 +931,7 @@ class Lauf:
         for _ in range(n):
             try:
                 self.w.tick()
-                self.w.b.genommen = min(self.w.b.genommen, max(self.w.b.journal() - self.w.b.bot, 0.0))      # ausgetragen: Schuld erledigt
+                self.w.b.schuld_kuerzen()
             except Absturz:
                 if self.kill_thread is not None and self.kill_thread.is_alive():      # das Programm stirbt im Ganzen, auch der Notverkauf
                     TAKT.prozess_toeten()
@@ -1186,6 +1192,18 @@ class Lauf:
         """Ist noch eine Order beim Broker offen oder beim Bot nicht gebucht?"""
         z = self.w.zustand
         return bool(z.get("absicht") or z.get("notverkauf") or self.w.b.offen())
+
+    def ungebucht(self):
+        """Stuecke aus Orders des Bots, die ausgefuehrt sind, aber noch nicht im Journal stehen: Kauf plus, Verkauf minus."""
+        z, summe = self.w.zustand, 0.0
+        for a in (z.get("absicht"), *(z.get("notverkauf") or [])):
+            if not a:
+                continue
+            kauf = a["art"] == "KAUF"                       # ging die Antwort verloren, hat die Absicht keine Nummer. Dann zaehlt die Stueckzahl
+            passt = [o for o in self.w.b.orders if o["wer"] == "bot" and (o["quantity"] > 0) == kauf
+                     and (str(o["id"]) == str(a["order_id"]) if a.get("order_id") else abs(abs(o["quantity"]) - a["stueck"]) < 1e-9)]
+            summe += (passt[-1]["filled"] if passt else 0.0) * (1 if kauf else -1)
+        return summe
 
     def rest_erlaubt(self):
         """So viele Stueck duerfen ohne Meldung liegen bleiben: unter 1 Euro, oder weniger, als sich mit den erlaubten Nachkommastellen verkaufen laesst.
