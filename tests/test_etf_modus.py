@@ -83,6 +83,8 @@ def us_tage(bis):
 
 
 def fake_candles(symbol, timeframe, period=None, timeout_seconds=20):
+    if symbol.startswith("fred:"):          # die zweite Quelle hat eigene Tests (test_zweite_quelle.py), hier ist sie nie zu erreichen
+        raise MarketDataError("US-Notenbank: im Test nicht erreichbar")
     Boerse.abrufe += 1
     heute = Uhr.jetzt.date()
     if timeframe == "5m":

@@ -44,6 +44,11 @@ _MAX_PERIOD = {
 
 DEFAULT_FETCH_TIMEOUT_SECONDS = 20
 
+# Zweite Quelle, nur fuer Schlusskurse: die US-Notenbank (Datenbank FRED, kostenlos, ohne Anmeldung). Ihre Zahlen kommen direkt von der Nasdaq.
+# Beim Nasdaq-100 sind es seit 2010 dieselben wie bei Yahoo: An 2 von rund 4.270 Tagen lagen sie auseinander, um 0,09 und 0,03 %.
+# Der Schluss von gestern steht dort gegen 5:40 Uhr deutscher Zeit.
+FRED = "fred:"              # so beginnt ein Symbol, das von dort kommen soll, zum Beispiel "fred:NASDAQ100"
+
 
 class MarketDataError(RuntimeError):
     pass
@@ -55,6 +60,10 @@ def _fetch_candles_impl(symbol: str, timeframe: str, lookback_period: str | None
     interval = _INTERVAL_MAP.get(timeframe)
     if interval is None:
         raise MarketDataError(f"Nicht unterstützter Timeframe: {timeframe}")
+    if symbol.startswith(FRED):
+        if timeframe != "1d":
+            raise MarketDataError(f"{symbol}: Die US-Notenbank hat nur Schlusskurse")
+        return _fred_schlusskurse(symbol[len(FRED):])
 
     period = lookback_period or _MAX_PERIOD[timeframe]
 
@@ -71,6 +80,29 @@ def _fetch_candles_impl(symbol: str, timeframe: str, lookback_period: str | None
         "Open": "open", "High": "high", "Low": "low", "Close": "close", "Volume": "volume",
     })
     return df[["open", "high", "low", "close", "volume"]].dropna()
+
+
+def _fred_schlusskurse(reihe: str) -> pd.DataFrame:
+    """Schlusskurse der letzten zwei Jahre von der US-Notenbank. Mehr hat sie nicht: open, high und low wiederholen den Schluss."""
+    import io
+    import ssl
+    import urllib.parse
+    import urllib.request
+
+    import certifi      # Zertifikate aus dem Paket, wie bei den Handy-Nachrichten: Python auf dem Mac findet oft keine eigenen
+    seit = pd.Timestamp.now() - pd.Timedelta(days=740)
+    url = "https://fred.stlouisfed.org/graph/fredgraph.csv?" + urllib.parse.urlencode({"id": reihe, "cosd": f"{seit:%Y-%m-%d}"})
+    try:
+        with urllib.request.urlopen(url, timeout=15, context=ssl.create_default_context(cafile=certifi.where())) as antwort:
+            tabelle = pd.read_csv(io.BytesIO(antwort.read()))
+        tage = pd.DatetimeIndex(pd.to_datetime(tabelle.iloc[:, 0], format="%Y-%m-%d"))
+        schluss = pd.to_numeric(tabelle.iloc[:, 1], errors="coerce").to_numpy()        # an Feiertagen steht dort nichts oder ein Punkt
+    except Exception as exc:
+        raise MarketDataError(f"US-Notenbank: Reihe {reihe} nicht abrufbar ({exc})") from exc
+    df = pd.DataFrame({spalte: schluss for spalte in ("open", "high", "low", "close")} | {"volume": 0.0}, index=tage).dropna()
+    if df.empty:
+        raise MarketDataError(f"US-Notenbank: Reihe {reihe} ist leer")
+    return df
 
 
 def _run_isolated(worker, args: tuple, timeout_seconds: float, was: str):
@@ -118,7 +150,7 @@ def fetch_candles(symbol: str, timeframe: str, lookback_period: str | None = Non
     """
     Lädt OHLCV-Kerzen für ein Symbol – mit hartem Zeitlimit (siehe Modul-Docstring).
 
-    :param symbol: yfinance-Symbol, z.B. "AAPL"
+    :param symbol: yfinance-Symbol, z.B. "AAPL", oder "fred:REIHE" fuer Schlusskurse der US-Notenbank
     :param timeframe: "1m" | "5m" | "15m" | "1d"
     :param lookback_period: yfinance-Periodenstring (z.B. "5d"); wird ggf. auf das
                              für das Intervall maximal sinnvolle Maß begrenzt.
