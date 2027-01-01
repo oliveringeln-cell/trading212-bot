@@ -176,7 +176,7 @@ Stand: 2027-01-01 · Code: `sim/zeitraffer/` · Test: `tests/test_zeitraffer.py`
 - **Für den 4. Januar passt der zweite Fahrplan.** Von den Kursen am 31. Dezember aus kommt er in allen 147 durchgespielten Fortsetzungen bis zum 29. Januar auf SAUBER, der erste nur in 64.
 - **Einen richtig arbeitenden Bot nennt das Zeugnis so gut wie nie NICHT SAUBER:** in 2 von 1.470 Läufen, beide Male in einem Börsencrash. Das alte Zeugnis tat es 19-mal, dazu an jedem Abend nach dem Verkauf des Menschen.
 - **Ein kaputter Bot fällt auf.** Von 26 eingebauten Fehlern findet das Zeugnis 24 immer und zwei fast immer. Das alte fand 18 immer.
-- Am Bot und am Fahrplan kam kein Fehler heraus.
+- **Am Bot und am Fahrplan kam kein neuer Fehler heraus.** Auch der strengere Prüfer des Replays (PR #71) sah bei allen 1.470 Läufen zu. Er fand nur acht Tage, an denen ein fälliger Verkauf ausfiel, weil ein Schlusskurs des Nasdaq fehlte oder verdächtig aussah. Das ist bekannt (`replay.md`, E13), und der Bot meldete es jedes Mal.
 
 **Echt sind** der Bot (`app/`), der Fahrplan (`server/uebung_plan.py` mit beiden Plandateien) und das Zeugnis (`sim/uebung/`). **Nachgebaut sind** Uhr, Trading 212 und Yahoo (aus dem Replay, `replay.md`), das Abwürgen beim Neustart, das gesperrte Netz und der Mensch, der am 9. Handelstag mittags alles verkauft. Der Bot hält am ersten Morgen 12 % aus einem Kauf davor, wie am 4. Januar.
 
@@ -230,7 +230,7 @@ Jeder Fehler wird für einen Lauf in den Bot eingebaut, die Dateien in `app/` bl
   - Zweiter Fahrplan: `2027-01-14 09:05;Neustart`. Der Mensch verkauft dann erst am 15. oder 18. Januar. Auch so wurde es jedes Mal SAUBER (49 von 49).
   - Erster Fahrplan: `2027-01-13 09:05;Neustart`.
 - **Not-Aus:** Verliert das Konto 10 % gegenüber seinem höchsten Stand, schaltet sich der Bot ab und meldet es. Das Zeugnis wird dann NICHT SAUBER, und ein Mensch muss nachsehen. In 735 Wochen kam das mit dem zweiten Fahrplan einmal vor, mit dem ersten nie.
-- **US-Börse außer der Reihe zu** (Staatstrauer, Sturm, zuletzt am 2025-01-09): Der Bot kennt solche Tage nicht. Danach handelt er 21 Handelstage lang erst ab 12 Uhr, und er sagt nichts dazu. Das Zeugnis stört das nicht. Nur der Neustart fällt aus, denn der Fahrplan wartet dafür nur bis 10:05 Uhr auf eine Order.
+- **US-Börse außer der Reihe zu** (Staatstrauer, Sturm, zuletzt am 2025-01-09): Der Bot kennt solche Tage nicht und wartet auf einen Schlusskurs, den es nie geben wird. Am Tag danach handelt er deshalb gar nicht und meldet es. Danach handelt er 21 Handelstage lang erst ab 12 Uhr und sagt nichts dazu. Das Zeugnis stört beides nicht. Nur der Neustart fällt aus, denn der Fahrplan wartet dafür nur bis 10:05 Uhr auf eine Order.
 
 ### Befehle
 ```
