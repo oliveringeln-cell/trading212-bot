@@ -121,7 +121,7 @@ class EtfModus:
         if not frei_ok:
             self.st["freigabe"] = None
         self._order_lock = engine._order_lock    # dieselbe Sperre wie in der Engine: nie zugleich mit dem Kill-Switch (@be._einzeln)
-        self._naechster_datenversuch = 0.0
+        self._naechster_versuch = 0.0            # vorher nicht: Kurse fehlten eben, oder ein Verkauf ist dreimal gescheitert
         self._gemeldet: dict[str, str] = {}      # Meldungstyp -> Tag, damit jede Meldung nur einmal am Tag kommt
         self._fehlt_seit: dict[str, tuple[int, float]] = {}      # Ticker -> (Durchlaeufe in Folge mit derselben Fehlmenge, Fehlmenge)
         self._mehr: dict[str, tuple[tuple[float, float, float], int, float]] = {}      # Ticker -> (Zahlen, so oft gesehen, naechster Blick), siehe _mehr_da
@@ -593,7 +593,7 @@ class EtfModus:
     # ------------------------------------------------------------------ Plan
     def _planen(self, tak, heute: date, settings: dict) -> bool:
         """Bildet das Ziel fuer heute. False = noch keine aktuellen Kurse, spaeter erneut (bis zum Ende des Handelsfensters)."""
-        if be.time.time() < self._naechster_datenversuch:
+        if be.time.time() < self._naechster_versuch:
             return False
         try:
             self._herkunft = ""
@@ -601,7 +601,7 @@ class EtfModus:
             anteile, grund = tak.ziel(schluss)
             grund += self._herkunft
         except (MarketDataError, ZuWenigDaten) as exc:
-            self._naechster_datenversuch = be.time.time() + NEUER_DATENVERSUCH_S
+            self._naechster_versuch = be.time.time() + NEUER_DATENVERSUCH_S
             self._hindernis = str(exc)
             logger.warning("ETF-Modus: noch kein Ziel fuer heute (%s)", exc)
             return False
@@ -1073,15 +1073,17 @@ class EtfModus:
         Yahoo diesen Schluss erst spaeter nach, gilt der letzte 5-Minuten-Kurs von dem Tag."""
         jetzt = self._jetzt()
         kurs, grenze = float(getattr(pos.get(tk), "current_price", 0.0) or 0.0), MAX_KURSSPRUNG
+        vom_broker = kurs > 0
         try:
             schluss = self._tageskurse(symbol, "1mo", jetzt.date(), settings)
         except MarketDataError as exc:
-            if kurs <= 0:
+            if not vom_broker:
+                self._naechster_versuch = be.time.time() + NEUER_DATENVERSUCH_S      # Yahoo ist weg: nicht jede Minute fragen
                 raise
             logger.warning("ETF-Modus: %s, es gilt der Kurs von Trading 212 (%.2f)", exc, kurs)
             return kurs
         letzter_schluss = float(schluss.iloc[-1])
-        if kurs <= 0:
+        if not vom_broker:
             grenze, soll = MAX_KURSSPRUNG_YAHOO, letzter_handelstag_vor(jetzt.date(), symbol)
             if schluss.index[-1].date() < soll:
                 letzter_schluss = self._schluss_aus_minuten(symbol, soll, letzter_schluss, schluss.index[-1].date(), settings)
@@ -1127,7 +1129,7 @@ class EtfModus:
             self.e.state.set_signal(ticker[s["etf"]], "HOLD", f"{self.st['grund']} | Ziel {s['anteil']:.0%}, aber Käufe ruhen "
                                     f"({self.e.ruhe_grund or self._ruht})", self._letzter_kurs(ticker[s["etf"]]), {})
             return
-        if not all(self._papier_pruefen(s, tk, settings) for s, tk in ticker.items()):
+        if be.time.time() < self._naechster_versuch or not all(self._papier_pruefen(s, tk, settings) for s, tk in ticker.items()):
             return
         try:
             kurse = {s: self._kurs(s, tk, pos, settings) for s, tk in ticker.items()}
