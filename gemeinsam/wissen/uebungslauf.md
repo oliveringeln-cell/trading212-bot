@@ -80,6 +80,11 @@ Der Nasdaq steht nur knapp über seinem 50-Tage-Schnitt (am 2026-12-30 rund 0,6 
 - **Ersatz für diesen Fall:** die Übungstaktik „Halten“ (`halten_nasdaq`). Sie will immer 100 % vom Nasdaq-ETF, mal Einsatz. Damit handelt der Bot bei jeder Umstellung, und geprüft wird der ganze Weg bis zur Order.
 - Sie geht nur im Übungskonto. Am echten Konto meldet der Bot „Einstellung falsch“ und handelt nicht.
 - Eingeschaltet wird sie nur, wenn das Ziel in der ersten Woche bei 0 % bleibt, und nur auf Olivers Ansage. Dafür braucht der Übungsbot vorher ein Update.
+- **So wird umgeschaltet:**
+  1. **Mit dem Fahrplan:** Zeile `<Datum> 18:15;Taktik halten_nasdaq` aufnehmen. Er stellt am Abend um und schreibt die Zeile für das Zeugnis selbst.
+  2. **Ohne Fahrplan, von Hand:** nach 17:05 Uhr `etf_taktik` in `settings.local.json` ändern.
+  3. **Dann sofort die Zeile für das Zeugnis:** `<Datum>;Taktik halten_nasdaq;ja` in `data/stoerungen.csv`. Das Datum ist der erste Handelstag mit der neuen Taktik. Fehlt sie, misst das Zeugnis den Tag an der echten Taktik und zählt ihn als Fehler.
+  4. **Zurück** genauso, mit `Taktik h1_bremse`.
 - **Neu in der Messlatte wäre dann:** mindestens 10 der 20 Tage mit der echten Taktik. Jeder Wechsel steht als Zeile `Taktik halten_nasdaq` oder `Taktik h1_bremse` in `data/stoerungen.csv`.
 
 ### Die vier Störungen
