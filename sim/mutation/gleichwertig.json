@@ -2641,6 +2641,28 @@
  },
  {
   "datei": "app/etf_modus.py",
+  "funktion": "VERKAUF_NEU_S",
+  "vorher": "VERKAUF_NEU_S = 2 * 3600",
+  "nachher": [
+   "VERKAUF_NEU_S = 2 * 3601",
+   "VERKAUF_NEU_S = 2 * 3599"
+  ],
+  "grund": "Zwei Sekunden mehr oder weniger als zwei Stunden. Der Bot sieht einmal in der Minute nach.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "VERKAUF_PAUSE_S",
+  "vorher": "VERKAUF_PAUSE_S = 3600",
+  "nachher": [
+   "VERKAUF_PAUSE_S = 3601",
+   "VERKAUF_PAUSE_S = 3599"
+  ],
+  "grund": "Eine Sekunde mehr oder weniger als eine Stunde. Der Bot sieht einmal in der Minute nach.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
   "funktion": "_voll",
   "vorher": "return abs(bewegt - stueck) <= max(1e-6, 0.002 * abs(stueck))",
   "nachher": [
@@ -2663,13 +2685,13 @@
  {
   "datei": "app/etf_modus.py",
   "funktion": "EtfModus.__init__",
-  "vorher": "self._naechster_datenversuch = 0.0",
+  "vorher": "self._naechster_versuch = 0.0",
   "nachher": [
-   "self._naechster_datenversuch = 1.0",
-   "self._naechster_datenversuch = -1.0"
+   "self._naechster_versuch = 1.0",
+   "self._naechster_versuch = -1.0"
   ],
   "grund": "0, 1 und -1 sind als Zeitpunkt alle 1970. Gemeint ist: noch nie.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
@@ -2982,14 +3004,6 @@
  {
   "datei": "app/etf_modus.py",
   "funktion": "EtfModus.tick",
-  "vorher": "if minute >= bis:",
-  "nachher": "if minute > bis:",
-  "grund": "Der nächste Schritt kommt nur einen Durchlauf früher oder später.",
-  "gegengelesen": "2026-12-30: stimmt"
- },
- {
-  "datei": "app/etf_modus.py",
-  "funktion": "EtfModus.tick",
   "vorher": "if self._sicher and self.st.get(\"schritte\") is None:",
   "nachher": "if self._sicher:",
   "grund": "Nach der Antwort rechnet der Bot denselben Plan noch einmal aus.",
@@ -2998,10 +3012,10 @@
  {
   "datei": "app/etf_modus.py",
   "funktion": "EtfModus._planen",
-  "vorher": "if be.time.time() < self._naechster_datenversuch:",
-  "nachher": "if be.time.time() <= self._naechster_datenversuch:",
+  "vorher": "if be.time.time() < self._naechster_versuch:",
+  "nachher": "if be.time.time() <= self._naechster_versuch:",
   "grund": "Der nächste Schritt kommt nur einen Durchlauf früher oder später.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
@@ -3552,31 +3566,26 @@
  {
   "datei": "app/etf_modus.py",
   "funktion": "EtfModus._kurs",
-  "vorher": "if kurs <= 0:",
-  "nachher": "if kurs <= 1:",
-  "nr": [
-   0,
-   1
-  ],
-  "von": 2,
+  "vorher": "vom_broker = kurs > 0",
+  "nachher": "vom_broker = kurs > 1",
   "grund": "Kurse oder Beträge unter 1 Euro gibt es hier nicht.",
-  "gegengelesen": "2026-12-31: Stelle neu gelesen"
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
-  "funktion": "EtfModus._kurs",
+  "funktion": "EtfModus._minutenkurs",
   "vorher": "if alter > MAX_KURSALTER_MIN:",
   "nachher": "if alter >= MAX_KURSALTER_MIN:",
   "grund": "Unterschied nur, wenn zwei Kommazahlen oder Zeitpunkte genau gleich sind.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
-  "funktion": "EtfModus._kurs",
+  "funktion": "EtfModus._minutenkurs",
   "vorher": "if not abs(kurs - mitte) <= MAX_AUSREISSER * mitte:",
   "nachher": "if not abs(kurs - mitte) < MAX_AUSREISSER * mitte:",
   "grund": "Unterschied nur, wenn zwei Kommazahlen oder Zeitpunkte genau gleich sind.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
@@ -3635,11 +3644,11 @@
  },
  {
   "datei": "app/etf_modus.py",
-  "funktion": "EtfModus._handeln",
+  "funktion": "EtfModus.tick",
   "vorher": "free_cash = max(0.0, free_cash - sum(float(t[\"quantity\"]) * float(t[\"entry_price\"]) for t in self._lose()))",
   "nachher": "free_cash = max(-1.0, free_cash - sum(float(t[\"quantity\"]) * float(t[\"entry_price\"]) for t in self._lose()))",
   "grund": "Im Trockenlauf 1 Euro mehr oder weniger Spielgeld.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
@@ -3652,31 +3661,39 @@
  {
   "datei": "app/etf_modus.py",
   "funktion": "EtfModus._handeln",
-  "vorher": "schwelle = float(self.st.get(\"schwelle\", 0.05))",
+  "vorher": "if be.time.time() < self._naechster_versuch or not all(self._papier_pruefen(s, tk, settings) for s, tk in ticker.items()):",
+  "nachher": "if be.time.time() <= self._naechster_versuch or not all(self._papier_pruefen(s, tk, settings) for s, tk in ticker.items()):",
+  "grund": "Der nächste Schritt kommt nur einen Durchlauf früher oder später.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._was_ist_zu_tun",
+  "vorher": "ziel, schwelle = self.st[\"ziel\"], float(self.st.get(\"schwelle\", 0.05))",
   "nachher": [
-   "schwelle = float(self.st.get(\"schwelle\", 1.05))",
-   "schwelle = float(self.st.get(\"schwelle\", -0.95))",
-   "schwelle = float(self.st.get(\"schwelle\", 0.1))",
-   "schwelle = float(self.st.get(\"schwelle\", 0.0))"
+   "ziel, schwelle = self.st[\"ziel\"], float(self.st.get(\"schwelle\", 1.05))",
+   "ziel, schwelle = self.st[\"ziel\"], float(self.st.get(\"schwelle\", -0.95))",
+   "ziel, schwelle = self.st[\"ziel\"], float(self.st.get(\"schwelle\", 0.1))",
+   "ziel, schwelle = self.st[\"ziel\"], float(self.st.get(\"schwelle\", 0.0))"
   ],
   "grund": "Voreinstellung, die nie gilt: Der Wert wird immer mitgegeben oder steht immer in der Datei.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
-  "funktion": "EtfModus._handeln",
-  "vorher": "if any(abs(ziel[s] - ist[s]) > schwelle or (ziel[s] == 0.0 and stueck[s] > 0) for s in ticker):",
-  "nachher": "if any(abs(ziel[s] - ist[s]) >= schwelle or (ziel[s] == 0.0 and stueck[s] > 0) for s in ticker):",
+  "funktion": "EtfModus._was_ist_zu_tun",
+  "vorher": "if not any(abs(ziel[s] - ist[s]) > schwelle or (ziel[s] == 0.0 and stueck[s] > 0) for s in ist):",
+  "nachher": "if not any(abs(ziel[s] - ist[s]) >= schwelle or (ziel[s] == 0.0 and stueck[s] > 0) for s in ist):",
   "grund": "Unterschied nur, wenn zwei Kommazahlen oder Zeitpunkte genau gleich sind.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
-  "funktion": "EtfModus._handeln",
-  "vorher": "schritte.append(dict(etf=s, art=\"KAUF\" if ziel[s] > ist[s] else \"VERKAUF\", anteil=ziel[s]))",
-  "nachher": "schritte.append(dict(etf=s, art=\"KAUF\" if ziel[s] >= ist[s] else \"VERKAUF\", anteil=ziel[s]))",
+  "funktion": "EtfModus._was_ist_zu_tun",
+  "vorher": "return [dict(etf=s, art=\"KAUF\" if ziel[s] > ist[s] else \"VERKAUF\", anteil=ziel[s])",
+  "nachher": "return [dict(etf=s, art=\"KAUF\" if ziel[s] >= ist[s] else \"VERKAUF\", anteil=ziel[s])",
   "grund": "Gleichstand ist vorher ausgeschlossen.",
-  "gegengelesen": "2026-12-30: stimmt"
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
@@ -3906,6 +3923,29 @@
   "nachher": "self._aufgegeben[a[\"ticker\"]] = (a[\"stueck\"], a[\"vorher\"] >= a[\"journal_vorher\"] + GENAU)",
   "grund": "Unterschied nur, wenn zwei Kommazahlen oder Zeitpunkte genau gleich sind.",
   "gegengelesen": "2026-12-30: stimmt"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._absicht_klaeren",
+  "vorher": "if glatt and menge <= 1e-6 and self._verkauf_neu(a, jetzt):",
+  "nachher": [
+   "if menge <= 1e-6 and self._verkauf_neu(a, jetzt):",
+   "if glatt and self._verkauf_neu(a, jetzt):",
+   "if glatt and menge <= 1.000001 and self._verkauf_neu(a, jetzt):"
+  ],
+  "grund": "Gesendet wird trotzdem nicht: Geht die Rechnung nicht auf oder hat sich etwas bewegt, muss der Bot es gleich danach mehrmals sehen (_oft_genug), und beim zweiten Blick gilt „heute schon neu gesendet“.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._absicht_klaeren",
+  "vorher": "if glatt and menge <= 1e-6 and self._verkauf_neu(a, jetzt):",
+  "nachher": [
+   "if glatt and menge < 1e-6 and self._verkauf_neu(a, jetzt):",
+   "if glatt and menge <= 0.0 and self._verkauf_neu(a, jetzt):"
+  ],
+  "grund": "Hat sich nichts bewegt, ist die Menge genau 0.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/etf_modus.py",
@@ -4356,6 +4396,62 @@
   "nachher": "and datetime.fromisoformat(t[\"exit_time\"]).timestamp() > seit + UHR_SPIELRAUM_S]",
   "grund": "Auf die Mikrosekunde gleiche Zeiten kommen nicht vor.",
   "gegengelesen": "2026-12-30: neu gemessen, zweimal gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._versaeumt",
+  "vorher": "return []",
+  "nachher": "return None",
+  "grund": "Der Aufrufer fragt nur, ob etwas zu tun war. Leer und None heißen beide: nichts.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._versaeumt",
+  "vorher": "return self._was_ist_zu_tun({s: x / kapital for s, x in wert.items()}, stueck) if kapital > 0 else []",
+  "nachher": "return self._was_ist_zu_tun({s: x / kapital for s, x in wert.items()}, stueck) if kapital > 1 else []",
+  "grund": "Kurse oder Beträge unter 1 Euro gibt es hier nicht.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._sprung_bestaetigt",
+  "vorher": "if all(abs(self._minutenkurs(s, settings) / kurse[s] - 1) <= MAX_KURSABSTAND for s in sprung):",
+  "nachher": "if all(abs(self._minutenkurs(s, settings) / kurse[s] - 1) < MAX_KURSABSTAND for s in sprung):",
+  "grund": "Unterschied nur, wenn zwei Kommazahlen oder Zeitpunkte genau gleich sind.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._verkauf_neu",
+  "vorher": "return (a is self.st.get(\"absicht\") and a[\"art\"] == \"VERKAUF\" and not self._angekommen(a) and self.st.get(\"neu_gesendet\") != self.st.get(\"tag\") and jetzt - self._lebte(a) >= VERKAUF_NEU_S and self._handelstag_ab(jetzt) == datetime.fromtimestamp(jetzt, BERLIN).date() and a[\"vorher\"] <= a[\"journal_vorher\"] + GENAU and None not in (frei, damals) and abs(frei - damals) < MINDESTWERT)",
+  "nachher": "return (a[\"art\"] == \"VERKAUF\" and not self._angekommen(a) and self.st.get(\"neu_gesendet\") != self.st.get(\"tag\") and jetzt - self._lebte(a) >= VERKAUF_NEU_S and self._handelstag_ab(jetzt) == datetime.fromtimestamp(jetzt, BERLIN).date() and a[\"vorher\"] <= a[\"journal_vorher\"] + GENAU and None not in (frei, damals) and abs(frei - damals) < MINDESTWERT)",
+  "grund": "Doppelt gesichert: Ein Verkauf des Kill-Switch merkt sich kein Bargeld, deshalb gilt die Ausnahme für ihn ohnehin nie.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._verkauf_neu",
+  "vorher": "and self.st.get(\"neu_gesendet\") != self.st.get(\"tag\") and jetzt - self._lebte(a) >= VERKAUF_NEU_S",
+  "nachher": "and self.st.get(\"neu_gesendet\") != self.st.get(\"tag\") and jetzt - self._lebte(a) > VERKAUF_NEU_S",
+  "grund": "Unterschied nur, wenn zwei Kommazahlen oder Zeitpunkte genau gleich sind.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._verkauf_neu",
+  "vorher": "and self._handelstag_ab(jetzt) == datetime.fromtimestamp(jetzt, BERLIN).date() and a[\"vorher\"] <= a[\"journal_vorher\"] + GENAU",
+  "nachher": "and self._handelstag_ab(jetzt) == datetime.fromtimestamp(jetzt, BERLIN).date() and a[\"vorher\"] < a[\"journal_vorher\"] + GENAU",
+  "grund": "Unterschied nur, wenn zwei Kommazahlen oder Zeitpunkte genau gleich sind.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
+ },
+ {
+  "datei": "app/etf_modus.py",
+  "funktion": "EtfModus._verkauf_neu",
+  "vorher": "and None not in (frei, damals) and abs(frei - damals) < MINDESTWERT)",
+  "nachher": "and None not in (frei, damals) and abs(frei - damals) <= MINDESTWERT)",
+  "grund": "Unterschied nur bei genau 1,00 Euro.",
+  "gegengelesen": "2027-01-01: neu gemessen, neu gelesen"
  },
  {
   "datei": "app/risk_manager.py",
