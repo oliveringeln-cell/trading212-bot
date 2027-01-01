@@ -20,7 +20,7 @@ Der Schlüssel ist dann sofort und endgültig weg. Trading 212 lehnt jede weiter
 ## 3. Ist es überhaupt ein Notfall?
 | Was zu sehen ist | Notfall? | Was tun |
 |---|---|---|
-| Mehrere Käufe oder Verkäufe am selben Tag (Taktik mit dem Nasdaq-ETF) | **ja** | Schlüssel löschen. Geplant ist höchstens eine Order am Tag |
+| Mehrere Käufe oder Verkäufe am selben Tag (Taktik mit dem Nasdaq-ETF) | **ja** | Schlüssel löschen. Geplant ist höchstens eine Order am Tag. Ausnahme: der Tag, an dem jemand den Einsatz geändert hat |
 | Der Bot kauft etwas anderes als vereinbart | **ja** | Schlüssel löschen |
 | Orders, obwohl der Bot aus sein sollte | **ja** | Schlüssel löschen. Vielleicht läuft irgendwo ein zweiter |
 | Der Schlüssel ist irgendwo sichtbar geworden (Chat, Bildschirmfoto, Repo) | **ja** | Schlüssel löschen, neuen anlegen |
@@ -30,9 +30,10 @@ Der Schlüssel ist dann sofort und endgültig weg. Trading 212 lehnt jede weiter
 | Server oder Mac nicht erreichbar | nein | Ohne Programm keine Orders. Die Position bleibt, wie sie ist |
 
 ## 4. Weniger hart, wenn Zeit ist
-- **Kill-Switch** im Dashboard: verkauft alles, was dem Bot gehört, und hält ihn an. **Pause:** keine neuen Käufe. Auf dem Mac unter http://127.0.0.1:8000, auf dem Server nur mit Olivers Freigabe.
-- **Mac:** im Terminal-Fenster von `Bot-starten.command` Strg+C drücken, einmal reicht.
-- **Server ganz aus:** Oliver, in der Hetzner-Konsole „Power off“.
+- **Echter Bot auf dem Server:** Oliver, `ssh SERVER sudo echtbot alles_verkaufen`. Verkauft alles, was dem Bot gehört, lässt ihn aus und sagt, ob etwas offen blieb. Das geht nur, solange der Schlüssel noch gilt.
+- **Kill-Switch** im Dashboard: verkauft alles, was dem Bot gehört, und hält ihn an. Das Häkchen „auch fremde/manuelle Positionen“ nie setzen, es verkauft auch eigene Stücke. **Pause:** keine neuen Käufe. Auf dem Mac unter http://127.0.0.1:8000, auf dem Server nur mit Olivers Freigabe.
+- **Mac, zweimal drücken:** im Terminal-Fenster von `Bot-starten.command` Strg+C drücken (Taste „ctrl“, nicht „cmd“) und warten, bis dort „Bot beendet … Neustart in 15 Sekunden“ steht. Das kann 50 Sekunden dauern. Dann gleich noch einmal Strg+C, sonst startet der Bot neu (gemessen am 2027-01-01, bis dahin stand hier „einmal reicht“).
+- **Server ganz aus:** Oliver, in der Hetzner-Konsole „Power off“. Nach dem Einschalten laufen die Bots weiter wie vorher, auch der echte.
 
 ## 5. Vorbeugen: gilt für jeden neuen Schlüssel
 - **An die Adresse des Rechners binden.** Beim Anlegen fragt die App nach dem Zugriff. „Nur vertrauenswürdige IP-Adressen“ wählen und die Adresse des Servers eintragen, Oliver hat sie. Dann nützt ein gestohlener Schlüssel nichts, und ein zweiter Bot auf einem anderen Rechner kann mit ihm nicht handeln.
