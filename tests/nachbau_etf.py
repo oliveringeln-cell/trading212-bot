@@ -819,6 +819,7 @@ class Lauf:
         self.freigegeben = 0.0                              # wann der Mensch zuletzt order_unklar.json geloescht hat
         self.genannt, self.genannt_nr = 0.0, 0              # so viele Stuecke, von denen er nichts weiss, nannte der letzte Kill-Switch, und die Nummer der Order davor
         self.schon_gewarnt = set()
+        self.split_unklar = False                           # diesen Aktiensplit kann der Bot nicht erkennen, er fragt
         self.verstoesse = []
         self.statistik = Counter()
         self.unbekannt_seit = None
@@ -1090,18 +1091,22 @@ class Lauf:
     def aktiensplit(self, tag, faktor, zeigt, yahoo_s):
         """Um 8 Uhr, vor der Eroeffnung. Er faellt aus, wenn ein Mensch eigene Stuecke haelt, eben welche des Bots verkauft hat oder noch eine Frage offen ist:
         Welche Stuecke danach wem gehoeren, kann der Bot dann aus einer Zahl nicht ablesen (bekannte Grenze, steht in fallen.md). Dasselbe gilt, wenn
-        die Frage schon beantwortet ist, der Bot den Handverkauf aber noch nicht ausgetragen hat, und wenn noch offen ist, was aus seinem Kauf wurde."""
+        die Frage schon beantwortet ist, der Bot den Handverkauf aber noch nicht ausgetragen hat (auch wenn nur ein paar Cent fehlen), und wenn noch
+        offen ist, was aus seinem Kauf wurde. Hat er zu verschiedenen Kursen gekauft und einen Teil verkauft, weicht sein Einstand im Journal von dem im
+        Depot ab. Ueber 5 Prozent erkennt er den Split nicht und fragt, wem die Stuecke gehoeren. Auch das ist bekannt und wird nur gezaehlt."""
         w, b = self.w, self.w.b
         w.uhr(tag, 477)
         self.tick(1)                                        # der echte Bot laeuft auch nachts: Er weiss, ob bis eben alles gestimmt hat
         w.uhr(tag, 480)
         if (b.mensch > 1e-9 or b.genommen > 1e-9 or w.sperre.exists() or state_file.lesen(w.ordner / "eigene_bestaende.json")[1]
-                or (self.pr.get("mensch") and self.abweichung() < 0 and not self.unterwegs())
+                or (self.pr.get("mensch") and b.bot < w.journal - 1e-9 and not self.unterwegs())
                 or (w.zustand.get("absicht") or {}).get("art") == "KAUF"
                 or not 5 < b.kurs / faktor < 5000):         # ueber 5.000 Euro waere der kleinste Schritt auf einem kleinen Konto zu grob
             b.notiz("kein Aktiensplit")
             return
         self.statistik["aktiensplits"] += b.bot > 1e-9
+        betrag = sum(x["quantity"] * x["entry_price"] for x in w.lose)
+        self.split_unklar = betrag > 0 and abs(b.bot * b.einstand / betrag - 1) >= 0.049
         b.split(faktor, zeigt)
         self.hoechst, self.liegt, self.grob = self.hoechst * faktor, self.liegt * faktor, max(1.0, self.grob * faktor)
         if yahoo_s:
@@ -1263,13 +1268,15 @@ class Lauf:
                 self.bruch("R9", f"Bot besitzt {b.bot:g}, Journal {w.journal:g}, Mensch {b.mensch:g}, keine Meldung dazu")
             elif diff > 0:
                 self.statistik["Bot besitzt mehr als im Journal, gemeldet"] += 1
-                if "mehr" not in self.schon_gewarnt:
+                if self.split_unklar:
+                    self.statistik["split nicht erkannt, gefragt"] += 1
+                elif "mehr" not in self.schon_gewarnt:
                     self.schon_gewarnt.add("mehr")
                     self.bruch("R4", f"vergessene Stuecke: Bot besitzt {b.bot:g}, Journal {w.journal:g}, Mensch {b.mensch:g} (gemeldet)")
             else:
                 self.statistik["Journal zeigt mehr als da ist, gemeldet"] += 1
         else:
-            self.unbekannt_seit = None
+            self.unbekannt_seit, self.split_unklar = None, False
 
     def pruefe_stillstand(self, tag):
         """R11: Der Bot will handeln, tut es tagelang nicht und sagt nichts."""
