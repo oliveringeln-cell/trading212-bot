@@ -420,12 +420,19 @@ def test_15_neustart_zwischen_zwei_schritten():
 
 # ================================================================ Papier, Kurse und Schlusskurse
 def test_16_kurs_weit_neben_dem_letzten_schluss():
-    """Der Kurs von Trading 212 liegt 20 % neben dem letzten Schluss: vermutlich ein Datenfehler, also auch kein Verkauf. 14 % kommen an
-    wilden Tagen vor, da handelt der Bot."""
-    for kurs, erwartet in ((120.0, [5.0]), (80.0, [5.0]), (114.0, [5.0, -5.0]), (86.0, [5.0, -5.0])):
-        w = halten("tief"); Boerse.kurs, Boerse.schluss = kurs, 100.0; w.tick(3)
-        assert w.orders == erwartet, (kurs, w.orders)
-    print("OK 16: Kurs weit neben dem letzten Schluss -> kein Handel")
+    """Ein Teil soll raus. Der Kurs von Trading 212 liegt 20 % neben dem letzten Schluss, und der 5-Minuten-Kurs von Yahoo zeigt das nicht: vermutlich
+    ein Datenfehler, also kein Verkauf. 14 % kommen an wilden Tagen vor, da handelt der Bot. Soll alles raus, ist der Kurs egal. Soll von einem ETF
+    weniger da sein und vom anderen mehr, und Yahoo bestaetigt den Sprung, geht der Verkauf raus, der Kauf danach nicht."""
+    for ziel, kurs, erwartet in (("mitte", 120.0, [5.0]), ("mitte", 80.0, [5.0]), ("mitte", 114.0, [5.0, -3.43]), ("mitte", 86.0, [5.0, -3.19]),
+                                 ("tief", 120.0, [5.0, -5.0]), ("tief", 80.0, [5.0, -5.0])):
+        w = halten(ziel); Boerse.kurs, Boerse.schluss, Boerse.kerzen = kurs, 100.0, [100.0]; w.tick(3)
+        assert w.orders == erwartet, (ziel, kurs, w.orders)
+    with zwei_etfs() as w:
+        Zwei.soll = {ETF: 0.7, ETF2: 0.2}; w.tick(4); Zwei.soll = {ETF: 0.3, ETF2: 0.6}; MELDUNGEN.clear()
+        Boerse.kurs, Boerse.schluss, Boerse.kerzen = 120.0, 100.0, [120.0]; w.am("2027-01-13 10:00", 4); w.am("2027-01-13 17:01")
+        assert [x for x, _ in MELDUNGEN] == [f"Trading212-Bot: Verkauf {TK}", "Trading212-Bot: ETF-Modus: heute nicht gehandelt"], MELDUNGEN
+        assert len(w.b.orders) == 3 and meldung("Kurs 120.00 unplausibel"), (w.b.orders, MELDUNGEN)
+    print("OK 16: Kurs weit neben dem letzten Schluss -> kein Teilverkauf, solange Yahoo ihn nicht bestaetigt")
 
 
 def test_17_der_letzte_schluss_zaehlt():

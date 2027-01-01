@@ -26,7 +26,8 @@ SICHERHEIT
     Bot auf die Antwort des Menschen, verkauft er nur, was sicher seins ist (siehe _sicher_seine).
   - Kill-Switch: siehe not_aus. Auch seine Verkaeufe stehen vorher in der Zustandsdatei. Werden sie erst spaeter ausgefuehrt
     (Boerse zu), bucht der Bot sie nach dem naechsten Start.
-  - Kurse veraltet oder unplausibel, falsche ISIN, falsche Waehrung: kein Handel. Ein Tag Verzug kostet fast nichts.
+  - Kurse veraltet oder unplausibel, falsche ISIN, falsche Waehrung: kein Handel. Ein Tag Verzug kostet fast nichts. Nach einem
+    Kurssprung ueber 15 % wird noch verkauft: immer, wenn alles raus soll, sonst nur, wenn Yahoo den neuen Kurs auch zeigt.
   - Kein Hebel: Der Einsatz ist auf etf_einsatz_pct des Bot-Kapitals begrenzt, hoechstens 100 %.
   - Mit echtem Geld handelt der Modus nur, wenn zusaetzlich etf_echtgeld auf true steht.
   - Es gibt keinen Stop beim Broker. Das gehoert zur Taktik. Die Begrenzung ist der Einsatz.
@@ -72,6 +73,7 @@ NEUER_DATENVERSUCH_S = 600      # Kurse noch nicht da: alle 10 Minuten neu versu
 XETRA_AUF = 9 * 60              # vorher geht keine Order raus, egal was in etf_handel_von steht
 MAX_KURSSPRUNG = 0.15           # Kurs weicht mehr vom letzten Schluss ab: Datenfehler vermuten, nicht handeln
 MAX_KURSSPRUNG_YAHOO = 0.07     # dasselbe, wenn der Kurs nur von Yahoo kommt: Ein falscher machte den Kauf entsprechend zu gross
+MAX_KURSABSTAND = 0.05          # so weit duerfen Trading 212 und der 5-Minuten-Kurs von Yahoo auseinanderliegen (siehe _sprung_bestaetigt)
 MAX_AUSREISSER = 0.02           # so weit darf er von der Mitte der letzten fuenf Kerzen weg sein (gemessen: hoechstens 1,5 % in vier Wochen)
 MAX_KURSFEHLER = 0.02           # lief ein Kauf so weit neben dem Kurs, mit dem der Bot gerechnet hat, sagt er Bescheid
 MAX_SIGNALSPRUNG = 0.20         # dasselbe fuer die Schlusskurse des Index (groesster echter Tagessprung seit 1990: 18,8 %)
@@ -584,6 +586,12 @@ class EtfModus:
         tag, schritte = heute.isoformat(), self.st.get("schritte") or []
         if self._im_fenster != tag or (self.st.get("tag") == tag and self.st.get("erledigt")):
             return
+        grund, schritte = self._hindernis or self.e.state.last_error or "unbekannt", self.st.get("schritte") or []
+        if self._im_fenster != tag:
+            schritte = self._versaeumt(tak, ticker, pos, free_cash, settings)
+            if not schritte:
+                return
+            grund = "Der Bot war in der Handelszeit nicht durchgehend an oder hatte keine Verbindung" if grund == "unbekannt" else grund
         if nur_verkaufen and schritte and schritte[0]["art"] == "KAUF":
             return                                  # Kaeufe ruhen, das ist schon gemeldet
         ziel = self._ziel_text() if self.st.get("tag") == tag else "noch keins"
@@ -1066,11 +1074,19 @@ class EtfModus:
         self._geprueft[tk] = heute
         return True
 
-    def _kurs(self, symbol: str, tk: str, pos: dict, settings: dict) -> float:
+    def _kurs_im_depot(self, tk: str, pos: dict) -> float:
+        """Der Kurs, den Trading 212 zu diesem Titel zeigt, ungeprueft. Zeigt es keinen, der letzte bekannte."""
+        return float(getattr(pos.get(tk), "current_price", 0.0) or 0.0) or self._letzter_kurs(tk)
+
+    def _kurs(self, symbol: str, tk: str, pos: dict, settings: dict, sprung: dict[str, str]) -> float:
         """Aktueller Kurs: vom Broker, wenn der ETF im Depot liegt, sonst von Yahoo (rund 15 Minuten alt). Der letzte Schluss von
         Yahoo prueft beide. Fehlt er, reicht der Kurs vom Broker: Zu dem wird auch gehandelt. Aus dem von Yahoo folgt dagegen die
         Stueckzahl. Deshalb muss dort der Schluss vom letzten Handelstag sein, und der Kurs darf nicht aus der Reihe tanzen. Traegt
-        Yahoo diesen Schluss erst spaeter nach, gilt der letzte 5-Minuten-Kurs von dem Tag."""
+        Yahoo diesen Schluss erst spaeter nach, gilt der letzte 5-Minuten-Kurs von dem Tag.
+        Soll alles raus, haengt die Stueckzahl nicht am Kurs: Dann wird er nicht geprueft.
+        sprung: Liegt der Kurs vom Broker weit neben dem letzten Schluss, traegt sich der ETF hier mit dem Grund ein (siehe _handeln)."""
+        if self.st["ziel"][symbol] == 0.0:
+            return self._kurs_im_depot(tk, pos)
         jetzt = self._jetzt()
         kurs, grenze = float(getattr(pos.get(tk), "current_price", 0.0) or 0.0), MAX_KURSSPRUNG
         vom_broker = kurs > 0
@@ -1087,18 +1103,37 @@ class EtfModus:
             grenze, soll = MAX_KURSSPRUNG_YAHOO, letzter_handelstag_vor(jetzt.date(), symbol)
             if schluss.index[-1].date() < soll:
                 letzter_schluss = self._schluss_aus_minuten(symbol, soll, letzter_schluss, schluss.index[-1].date(), settings)
-            df = be.fetch_candles(symbol, "5m", "1d", timeout_seconds=int(settings.get("market_data_timeout_seconds", 20)))
-            zeit = df.index[-1]
-            zeit = zeit if zeit.tzinfo else zeit.tz_localize(BERLIN)
-            alter = (pd.Timestamp(jetzt) - zeit).total_seconds() / 60.0
-            if alter > MAX_KURSALTER_MIN:
-                raise MarketDataError(f"{symbol}: letzter Kurs ist {alter:.0f} Minuten alt")
-            kurs, mitte = float(df["close"].iloc[-1]), float(df["close"].iloc[-5:].median())
-            if not abs(kurs - mitte) <= MAX_AUSREISSER * mitte:                  # so herum gilt auch „nicht rechenbar“ als Fehler
-                raise MarketDataError(f"{symbol}: Kurs {kurs:.2f} liegt weit neben den letzten Kerzen ({mitte:.2f})")
+            kurs = self._minutenkurs(symbol, settings)
         if not (kurs > 0 and letzter_schluss > 0) or abs(kurs / letzter_schluss - 1) > grenze:
-            raise MarketDataError(f"{symbol}: Kurs {kurs:.2f} unplausibel (letzter Schluss {letzter_schluss:.2f})")
+            text = f"{symbol}: Kurs {kurs:.2f} unplausibel (letzter Schluss {letzter_schluss:.2f})"
+            if not vom_broker:
+                raise MarketDataError(text)
+            sprung[symbol] = text
         return kurs
+
+    def _minutenkurs(self, symbol: str, settings: dict) -> float:
+        """Der letzte 5-Minuten-Kurs bei Yahoo, wenn er frisch ist und zu den Kerzen davor passt."""
+        df = be.fetch_candles(symbol, "5m", "1d", timeout_seconds=int(settings.get("market_data_timeout_seconds", 20)))
+        zeit = df.index[-1]
+        zeit = zeit if zeit.tzinfo else zeit.tz_localize(BERLIN)
+        alter = (pd.Timestamp(self._jetzt()) - zeit).total_seconds() / 60.0
+        if alter > MAX_KURSALTER_MIN:
+            raise MarketDataError(f"{symbol}: letzter Kurs ist {alter:.0f} Minuten alt")
+        kurs, mitte = float(df["close"].iloc[-1]), float(df["close"].iloc[-5:].median())
+        if not abs(kurs - mitte) <= MAX_AUSREISSER * mitte:                  # so herum gilt auch „nicht rechenbar“ als Fehler
+            raise MarketDataError(f"{symbol}: Kurs {kurs:.2f} liegt weit neben den letzten Kerzen ({mitte:.2f})")
+        return kurs
+
+    def _sprung_bestaetigt(self, sprung: dict[str, str], kurse: dict[str, float], settings: dict) -> bool:
+        """Der Kurs bei Trading 212 liegt weit neben dem letzten Schluss bei Yahoo. Zeigt der frische 5-Minuten-Kurs von Yahoo dasselbe, ist er echt.
+        Sonst wird erst nach zehn Minuten wieder gefragt: Yahoo hinkt rund 15 Minuten hinterher."""
+        try:
+            if all(abs(self._minutenkurs(s, settings) / kurse[s] - 1) <= MAX_KURSABSTAND for s in sprung):
+                return True
+        except MarketDataError as exc:
+            logger.info("ETF-Modus: kein 5-Minuten-Kurs zum Vergleichen (%s)", exc)
+        self._naechster_versuch = be.time.time() + NEUER_DATENVERSUCH_S
+        return False
 
     @staticmethod
     def _schluss_aus_minuten(symbol: str, tag: date, davor: float, davor_am: date, settings: dict) -> float:
@@ -1131,13 +1166,11 @@ class EtfModus:
             return
         if be.time.time() < self._naechster_versuch or not all(self._papier_pruefen(s, tk, settings) for s, tk in ticker.items()):
             return
+        sprung: dict[str, str] = {}
         try:
-            kurse = {s: self._kurs(s, tk, pos, settings) for s, tk in ticker.items()}
+            kurse = {s: self._kurs(s, tk, pos, settings, sprung) for s, tk in ticker.items()}
         except MarketDataError as exc:
-            self._hindernis = str(exc)
-            logger.warning("ETF-Modus: kein brauchbarer Kurs, naechster Versuch im naechsten Durchlauf (%s)", exc)
-            for tk in ticker.values():
-                self.e.state.set_signal(tk, "SKIP", str(exc), self._letzter_kurs(tk), {})
+            self._kein_kurs(ticker, str(exc))
             return
         self._hindernis = ""                   # bis hierher steht nichts mehr im Weg. Was gleich noch scheitert, traegt sich neu ein
 
@@ -1149,30 +1182,29 @@ class EtfModus:
             self._hindernis = "Kein Kapital auf dem Konto"
             return
         ist = {s: stueck[s] * kurse[s] / kapital for s in ticker}
-        ziel = self.st["ziel"]
+        ziel, neu = self.st["ziel"], self.st.get("schritte") is None
+        schritte = self._was_ist_zu_tun(ist, stueck) if neu else self.st["schritte"]
+        # Nach einem Kurssprung wird hoechstens verkauft, nie gekauft. Gemerkt wird vorher nichts: Vielleicht ist es ein Datenfehler und gleich vorbei
+        if sprung and not (schritte and schritte[0]["art"] == "VERKAUF" and self._sprung_bestaetigt(sprung, kurse, settings)):
+            self._kein_kurs(ticker, " ".join(sprung.values()))
+            return
         for s, tk in ticker.items():
             self.e.state.set_signal(tk, "HOLD", f"{self.st['grund']} | Ziel {ziel[s]:.0%}, heute {ist[s]:.0%}", kurse[s],
                                     {"ziel_pct": round(ziel[s] * 100, 1), "ist_pct": round(ist[s] * 100, 1)})
 
         # Schritte einmal am Tag festlegen. Danach wird jeder Schritt hoechstens einmal ausgefuehrt.
-        if self.st.get("schritte") is None:
-            schwelle = float(self.st.get("schwelle", 0.05))
-            schritte = []
-            if any(abs(ziel[s] - ist[s]) > schwelle or (ziel[s] == 0.0 and stueck[s] > 0) for s in ticker):
-                for s in sorted(ticker, key=lambda x: ziel[x] - ist[x]):          # groesster Verkauf zuerst
-                    if ziel[s] != ist[s]:
-                        schritte.append(dict(etf=s, art="KAUF" if ziel[s] > ist[s] else "VERKAUF", anteil=ziel[s]))
+        if neu:
             self.st["schritte"] = schritte
             self._speichern()
             logger.info("ETF-Modus: %s | Ziel %s, heute %s, Schwelle %.0f Punkte -> %s", self.st["grund"], self._ziel_text(),
-                        ", ".join(f"{s} {x:.1%}" for s, x in ist.items()), schwelle * 100,
+                        ", ".join(f"{s} {x:.1%}" for s, x in ist.items()), float(self.st.get("schwelle", 0.05)) * 100,
                         ", ".join(f"{x['art']} {x['etf']}" for x in schritte) or "kein Handel")
 
-        if not self.st["schritte"]:
+        if not schritte:
             self._fertig()
             return
         # Die Menge entsteht erst jetzt, aus dem Bestand und dem Bargeld von diesem Moment.
-        schritt = self.st["schritte"][0]
+        schritt = schritte[0]
         s, tk = schritt["etf"], ticker[schritt["etf"]]
         fehlt = schritt["anteil"] * kapital - stueck[s] * kurse[s]                # in Euro, negativ = zu viel
         if schritt["art"] == "VERKAUF":
@@ -1184,6 +1216,20 @@ class EtfModus:
         # Nach jeder Ablehnung bleibt 1 % mehr Bargeld uebrig: Der Kurs von Yahoo ist 15 Minuten alt, inzwischen kann es teurer sein.
         reserve = 1.0 - (float(settings.get("cash_safety_buffer_pct", 1.0)) + int(self.st.get("versuche") or 0)) / 100.0
         self._order("KAUF", s, tk, min(fehlt, free_cash * reserve) / kurse[s], kurse[s], pos, free_cash, settings)
+
+    def _was_ist_zu_tun(self, ist: dict[str, float], stueck: dict[str, float]) -> list[dict]:
+        """Die Schritte vom heutigen Anteil zum Ziel. Leer, wenn alle nah genug dran sind."""
+        ziel, schwelle = self.st["ziel"], float(self.st.get("schwelle", 0.05))
+        if not any(abs(ziel[s] - ist[s]) > schwelle or (ziel[s] == 0.0 and stueck[s] > 0) for s in ist):
+            return []
+        return [dict(etf=s, art="KAUF" if ziel[s] > ist[s] else "VERKAUF", anteil=ziel[s])
+                for s in sorted(ist, key=lambda x: ziel[x] - ist[x]) if ziel[s] != ist[s]]      # groesster Verkauf zuerst
+
+    def _kein_kurs(self, ticker: dict[str, str], warum: str) -> None:
+        self._hindernis = warum
+        logger.warning("ETF-Modus: kein brauchbarer Kurs, spaeter neuer Versuch (%s)", warum)
+        for tk in ticker.values():
+            self.e.state.set_signal(tk, "SKIP", warum, self._letzter_kurs(tk), {})
 
     def _schritt_fertig(self) -> None:
         self.st.update(schritte=(self.st.get("schritte") or [])[1:], versuche=0, absicht=None)

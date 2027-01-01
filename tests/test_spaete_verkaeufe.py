@@ -147,6 +147,94 @@ def ersetzt(objekt, name, neu):
         setattr(objekt, name, echt)
 
 
+# ================================================================ E10: Kurssprung
+def test_01_ziel_null_braucht_keinen_kurs():
+    """Alles soll raus, und der Kurs liegt weit neben dem letzten Schluss bei Yahoo. Zu welchem Kurs verkauft wird, bestimmt ohnehin die Börse."""
+    for name, stoerung in (("Absturz über Nacht", lambda w: sprung(w, 0.75)), ("Sprung nach oben", lambda w: sprung(w, 1.3)), ("zehnfach", lambda w: sprung(w, 10)),
+                           ("Yahoos Schluss ist falsch", lambda w: w.m.zu.__setitem__(w.m.x.index(GESTERN), 1.0)), ("Yahoo ist weg", lambda w: setattr(w.y, "weg", lambda s, t: s == n.ETF)),
+                           ("kein Kurs von Trading 212", kurs_fehlt), ("nichts davon", lambda w: None)):
+        w = welt(50, 0); stoerung(w)
+        bis(w, "09:18")
+        assert w.b.bot == 0 and len(orders(w)) == 1 and w.zustand["erledigt"], (name, w.b.bot, w.meldungen)
+        assert titel(w) == [f"Verkauf {n.TK}"], (name, w.meldungen)
+        sauber(w)
+    print("OK 01: Ziel 0 -> alles wird verkauft, egal wie weit der Kurs neben dem letzten Schluss liegt")
+
+
+def test_02_teilverkauf_nach_einem_sprung():
+    """Nur ein Teil soll raus. Dann bestimmt der Kurs die Stückzahl. Trading 212 und der frische 5-Minuten-Kurs von Yahoo sind sich einig, also stimmt er."""
+    for name, stoerung in (("minus 20 %", lambda w: sprung(w, 0.8)), ("plus 25 %", lambda w: sprung(w, 1.25)),
+                           ("Yahoos Schluss ist falsch", lambda w: w.m.zu.__setitem__(w.m.x.index(GESTERN), w.m.zu[w.m.x.index(GESTERN)] * 10))):
+        w = welt(50, 20); stoerung(w)
+        bis(w, "09:18")
+        assert nahe(w, 20) and len(orders(w)) == 1 and w.zustand["erledigt"], (name, anteil(w), w.meldungen)
+        assert titel(w) == [f"Verkauf {n.TK}"], (name, w.meldungen)
+        sauber(w)
+    # Über Nacht werden aus jedem Stück zehn. Yahoo hat es in den Schlusskursen noch nicht umgerechnet
+    for soll in (20, 0):
+        w = welt(50, soll)
+        w.uhr(HEUTE, 555); w.b.split(10); w.m.tages_faktor = 1.0
+        bis(w, "09:20")
+        assert nahe(w, soll) and len(orders(w)) == 1, (anteil(w), w.meldungen)
+        sauber(w)
+    print("OK 02: nach einem Sprung verkauft er auch einen Teil, wenn Trading 212 und der 5-Minuten-Kurs von Yahoo zusammenpassen")
+
+
+def test_03_ohne_bestaetigung_kein_teilverkauf():
+    """Passt der 5-Minuten-Kurs nicht, ist er zu alt oder fehlt er, bleibt es wie bisher: kein Handel, um 17 Uhr der Grund. Sobald er passt, geht
+    der Verkauf raus, spätestens zehn Minuten danach."""
+    def kerzen(*paare):              # (so viele Minuten alt, Faktor zum Kurs bei Trading 212)
+        return lambda w: lambda jetzt: [(jetzt - timedelta(minutes=alt), w.b.kurs * faktor) for alt, faktor in paare]
+    frisch = [(35, 1.0), (30, 1.0), (25, 1.0), (20, 1.0)]
+    for name, wie, verkauft in (
+            ("noch der alte Kurs", kerzen((15, 1.25)), False), ("5,5 % daneben", kerzen((15, 1.055)), False), ("5,5 % darunter", kerzen((15, 0.945)), False),
+            ("4,5 % daneben", kerzen((15, 1.045)), True), ("46 Minuten alt", kerzen((46, 1.0)), False), ("44 Minuten alt", kerzen((44, 1.0)), True),
+            ("nur die letzte Kerze passt", kerzen(*[(alt, 1.25) for alt, _ in frisch], (15, 1.0)), False), ("alle passen", kerzen(*frisch, (15, 1.0)), True),
+            ("keine Zahl", kerzen((15, float("nan"))), False)):
+        w = welt(50, 20); sprung(w, 0.8); w.y.kerzen = wie(w)
+        bis(w, "09:20"); w.uhr(HEUTE, 1015); w.tick(8)
+        assert len(orders(w)) == verkauft and nahe(w, 20) == verkauft, (name, orders(w), anteil(w))
+        if verkauft:
+            assert titel(w) == [f"Verkauf {n.TK}"], (name, w.meldungen)
+        else:
+            assert titel(w) == ["heute nicht gehandelt"] and "unplausibel" in text(w, "nicht gehandelt"), (name, w.meldungen)
+        sauber(w)
+    w = welt(50, 20); sprung(w, 0.8); kurs_fehlt(w)      # Yahoo allein reicht nach einem Sprung nicht
+    bis(w, "09:45"); w.uhr(HEUTE, 1015); w.tick(8)
+    assert not orders(w) and "unplausibel" in text(w, "nicht gehandelt"), (orders(w), w.meldungen)
+    w = welt(50, 20); sprung(w, 0.8); w.y.weg = lambda symbol, tf: tf == "5m"
+    bis(w, "12:00")
+    assert not orders(w) and w.y.abrufe < 60, ("gefragt wird nicht jede Minute", w.y.abrufe)
+    w.y.weg = lambda symbol, tf: False
+    bis(w, "12:11")
+    assert nahe(w, 20) and len(orders(w)) == 1 and titel(w) == [f"Verkauf {n.TK}"], (orders(w), w.meldungen)
+    sauber(w)
+    print("OK 03: ohne einen frischen, passenden 5-Minuten-Kurs kein Teilverkauf. Kommt er später, geht der Verkauf dann raus")
+
+
+def test_04_kein_kauf_nach_einem_sprung():
+    """Für Käufe bleibt alles, wie es war, auch wenn beide Kurse zusammenpassen: kein Kauf bei mehr als 15 % Abstand, um 17 Uhr der Grund. Dasselbe,
+    wenn nach dem Sprung gar nichts zu tun ist (50 auf 50 %, die Abweichung bleibt unter der Schwelle)."""
+    for vorher, soll, faktor in ((20, 50, 0.8), (20, 50, 1.25), (20, 20, 0.84), (50, 50, 1.16), (50, 50, 0.84)):
+        w = welt(vorher, soll); sprung(w, faktor)
+        bis(w, "09:45"); w.uhr(HEUTE, 1015); w.tick(8)
+        assert not w.b.posts and w.zustand["schritte"] is None, (vorher, soll, faktor, w.b.posts, w.zustand)
+        assert titel(w) == ["heute nicht gehandelt"] and "unplausibel" in text(w, "nicht gehandelt"), (vorher, soll, faktor, w.meldungen)
+    w = welt(20, 50); sprung(w, 0.8)
+    bis(w, "10:00"); sprung(w, 1 / 0.8)                  # der Spuk ist vorbei: gekauft wird gleich
+    bis(w, "10:02")
+    assert nahe(w, 50) and len(orders(w, "KAUF")) == 1 and not orders(w)
+    # Der Kauf steht schon im Plan und wurde einmal abgelehnt. Dann springt der Kurs
+    w = welt(20, 50); w.b.antwort = ["post_abgelehnt"]; w.tick()
+    assert w.zustand["schritte"][0]["art"] == "KAUF" and len(w.b.posts) == 1
+    sprung(w, 0.8); w.tick(5)
+    assert len(w.b.posts) == 1 and not w.programmfehler, w.b.posts
+    bis(w, "09:18", MORGEN)
+    assert nahe(w, 50) and len(w.b.posts) == 2, "am nächsten Tag geht es weiter"
+    sauber(w)
+    print("OK 04: nach einem Sprung wird nicht gekauft, auch nicht, wenn beide Kurse zusammenpassen")
+
+
 # ================================================================ E16: das Programm war aus
 def aus(w, von, an, tag=HEUTE):
     """Der Strom ist weg, von dieser bis zu jener Uhrzeit. Danach läuft der Bot bis 19 Uhr."""
