@@ -271,7 +271,7 @@ Ein totes Programm kann nicht mehr Bescheid sagen. Deshalb läuft es umgekehrt: 
 4. Dauert es länger, und die Position soll nicht unbeaufsichtigt liegen: erst den API-Schlüssel löschen, dann in der App verkaufen (`notfall.md`).
 
 **Oliver, am Computer:**
-1. `ssh SERVER`. Klappt das nicht, in der Hetzner-Konsole nachsehen und den Server dort aus- und wieder einschalten. Danach starten beide Bots von selbst, in derselben Stufe wie vorher, und nach rund zehn Minuten kommt die Entwarnung.
+1. `ssh SERVER`. Klappt das nicht, in der Hetzner-Konsole nachsehen und den Server dort aus- und wieder einschalten. Danach starten beide Bots von selbst, in derselben Stufe wie vorher, und nach rund zehn Minuten kommt die Entwarnung. Kommt der Server nicht wieder: `server-verloren.md`.
 2. Klappt die Anmeldung: `sudo echtbot status`, für den Übungs-Bot `bash uebungsbot.sh status`.
 
    | Da steht | Was du tust |
