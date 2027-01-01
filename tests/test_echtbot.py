@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import logging
+import os
 import pathlib
 import re
 import sys
@@ -438,6 +439,32 @@ def test_16_worum_sich_niemand_mehr_kuemmert():
     print("OK 16: Auch ein Kauf, der noch unterwegs ist, wird genannt")
 
 
+def test_17_nicht_gestartet_kommt_aufs_handy():
+    """Startet der Dienst nicht, gibt es auch keine Tagesmeldung. Dann sagt es die Kontrolle selbst, aber nicht alle zehn Minuten."""
+    import app.notifications as meldungen
+    echt = pruefe_echt.BOT, meldungen._push, meldungen._push_url
+    verschickt = []
+    with tempfile.TemporaryDirectory() as ordner:
+        pruefe_echt.BOT = pathlib.Path(ordner)
+        (pruefe_echt.BOT / "data").mkdir()
+        meldungen._push, meldungen._push_url = lambda url, titel: verschickt.append(titel), lambda: "https://push.invalid/x"
+        try:
+            pruefe_echt.melden()
+            pruefe_echt.melden()
+            assert len(verschickt) == 1 and "NICHT GESTARTET" in verschickt[0], verschickt
+            alt = time.time() - 7 * 3600
+            os.utime(pruefe_echt.BOT / "data" / "nicht_gestartet", (alt, alt))
+            pruefe_echt.melden()
+            assert len(verschickt) == 2, verschickt
+            meldungen._push_url = lambda: ""
+            os.utime(pruefe_echt.BOT / "data" / "nicht_gestartet", (alt, alt))
+            pruefe_echt.melden()
+            assert len(verschickt) == 2, "ohne PUSH_URL geht nichts raus"
+        finally:
+            pruefe_echt.BOT, meldungen._push, meldungen._push_url = echt
+    print("OK 17: Hält die Kontrolle den Start auf, kommt das aufs Handy, höchstens alle sechs Stunden")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -455,4 +482,5 @@ if __name__ == "__main__":
     test_14_kontrolle_bei_jedem_durchlauf()
     test_15_nach_dem_notverkauf_zaehlt_das_depot()
     test_16_worum_sich_niemand_mehr_kuemmert()
+    test_17_nicht_gestartet_kommt_aufs_handy()
     print("ALLE TESTS BESTANDEN")

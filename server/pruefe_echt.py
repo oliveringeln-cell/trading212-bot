@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import sys
+import time
 
 BOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BOT))
@@ -114,6 +115,21 @@ def fremde_trades(etf: set[str]) -> list[str]:
         return []
 
 
+def melden() -> None:
+    """Startet der Bot nicht, kommt auch keine Tagesmeldung, und niemand sonst sagt es. Deshalb eine Nachricht aufs Handy, höchstens alle sechs Stunden:
+    Der Dienst versucht es alle zehn Minuten wieder. Verschickt wird nur dieser eine Satz."""
+    marke = BOT / "data" / "nicht_gestartet"
+    try:
+        if marke.exists() and time.time() - marke.stat().st_mtime < 6 * 3600:
+            return
+        from app.notifications import _push, _push_url
+        if _push_url():
+            _push(_push_url(), "Echter Bot: NICHT GESTARTET. Auf dem Server nachsehen: status")
+            marke.touch()
+    except Exception as exc:                            # die Nachricht darf an der Kontrolle nichts ändern
+        print("Keine Nachricht verschickt:", type(exc).__name__)
+
+
 def pruefen() -> int:
     from app.config import DEFAULT_SETTINGS, env_settings, load_settings
     try:
@@ -131,7 +147,9 @@ def pruefen() -> int:
         m = [f"Einstellungen oder Grenze nicht lesbar ({type(exc).__name__}: {exc})"]
     if m:
         print("NICHT GESTARTET: " + "; ".join(m))
+        melden()
         return 1
+    (BOT / "data" / "nicht_gestartet").unlink(missing_ok=True)
     if not os.environ.get("PUSH_URL"):
         print("WARNUNG: PUSH_URL fehlt, es kommen keine Meldungen aufs Handy")
     print(f"Geprüft: ECHTES KONTO, Taktik {TAKTIK}, Einsatz {s['etf_einsatz_pct']:g} % (Grenze {grenze} %), Not-Aus bei {s['equity_kill_pct']:g} %, "
