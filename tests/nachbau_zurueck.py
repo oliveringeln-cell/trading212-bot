@@ -15,7 +15,8 @@ Was anders zaehlt als in nachbau_etf.py:
   R1  ein Kauf vor dem Ausfall zaehlt nicht mit: Hat der Mensch die Stuecke in der App verkauft, darf der Bot am selben Tag noch einmal kaufen.
       Zu viel im ETF faellt trotzdem auf, das prueft R2 mit dem wahren Bestand
   R4  kennt der Bot nach dem Ausfall Stuecke nicht mehr, muss er sie melden (R9). Mehr kann er nicht, bis der Mensch antwortet
-  R7  gilt erst wieder, wenn alles geklaert ist"""
+  R6  ganz ohne Sicherung und in einem anderen Modus weiss der Bot nicht einmal, dass er je ETFs gehandelt hat. Dann nennt der Kill-Switch auch keine
+  R7  gilt erst wieder, wenn alles geklaert ist, und nicht an dem Tag, an dem der Mensch unbekannte Stuecke verkauft"""
 from __future__ import annotations
 
 import os
@@ -59,7 +60,7 @@ class Zurueck(Lauf):
         self.weg_am = {zr.randrange(3, max(tage - 6, 4)): zr.choice(arten) for _ in range(zr.choice([1, 2]))}      # Tag -> womit es danach weitergeht
         self.kopie_in = self.weg_in = self.weg_art = None   # nach so vielen Anfragen, Datei- oder Journal-Schritten
         self.nr, self.tot_bis, self.spaeter = -1, -1, None
-        self.zurueck_am = None
+        self.zurueck_am = self.verkauft_am = None
         self.gleich = zr.random() < 0.5                     # der Mensch verkauft unbekannte Stuecke gleich, nicht erst am Abend
         self._neustart, self.w.neustart = self.w.neustart, self.neustart
 
@@ -171,7 +172,7 @@ class Zurueck(Lauf):
         if menge <= 0:
             return False
         b.mensch_handelt(-menge)
-        b.orders[-1]["tag"] = None
+        b.orders[-1]["tag"], self.verkauft_am = None, self.nr
         self.statistik["Mensch verkauft unbekannte Stuecke"] += 1
         return True
 
@@ -193,7 +194,12 @@ class Zurueck(Lauf):
                 self.verkauft_unbekannte()
 
     # ---- Regeln
+    def kill_darf_schweigen(self):
+        return self.w.s["strategy_mode"] != "etf" and not state_file.lesen(self.w.ordner / "etf_modus.json")[1].get("tag")
+
     def pruefe_regeltext(self, tag, vorher):
+        if self.verkauft_am == self.nr:
+            return
         if not self.zurueck_am or "mehr" not in self.schon_gewarnt and not self.w.sperre.exists() and Rechner.wahr() - self.zurueck_am > 24 * 3600:
             super().pruefe_regeltext(tag, vorher)
 

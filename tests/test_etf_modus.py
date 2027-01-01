@@ -1537,7 +1537,8 @@ def test_69_ticker_gewechselt_und_unvollstaendige_absicht():
         (w.ordner / "etf_modus.json").write_text(json.dumps(st), encoding="utf-8")
         w.neustart(); w.tick(3)
         assert w.b.nr == 1 and w.sperre.exists() and meldung("unlesbar") and w.zustand["absicht"] is None, feld
-        assert w.e.kill()["errors"] == [], feld
+        fehler = w.e.kill()["errors"]
+        assert len(fehler) == 1 and "wartete noch ein Kauf über 1.66 Stück, von dem der Bot nichts wusste" in fehler[0], (feld, fehler)
     print("OK 69: Ticker gewechselt -> Meldung. Halbe Absicht in der Datei -> gesperrt, der Kill-Switch laeuft trotzdem")
 
 

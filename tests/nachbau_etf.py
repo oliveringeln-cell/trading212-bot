@@ -976,9 +976,10 @@ class Lauf:
         self.genannt = max((float(q) for f in nennt for q in re.findall(r"liegen noch (\S+) Stück", f)), default=0.0)
         self.genannt_nr = b.nid
         self.statistik["kill: nennt Stuecke, die er nicht kennt"] += bool(nennt)
-        if b.bot > self.rest_erlaubt() and not gemeldet:
+        liegt_noch = b.bot > self.rest_erlaubt() and not self.kill_darf_schweigen()
+        if liegt_noch and not gemeldet:
             self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, gemeldet wurde nichts: {res}")
-        elif b.bot > self.rest_erlaubt() and len(nennt) == len(gemeldet) and self.genannt * 1.0001 + self.rest_erlaubt() < b.bot:
+        elif liegt_noch and len(nennt) == len(gemeldet) and self.genannt * 1.0001 + self.rest_erlaubt() < b.bot:
             self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, genannt hat er {self.genannt:g}: {res}")
         elif nennt and b.verzug["pos"] <= 5 and (b.menge - (state_file.lesen(w.ordner / "eigene_bestaende.json")[1].get(TK) or 0.0)) * b.kurs < 0.5:
             self.bruch("R6", f"der Kill nennt {self.genannt:g} Stueck, die es nicht gibt. Bot {b.bot:g}, Mensch {b.mensch:g}: {gemeldet}")
@@ -1215,6 +1216,10 @@ class Lauf:
         grob: Ein Rest von vor einem Aktiensplit hat danach mehr Stueck bei gleichem Wert."""
         return max(self.rest_eur / self.w.b.kurs, 10.0 ** -self.w.b.stellen * self.grob)
 
+    def kill_darf_schweigen(self):
+        """Liegen nach dem Kill-Switch noch Stuecke des Bots da, muss er etwas dazu sagen. Ausnahme nur in nachbau_zurueck.py."""
+        return False
+
     def abweichung(self):
         """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Weniger als 0,00001 Stueck laesst
         sich nicht handeln, so ein Rest bleibt liegen. Hat der Bot alles verkauft, auch einer unter 1 Euro oder hinter der letzten erlaubten
@@ -1314,6 +1319,8 @@ class Lauf:
         muss = all(abs(soll - i) > schwelle + 1e-9 for i in ist) or (soll == 0 and bot > 0)
         darf = any(abs(soll - i) > schwelle - 1e-9 for i in ist) or (soll == 0 and bot > 0)
         gross = abs(soll - ist[0]) * (bar + bot * kurse[0]) > 5
+        zuletzt = w.m.zu[bisect.bisect_left(w.m.x, tag) - 1]
+        muss = muss and all(abs(k / zuletzt - 1) < 0.065 for k in kurse)      # nach so einem Sprung wartet er mit Absicht, siehe ausklang
         if heute and not darf:
             self.bruch("R7", f"gehandelt, obwohl Soll {soll:.2%} und Ist {min(ist):.2%} bis {max(ist):.2%} naeher als {schwelle:.0%} beieinander liegen")
         if not heute and muss and gross and not state_file.lesen(w.ordner / "equity_guard.json")[1].get("halted") and not w.e.risk_manager.daily_limit_hit:

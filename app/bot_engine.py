@@ -144,6 +144,7 @@ class BotEngine:
         self._order_unklar_erinnert = 0.0                 # Zeitpunkt der letzten Erinnerung
         self._fremd_zaehler: dict[str, int] = {}          # Ticker -> Durchlaeufe in Folge mit unbekannten Stuecken beim Broker
         self._ohne_fremd = 0                              # Durchlaeufe in Folge ganz ohne unbekannte Stuecke
+        self._fremd_da = False                            # eben noch welche gesehen: keine Einstiege (siehe _bestand_pruefen)
         self._teil_fehlt: dict[str, int] = {}             # Ticker -> Durchlaeufe in Folge, in denen dem Bot ein Teil seiner Stuecke fehlt
         self._beleg_unsicher: dict[str, int] = {}         # Ticker -> so oft war ein Verkauf von Hand nur halb belegt (siehe _handverkauf_buchen)
         # Ticker -> ((Stueck im Depot, eigene laut Datei, Stueck des Bots), seit wann es so ist, so oft hat die Order-Historie das nicht erklaert).
@@ -1471,6 +1472,9 @@ class BotEngine:
             return True
         self._fremd_zaehler = {tk: self._fremd_zaehler.get(tk, 0) + 1 for tk in fremd}
         self._ohne_fremd = 0 if fremd else self._ohne_fremd + 1
+        # Fehlen sie gleich im naechsten Durchlauf wieder, kam das Depot vielleicht nur unvollstaendig an. Kaufte der Bot jetzt, haette er nach dem
+        # Einspielen einer aelteren Sicherung doppelt so viel wie geplant. Erst zwei Durchlaeufe ohne sie zaehlen.
+        self._fremd_da = bool(fremd) or self._fremd_da and self._ohne_fremd < 2
 
         def text(tk: str) -> str:
             da, vom_bot = fremd[tk]
@@ -1495,7 +1499,7 @@ class BotEngine:
                 self._kaufsperre_loesen()
             elif sperre.get("art") == "bestand" and self._fremd_zaehler.get(tk, 0) >= 2 and sperre.get("grund") != text(tk)[:500]:
                 self._order_unklar_schreiben({**sperre, "grund": text(tk)[:500]})      # andere Menge: Die Erinnerung nennt die neue
-            return bool(fremd)
+            return self._fremd_da
         for tk in fremd:
             if self._fremd_zaehler[tk] < 2:
                 continue
@@ -1504,7 +1508,7 @@ class BotEngine:
             logger.error("Unbekannter Bestand: %s", grund)
             notify(f"Trading212-Bot: unbekannte Stücke {tk}", grund, enabled=settings.get("desktop_notifications_enabled", True))
             break
-        return bool(fremd)
+        return self._fremd_da
 
     def _depot_frei(self, t212_ticker: str, settings: dict) -> bool:
         """Letzter Blick ins Depot direkt vor dem Kauf (der Stand vom Beginn des Durchlaufs ist bis zu einer Minute alt).
