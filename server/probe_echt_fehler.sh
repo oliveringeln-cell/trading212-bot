@@ -169,9 +169,6 @@ fehler "Der Notverkauf verkauft auch Stücke eines Menschen" echt_status.py p_ve
   '{"liquidate_all": False}' '{"liquidate_all": True}'
 fehler "Eine Stückzahl steht im Status" echt_status.py p_stuecke_etf "GEHEIM: In dieser Ausgabe" \
   'print("Letzter Fehler:", ohne_zahlen(antwort["last_error"]))' 'print("Letzter Fehler:", antwort["last_error"])'
-# als Letztes, denn dieser Fall räumt ihn wirklich weg
-fehler "Der Bot lässt sich wegräumen, obwohl ihm noch Stücke gehören" echtbot.sh entfernen "HÄTTE SCHEITERN MÜSSEN: bot entfernen" \
-  'stop "Dem Bot gehört noch etwas in $titel' ': "Dem Bot gehört noch etwas in $titel'
 
 schritt "Der Wächter"
 fehler "„starten“ schaltet ihn nicht ein" echtbot.sh p_waechter "erwartet: Wächter: Der Alarm steht auf"   'then waechter an; return 0; fi' 'then return 0; fi'
@@ -187,6 +184,11 @@ fehler "Die geheime Adresse steht in einem Fehlertext" waechter.py p_waechter_nt
 fehler "Ein fremdes Programm auf dem Port bekommt das Passwort" waechter.py p_waechter_haengt "DER WÄCHTER FRAGT EIN FREMDES PROGRAMM"   'if pid in ("", "0") or' 'if False and'
 fehler "Er sieht die Schlüssel von Trading 212" tradebot-echt-waechter.service p_waechter_darf "DER WÄCHTER DARF ZU VIEL"   'UnsetEnvironment=T212_ENVIRONMENT' '# UnsetEnvironment=T212_ENVIRONMENT'
 fehler "Er darf in den Ordner des Bots schreiben" tradebot-echt-waechter.service p_waechter_darf "DER WÄCHTER DARF ZU VIEL"   'ProtectSystem=strict' 'ProtectSystem=no'
+
+schritt "Wegräumen"
+# als Letztes, denn dieser Fall räumt ihn wirklich weg
+fehler "Der Bot lässt sich wegräumen, obwohl ihm noch Stücke gehören" echtbot.sh entfernen "HÄTTE SCHEITERN MÜSSEN: bot entfernen" \
+  'stop "Dem Bot gehört noch etwas in $titel' ': "Dem Bot gehört noch etwas in $titel'
 
 echo
 echo "Eingebaut: $((gefunden + ${#uebersehen[@]})), gefunden: $gefunden"

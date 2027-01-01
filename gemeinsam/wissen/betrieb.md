@@ -218,7 +218,7 @@ Dieselbe Taktik wie beim Übungs-Bot, aber im echten Konto. Ob und wann es losge
 Voraussetzung: Urteil SAUBER und Dilaras Ja. Am besten abends nach 17:30 Uhr oder am Wochenende. `SERVER` steht für Olivers Anmeldung. **PC** heißt: Git Bash auf Olivers PC, im Ordner `/c/trading212-bot` (PowerShell kennt das `<` nicht). **Server** heißt: vorher mit `ssh SERVER` angemeldet.
 
 **Eine Woche vorher:**
-- **Meldungen aufs Handy:** Beide installieren „ntfy“ und abonnieren dasselbe lange, zufällige Thema, ein anderes als beim Übungs-Bot (`.env.example`). Probe: `curl -d Probe https://ntfy.sh/THEMA` muss auf beiden Handys ankommen.
+- **Meldungen aufs Handy:** Beide installieren „ntfy“ und abonnieren dasselbe lange, zufällige Thema, ein anderes als beim Übungs-Bot (`.env.example`). Probe: `curl -d Probe https://ntfy.sh/THEMA` muss auf beiden Handys ankommen. Welche Einstellung je Handy dafür nötig ist, steht weiter unten bei „Wächter einschalten“, Schritt 1.
 - **Zählt der Server die Tage?** Skript hinüberkopieren wie in Schritt 4 und nur `bash echtbot.sh pruefen` aufrufen. Das ändert nichts.
 - **`COMMIT` bestimmen:** ein Stand von `main` mit demselben Handelscode wie beim Übungs-Bot (dort an mindestens 7 Tagen gelaufen), der dieses Skript schon enthält. Meist ist es der neueste: `git fetch origin && git rev-parse --short origin/main`. Sagt das Skript „erst an 0 Tagen“, hat sich der Handelscode seitdem geändert. Der letzte Stand davor: `git log --first-parent -1 --format=%h^ origin/main -- app run.py requirements.txt settings.json watchlist.json`.
 
