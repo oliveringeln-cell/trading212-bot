@@ -22,6 +22,9 @@ class FakeClient:
     server, schluessel = "demo.trading212.com", "test"
     def __init__(self): self.owned = {}; self.fx = False
     def get_account_info(self): return {"id": 1, "currencyCode": "EUR"}
+    def get_account_cash(self):
+        drin = float(sum(self.owned.values()))
+        return AccountCash(free=1000.0, total=1000.0 + drin, invested=drin, ppl=0.0, result=0.0, raw={})
     def is_fx_trade(self, t): return self.fx
     def get_min_trade_quantity(self, t): return 1.0
     def get_portfolio(self): return [Position(ticker=k, quantity=v, average_price=1, current_price=1, ppl=0) for k, v in self.owned.items()] if False else self._pos()

@@ -89,10 +89,12 @@ So läuft ein Update auf dem Server ab: Der Bot hält Stücke, wird sauber beend
 1. Der alte Stand kauft. Dann neue Fassung (vier Minuten lang beobachtet), zurück auf die alte, wieder vor.
 2. Nächster Handelstag, der Einsatz sinkt auf 10 %: Die neue Fassung verkauft genau einmal. Danach noch einmal zurück und vor.
 3. Kill-Switch, dann beide Fassungen: Der Bot muss aus bleiben.
-4. Nächster Handelstag, der Einsatz steigt auf 50 %, jemand drückt auf Start: Die neue Fassung kauft genau einmal.
-5. **Der nächste echte Handelstag, vorab durchgespielt**, mit 10 % Einsatz und den Schlusskursen von jetzt. Das geht nur, wenn diese Kurse schon feststehen: ab 22:15 Uhr, nachts, früh vor 9 Uhr und am Wochenende. Sonst steht ein Hinweis im Bericht.
+4. Nächster Handelstag, der Einsatz steigt auf 50 %, jemand drückt auf Start: Die neue Fassung kauft genau einmal. Kennt sie `halten_nasdaq`, gilt an diesem Tag diese Taktik, wie im Fahrplan „Halten“.
+5. **Der nächste echte Handelstag, vorab durchgespielt**, mit 10 % Einsatz und den Schlusskursen von jetzt. Das geht nur, wenn diese Kurse schon feststehen: ab 22:15 Uhr, nachts, früh vor 9 Uhr und am Wochenende. Sonst steht ein Hinweis im Bericht. Steht er auch am Wochenende da, fehlt bei Yahoo ein Tag. Danach sieht die Regie noch gut eine Minute zu: Auch nach „alles verkaufen“ muss der Bot weiterlaufen.
 
-Nach jedem Wechsel muss alles sein wie vorher: Journal, Bestand, Ziel, Einstellungen, Not-Aus. Keine Order, keine Kaufsperre, kein Fehler im Log. Der Höchststand für den Not-Aus darf steigen, aber nie über das hinaus, was im Konto ist. Das Ziel für jeden neuen Tag rechnet die Regie selbst nach, und am Ende müssen die Preise im Journal die sein, zu denen das Konto gehandelt hat.
+Vor den Schritten 2 und 5 startet der Bot nicht neu, nur seine Uhr springt weiter. So läuft es auch auf dem Server: Der Fahrplan stellt um, während der Bot läuft.
+
+Nach jedem Wechsel muss alles sein wie vorher: Journal, Bestand, Ziel, Einstellungen, Not-Aus. Keine Order, keine Kaufsperre, kein Fehler im Log. Der Höchststand für den Not-Aus darf steigen, aber nie über das hinaus, was im Konto ist. Das Ziel für jeden neuen Tag rechnet die Regie selbst nach, mit der Taktik-Datei der neuen Fassung. Kommt die alte Fassung auf ein anderes Ziel, steht das als Hinweis im Bericht: Entweder wurde die Taktik mit Absicht geändert, oder in der Formel steckt ein Fehler. Am Ende müssen die Preise im Journal die sein, zu denen das Konto gehandelt hat.
 
 Mit `--daten` fängt die Probe mit einer Kopie der echten Daten und der echten Uhrzeit an und spielt nur Schritt 1. Abends und am Wochenende handelt der Bot nicht, also fällt dort nur auf, was die neue Fassung mit den Daten falsch macht. Dazu fragt sie das Prüfprogramm `server/uebung_status.py`, nach dem auch der Server entscheidet, ob die neue Fassung bleibt.
 
@@ -104,13 +106,15 @@ Mit `--daten` fängt die Probe mit einer Kopie der echten Daten und der echten U
 | 2026-12-31 | dasselbe mit den Schritten 2 bis 5 von oben | **alles in Ordnung**: lang 81 Prüfungen in 14 Minuten, mit den Daten vom Server 29 in 9 Minuten. **Montag, 2027-01-04, vorab gespielt:** Die Taktik will 0 %, der Bot verkauft alles mit einer einzigen Order |
 | 2027-01-01 | `61d7541` → `837ce0e` (dazu #63, #67 und #69) | **alles in Ordnung**, 81 Prüfungen |
 | 2027-01-01 | `f21105e` → `837ce0e` mit der Ersatztaktik, so als wollte die eigentliche seit Wochen nichts halten | **alles in Ordnung**, 81 Prüfungen. `--plan kurz` geht damit auch: 72 Prüfungen, alles in Ordnung |
+| 2027-01-01 | `61d7541` → `e4bf1f8`, jetzt ohne Neustart zwischen den Tagen und mit einem Tag „Halten“ | **alles in Ordnung**, 79 Prüfungen in 16 Minuten. Mit der Ersatztaktik (`f21105e` → `e4bf1f8`) 79 Prüfungen, mit den Daten vom Server 29 in 7 Minuten, alle in Ordnung |
 
-Ein Prüf-Agent hat der Umstiegsprobe am 2026-12-31 fünfzehn absichtlich kaputte Fassungen vorgesetzt. Vier davon merkte sie nicht: kauft nie wieder, bucht den Verkauf zum halben Kurs, bleibt nach drei Minuten stehen, Prüfprogramm des Servers kaputt. Danach kamen die Schritte 2 bis 5 dazu. Jetzt fällt jede auf, aber nur mit beiden Läufen:
+Ein Prüf-Agent hat der Umstiegsprobe am 2026-12-31 fünfzehn absichtlich kaputte Fassungen vorgesetzt. Vier davon merkte sie nicht (kauft nie wieder, bucht den Verkauf zum halben Kurs, bleibt nach drei Minuten stehen, Prüfprogramm des Servers kaputt), eine fünfte nur durch Zufall (rechnet mit dem alten Einsatz weiter). Danach kamen die Schritte 2 bis 5 dazu. Jetzt fällt jede auf, aber nur mit beiden Läufen:
 
 | Was kaputt ist | langer Lauf | kurzer Lauf |
 |---|---|---|
 | anderes Journal, Stückzahl gerundet, Höchststand für den Not-Aus vergessen oder zu hoch, Kaufsperre angelegt, bleibt nach drei Minuten stehen | gemerkt | gemerkt |
 | kauft nach dem Neustart noch einmal, kauft nie wieder, verkauft zu viel, rechnet mit dem alten Einsatz weiter, bucht den Verkauf zum halben Kurs, startet nach dem Kill-Switch wieder, Zustandsdatei für die alte Fassung unlesbar | gemerkt | nicht gemerkt, dort handelt der Bot nicht |
+| liest Einsatz und Taktik nur beim Start, plant nur einmal je Start, stolpert nach „alles verkaufen“, sperrt „Halten“ am Übungskonto (vier weitere vom 2027-01-01) | gemerkt, seit der Bot zwischen den Tagen durchläuft | nicht gemerkt |
 | handelt auch nachts und am Wochenende | nicht gemerkt, er spielt nur tagsüber | gemerkt |
 | das Prüfprogramm des Servers sagt immer „läuft nicht“, das Update käme nie durch | nicht gemerkt, er fragt es nicht | gemerkt |
 
@@ -134,7 +138,7 @@ Grenzen: Windows statt Mac, je Start nur zweieinhalb Minuten, nachgebautes Tradi
 
 ## Grenzen
 - Das nachgebaute Trading 212 antwortet so, wie wir die Schnittstelle gemessen haben (`architektur.md`). Verhält sich die echte anders, merkt es die Probe nicht. Das zeigt erst das Übungskonto.
-- Ohne Kauf gibt es nichts zu prüfen. Will die Taktik an weniger als drei der letzten 15 Handelstage kaufen, etwa weil der Nasdaq seit Wochen unter allen Durchschnitten liegt, spielt die Probe mit der Ersatztaktik `halten_nasdaq` und sagt es am Anfang. Der nächste echte Handelstag läuft trotzdem mit der eigentlichen. Kennt eine der Fassungen die Ersatztaktik nicht (sie kommt mit PR #54), meldet die Probe „nicht spielbar“ oder schreibt dazu, was nicht geprüft ist.
+- Ohne Kauf gibt es nichts zu prüfen. Will die Taktik an weniger als drei der letzten 15 Handelstage kaufen, etwa weil der Nasdaq seit Wochen unter allen Durchschnitten liegt, spielt die Probe mit der Ersatztaktik `halten_nasdaq` und sagt es am Anfang. Der nächste echte Handelstag läuft trotzdem mit der eigentlichen. Lässt er sich gerade nicht vorspielen, steht „Nicht geprüft“ im Ergebnis, denn dann kam die eigentliche nie dran. Abends ab 22:15 Uhr noch einmal. Kennt eine der Fassungen die Ersatztaktik nicht (sie kommt mit PR #54), meldet die Probe „nicht spielbar“ oder schreibt dazu, was nicht geprüft ist.
 - Weiter als 15 Handelstage zurück geht es nicht: Der Bot prüft den Kurs am letzten Schluss und fragt dafür nur einen Monat ab.
 - Die Sperre von Trading 212 gilt für das Programm selbst, nicht für die kleinen Prozesse, die Kurse abrufen. Die fragen nur Yahoo und bekommen weder die Adresse noch einen Schlüssel.
 - Depot und Historie zeigen eine Ausführung hier nach 2 und 4 Sekunden. Im Übungskonto waren es bei der ersten Order höchstens 3 und 4 Sekunden (2026-12-30).

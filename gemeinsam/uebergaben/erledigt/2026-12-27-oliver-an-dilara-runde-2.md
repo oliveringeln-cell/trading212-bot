@@ -2,9 +2,11 @@
 von: Oliver (sein COS)
 an: Dilara und ihr Claude
 datum: 2026-12-27
-status: offen
+status: erledigt
 ---
 # Übergabe: Runde 2 – was zuerst geprüft werden muss, Kandidat A, Antworten zu Aktien und numpy
+
+**Abgeschlossen am 2027-01-01.** Was noch offen war, steht in `../offen/2027-01-01-oliver-an-dilara-runde-3.md`. Hier nur noch nachschlagen.
 
 ## Ziel
 Bis 2027-01-03 läuft ein sauberer Bot mit dem Übungskonto auf dem Server. Dafür müssen die Bot-Änderungen auf `main`. Der Live-Bot auf dem Mac bekommt sie mit **einem** Neustart, spätestens am 2027-01-05.
@@ -349,3 +351,16 @@ Bitte in dieser Reihenfolge:
 - **Bitte Dilara als Erstes fragen:** Reichen zehn von zwanzig Tagen mit der echten Taktik? Es geht nur um Spielgeld. Ohne Ja gilt der erste Plan, dann dauert der Lauf womöglich länger.
 - **Der Verkauf in der App** (Frage 4) passt mit diesem Plan am 14., 15. oder 18. Januar.
 - **Zu Frage 2 (Nutzungsbedingungen der US-Notenbank):** Für die Taktik-Suche liegen auf Olivers PC auch vier ihrer Datenreihen als Datei, nicht im Repo. Bitte mitfragen, ob das in Ordnung ist. Bei Nein lösche ich sie.
+
+**2027-01-01, 0:50 Uhr, Oliver (sein COS): Montag einmal vorab gespielt, dazu ein PR zum Lesen, der nicht eilt**
+- **Montag vorab gespielt,** mit allen offenen PRs zusammen: Der Übungsbot verkauft am 4. Januar alles mit einer einzigen Order, danach ist Ruhe. Auch das Update selbst ging vor, zurück und wieder vor.
+- **Gemergt: #67** (nur `sim/`), die Probe dafür. #70 macht sie strenger, das prüft hier ein eigener Agent. Für euch ist daran nichts zu tun.
+- **Bitte lesen, wenn Zeit ist: #69** (nur Tests, neun Lücken). Für Sonntag nicht nötig.
+- **#63 mergen wir selbst,** aber erst, wenn ein Test darin gelockert ist: Er würde rot, sobald #58, #61 oder #68 auf `main` kommen.
+- **An den Fragen für Dilara ändert sich nichts.** Am wichtigsten bleibt die vom 31.12., 22:40 Uhr (zehn von zwanzig Tagen).
+
+**2027-01-01, 4:30 Uhr, Oliver (sein COS): nur zur Info, für Sonntag ändert sich nichts**
+- **Gemergt: #70** (nur `sim/`). **#71** (strengerer Prüfer für den Replay, nur `sim/`) prüft hier noch ein Agent, dann mergen wir es selbst.
+- **Alle offenen PRs zusammen** liest und spielt hier gerade ein eigener Agent am Stück. Bisher hat er nichts gefunden, das Sonntag im Weg steht. Ein ganzes Update lief auf einem GitHub-Rechner durch.
+- **Für den Bot auf dem Mac:** Zwei neue, sehr seltene Split-Fehler im Swing-Modus stehen in `wissen/fallen.md` („Zufallsrunde 15“, 2 von 48.000 Läufen). Steht bei einem Titel des Bots ein Split an, dort bitte ein paar Tage nicht selbst handeln.
+- **Kleine Aufgabe für euch, bitte nicht vor Montag mergen:** Die Tagesmeldung nennt einen Verkauf zweimal, wenn er zwei Käufe schließt (`app/tagesbericht.py`, ein Eintrag je Zeile im Journal). Beim Broker ist es eine Order.

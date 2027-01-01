@@ -54,6 +54,7 @@ Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil s
 
 ## Kosten und Ausführung
 - EUR-ETF an Xetra: 0,1 % je Rundreise. US-Aktie vom EUR-Konto: 0,5 % je Rundreise.
+- **Hängt ein Ja oder Nein nur an den Kosten,** zusätzlich mit den gemessenen 0,026 % rechnen und beides in den Bericht schreiben (SXRV an Xetra, bisher nur an einem ruhigen Tag gemessen). So war es bei Suche 11. Das Gate bleibt bei 0,1 %.
 - Signal aus dem Tagesschluss, Handel frühestens zur nächsten Eröffnung. Nie zum selben Schluss.
 - US-Index gegen EUR-ETF: Der EUR-Kurs enthält den Wechselkurs. Endergebnis immer in EUR rechnen.
 
@@ -68,6 +69,7 @@ Grund: In Suche 3 fiel sogar ein perfekter Frühwarner durch alle Proben, weil s
 - Zinsen auf nicht investiertes Geld werden nicht gerechnet (vorsichtig).
 
 ## Tests
-- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich`, `test_suche4.py --gruendlich`, `test_suche5.py`, `test_suche6.py`, `test_suche8.py`, `test_suche9.py` und `test_suche10.py`. Die beiden gründlichen brauchen auf Olivers PC je 9 bis 13 Minuten, die anderen höchstens zwei.
+- **Nach jeder Änderung in `sim/suche/`:** `python tests/test_suche.py`, `test_suche2.py`, `test_suche3.py --gruendlich`, `test_suche4.py --gruendlich`, `test_suche5.py`, `test_suche6.py`, `test_suche8.py`, `test_suche9.py`, `test_suche10.py` und `test_suche11.py`. Die beiden gründlichen brauchen auf Olivers PC je 9 bis 13 Minuten, die anderen höchstens zwei.
 - **Ohne `--gruendlich`** läuft die schnelle Fassung, ein bis zwei Minuten. Sie hat jede Art von Prüfung, aber weniger Varianten. Neue Suchen bitte genauso: ohne Angabe höchstens zwei Minuten.
 - **Mal grün, mal rot auf GitHub?** Matrix-Rechnen mit `@` rundet je nach Prozessor und Zahl der Zeilen im letzten Bit anders. Wo Zahlen genau gleich bleiben müssen (Zukunftsblick-Test), Zeile für Zeile rechnen: `(X * b).sum(axis=1)`. Nachstellen auf dem eigenen Rechner: `OPENBLAS_CORETYPE=Nehalem` vor den Aufruf setzen.
+- **Seit Suche 12 auch:** `python tests/test_suche12.py`, rund zwei Minuten.

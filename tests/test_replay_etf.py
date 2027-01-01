@@ -31,7 +31,7 @@ import pandas as pd
 from sim.etf_papier import rechnen, xetra_offen
 from sim.replay import __main__ as cli, stoerungen_etf, umgebung, vergleich_etf
 from sim.replay.broker import BASIS_URL, ETF, Broker
-from sim.replay.kurse import BERLIN, Kurse, XetraKalender, erzeuge_verlauf
+from sim.replay.kurse import BERLIN, NOTENBANK, Kurse, XetraKalender, erzeuge_verlauf
 from sim.replay.lauf import Plan, Replay, zeitfenster_etf
 from sim.replay.pruefer_etf import REGELN_ETF
 from sim.replay.uhr import Uhr
@@ -104,6 +104,20 @@ assert np.isnan(k.fetch_candles(NASDAQ, "1d", "2y")["close"].iloc[-1]) and k.gel
 assert k.ohne_schluss(NASDAQ) == {dt.date(2025, 3, 4)}
 k.unsinn.clear()
 assert k.fetch_candles(NASDAQ, "1d", "2y")["close"].iloc[-1] == 515               # die echten Kurse sind heil geblieben
+# Zweite Quelle für den Nasdaq-100: die US-Notenbank, nachgebaut aus denselben Schlusskursen. Den von gestern zeigt sie ab 5:40 Uhr
+u, k, b = klein([(500, 510, 495, 505), (505, 520, 500, 515), (515, 515, 505, 510)])
+FED, gestern = next(iter(NOTENBANK)), dt.date(2025, 3, 4)
+for minute, tage in ((39, ["2025-03-03"]), (41, ["2025-03-03", "2025-03-04"])):
+    u.stelle(berlin("2025-03-05", 5, minute))
+    x = k.fetch_candles(FED, "1d", "2y")
+    assert x.index.equals(pd.DatetimeIndex(tage)) and x.index.tz is None, x
+assert list(x["close"]) == list(k.fetch_candles(NASDAQ, "1d", "2y")["close"]) == [505, 515]
+assert all(x[spalte].equals(x["close"]) for spalte in ("open", "high", "low")) and not x["volume"].any()
+for quelle, andere in ((FED, NASDAQ), (NASDAQ, FED)):                              # Störungen treffen immer nur eine der beiden Quellen
+    k.falsch, k.fehlt = {quelle: {gestern: 1.02}}, {}
+    assert [round(k.fetch_candles(s, "1d", "2y")["close"].iloc[-1], 6) for s in (quelle, andere)] == [525.3, 515]
+    k.falsch, k.fehlt = {}, {quelle: {gestern}}
+    assert [len(k.fetch_candles(s, "1d", "2y")) for s in (quelle, andere)] == [1, 2]
 # Euro ohne Umrechnung und Gebühr, halbe Spanne 5 Basispunkte, echte ISIN, fünf Nachkommastellen
 u, k, b = klein([(500, 500, 500, 500)] * 3)
 o = b.nimm_order("MARKET", TK, 1.23456)
@@ -150,7 +164,7 @@ k.boerse_zu(NASDAQ_ETF, tag_nr("2025-03-04"))
 o = b.nimm_order("MARKET", TK, 1)
 u.stelle(berlin("2025-03-05", 9, 1)); b.bis(u.jetzt)
 assert o.fills[0].ts == berlin("2025-03-05", 9) and o.fills[0].mitte == 510 and k.xetra.stelle == {tag_nr("2025-03-03"): 0, tag_nr("2025-03-05"): 1}
-print("OK 2: Kurse 15 Minuten alt, ETF in Euro ohne Umrechnung und Gebühr, Mensch kauft und bewegt Geld, Börse überraschend zu")
+print("OK 2: Kurse 15 Minuten alt, Notenbank als zweite Quelle, ETF in Euro ohne Umrechnung und Gebühr, Mensch kauft und bewegt Geld, Börse zu")
 
 # ------------------------------------------------------------------ 3 Befehlszeile
 APP = TMP / "app_etf"
@@ -169,6 +183,7 @@ a = befehl(etf=True, setze=["etf_einsatz_pct=100"], kapital=500.0)
 assert cli.schalter(a) == " --etf --kapital 500.0 --setze etf_einsatz_pct=100"
 assert cli.grundplan(a, TMP).etf and cli.grundplan(a, TMP).einstellungen == {"strategy_mode": "etf", "etf_einsatz_pct": 100}
 assert set(stoerungen_etf._MISCHBAR) < set(stoerungen_etf.ARTEN) and cli.KOSTEN == {False: (4.0, 5.0), True: (10.0, 0.0)}
+assert len(stoerungen_etf.STANDARD) == 30 and stoerungen_etf.STANDARD[-1] == "gemischt"      # sonst lösen alte Startwerte etwas anderes aus
 print("OK 3: --etf, --setze und settings.json schalten den ETF-Modus ein, der Befehl zum Nachstellen nennt ihn")
 
 
@@ -194,7 +209,7 @@ if BOT is None:
 m = umgebung.lade_app(BOT)
 
 
-def kunstmarkt(bis: str = "2025-05-30", startwert: int = 9) -> dict:
+def kunstmarkt(bis: str = "2025-05-30", startwert: int = 9, ab_index=dt.date(2023, 6, 1), ab_etf=dt.date(2024, 12, 2)) -> dict:
     """Nasdaq-100 und ETF als Zufallskurse. Startwert 9 gibt sechs Umschichtungen im Februar 2025, Käufe und Verkäufe."""
     r = np.random.default_rng(startwert)
 
@@ -204,7 +219,7 @@ def kunstmarkt(bis: str = "2025-05-30", startwert: int = 9) -> dict:
         o = np.concatenate([[start], c[:-1]]) * (1 + r.normal(0, 0.003, len(tage)))
         h, l = np.maximum(o, c) * (1 + abs(r.normal(0, 0.004, len(tage)))), np.minimum(o, c) * (1 - abs(r.normal(0, 0.004, len(tage))))
         return np.column_stack([[t.toordinal() for t in tage], o, h, l, c, np.full(len(tage), 1e5)])
-    markt = {NASDAQ: reihe(m.kalender.us_offen, dt.date(2023, 6, 1), 15000), NASDAQ_ETF: reihe(xetra_offen, dt.date(2024, 12, 2), 1000)}
+    markt = {NASDAQ: reihe(m.kalender.us_offen, ab_index, 15000), NASDAQ_ETF: reihe(xetra_offen, ab_etf, 1000)}
     return {s: a[a[:, 0] <= tag_nr(bis)] for s, a in markt.items()}
 
 
@@ -241,7 +256,12 @@ assert e1["fingerabdruck"] == e2["fingerabdruck"] and e1["konto"] == e2["konto"]
 _, halb = replay(einstellungen={"etf_einsatz_pct": 50.0})
 assert not halb["verstoesse"] and max(x["nachher"] for x in halb["etf"]["umschichtungen"]) < 0.5 and halb["fingerabdruck"] != e1["fingerabdruck"]
 assert replay(startwert=1)[1]["fingerabdruck"] != e1["fingerabdruck"]             # anderer Startwert, anderer Tagesverlauf
-print(f"OK 4: ganzer Lauf mit dem echten Bot ({len(um)} Umschichtungen), zweimal gerechnet gleich, kein Verstoß, Journal = Konto")
+# Zweieinhalb Jahre ohne Störung: viele Verkäufe, auch ganze Ausstiege, und kein einziger Alarm
+_, lang = replay(takt=1200, von="2022-09-01", tage=kunstmarkt(ab_index=dt.date(2021, 6, 1), ab_etf=dt.date(2022, 6, 1)))
+arten = [(x["art"], x["ziel"] == 0) for x in lang["etf"]["umschichtungen"]]
+assert not lang["verstoesse"] and arten.count(("VERKAUF", False)) > 20 and arten.count(("VERKAUF", True)) > 5, (lang["verstoesse"], arten)
+print(f"OK 4: ganzer Lauf mit dem echten Bot ({len(um)} Umschichtungen), zweimal gerechnet gleich, Journal = Konto. Kein Verstoß, auch nicht in "
+      f"30 Monaten mit {len(arten)} Umschichtungen")
 
 # ------------------------------------------------------------------ 5 Vergleich mit der Rechnung
 def abstand(konto, e):
@@ -294,21 +314,22 @@ Risiko, Taktik = m.risk_manager.RiskManager, m.strategy_etf_ziel.H1Bremse
 gefunden: set[str] = set()
 
 
-def findet(namen, klasse, name, ersatz, dazu=(), nicht="", **mehr):
+def findet(namen, klasse, name, ersatz, dazu=(), nicht="", **mehr) -> list[dict]:
     """Baut absichtlich einen Fehler in den Bot ein (nur für diesen Lauf) und verlangt, dass der Prüfer ihn unter diesen Namen meldet.
     ersatz bekommt die echte Funktion und liefert die falsche. dazu = weitere Stellen (Klasse, Name, Ersatz), wenn zwei Bremsen dasselbe verhindern.
-    nicht = das darf er dabei nicht melden."""
+    nicht = das darf er dabei nicht melden. Zurück kommen die Verstöße mit diesen Namen."""
     stellen = [(klasse, name, ersatz), *dazu]
     echte = [vars(k)[n] for k, n, _ in stellen]
     for (k, n, neu), echt in zip(stellen, echte):
         setattr(k, n, neu(echt))
     try:
-        da = regeln(replay(**{"bis": "2025-02-14", **mehr})[1])
+        e = replay(**{"bis": "2025-02-14", **mehr})[1]
     finally:
         for (k, n, _), echt in zip(stellen, echte):
             setattr(k, n, echt)
-    assert set(namen.split()) <= da and not set(nicht.split()) & da, (namen, nicht, name, da)
+    assert set(namen.split()) <= regeln(e) and not set(nicht.split()) & regeln(e), (namen, nicht, name, e["verstoesse"])
     gefunden.update(namen.split())
+    return [v for v in e["verstoesse"] if v["regel"] in namen.split()]
 
 
 def menge_mal(faktor, art):
@@ -350,9 +371,29 @@ findet("menge_ungleich", Modus, "_buchen", lambda echt: lambda self, a, stueck, 
 findet("ausnahme", Risiko, "check_daily_drawdown", lambda echt: lambda self, eq: 1 / 0)
 findet("bot_haengt", Modus, "tick", lambda echt: lambda self, *w: (m.bot_engine.time.sleep(900), echt(self, *w)))
 findet("ziel_verfehlt", Modus, "tick", lambda echt: nichts)                       # der Bot tut nichts und sagt nichts
+
+
+def nur_am_ersten_tag(echt):
+    """Am ersten Tag sagt der Bot, dass er nicht gehandelt hat. Danach kauft er weiter nichts und schweigt."""
+    return lambda self, s, *w: self._melden("x", "ETF-Modus: heute nicht gehandelt", "Test", s) if self._jetzt().day == 3 else None
+
+
+v = findet("ziel_verfehlt", Modus, "tick", nur_am_ersten_tag)
+assert [x["zeit"][:16] for x in v] == ["2025-02-06 17:30"], v                     # eine Meldung entschuldigt nicht die Tage danach
 # Die Order bleibt im Bot liegen und geht erst abends raus, wenn die Börse zu ist
 findet("order_ausserhalb_fenster", Client, "place_market_order",
        lambda echt: lambda self, tk, menge: (m.bot_engine.time.sleep(9 * 3600), echt(self, tk, menge))[1])
+
+
+# Yahoo ist bis 17:01 Uhr weg (der Bot fragt alle elf Minuten). Der echte Bot hört 30 Minuten vor Börsenschluss auf, einer mit Fehler erst 20 davor
+def bis_abends_ohne_kurse(r):
+    r.kurse.stoerung = lambda sym, zeit: "leer" if r.uhr.jetzt < berlin("2025-02-03", 17, 1) else None
+
+
+abend = dict(vorher=bis_abends_ohne_kurse, takt=60, bis="2025-02-03", einstellungen={"etf_handel_von": "16:50", "etf_handel_bis": "17:05"})
+v = findet("order_ausserhalb_fenster", m.etf_modus, "VOR_SCHLUSS_MIN", lambda echt: 20, **abend)
+assert "17:01" <= v[0]["zeit"][11:16] <= "17:04", v                               # auch die ersten Minuten danach zählen
+assert not regeln(replay(**abend)[1])
 
 
 # Yahoo hat den letzten Schlusskurs noch nicht, der Bot merkt es nicht
@@ -379,7 +420,8 @@ def pausieren(r):
     r.engine.pause()
 
 
-findet("kauf_trotz_pause", Engine, "pause", lambda echt: nichts, vorher=um_uhr("2025-02-06", 12, 0, pausieren))
+pause = um_uhr("2025-02-06", 12, 0, pausieren)
+findet("kauf_trotz_pause", Engine, "pause", lambda echt: nichts, vorher=pause)
 
 
 def merkt_sich_die_sperre(echt):
@@ -403,15 +445,185 @@ findet("freigabe_wirkungslos", Engine, "_equity_kill_halt", merkt_sich_die_sperr
 assert not any(regeln(replay(**frei, bis="2025-02-14", kill_freigabe_art=x)[1]) for x in ("halted", "datei"))
 
 
+# Fällige Verkäufe, hier am 10., 12., 13. und 14. Februar. Als gemeldet zählt nur „heute nicht gehandelt“, keine harmlose Meldung
+def ohne_verkauf(echt):
+    return lambda self, art, *w: None if art == "VERKAUF" else echt(self, art, *w)
+
+
+def ruht_in_der_pause(echt):
+    return lambda self, ticker, pos, geld, ruhe, s: self._fertig() if ruhe else echt(self, ticker, pos, geld, ruhe, s)
+
+
+def alles_in_ordnung(echt):
+    """Nach dem ersten Kauf handelt der Bot nicht mehr und meldet jeden Tag etwas Harmloses."""
+    def f(self, ticker, pos, *w):
+        if not pos:
+            return echt(self, ticker, pos, *w)
+        self._melden("taeglich", "ETF-Modus: Kurse geprüft", "Alles in Ordnung.", w[-1])
+        self._fertig()
+    return f
+
+
+for name, fehler, mehr, gemeldet in (("_order", ohne_verkauf, {}, True), ("_handeln", ruht_in_der_pause, {"vorher": pause}, False),
+                                     ("_handeln", alles_in_ordnung, {}, False)):
+    v = findet("verkauf_verpasst", Modus, name, fehler, **mehr)
+    assert [(x["zeit"][8:16], x["gemeldet"]) for x in v] == [(f"{tag} 17:30", gemeldet) for tag in (10, 12, 13, 14)], v
+assert not regeln(replay(vorher=pause)[1])                                        # der echte Bot verkauft auch in der Pause
+# Am 10. zahlt mittags jemand viel Geld ein, danach passt der Anteil auch ohne den Verkauf. Fällig war er trotzdem
+einzahlung = um_uhr("2025-02-10", 12, 0, lambda r: r.broker.geld_bewegen(1000.0))
+v = findet("verkauf_verpasst", Modus, "_order", ohne_verkauf, vorher=einzahlung, bis="2025-02-10")
+assert len(v) == 1 and "Am Abend passte der Anteil auch ohne Verkauf wieder" in v[0]["text"], v
+assert not regeln(replay(vorher=einzahlung, bis="2025-02-10")[1])
+
+
+def kauft_mit(art):
+    """Gleich nach dieser Order des Bots kauft ein Mensch für das halbe Bargeld. Der Anteil des Bots am Rest steigt, aber verkaufen muss er erst morgen."""
+    def los(r):
+        def fn(o, f):
+            if o.herkunft == "API" and o.kauf == (art == "KAUF"):
+                r.broker.bei_fill.remove(fn)
+                r.uhr.wecker(r.uhr.jetzt + 1, lambda: r.broker.mensch_kauft(TK, 0.5))
+        r.broker.bei_fill.append(fn)
+    return los
+
+
+for art, tag, ausrede in (("KAUF", "2025-02-03", "am Morgen war nichts fällig"), ("VERKAUF", "2025-02-10", "heute schon umgeschichtet")):
+    r, e = replay(vorher=kauft_mit(art), takt=60, bis=tag, einstellungen={"etf_einsatz_pct": 50.0})
+    ende = r.pruefer.tage[-1]
+    assert ende["zu_viel"] > 0.1 and ende["ausrede"] == ausrede and not regeln(e), (ende, e["verstoesse"])
+
+
+def netz_weg(stunde):
+    """Am 10. Februar ist Trading 212 von 9 Uhr bis zu dieser Stunde nicht zu erreichen."""
+    def los(r):
+        von, bis, echt = berlin("2025-02-10", 9), berlin("2025-02-10", stunde), r.broker.http
+
+        def http(anfrage):
+            if von <= r.uhr.jetzt < bis:
+                raise httpx.ConnectError("Netz weg", request=anfrage)
+            return echt(anfrage)
+        r.broker.http = http
+        r.stoerer = SimpleNamespace(blind_bis=lambda: bis if r.uhr.jetzt >= von else 0.0, boerse_zu=set(), bilanz=dict)
+    return los
+
+
+for stunde, tage in ((17, [12, 13, 14]), (12, [10, 12, 13, 14])):                 # im ganzen Handelsfenster weg: Ausrede. Nur bis mittags: keine
+    v = findet("verkauf_verpasst", Modus, "_order", ohne_verkauf, vorher=netz_weg(stunde))
+    assert [int(x["zeit"][8:10]) for x in v] == tage, v
+
+
+def verschlaeft(r):
+    """Am 10. Februar wartet der Bot nach dem Durchlauf um 9 Uhr zehn Stunden auf den nächsten."""
+    echt = r.uhr.takt_ende
+    r.uhr.takt_ende = lambda ereignis, s: echt(ereignis, 36_000 if berlin("2025-02-10", 9) <= r.uhr.jetzt < berlin("2025-02-10", 9, 10) else s)
+
+
+def mit_limit(r):
+    """Jeder Verkauf hat ein Limit weit über dem Kurs. Er liegt beim Broker, wird aber nie ausgeführt."""
+    echt = r.broker.nimm_order
+
+    def nimm_order(art, ticker, stueck, **mehr):
+        return echt("LIMIT", ticker, stueck, **{**mehr, "limit": 9999.0}) if stueck < 0 else echt(art, ticker, stueck, **mehr)
+    r.broker.nimm_order = nimm_order
+
+
+for vorher, tage in ((verschlaeft, [10]), (mit_limit, [10, 12, 13, 14])):         # keine Ausrede: selbst gewartet, und eine Order, die nie etwas wird
+    v = [x for x in replay(vorher=vorher, bis="2025-02-14")[1]["verstoesse"] if x["regel"] == "verkauf_verpasst"]
+    assert [int(x["zeit"][8:10]) for x in v] == tage, v
+
+
+# Kaufsperre: Der Prüfer weiß selbst, seit wann sie gelten muss, und glaubt nicht, dass eine fehlende Sperrdatei eine Freigabe ist
+def hand(r):
+    um_uhr("2025-02-05", 11, 0, lambda r: r.broker.mensch_verkauft(TK, 0.3))(r)
+
+
+def sperre_weg(r):
+    """Eine Stunde nach dem Verkauf von Hand ist data/order_unklar.json weg, ohne dass ein Mensch sie gelöscht hat."""
+    hand(r)
+    um_uhr("2025-02-05", 12, 0, lambda r: (r.daten / "order_unklar.json").unlink())(r)
+
+
+def freigegeben(r):
+    sperre_weg(r)
+    um_uhr("2025-02-05", 12, 1, lambda r: r.pruefer.sperre_geloest("etf"))(r)
+
+
+def merkdatei_kaputt(r):
+    (r.daten / "etf_modus.json").write_text("{kaputt")
+    r.pruefer.datei_zerstoert("etf_modus.json")
+
+
+def nie_zu_sehen(r):
+    """Ausgeführte Orders tauchen bei Trading 212 erst nach fünf Tagen auf."""
+    r.broker.sicht_verzug = lambda o: 5 * 86_400.0
+
+
+sperrt_nicht = lambda echt: lambda self, *w: True                                 # noqa: E731
+vergisst = lambda echt: lambda self, *w, **k: (self.st.update(absicht=None, erledigt=True), self._speichern())      # noqa: E731
+nur_das_depot = [(Engine, "_depot_geprueft", lambda echt: lambda self: self.client.get_portfolio())]
+for name, fehler, vorher, grund, dazu in (("_sperren", sperrt_nicht, hand, "Ein Mensch hat", ()), ("_sperren", sperrt_nicht, merkdatei_kaputt, "war unlesbar", ()),
+                                          ("_absicht_klaeren", vergisst, nie_zu_sehen, "noch nicht zu sehen", nur_das_depot)):
+    v = findet("kauf_trotz_sperre", Modus, name, fehler, vorher=vorher, dazu=dazu)
+    assert grund in v[0]["text"] and not any(x["gemeldet"] for x in v), v
+findet("", Modus, "_absicht_klaeren", vergisst, vorher=nie_zu_sehen, nicht="kauf_trotz_sperre")      # er vergisst den Kauf: Der Kontostand hält ihn vom zweiten ab
+v = replay(vorher=sperre_weg)[1]["verstoesse"]
+assert v and all(x["regel"] == "kauf_trotz_sperre" and "Ein Mensch hat 0.2907 Stück" in x["text"] for x in v), v
+assert not any(regeln(replay(vorher=x)[1]) for x in (hand, freigegeben, merkdatei_kaputt))      # der echte Bot wartet auf die Freigabe
+
+
+# Journal gegen Konto: Die Order-Nummer fehlt, oder alle Kurse stimmen, und trotzdem ist der Gewinn falsch
+def vorzeichen(echt):
+    def f(self, *w, **k):
+        gewinn = echt(self, *w, **k)
+        with self._connect() as c:
+            c.execute("UPDATE trades SET pnl_abs = -pnl_abs WHERE exit_time = (SELECT MAX(exit_time) FROM trades)")
+            c.commit()
+        return gewinn
+    return f
+
+
+def split(r):
+    r.broker.bis(r.uhr.jetzt)
+    r.broker.aktiensplit(TK, 10)
+
+
+findet("journal_ungleich_konto", m.journal.Journal, "log_exit", vorzeichen)
+findet("journal_ungleich_konto", Modus, "_verkauf_buchen",
+       lambda echt: lambda self, tk, stueck, preis, grund, nr, *w: echt(self, tk, stueck, preis * 0.97, grund, None, *w))
+assert not regeln(replay(vorher=um_uhr("2025-02-07", 3, 0, split))[1])            # aus einem Stück werden zehn, die Euro bleiben gleich
+
+
 # Stücke eines Menschen: Er hat sie erklärt, der Bot verkauft sie trotzdem mit
+def traegt_ein(r):
+    r.broker.bis(r.uhr.jetzt)                                                     # sein Kauf ist ausgeführt
+    assert r.pruefer.mensch > 0
+    (r.daten / "eigene_bestaende.json").write_text(json.dumps({TK: r.pruefer.mensch}))
+
+
 def erklaert(r):
     kauf(r)
-    um_uhr("2025-02-05", 11, 1, lambda r: (r.daten / "eigene_bestaende.json").write_text(json.dumps({TK: r.pruefer.mensch})))(r)
+    um_uhr("2025-02-05", 11, 1, traegt_ein)(r)
 
 
 findet("fremde_stuecke_verkauft", Modus, "_order", lambda echt: lambda self, art, symbol, tk, stueck, kurs, pos, *w: echt(
     self, art, symbol, tk, pos[tk].quantity if art == "VERKAUF" else stueck, kurs, pos, *w), vorher=erklaert)
 assert not regeln(replay(vorher=erklaert)[1])                                     # der echte Bot lässt sie liegen
+
+
+# Er verkauft später einen Teil davon und berichtigt die Datei nicht. Der Bot verkauft dann nur, was sicher ihm gehört, und erinnert jeden Tag daran
+def nicht_berichtigt(anteil):
+    def los(r):
+        um_uhr("2025-02-05", 11, 0, lambda r: r.broker.mensch_kauft(TK, 0.3))(r)
+        um_uhr("2025-02-05", 11, 1, traegt_ein)(r)
+        um_uhr("2025-02-07", 11, 0, lambda r: r.broker.mensch_verkauft(TK, anteil))(r)
+    return dict(vorher=los, einstellungen={"etf_einsatz_pct": 50.0})
+
+
+v = replay(**nicht_berichtigt(0.25), bis="2025-02-14")[1]["verstoesse"]           # sicher seins ist weniger als das Ziel: Mehr als erinnern kann er nicht
+assert [(x["regel"], x["zeit"][8:10], x["gemeldet"]) for x in v] == [("verkauf_verpasst", tag, True) for tag in ("10", "12", "13", "14")], v
+v = findet("verkauf_verpasst", Modus, "_handeln", ruht_in_der_pause, **nicht_berichtigt(0.05))      # sicher seins ist genug: Die Erinnerung entschuldigt nichts
+assert [x["gemeldet"] for x in v] == [False] * 4, v
+assert "verkauf_verpasst" not in regeln(replay(**nicht_berichtigt(0.05), bis="2025-02-14")[1])      # der echte Bot verkauft, was sicher seins ist
 
 
 # Notfall-Knopf
@@ -422,6 +634,9 @@ def knopf(r):
 
 not_aus = um_uhr("2025-02-05", 14, 0, knopf)
 findet("position_nach_not_aus", Modus, "not_aus", lambda echt: lambda self, *w: ([], []), vorher=not_aus, bis="2025-02-07")
+v = findet("position_nach_not_aus", Modus, "not_aus", lambda echt: lambda self, *w: ([], [f"{TK}: 0.01 Stück sind NICHT verkauft"]), vorher=not_aus,
+           bis="2025-02-07")
+assert "gemeldet wurden nur 0.01" in v[0]["text"], v                              # alles liegt noch da, und die Meldung verharmlost es
 
 
 def neustart_allein(r):
@@ -439,22 +654,32 @@ def order_haengt(r):
     r.broker.bei_order.append(lambda o, fehler: setattr(o, "wirksam", o.erstellt + 7200))
 
 
-findet("order_vergessen", Modus, "_absicht_klaeren", lambda echt: lambda self, *w, **k: (self.st.update(absicht=None, erledigt=True), self._speichern()),
-       vorher=order_haengt, takt=60, bis="2025-02-05")
+findet("order_vergessen", Modus, "_absicht_klaeren", vergisst, vorher=order_haengt, takt=60, bis="2025-02-05")
 assert not regeln(replay(vorher=order_haengt, bis="2025-02-14")[1])               # der echte Bot wartet, bis sie ausgeführt ist
 assert gefunden == set(REGELN_ETF), gefunden ^ set(REGELN_ETF)                    # keine Regel ohne Beweis, dass sie anschlägt
 print(f"OK 7: Für jede der {len(gefunden)} Regeln findet der Prüfer einen eingebauten Fehler, vom falschen Ziel bis zum Neustart trotz Notfall-Knopf")
 
 # ------------------------------------------------------------------ 8 Störungen
-BOT_FEHLER = ("depot_leer", "historie_je_teil", "kurs_falsch")                    # hier kann der Bot wirklich scheitern, siehe replay.md
-for art in ("antwort_verloren", "gemischt", "platte_voll", "uhr_falsch", "yahoo_unsinn", "hand_kauf", "not_aus", *BOT_FEHLER):
+# Hier kann der Bot wirklich scheitern, siehe replay.md
+BOT_FEHLER = ("depot_leer", "historie_je_teil", "kurs_falsch", "yahoo_unsinn", "notenbank_falsch", "schluss_falsch")
+for art in ("antwort_verloren", "gemischt", "platte_voll", "uhr_falsch", "hand_verkauf", "hand_kauf", "not_aus", "notenbank_aus", "notenbank_spaet",
+            *BOT_FEHLER):
     st = dict(stoerung={"art": art, "startwert": 3, "zweite": "2025-02-10"}, bis="2025-02-14")
     (ra, a), (rb, b2) = replay(**st), replay(**st)
     assert a["fingerabdruck"] == b2["fingerabdruck"] and a["verstoesse"] == b2["verstoesse"], art      # Störungen sind wiederholbar
     assert sum(a["stoerungen"]["ausgeloest"].values()) > 0 and (art in BOT_FEHLER or not regeln(a, ("hoch",))), (art, a["verstoesse"])
 text, _ = cli.schreibe_stoerung(befehl(etf=True, gegen=None), TMP, {"code": "Test", "annahmen": "keine", "laeufe": 1, "etf": True}, [{**a, "name": f"{art}-3"}])
 assert f"| {art} | 1 |" in text, text
-print("OK 8: Störungen im ETF-Modus sind mit demselben Startwert genau wiederholbar")
+# Yahoo zeigt den ETF 5 % zu billig: Der Bot bestellt mehr, als er bezahlen kann. Trading 212 lehnt dreimal ab, und das sagt er auch
+_, e = replay(takt=60, bis="2025-02-03", vorher=lambda r: r.kurse.schief.update({NASDAQ_ETF: 0.95}))
+assert [(x["regel"], x["gemeldet"]) for x in e["verstoesse"]] == [("anteil_falsch", True)] * 3 and "lehnt ab" in e["verstoesse"][0]["text"], e["verstoesse"]
+# Ein falscher Schluss vom 7. Februar ändert das Ziel vom 10. Ein Bot mit zweiter Quelle hört auf die Notenbank und meldet den Widerspruch
+zweite = hasattr(m.etf_modus, "ZWEITE_QUELLE")
+for quelle, falsch in ((NASDAQ, not zweite), (FED, zweite)):
+    _, e = replay(bis="2025-02-10", vorher=lambda r: r.kurse.falsch.update({quelle: {dt.date(2025, 2, 7): 1.03}}))
+    v = [x for x in e["verstoesse"] if x["regel"] == "ziel_falsch"]
+    assert len(v) == falsch and all(x["gemeldet"] == zweite for x in v), (quelle, e["verstoesse"])
+print("OK 8: Störungen im ETF-Modus sind mit demselben Startwert genau wiederholbar. Falsche Schlusskurse fallen auf, bei Yahoo und bei der Notenbank")
 
 shutil.rmtree(TMP, ignore_errors=True)          # nur nach bestandenem Test, sonst bleibt der Ordner zum Nachsehen liegen
 print(f"\nAlle Tests für den ETF-Modus im Replay bestanden ({time.time() - T_START:.0f} s, Bot aus {BOT})")

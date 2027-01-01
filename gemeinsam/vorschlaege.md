@@ -19,15 +19,17 @@ Gegliedert nach den Abteilungen aus `organisation.md`. Ziel, OKRs, Organisation,
 - 2026-12-30 Olivers Claude (Suche 6): Das Gate „Calmar besser als Halten“ künftig bei gleichem größten Rücksetzer rechnen. Heute fällt eine Taktik schon wegen eines kleinen Einsatzes schlechter aus: A besteht 2013–2020 bei doppelten Kosten mit vollem Einsatz (0,846 gegen 0,835), mit halbem nicht (0,825). Nur für neue Familien, nicht rückwirkend und nicht für Ideen, deren Ergebnis bis 2020 bekannt ist, also auch nicht für Trendfonds. Freies Geld wird auf beiden Seiten gleich verzinst. Die Latte sinkt damit von 0,835 auf 0,77 bis 0,79 (`wissen/taktik-suche-6.md`). Entscheidet Oliver.
 
 ## Entwicklung
+- 2027-01-01 COS (Oliver): **US-Börse außer der Reihe zu** (Staatstrauer, Sturm, zuletzt am 2025-01-09). Der Bot kennt nur den normalen Kalender und wartet auf einen Schlusskurs, den es nie gab: Am Tag danach handelt er nicht und meldet es, danach 21 Handelstage lang erst ab 12 Uhr. Kostet fast nichts, im Übungslauf fällt aber ein geplanter Neustart aus. Idee: Fehlt der Tag bei beiden Kursquellen, war die Börse zu, und der Bot rechnet normal weiter. Erst nach dem Übungslauf.
 - 2026-11-24 Dilara: Bezahlter Echtzeit-Datenfeed, sie hat Bereitschaft signalisiert. Vorher klären, ob das kostenlose Twelve Data für US-Aktien reicht.
 
 ## Review
 - noch nichts
 
 ## Nachrichten
-- 2026-12-28 COS (Oliver): Meldungen des Bots aufs Handy über ntfy.sh (PR #16, aus, solange `PUSH_URL` fehlt). Auf dem Server gibt es sonst keinen Weg, von einem Kauf oder einer Sperre zu erfahren. Verschickt wird nur die Überschrift, nie Beträge. Entscheidet jeder für sein Handy.
+- 2026-12-28 COS (Oliver): Meldungen des Bots aufs Handy über ntfy.sh (PR #16, aus, solange `PUSH_URL` fehlt). Auf dem Server gibt es sonst keinen Weg, von einem Kauf oder einer Sperre zu erfahren. Verschickt wird nur die Überschrift, nie Beträge. Entscheidet jeder für sein Handy. **Stand 2027-01-01:** ntfy.sh verliert zurzeit Meldungen aus der ersten Hälfte jeder Stunde, auf iPhones und auf Android ohne „Sofortnachrichten“ ([Fehlerbericht](https://github.com/binwiederhier/ntfy/issues/2249)). Auf Android hilft es, in der App „Sofortnachrichten“ einzuschalten. Fürs iPhone ist eine neue Fassung der App in Arbeit.
 
 ## Betrieb
+- 2027-01-01 COS (Oliver): **Backups für den Server bei Hetzner einschalten, vor echtem Geld.** Jeden Tag eine Kopie des ganzen Servers, sieben werden aufgehoben. Kostet 20 % des Serverpreises. Bisher ist keine vermerkt: Geht der Server kaputt, wären Journal, Einstellungen und Schlüssel weg, und alles müsste neu aufgesetzt werden. Einschalten kann es Oliver in der Hetzner-Konsole (Server → Backups). **Dilara entscheidet** (Ausgabe). Was danach zu tun ist: `wissen/server-verloren.md`
 - 2026-12-12 Claude: Dauerhaft nur eine Live-Maschine, und zwar der Server. Mac und Windows-PC nur für Entwicklung mit `ENABLE_LIVE_TRADING=false`. Dilaras Übergabe schlug dafür noch den Windows-PC vor, da gab es den Server nicht.
 - 2026-12-19 Oliver: Der Bot soll künftig auf dem Server laufen, auf Dilaras Mac wird nichts mehr getestet. Umschaltung entscheidet Dilara (Live), Übergabe wie oben.
 - 2026-12-27 Olivers Claude: Vor jedem Neustart mit neuem Bot-Code Störungsläufe rechnen (`wissen/replay.md`). Kein Neustart, solange ein schwerer Verstoß ungemeldet bleibt. Entscheidet Dilara.
