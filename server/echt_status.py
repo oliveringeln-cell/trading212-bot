@@ -196,7 +196,7 @@ def konto(antwort: dict, s: dict, scharf: bool) -> None:
             ziel, ist = ("unbekannt" if x.get(feld) is None else f"{x[feld]:g} %" for feld in ("ziel_pct", "ist_pct"))
             print(f"Plan vom {etf.get('tag') or '– (noch keiner)'}: {x.get('ticker')} Ziel {ziel}, jetzt {ist},",
                   "erledigt" if etf.get("erledigt") else f"offen ({ohne_zahlen(etf.get('hindernis') or 'wartet auf das Handelsfenster')})",
-                  "|", etf.get("grund") or "")
+                  f"| {etf['grund']}" if etf.get("grund") else "")
     else:
         print("Ziel laut Taktik, nur zur Ansicht:", ziel_laut_taktik(s))
     for a in etf.get("unterwegs") or []:

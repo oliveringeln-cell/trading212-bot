@@ -67,7 +67,10 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then WARTEN=${PROBE_WARTEN:-$WARTEN}; TESTS
 
 sag()  { echo "$(date +%H:%M:%S) $*" >&2 || true; }
 stop() { trap - ERR; echo "ABBRUCH: $*" >&2 || true; exit 1; }
-als()  { sudo -H -u "$BENUTZER" "$@"; }                                     # als Benutzer des Bots
+als() {                                 # als Benutzer des Bots. Nicht mit sudo: Das stirbt mit einer abgerissenen Verbindung (SSH) und nimmt den
+  setpriv --reuid="$BENUTZER" --regid="$BENUTZER" --init-groups --no-new-privs \
+    env HOME="$BASIS" USER="$BENUTZER" LOGNAME="$BENUTZER" "$@"             # Befehl mit, im schlimmsten Fall mitten im Notverkauf
+}
 helfer() {                              # $1 = Programm aus server/. Geheimes bekommt es über die Eingabe, nie als Argument (Prozessliste)
   local programm=$1; shift              # spätestens nach 15 Minuten ist Schluss: Im Notfall soll niemand auf ein hängendes Programm warten
   als timeout --signal=KILL 900 env -C "$ZIEL" PYTHONIOENCODING=utf-8 PYTHONDONTWRITEBYTECODE=1 XDG_CACHE_HOME="/var/cache/$DIENST" \
@@ -79,6 +82,12 @@ still() {                               # führt einen Befehl aus und zeigt sein
   if aus=$("$@" 2>&1); then return 0; fi
   sag "$aus"
   return 1
+}
+zeig() {                                # dasselbe für Befehle, deren Ausgabe immer wichtig ist
+  local aus ergebnis=0
+  aus=$("$@" 2>&1) || ergebnis=$?
+  echo "$aus" || true
+  return $ergebnis
 }
 laeuft() {                              # auch „wartet gerade auf den nächsten Startversuch“ zählt als laufend
   case "$(systemctl show -p ActiveState --value "$DIENST")" in active|activating|reloading|deactivating) return 0 ;; esac
@@ -234,12 +243,22 @@ pruefen() {
   if [ -d "$ZIEL" ]; then status || true; else echo "Echter Bot: nicht eingerichtet"; fi
 }
 
+ohne_zusatzrechte() {                   # Manche Rechner geben allem Neuen unter /opt eigene Rechte mit (ACL). Bei GitHub heißen sie: Jeder darf schreiben.
+  python3.12 - "$@" <<'EOF'             # Das umask oben gälte dann nicht. Muss laufen, bevor in den Ordnern etwas entsteht
+import os, sys
+for ordner in sys.argv[1:]:
+    for name in {"system.posix_acl_access", "system.posix_acl_default"} & set(os.listxattr(ordner)):
+        os.removexattr(ordner, name)
+EOF
+}
+
 einrichten() {
   [ $# = 1 ] || stop "Aufruf: einrichten COMMIT"
   if [ -e "$ZIEL" ]; then stop "$ZIEL gibt es schon. Neue Fassung: aktualisieren COMMIT. Neu anfangen: entfernen"; fi
   local voll pakete
   getent passwd "$BENUTZER" >/dev/null || useradd --system --user-group --home-dir "$BASIS" --no-create-home --shell /usr/sbin/nologin "$BENUTZER"
   install -d -m 2750 -o root -g "$BENUTZER" "$BASIS" "$ETC"      # die 2: Neues darin gehört wieder zur Gruppe des Bots
+  ohne_zusatzrechte "$BASIS" "$ETC"
   voll=$(commit_holen "$1") || exit 1
   sag "Teste Fassung ${voll:0:7}"
   pakete=$(vorbereiten "$voll") || exit 1
@@ -394,13 +413,13 @@ alles_verkaufen() {
   sag "NOTFALL: Verkauft wird jetzt alles, was dem Bot gehört. Meist dauert das eine Minute, bei schlechter Verbindung auch zehn. Stücke eines Menschen bleiben liegen"
   still entwaffnen || true              # ab jetzt kauft er nichts mehr, egal was danach passiert
   still systemctl disable --quiet "$DIENST" || true
-  if laeuft; then ergebnis=0; frage_bot kill || ergebnis=$?; fi
-  if [ $ergebnis = 1 ]; then
+  if laeuft; then ergebnis=0; zeig frage_bot kill || ergebnis=$?; fi
+  if [ $ergebnis != 0 ] && [ $ergebnis != 2 ]; then         # 1 = keine Antwort. Jede andere Zahl: Das fragende Programm ist selbst gestorben
     sag "Der Bot läuft nicht oder antwortet nicht. Ein eigener Prozess verkauft an seiner Stelle"
     still systemctl kill --signal=KILL "$DIENST" || true      # freundlich beenden dauerte bis zu 90 s, wenn er hängt
     still systemctl stop "$DIENST" || true
     if laeuft; then stop "Der alte Prozess lässt sich nicht beenden. $APP"; fi
-    ergebnis=0; frage_konto notverkauf || ergebnis=$?
+    ergebnis=0; zeig frage_konto notverkauf || ergebnis=$?
   fi
   still systemctl stop "$DIENST" || sag "ACHTUNG: Der Dienst lässt sich nicht beenden. Kaufen kann er nichts mehr"
   vergessen

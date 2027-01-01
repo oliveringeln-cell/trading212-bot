@@ -62,6 +62,8 @@ fehler "Der Not-Aus ist aus" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: der N
   'm.append(f"der Not-Aus steht auf' 'str(f"der Not-Aus steht auf'
 fehler "Der Bot könnte seine Grenze selbst ändern" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: könnte jemand anderes als root" \
   'return s.st_uid == 0 and not s.st_mode & 0o022' 'return True'
+fehler "Der Bot könnte sein Programm selbst ändern" pruefe_echt.py p_kontrolle "TROTZDEM, obwohl: $ZIEL/app/etf_modus.py" \
+  ' + fremd_aenderbar(BOT, pakete)' ''
 
 schritt "Scharf schalten"
 fehler "Ohne Dilaras Ja" echtbot.sh p_scharf "HÄTTE SCHEITERN MÜSSEN: bot scharf 10" \
@@ -101,7 +103,9 @@ fehler "Was im zweiten Fenster gestoppt wurde, startet im ersten wieder" echtbot
 
 schritt "Notfall und Ausgabe"
 fehler "Kein Ersatz, wenn der Bot hängt" echtbot.sh p_haengt "FEHLT: test 0 0 SXRVd_EQ 6.08 TUI1d_EQ 6.13" \
-  'ergebnis=0; frage_konto notverkauf || ergebnis=$?' 'ergebnis=0'
+  'ergebnis=0; zeig frage_konto notverkauf || ergebnis=$?' 'ergebnis=0'
+fehler "Die Verbindung reißt im Notverkauf ab, und er stirbt mit" echtbot.sh p_abriss_ssh "MIT DER VERBINDUNG GESTORBEN, oder zu früh fertig: alles_verkaufen" \
+  $'  local ergebnis=1\n  trap \'\' HUP INT TERM PIPE\n' $'  local ergebnis=1\n'
 fehler "Der Notverkauf verkauft auch Stücke eines Menschen" echt_status.py p_verkauf "FEHLT: test 3 " \
   '{"liquidate_all": False}' '{"liquidate_all": True}'
 fehler "Eine Stückzahl steht im Status" echt_status.py p_stuecke_etf "GEHEIM: In dieser Ausgabe" \

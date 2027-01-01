@@ -57,6 +57,17 @@ def nur_root(pfad: pathlib.Path) -> bool:
     return s.st_uid == 0 and not s.st_mode & 0o022
 
 
+def fremd_aenderbar(*ordner) -> list[pathlib.Path]:
+    """Alles in diesen Ordnern, was jemand anderes als root ändern könnte. Nur data/ zählt nicht, das gehört dem Bot."""
+    funde = []
+    for start in ordner:
+        for ort, unter, dateien in os.walk(start):
+            if pathlib.Path(ort) == BOT and "data" in unter:
+                unter.remove("data")
+            funde += [p for p in (pathlib.Path(ort), *(pathlib.Path(ort, name) for name in dateien)) if not p.is_symlink() and not nur_root(p)]
+    return funde
+
+
 def zahl(wert) -> bool:
     return type(wert) in (int, float)
 
@@ -94,11 +105,14 @@ def maengel(env, s: dict, grenze: str, etf_ticker: dict) -> list[str]:
 
 
 def pruefen() -> int:
-    from app.config import DEFAULT_SETTINGS, LOCAL_SETTINGS_FILE, env_settings, load_settings
+    from app.config import DEFAULT_SETTINGS, env_settings, load_settings
     try:
         s, grenze = load_settings(), GRENZE.read_text(encoding="utf-8").strip()
         m = maengel(env_settings, s, grenze, DEFAULT_SETTINGS["etf_ticker"])
-        m += [f"{pfad} könnte jemand anderes als root ändern" for pfad in (GRENZE, LOCAL_SETTINGS_FILE) if not nur_root(pfad)]
+        pakete = pathlib.Path(sys.prefix).resolve()     # seine Python-Umgebung
+        fremd = [p for p in (GRENZE, GRENZE.parent, BOT.parent, pakete.parent) if not nur_root(p)] + fremd_aenderbar(BOT, pakete)
+        if fremd:                                      # dann könnte sich der Bot selbst scharf schalten oder sein Programm ändern
+            m.append(f"{fremd[0]} könnte jemand anderes als root ändern" + (f" (und {len(fremd) - 1} weitere)" if fremd[1:] else ""))
         if (BOT / ".env").exists():
             m.append("im Ordner des Bots liegt eine .env. Hier gilt nur, was echtbot.sh schluessel eingetragen hat")
     except Exception as exc:

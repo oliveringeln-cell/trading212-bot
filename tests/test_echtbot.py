@@ -9,6 +9,7 @@ import logging
 import pathlib
 import re
 import sys
+import tempfile
 import threading
 import time
 from datetime import date, datetime, timezone
@@ -350,6 +351,24 @@ def test_12_neu_planen():
     print("OK 12: Ein neuer Einsatz gilt sofort, und eine offene Order geht dabei nicht verloren")
 
 
+def test_13_programm_gehoert_root():
+    """Könnte der Bot sein Programm ändern, könnte er sich auch selbst scharf schalten. Nur data/ gehört ihm."""
+    with tempfile.TemporaryDirectory() as ordner:
+        bot = pathlib.Path(ordner).resolve()
+        for name in ("run.py", "app/main.py", "data/journal.db", "app/data/kurse.csv"):
+            (bot / name).parent.mkdir(parents=True, exist_ok=True)
+            (bot / name).write_text("x", encoding="utf-8")
+        echt = pruefe_echt.BOT, pruefe_echt.nur_root
+        pruefe_echt.BOT = bot
+        try:
+            for nicht_root, erwartet in (((), []), (("main.py",), ["app/main.py"]), (("app",), ["app"]), (("journal.db", "kurse.csv"), ["app/data/kurse.csv"])):
+                pruefe_echt.nur_root = lambda p: p.name not in nicht_root
+                assert [p.relative_to(bot).as_posix() for p in pruefe_echt.fremd_aenderbar(bot)] == erwartet, (nicht_root, erwartet)
+        finally:
+            pruefe_echt.BOT, pruefe_echt.nur_root = echt
+    print("OK 13: Die Kontrolle vor dem Start findet jede Datei des Programms, die jemand anderes als root ändern könnte")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -363,4 +382,5 @@ if __name__ == "__main__":
     test_10_notverkauf()
     test_11_status()
     test_12_neu_planen()
+    test_13_programm_gehoert_root()
     print("ALLE TESTS BESTANDEN")

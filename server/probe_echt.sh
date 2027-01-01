@@ -119,7 +119,7 @@ aufbauen() {
   sudo cp $W/ca.crt /usr/local/share/ca-certificates/probe.crt; sudo update-ca-certificates >/dev/null
   sudo ip addr add $BROKER/32 dev lo
   echo "$BROKER demo.trading212.com live.trading212.com" | sudo tee -a /etc/hosts >/dev/null
-  echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" | sudo tee -a /etc/environment >/dev/null      # für die Helfer, die echtbot.sh mit sudo aufruft
+  echo "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" | sudo tee -a /etc/environment >/dev/null      # für die Helfer von echtbot.sh
   local dienst
   for dienst in tradebot-uebung tradebot-echt; do
     sudo mkdir -p /etc/systemd/system/$dienst.service.d
@@ -270,7 +270,7 @@ abgerissen() {                                      # ruft echtbot.sh über eine
   ssh -tt -i $W/haupt "${SSH_WIE[@]}" "$USER@127.0.0.1" "sudo env ${KURZ[*]} bash $ECHTBOT $*" </dev/null >$W/leitung.txt 2>&1 & leitung=$!
   warten_bis 60 eval "$wann"
   kill -9 $leitung; sleep 1
-  muss pgrep -f "echtbot.sh $1" >/dev/null          # es arbeitet noch. Sonst wäre hier nichts geprüft
+  pgrep -f "echtbot.sh $1" >/dev/null || { echo "MIT DER VERBINDUNG GESTORBEN, oder zu früh fertig: $1"; return 1; }
   fertig_ist "$1"
 }
 
@@ -281,7 +281,8 @@ p_rechte() {            # Wem gehört was? Der Bot darf nur nach data/ schreiben
   muss test "$(sudo stat -c '%a %U %G' $BASIS $ETC | sort -u)" = "2750 root tradebot-echt"
   muss test "$(sudo stat -c '%a %U %G' $ZIEL)" = "2750 root tradebot-echt"
   muss test "$(sudo stat -c '%a %U %G' $ZIEL/data)" = "2700 tradebot-echt tradebot-echt"
-  muss test -z "$(sudo find $BASIS $ETC -path $ZIEL/data -prune -o ! -type l \( ! -user root -o -perm /027 \) -print | head -5)"
+  sudo find $BASIS $ETC -path $ZIEL/data -prune -o ! -type l \( ! -user root -o -perm /027 \) -printf '%M %u %g %p\n' > $W/rechte.txt
+  muss test -z "$(head -5 $W/rechte.txt)"
   muss test "$(readlink /usr/local/sbin/echtbot)" = $ZIEL/server/echtbot.sh
   darf_nicht "Dienst: inactive" bash "$ECHTBOT" status       # als normaler Benutzer aufgerufen, holt es sich die Rechte selbst. Rückgabewert 1 = er steht
   darf_nicht "Dienst: inactive" sudo echtbot status          # der kurze Name
@@ -406,6 +407,10 @@ p_kontrolle() {         # Jemand ändert etwas von Hand, an echtbot.sh vorbei: D
   verdorben "könnte jemand anderes als root"      sudo chown tradebot-echt $ETC/grenze
   verdorben "könnte jemand anderes als root"      sudo chmod 660 $e
   verdorben "liegt eine .env"                     sudo touch $ZIEL/.env
+  local teil
+  for teil in $ZIEL/app/etf_modus.py $ZIEL/server $BASIS/pakete $ETC; do      # Der Bot könnte sein Programm ändern
+    verdorben "$teil könnte jemand anderes als root" sudo chmod g+w $teil; sudo chmod g-w $teil
+  done
   sudo systemctl start tradebot-echt                         # und ohne Änderung startet er
 }
 
@@ -731,16 +736,19 @@ p_abriss_ssh() {        # Dasselbe über eine echte SSH-Verbindung mit Terminal,
   abgerissen "test \"\$(prozess)\" != $alt" aktualisieren "$GUT"
   muss test "$(fassung) $(zustand) $(stufe)" = "$GUT active enabled true"
   bot status
-  grund; bestand; haengt
-  abgerissen "test \"\$(zustand)\" = 'active disabled'" alles_verkaufen
-  nur_mensch
-  muss test "$(zustand)" = "inactive disabled"
+  local wann
+  for wann in 'test "$(zustand)" = "active disabled"' 'test "$(prozess)" = 0'; do      # während er den hängenden Bot fragt, und mitten im Notverkauf
+    grund; bestand; haengt
+    abgerissen "$wann" alles_verkaufen
+    nur_mensch
+    muss test "$(zustand)" = "inactive disabled"
+  done
 }
 
 p_zweites_fenster() {   # Während im ersten Fenster umgeschaltet wird, hält jemand im zweiten den Bot an: Er bleibt aus
   laufen; scharf_gehen
   local alt erstes; alt=$(prozess)
-  bot aktualisieren "$GUT" >$W/fenster.txt 2>&1 & erstes=$!
+  { trap - ERR; bot aktualisieren "$GUT"; } >$W/fenster.txt 2>&1 & erstes=$!
   warten_bis 60 eval "test \"\$(prozess)\" != $alt"
   darf_nicht "Gerade läuft schon ein anderer Befehl" bot grenze 5 $JA
   zeigt "Der echte Bot ist aus" bot stoppen
@@ -773,20 +781,6 @@ p_lesezugang() {        # Der Lesezugang zeigt Stand und Daten des echten Bots, 
   done
   muss test "$(prozess)" = "$pid"
   bash "$HIER/server/uebungsbot.sh" lesezugang_weg
-}
-
-p_umgebung() {          # NUR ZUR DIAGNOSE: Woher kommen die Rechte im Ordner des Bots?
-  set +e
-  echo "--- ACL"; sudo getfacl -p /opt $BASIS $BASIS/klon $BASIS/klon/.git $ZIEL $ZIEL/run.py $ZIEL/app $ETC 2>&1
-  echo "--- mkdir und touch mit umask 027"; sudo sh -c "umask 027; umask; mkdir $BASIS/x; touch $BASIS/x/datei; stat -c '%A %a %U %G %n' $BASIS/x $BASIS/x/datei"
-  echo "--- git worktree add mit umask 027"; sudo sh -c "umask 027; git -C $BASIS/klon worktree add --quiet --detach $BASIS/y $START; stat -c '%A %a %U %G %n' $BASIS/y $BASIS/y/run.py $BASIS/y/app"
-  echo "--- dasselbe unter /srv"; sudo sh -c "umask 027; mkdir -m 2750 /srv/p; git -C $BASIS/klon worktree add --quiet --detach /srv/p/y $START; stat -c '%A %a %U %G %n' /srv /srv/p /srv/p/y /srv/p/y/run.py /srv/p/y/app"
-  echo "--- git"; git --version; sudo git config --list --show-origin | grep -viE 'safe|url|lfs' | head -30
-  echo "--- mount"; mount | grep -E ' on (/|/opt|/srv) '
-  echo "--- was nicht nur root gehört"; sudo find $BASIS $ETC -path $ZIEL/data -prune -o ! -type l \( ! -user root -o -perm /027 \) -printf '%M %u %g %p\n' | head -40
-  echo "--- wie viele"; sudo find $BASIS $ETC -path $ZIEL/data -prune -o ! -type l \( ! -user root -o -perm /027 \) -printf '%y %m\n' | sort | uniq -c
-  sudo rm -rf $BASIS/x $BASIS/y /srv/p; sudo git -C $BASIS/klon worktree prune
-  true
 }
 
 entfernen() {           # Dienst, Schlüssel und Ordner sind danach weg, das Journal liegt noch im Papierkorb. Dann noch einmal einrichten
