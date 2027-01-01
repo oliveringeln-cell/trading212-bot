@@ -2,8 +2,11 @@
 Richtung gelaufen ist?
 
   python -m sim.suche.runde14 eichen [Prozesse]    Schritt 1: Könnte ein guter Fund bestehen? Nur erfundene Kurse, ohne und mit Umkehr
+  python -m sim.suche.runde14 zufall [Prozesse]    Schritt 2: dieselbe Suche in 2.000 erfundenen Kursverläufen ohne Umkehr, der Maßstab für die Proben
+  python -m sim.suche.runde14 lernen               Schritt 3: die 24 echten Varianten bis 2012 auf zehn Märkten, Kandidat wählen
+  python -m sim.suche.runde14 pruefen              Schritt 4: 2013–2020 mit dem ETF und die lange Zeit bis 2020
 
-Regel, Varianten, Auswahlmaß, Proben, Bedingungen und die Abbruch-Regel stehen in gemeinsam/wissen/taktik-suche-14.md und waren angemeldet, bevor
+Jeder Schritt läuft erst, wenn der davor gespeichert ist. Regel, Varianten, Auswahlmaß, Proben, Bedingungen und die Abbruch-Regel stehen in gemeinsam/wissen/taktik-suche-14.md und waren angemeldet, bevor
 hier gerechnet wurde. Alles endet am 2020-12-31.
 
 Gemessen wird von Handelskurs zu Handelskurs: Ertrag eines Tages = Anteil nach dem Handel mal Weg bis zum nächsten Handelskurs, minus Kosten.
@@ -18,14 +21,16 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from sim.suche import daten, protokoll, pruefung, rechner
+from sim.suche import branchen, daten, protokoll, pruefung, rechner, vergleich, zukunft
 from sim.suche.bausteine import schwankung_je_jahr, ueber_durchschnitt
 from sim.suche.runde10 import PROTOKOLL, Ort, anteil, pruef_orte, vorsprung, waehle, zehn_maerkte
 from sim.suche.vergleich import A
+from sim.suche.welten import Korb, einzelmarkt
 
 FAMILIE = "orders_von_a"
 IM_PROTOKOLL = "Orders von A timen"
 SAAT, ZIEHUNGEN, FASSUNGEN, PAKET, ERLAUBT = 14, 2000, 400, 25, 0.05
+LERNEN_BIS = "2012-12-31"
 CORONA = ("2020-02-01", "2020-06-30")                            # ein einziger Absturz darf das Ergebnis nicht tragen
 
 # ---------------------------------------------------------------------------
@@ -78,15 +83,19 @@ def kurse(name: str, tage, on, idt, soll, z, s, ab: slice) -> SimpleNamespace:
     return SimpleNamespace(name=name, tage=tage, on=on, idt=idt, soll=soll[ab], z=z[ab], s=s[ab], weg=weg - 1, jahre=(tage[-1] - tage[0]) / 365.25)
 
 
-def echt(o: Ort, **grund) -> SimpleNamespace:
-    """Die echten Kurse eines Marktes."""
+def echt(o: Ort, spaeter: int = 0, **grund) -> SimpleNamespace:
+    """Die echten Kurse eines Marktes. spaeter: So viele Tage nach dem Signal wird erst gehandelt (nur für die Alltagsfrage)."""
     w, k = o.korb.welt, o.korb.kern
     close, karte = w.sig[k]
-    return kurse(o.name, w.tage, w.on[:, [k]], w.idt[:, [k]], *signale(close[:, None], karte, **grund), o.s)
+    x = signale(close[:, None], karte, **grund)
+    if spaeter:
+        x = [np.concatenate([np.repeat(y[:1], spaeter, 0), y[:-spaeter]]) for y in x]
+    return kurse(o.name, w.tage, w.on[:, [k]], w.idt[:, [k]], *x, o.s)
 
 
-def rechne(k: SimpleNamespace, regeln: list[dict], kosten: float = rechner.KOSTEN, schwelle: float = SCHWELLE, einsatz: float = 1.0, konto: bool = False) -> SimpleNamespace:
+def rechne(k: SimpleNamespace, regeln: list[dict], kosten: float = rechner.KOSTEN, schwelle: float = SCHWELLE, einsatz=1.0, konto: bool = False) -> SimpleNamespace:
     """Viele Konten auf einmal, Rechnung wie in rechner._lauf1, dazu das Warten. Zuletzt kommt immer A dazu (wartet nie), alle Felder haben V + 1 Zeilen.
+    einsatz: eine Zahl oder eine je Spalte (D,), 0,5 = alles halb so groß.
     anteil (T, V + 1, D): nach dem Handel. kosten (T, V + 1, D): Anteil vom Konto. konto=True: dazu Kontostand, größter Rücksetzer und Calmar."""
     r = [*regeln, dict(seite="", n=1, grenze=0.0, tage=0, ende="a")]
     nr = np.array([MASSE.index(x["n"]) for x in r])
@@ -96,6 +105,7 @@ def rechne(k: SimpleNamespace, regeln: list[dict], kosten: float = rechner.KOSTE
     H, bar, hoch, dd = np.zeros((V, D)), np.ones((V, D)), np.ones((V, D)), np.zeros((V, D))
     zaehler, richtung = np.zeros((V, D), int), np.zeros((V, D))
     a, c, E = np.empty((T, V, D), np.float32), np.empty((T, V, D), np.float32), np.empty((T, V, D)) if konto else None
+    neu = np.empty((T, V, D), np.float32) if konto else None                                # so groß sind die Orders, die an diesem Tag zu warten beginnen
     verkaeufe, orders, zahl, gewartet = (np.zeros((V, D), int) for _ in range(4))
     groesse = np.zeros((V, D))
     with np.errstate(invalid="ignore"):
@@ -113,7 +123,8 @@ def rechne(k: SimpleNamespace, regeln: list[dict], kosten: float = rechner.KOSTE
             warten = np.logical_and(np.logical_and(darf, zaehler < hoechstens), weiter)
             beginnt = np.logical_and(warten, zaehler == 0)
             zahl += beginnt
-            groesse += np.where(beginnt, np.abs(d) / G, 0.0)
+            start = np.where(beginnt, np.abs(d) / G, 0.0)
+            groesse += start
             gewartet += warten
             zaehler, richtung = np.where(warten, zaehler + 1, 0), np.where(warten, jetzt, 0.0)
             d = np.where(np.logical_and(faellig, np.logical_not(warten)), d, 0.0)
@@ -129,12 +140,12 @@ def rechne(k: SimpleNamespace, regeln: list[dict], kosten: float = rechner.KOSTE
             a[t], c[t] = H / stand, 1 - stand / G
             H *= k.idt[t]
             if konto:
-                E[t] = bar + H
+                neu[t], E[t] = start, bar + H
                 hoch = np.maximum(hoch, E[t])
                 dd = np.maximum(dd, 1 - E[t] / hoch)
     out = SimpleNamespace(anteil=a, kosten=c, verkaeufe=verkaeufe, orders=orders, zahl=zahl, gewartet=gewartet, groesse=groesse)
     if konto:
-        out.konto, out.dd, out.calmar = E, dd, (E[-1] ** (1 / k.jahre) - 1) / np.maximum(dd, 1e-9)
+        out.neu, out.konto, out.dd, out.calmar = neu, E, dd, (E[-1] ** (1 / k.jahre) - 1) / np.maximum(dd, 1e-9)
     return out
 
 
@@ -148,7 +159,7 @@ def ertrag(k: SimpleNamespace, x: SimpleNamespace) -> np.ndarray:
 VERSCHIEBEN = (60, 1000)                                         # so viele Tage vor oder zurück, in „Prüfen“ bis ans Ende des Zeitraums
 
 
-def messen(maerkte: list[SimpleNamespace], regeln: list[dict]) -> SimpleNamespace:
+def messen(maerkte: list[SimpleNamespace], regeln: list[dict], teile: bool = True) -> SimpleNamespace:
     """Alle Märkte rechnen und zum Welt-Depot zusammenlegen: an jedem Tag das Mittel aller Märkte, die es schon gibt.
       depot (2, V, D)          bis 2012 und 2013–2020. Danach wird gewählt.
       ohne_corona (V, D)       2013–2020 ohne Februar bis Juni 2020
@@ -168,7 +179,8 @@ def messen(maerkte: list[SimpleNamespace], regeln: list[dict]) -> SimpleNamespac
         s = np.where(k.s > 0, k.s, np.nanmean(k.s, 0))
         mehr = x.anteil[:, :-1] - x.anteil[:, -1:]                                          # Anteil mehr oder weniger als A, nur wegen des Wartens
         zeit, billiger = (slice(0, c), slice(c, None)), (x.kosten[:, -1:] - x.kosten[:, :-1]) / gibt[i, None, None]
-        out.teile.append(SimpleNamespace(i=i, mehr=(mehr * s[:, None]).astype(np.float32), weg=k.weg / s / gibt[i, None], gespart=np.stack([billiger[q].sum(0) for q in zeit])))
+        if teile:
+            out.teile.append(SimpleNamespace(i=i, mehr=(mehr * s[:, None]).astype(np.float32), weg=k.weg / s / gibt[i, None], gespart=np.stack([billiger[q].sum(0) for q in zeit])))
         nutzen = np.stack([(mehr[q] * k.weg[q][:, None]).sum(0) for q in zeit])
         out.laeufe.append(SimpleNamespace(name=k.name, zahl=x.zahl, gewartet=x.gewartet, groesse=x.groesse, orders=x.orders, nutzen=nutzen, jahre=k.jahre))
     summe /= gibt[:, None, None]
@@ -216,11 +228,17 @@ def verschiebungen(tage_pruefen: int, n: int = ZIEHUNGEN, saat: int = SAAT) -> n
     return np.stack([lernen, rng.integers(VERSCHIEBEN[0], tage_pruefen - VERSCHIEBEN[0] + 1, n)])
 
 
-def proben(x: SimpleNamespace, n: int = ZIEHUNGEN, wahl_aus: slice = slice(None)) -> SimpleNamespace:
-    """Auswahl und beide Proben für 24 Varianten (wahl_aus). In jeder Ziehung wird wie in echt gewählt. Felder je Welt (D,)."""
-    d = np.arange(x.depot.shape[2])
-    depot = x.depot[:, wahl_aus]
+def suche(depot: np.ndarray) -> tuple:
+    """Die ganze Auswahl: (glatte Werte (V, D), Nummer der gewählten Variante, ihr glatter Wert, ihr Vorsprung in beiden Zeiträumen, der kleinere)."""
     g, wahl = waehle(depot, GLATT)
+    d = np.arange(len(wahl))
+    return g, wahl, g[wahl, d], depot[:, wahl, d].min(0)
+
+
+def proben(x: SimpleNamespace, n: int = ZIEHUNGEN, wahl_aus: slice = slice(None)) -> SimpleNamespace:
+    """Auswahl und beide Proben gegen die falsche Zeit, für 24 Varianten (wahl_aus). In jeder Ziehung wird wie in echt gewählt. Felder je Welt (D,)."""
+    d = np.arange(x.depot.shape[2])
+    g, wahl, wert, beide = suche(x.depot[:, wahl_aus])
     zieh = verschiebungen(len(x.alle) - x.schnitt, n)
     teil = SimpleNamespace(**{**vars(x), "summe": x.summe[:, [*range(x.summe.shape[1] - 1)[wahl_aus], -1]],
                               "teile": [SimpleNamespace(i=m.i, weg=m.weg, mehr=m.mehr[:, wahl_aus], gespart=m.gespart[:, wahl_aus]) for m in x.teile]})
@@ -229,8 +247,7 @@ def proben(x: SimpleNamespace, n: int = ZIEHUNGEN, wahl_aus: slice = slice(None)
     w = glatt.argmax(0)                                                                     # (D, Ziehungen)
     holen = lambda y: np.take_along_axis(y, w[None], 0)[0]
     null1, null2 = glatt.max(0), np.minimum(holen(lernen), holen(neu))
-    beide = depot[:, wahl, d].min(0)
-    return SimpleNamespace(glatt=g, wahl=wahl, beide=beide, null1=null1, null2=null2, p1=np.array([anteil(null1[j], g[wahl[j], j]) for j in d]),
+    return SimpleNamespace(glatt=g, wahl=wahl, beide=beide, null1=null1, null2=null2, p1=np.array([anteil(null1[j], wert[j]) for j in d]),
                            p2=np.array([anteil(null2[j], beide[j]) for j in d]))
 
 
@@ -398,22 +415,289 @@ def eichen(prozesse: int = 2, fassungen: int = FASSUNGEN, sag=print) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 4 Schritte
+# 4 Der strenge Maßstab: dieselbe Suche in Kursen ohne Umkehr
+ENDE = "b"                                                       # Ergebnis der Eichung: warten bis zur Gegenbewegung
+VARIANTEN = varianten(ENDE)
+
+
+def ein_zufall(paket: int) -> dict:
+    """Ein Paket erfundener Kursverläufe ohne Umkehr, mit anderen Losen als in der Eichung."""
+    v = vorlage()
+    rng = np.random.default_rng([SAAT, 1000 + paket])
+    maerkte, _ = erfundene_orte(v, rng.choice([-1.0, 1.0], (len(v.tage), PAKET)), 0.0, False)
+    x = messen(maerkte, VARIANTEN, teile=False)
+    _, wahl, wert, beide = suche(x.depot)
+    return dict(depot=x.depot, wert1=wert, wert2=beide, wahl=wahl, breit=breit(x, wahl))
+
+
+def zufall(prozesse: int = 2, n: int = ZIEHUNGEN, sag=print) -> dict:
+    with ProcessPoolExecutor(prozesse) as pool:
+        x = []
+        for i, t in enumerate(pool.map(ein_zufall, range(n // PAKET))):
+            x.append(t)
+            sag("Paket", i + 1, "von", n // PAKET)
+    return {k: np.concatenate([t[k] for t in x], -1) for k in x[0]}
+
+
+# ---------------------------------------------------------------------------
+# 5 Die echten Varianten
+ZEITEN = [("1927–1949", "1927-01-01", "1949-12-31"), ("1950–1969", "1950-01-01", "1969-12-31"), ("1970–1979", "1970-01-01", "1979-12-31"), ("1980–1989", "1980-01-01", "1989-12-31"),
+          ("1990–1999", "1990-01-01", "1999-12-31"), ("2000–2009", "2000-01-01", "2009-12-31"), ("2010–2012", "2010-01-01", "2012-12-31"), ("2013–2020", "2013-01-01", "2020-12-31")]
+
+
+def name(p: dict) -> str:
+    return f"{SEITEN[p['seite']]}, Maß {p['n']} Tag{'e' * (p['n'] > 1)}, Grenze {p['grenze']:.1f}, höchstens {p['tage']} Tage".replace(".", ",")
+
+
+def zukunftsblick(bau, R: dict, stichtage=zukunft.STICHTAGE) -> list[str]:
+    """Wie zukunft.pruefe, nur alle 24 Varianten auf einmal: Am Stichtag wird abgeschnitten, bis dahin müssen alle Anteile auf den letzten Bit gleich bleiben."""
+    anteile = lambda k: rechne(echt(Ort(k.name, k, slice(0, k.welt.T))), VARIANTEN).anteil[:, :, 0]
+    fehler, voll = [], [(k, anteile(k)) for k in bau(R)]
+    for s in stichtage:
+        t = daten.tag(s)
+        for (a, W), b in zip(voll, bau({n: r.bis(max(t, int(r.tage[0]))) for n, r in R.items()})):
+            if b.welt.T > 1 and b.welt.tage[0] <= t and not zukunft.gleiche_gewichte(W, a.welt.tage, anteile(b), b.welt.tage, t):
+                fehler.append(f"{a.name}, Stichtag {s}")
+    return fehler
+
+
+def _ort(k: Korb, von=None, bis=LERNEN_BIS) -> Ort:
+    return Ort(k.name, k, rechner.zeitraum(k.welt.tage, von or daten.datum(k.welt.tage[k.welt.start]), bis))
+
+
+def je_zeit(maerkte: list[SimpleNamespace], x: SimpleNamespace) -> dict:
+    """Je Zeitabschnitt: Vorsprung im Welt-Depot, und um wie viel % der Kurs je wartender Order im Schnitt zurückkam (alle Märkte zusammen), dazu ihre Zahl."""
+    laeufe, out = [rechne(k, VARIANTEN, konto=True) for k in maerkte], {}
+    for n, von, bis in ZEITEN:
+        s, nutzen, groesse, zahl = rechner.zeitraum(x.alle, von, bis), 0.0, 0.0, 0
+        if s.stop - s.start < 250:
+            continue
+        for k, y in zip(maerkte, laeufe):
+            q = rechner.zeitraum(k.tage, von, bis)
+            nutzen = nutzen + ((y.anteil[q, :-1] - y.anteil[q, -1:]) * k.weg[q][:, None]).sum(0)[:, 0]
+            groesse, zahl = groesse + y.neu[q, :-1].sum(0)[:, 0], zahl + (y.neu[q, :-1] > 0).sum(0)[:, 0]
+        out[n] = dict(vorsprung=vorsprung(x.summe[s])[:, 0].tolist(), umkehr=(100 * nutzen / np.maximum(groesse, 1e-9)).tolist(), zahl=zahl.tolist())
+    return out
+
+
+def lernen(R: dict, null: dict, n: int = ZIEHUNGEN) -> dict:
+    """Alle 24 bis 2012, nur diese Zeit. Danach steht der Kandidat fest."""
+    orte = zehn_maerkte(R, LERNEN_BIS)
+    fehler = zukunftsblick(lambda r: [o.korb for o in zehn_maerkte(r)], R)
+    if fehler:
+        raise AssertionError(f"Blick in die Zukunft: {fehler}")
+    maerkte = [echt(o) for o in orte]
+    x = messen(maerkte, VARIANTEN)
+    g, wahl, wert, _ = suche(x.depot)
+    k, gibt = int(wahl[0]), np.sum([x.alle >= m.tage[0] for m in maerkte], 0)
+    falsch = np.einsum("ij,js->is", GLATT, falsche_zeit(x, verschiebungen(2000, n)[0], 0)[:, 0]).max(0)
+    gehalten = np.zeros((len(x.alle), 2, 1))
+    gehalten[:, 1, 0] = x.summe[:, -1, 0]
+    for m in maerkte:
+        i = np.searchsorted(x.alle, m.tage)
+        gehalten[i, 0, 0] += m.weg[:, 0] / gibt[i]
+    gehalten = float(vorsprung(gehalten)[0, 0])
+    zeilen = [dict(name=name(p), vorsprung=x.depot[0, v, 0], glatt=g[v, 0], p_allein=anteil(null["depot"][0, v], x.depot[0, v, 0]), zufall_mitte=np.median(null["depot"][0, v]),
+                   haelften=x.halb[:, :, v, 0].mean(0).tolist(), maerkte_plus=int((x.ganz[:, v, 0] > 0).sum()), maerkte={o.name: float(w) for o, w in zip(orte, x.ganz[:, v, 0])},
+                   umkehr=100 * sum(l.nutzen[0, v, 0] for l in x.laeufe) / sum(l.groesse[v, 0] for l in x.laeufe), wartende_orders=float(np.mean([l.zahl[v, 0] / l.jahre for l in x.laeufe])),
+                   tage=sum(l.gewartet[v, 0] for l in x.laeufe) / sum(l.zahl[v, 0] for l in x.laeufe), weniger_orders=float(np.mean([(l.orders[-1, 0] - l.orders[v, 0]) / l.jahre for l in x.laeufe])))
+              for v, p in enumerate(VARIANTEN)]
+    industrie = {}
+    for b in branchen.BRANCHEN:
+        m = echt(_ort(Korb(einzelmarkt(branchen.dazu(R)[branchen.F + b], "USA", b))))
+        industrie[b] = vorsprung(ertrag(m, rechne(m, VARIANTEN)))[:, 0].tolist()
+    werte = {"Kandidat": float(wert[0]), "A unverändert": 0.0, "Halten": gehalten}
+    return dict(kandidat=k, regel=VARIANTEN[k], varianten=zeilen, werte=werte, probe1={a: dict(falsche_zeit=anteil(falsch, w), ohne_umkehr=anteil(null["wert1"], w)) for a, w in werte.items()},
+                zufall1=dict(falsche_zeit=np.quantile(falsch, (0.5, 0.95)).tolist(), ohne_umkehr=np.quantile(null["wert1"], (0.5, 0.95)).tolist()), breit=bool(breit(x, wahl)[0]),
+                breit_zufall=float(null["breit"].mean()), zeiten=je_zeit(maerkte, x), branchen=industrie)
+
+
+def nachbarn(p: dict) -> list[tuple[dict, float, dict]]:
+    """Für das Gate: (Zahlen von A, Schwelle, Regel). Die acht Nachbarn von A, dazu Maß, Grenze und Wartezeit je einen Schritt weiter."""
+    grund = [({k: x}, SCHWELLE, p) for k, y in (("laengen", ((50, 100, 150), (100, 150, 200))), ("fenster", (10, 40)), ("ziel", (15, 25))) for x in y] + [({}, x, p) for x in (0.05, 0.20)]
+    schritte = [("n", x) for x in (p["n"] - 1, p["n"] + 1)] + [("grenze", p["grenze"] + x) for x in (-0.5, 0.5)] + [("tage", p["tage"] + x) for x in (-1, 1)]
+    return grund + [({}, SCHWELLE, {**p, k: x}) for k, x in schritte if k != "n" or x in MASSE]
+
+
+def kennzahlen(k: SimpleNamespace, x: SimpleNamespace, v: int) -> dict:
+    """Die üblichen Zahlen für das Konto in Zeile v (-1 = A)."""
+    y = rechner.kennzahlen(x.konto[:, v, 0], k.tage, None, int(x.verkaeufe[v, 0]))
+    return dict({a: y[a] for a in ("monat", "jahr", "dd", "calmar", "schwankung", "jahre_plus", "verkaeufe", "je_jahr")}, orders_jahr=float(x.orders[v, 0]) / k.jahre)
+
+
+def halten(o: Ort, kosten: float = rechner.KOSTEN, einsatz: float = 1.0) -> dict:
+    return pruefung.konto(pruefung.fest(o.korb, [o.korb.kern]), o.korb, daten.datum(o.tage[0]), daten.datum(o.tage[-1]), 0.0, kosten, einsatz)
+
+
+def gates(o: Ort, regel: dict | None) -> dict:
+    """Die sechs Gates aus pruefung.gates. regel None = Kandidat A selbst."""
+    k, v, wer = echt(o), 0 if regel else -1, [regel] if regel else []
+    t, t2 = (kennzahlen(k, rechne(k, wer, f * rechner.KOSTEN, konto=True), v) for f in (1, 2))
+    ziel, nb = halten(o)["calmar"], []
+    for grund, schwelle, r in nachbarn(regel or VARIANTEN[0]):
+        if regel or grund or schwelle != SCHWELLE:
+            q = echt(o, **grund)
+            nb.append(float(rechne(q, [r] if regel else [], schwelle=schwelle, konto=True).calmar[v, 0]))
+    g = dict(calmar=t["calmar"] > ziel, dd=t["dd"] >= -20.0, jahre=t["jahre_plus"] >= 0.60, nachbarn=bool(t["calmar"] > 0 and min(nb) >= 0.70 * t["calmar"]), kosten2=t2["calmar"] > ziel,
+             trades=t["verkaeufe"] >= 30)
+    return dict(gates={a: bool(b) for a, b in g.items()}, bestanden=bool(all(g.values())), halten=ziel, nachbarn=nb, nachbar_min=min(nb) / t["calmar"], nachbarn_ueber_halten=sum(x > ziel for x in nb))
+
+
+def faelle(k: SimpleNamespace, x: SimpleNamespace, v: int) -> list[dict]:
+    """Jeder Zeitraum, in dem Variante v einen anderen Anteil hält als A: von, bis, wer wartet, wie viel Anteil, was es dem Konto brachte (in %), was der Markt tat."""
+    mehr = (x.anteil[:, v, 0] - x.anteil[:, -1, 0]).astype(float)
+    wirkung = mehr * k.weg[:, 0] - (x.kosten[:, v, 0] - x.kosten[:, -1, 0])
+    an = np.concatenate([[False], np.abs(mehr) > 0.005, [False]])
+    ab, bis = np.flatnonzero(~an[:-1] & an[1:]), np.flatnonzero(an[:-1] & ~an[1:])
+    return [dict(von=str(daten.datum(k.tage[a]).date()), bis=str(daten.datum(k.tage[b - 1]).date()), tage=int(b - a), wartet="Verkauf" if mehr[a] > 0 else "Kauf", anteil=100 * float(mehr[a]),
+                 wirkung=100 * float(wirkung[a:min(b + 1, len(mehr))].sum()), markt=100 * float(np.prod(1 + k.weg[a:b, 0]) - 1)) for a, b in zip(ab, bis)]
+
+
+def spalten(k: SimpleNamespace, n: int) -> SimpleNamespace:
+    """Derselbe Markt n-mal nebeneinander."""
+    return SimpleNamespace(**{a: np.repeat(b, n, -1) if isinstance(b, np.ndarray) and b.ndim > 1 else b for a, b in vars(k).items()})
+
+
+def gleich_tief(k: SimpleNamespace, regeln: list[dict], v: int, ziel: float) -> dict:
+    """Ø Monat beim größten Einsatz, mit dem der größte Rücksetzer `ziel` (in %, negativ) nicht übersteigt. Nie mehr als 100 %. Erst grob in ganzen Prozent gesucht, dann fein."""
+    x = np.linspace(0.01, 1, 100)
+    for _ in range(2):
+        y = rechne(spalten(k, len(x)), regeln, einsatz=x, konto=True)
+        i = int(np.flatnonzero(-100 * y.dd[v] >= ziel - 0.005).max())
+        gut = dict(einsatz=float(x[i]), monat=100 * (float(y.konto[-1, v, i]) ** (1 / (12 * k.jahre)) - 1), dd=-100 * float(y.dd[v, i]))
+        if x[i] == 1:
+            break
+        x = np.linspace(x[i], min(1.0, x[i] + 0.01), 51)
+    return gut
+
+
+def an_einem_ort(o: Ort, wer: dict) -> dict:
+    """Alle Zahlen für den Bericht. wer: Name -> Regel, A und Halten kommen immer dazu."""
+    regeln, k, schluss, spaeter = list(wer.values()), echt(o), echt(Ort(o.name, vergleich.zum_schluss(o.korb), o.s)), echt(o, 1)
+    x = {n: rechne(q, regeln, f * rechner.KOSTEN, konto=True) for n, q, f in (("einfach", k, 1), ("doppelt", k, 2), ("schluss", schluss, 1), ("tag_spaeter", spaeter, 1))}
+    ruhig = np.logical_not(np.logical_and(k.tage >= daten.tag(CORONA[0]), k.tage <= daten.tag(CORONA[1])))
+    e, ziel, d = ertrag(k, x["einfach"]), kennzahlen(k, rechne(k, [], einsatz=0.5, konto=True), -1)["dd"], {}
+    voll, ohne = vorsprung(e)[:, 0], vorsprung(e[ruhig])[:, 0]
+    for v, n in enumerate([*wer, "A"]):
+        v = -1 if n == "A" else v
+        d[n] = dict(kennzahlen(k, x["einfach"], v), **{z: kennzahlen(k, x[z], v) for z in ("doppelt", "schluss", "tag_spaeter")}, gleich_tief=gleich_tief(k, regeln, v, ziel))
+        if v >= 0:
+            f = faelle(k, x["einfach"], v)
+            mehr = 2100 * (e[:, v, 0] - e[:, -1, 0]).astype(float)
+            d[n] |= dict(vorsprung=float(voll[v]), ohne_corona=float(ohne[v]), mehr=float(mehr.mean()), mehr_ohne_corona=float(mehr[ruhig].mean()), faelle=len(f), geholfen=sum(q["wirkung"] > 0 for q in f),
+                         schlimmste=sorted(f, key=lambda q: q["wirkung"])[:3], beste=sorted(f, key=lambda q: -q["wirkung"])[:3], wartende_orders=float(x["einfach"].zahl[v, 0]) / k.jahre,
+                         tage=float(x["einfach"].gewartet[v, 0]) / max(int(x["einfach"].zahl[v, 0]), 1),
+                         umkehr=100 * float(((x["einfach"].anteil[:, v, 0] - x["einfach"].anteil[:, -1, 0]) * k.weg[:, 0]).sum() / x["einfach"].groesse[v, 0]))
+    h, h2 = halten(o), halten(o, 2 * rechner.KOSTEN)
+    d["Halten"] = {a: h[a] for a in ("monat", "jahr", "dd", "calmar", "jahre_plus", "je_jahr")} | dict(doppelt=dict(calmar=h2["calmar"]))
+    return d
+
+
+def startmonate(korb: Korb, wer: dict, erster: str = "2011-01", letzter: str = "2018-01", bis: str = pruefung.PRUEFEN[1]) -> dict:
+    """Hängt das Ergebnis am Startmonat? Jeder Monat ist einmal der Anfang. Calmar gegen Halten und gegen A, mit einfachen und doppelten Kosten.
+    Alle Starts laufen nebeneinander: Vor seinem Start hält ein Konto nichts und wartet auf nichts."""
+    monate = np.arange(np.datetime64(erster, "M"), np.datetime64(letzter, "M") + np.timedelta64(1, "M"))
+    k = spalten(echt(Ort("Start", korb, rechner.zeitraum(korb.welt.tage, f"{erster}-01", bis))), len(monate))
+    ab = np.searchsorted(k.tage, [daten.tag(f"{m}-01") for m in monate])
+    noch_nicht = np.arange(len(k.tage))[:, None] < ab
+    k.soll, k.z, k.jahre = np.where(noch_nicht, 0.0, k.soll), np.where(noch_nicht[:, None], np.nan, k.z), (k.tage[-1] - k.tage[ab]) / 365.25
+    je = [rechne(k, list(wer.values()), f * rechner.KOSTEN, konto=True).calmar for f in (1, 2)]                # (wer + A, Starts)
+    k.soll = np.where(noch_nicht, 0.0, 1.0)
+    halten = rechne(k, [], konto=True).calmar[-1]
+    return dict(zahl=len(monate), **{n: dict(gate=int((je[0][v] > halten).sum()), doppelt=int((je[1][v] > halten).sum()), ueber_a=int((je[0][v] > je[0][-1]).sum()),
+                                             ueber_a_doppelt=int((je[1][v] > je[1][-1]).sum())) for v, n in enumerate([*wer, "A"])})
+
+
+def pruefen(R: dict, null: dict, wahl: dict, n: int = ZIEHUNGEN) -> dict:
+    """Einmal: der Kandidat 2013–2020 und in der langen Zeit, daneben A und Halten. Dann die anderen 23 zur Ansicht."""
+    k, (etf, lang) = wahl["kandidat"], pruef_orte(R)
+    fehler = zukunftsblick(lambda r: [o.korb for o in pruef_orte(r)], R)
+    if fehler:
+        raise AssertionError(f"Blick in die Zukunft: {fehler}")
+    wer = {"Kandidat": VARIANTEN[k]}
+    orte = {o.name: an_einem_ort(o, wer) for o in (etf, lang)}
+    zehn = zehn_maerkte(R)
+    maerkte = [echt(o) for o in zehn]
+    x = messen(maerkte, VARIANTEN)
+    if int(suche(x.depot)[1][0]) != k:
+        raise AssertionError("Mit den Daten bis 2020 käme ein anderer Kandidat heraus: Der Schritt `lernen` passt nicht dazu.")
+    zieh = verschiebungen(len(x.alle) - x.schnitt, n)
+    bis12, neu = falsche_zeit(x, zieh[0], 0)[:, 0], falsche_zeit(x, zieh[1], 1)[:, 0]
+    nr = np.einsum("ij,js->is", GLATT, bis12).argmax(0)
+    falsch2, beide = np.minimum(bis12[nr, np.arange(n)], neu[nr, np.arange(n)]), float(x.depot[:, k, 0].min())
+    alle = [(o, echt(o)) for o in (etf, lang)]
+    einfach, doppelt = ([rechne(q, VARIANTEN, f * rechner.KOSTEN, konto=True) for _, q in alle] for f in (1, 2))
+    zeilen = [dict(name=name(p), depot_neu=float(x.depot[1, v, 0]), p_neu=anteil(null["depot"][1, v], x.depot[1, v, 0]), ohne_corona=float(x.ohne_corona[v, 0]),
+                   calmar=[float(y.calmar[v, 0]) for y in einfach], calmar_doppelt=[float(y.calmar[v, 0]) for y in doppelt], monat=[kennzahlen(q, y, v)["monat"] for (_, q), y in zip(alle, einfach)],
+                   dd=[-100 * float(y.dd[v, 0]) for y in einfach], umkehr_neu=100 * sum(l.nutzen[1, v, 0] for l in x.laeufe) / max(sum(l.groesse[v, 0] for l in x.laeufe), 1e-9)) for v, p in enumerate(VARIANTEN)]
+    a = [float(y.calmar[-1, 0]) for y in (*einfach, *doppelt)]
+    besser = [all(c > b for c, b in zip((*z["calmar"], *z["calmar_doppelt"]), a)) for z in zeilen]
+    tor = {"Kandidat": gates(etf, VARIANTEN[k]), "A": gates(etf, None)}
+    p2 = {w: dict(falsche_zeit=anteil(falsch2, y), ohne_umkehr=anteil(null["wert2"], y)) for w, y in (("Kandidat", beide), ("A unverändert", 0.0))}
+    d = dict(orte=orte, gates=tor, varianten=zeilen, calmar_a=a, besser_als_a_alle=besser, probe2=p2, probe2_wert=beide, zufall2=dict(falsche_zeit=np.quantile(falsch2, (0.5, 0.95)).tolist(),
+             ohne_umkehr=np.quantile(null["wert2"], (0.5, 0.95)).tolist()), depot=x.depot[:, k, 0].tolist(), depot_ohne_corona=float(x.ohne_corona[k, 0]),
+             maerkte={o.name: float(w) for o, w in zip(zehn, x.neu[:, k, 0])}, schlimmste_welt={o.name: sorted(faelle(m, rechne(m, [VARIANTEN[k]]), 0), key=lambda q: q["wirkung"])[:3] for o, m in zip(zehn, maerkte)},
+             startmonate=startmonate(etf.korb, wer), zeiten=je_zeit(maerkte, x))
+    e = orte[etf.name]["Kandidat"]
+    d["bedingungen"] = {"1 beide Hälften, 7 von 10 Märkten": wahl["breit"], "2 Probe 1, falsche Zeit": wahl["probe1"]["Kandidat"]["falsche_zeit"] <= ERLAUBT,
+                        "2 Probe 1, ohne Umkehr": wahl["probe1"]["Kandidat"]["ohne_umkehr"] <= ERLAUBT, "2 Probe 2, falsche Zeit": bool(p2["Kandidat"]["falsche_zeit"] <= ERLAUBT),
+                        "2 Probe 2, ohne Umkehr": bool(p2["Kandidat"]["ohne_umkehr"] <= ERLAUBT), "3 alle Gates": tor["Kandidat"]["bestanden"], "4 besser als A in beiden Zeiträumen": besser[k],
+                        "5 auch ohne Februar bis Juni 2020": bool(min(e["ohne_corona"], d["depot_ohne_corona"]) > 0)}
+    d["besser_als_a"] = all(d["bedingungen"].values())
+    return d
+
+
+# ---------------------------------------------------------------------------
+# 6 Schritte
 def angemeldet() -> bool:
     with PROTOKOLL.open(encoding="utf-8", newline="") as f:
         return any(z["familie"] == IM_PROTOKOLL for z in csv.DictReader(f, delimiter=";"))
 
 
+def _prozesse() -> int:
+    return int(sys.argv[2]) if len(sys.argv) > 2 else 2
+
+
+def _null() -> dict:
+    p = protokoll.ordner(FAMILIE) / "zufall.npz"
+    if not p.exists():
+        raise SystemExit("Erst `zufall`: Ohne Maßstab wird keine echte Variante gerechnet.")
+    with np.load(p) as d:
+        return {k: d[k] for k in d.files}
+
+
 def schritt_eichen() -> dict:
     if not angemeldet():
         raise SystemExit("Erst anmelden (suchprotokoll.csv), dann rechnen.")
-    return eichen(int(sys.argv[2]) if len(sys.argv) > 2 else 2, sag=lambda *x: print(*x, flush=True))
+    return eichen(_prozesse(), sag=lambda *x: print(*x, flush=True))
+
+
+def schritt_zufall() -> dict:
+    if not protokoll.lade(FAMILIE, "eichen"):
+        raise SystemExit("Erst `eichen`.")
+    x = zufall(_prozesse(), sag=lambda *x: print(*x, flush=True))
+    np.savez_compressed(protokoll.ordner(FAMILIE) / "zufall.npz", **x)
+    return dict(verlaeufe=len(x["wert1"]), grenze1=float(np.quantile(x["wert1"], 0.95)), grenze2=float(np.quantile(x["wert2"], 0.95)), breit=float(x["breit"].mean()),
+                gewaehlt=np.bincount(x["wahl"], minlength=len(VARIANTEN)).tolist())
+
+
+def schritt_lernen() -> dict:
+    d = lernen(daten.reihen(), _null())
+    protokoll.aufschreiben(FAMILIE, "lernen", [{"orders_von_a": p} for p in VARIANTEN], lernen=[z["vorsprung"] for z in d["varianten"]])
+    return d
+
+
+def schritt_pruefen() -> dict:
+    wahl = protokoll.lade(FAMILIE, "lernen")
+    if not wahl:
+        raise SystemExit("Erst `lernen`: Der Kandidat muss feststehen, bevor 2013–2020 gerechnet wird.")
+    return pruefen(daten.reihen(), _null(), wahl)
 
 
 def main() -> int:
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
-    schritte = {"eichen": schritt_eichen}
+    schritte = {"eichen": schritt_eichen, "zufall": schritt_zufall, "lernen": schritt_lernen, "pruefen": schritt_pruefen}
     schritt = sys.argv[1] if len(sys.argv) > 1 else ""
     if schritt in schritte:
         protokoll.speichere(FAMILIE, schritt, schritte[schritt]())
