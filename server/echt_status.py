@@ -152,8 +152,12 @@ def status() -> int:
         s, grenze = {}, "?"
         print("Einstellungen oder Grenze nicht lesbar:", type(exc).__name__)
     scharf = s.get("etf_echtgeld") is True
-    print("Stufe:", "2, SCHARF. Er handelt mit echtem Geld" if scharf else "1. Er sieht nur zu und handelt nicht",
-          f"| Einsatz höchstens {s.get('etf_einsatz_pct')} %, vereinbarte Grenze {grenze} %")
+    falsch = s.get("strategy_mode") != "etf"            # dann gelten nicht die Werte aus echtbot.sh, und „etf_echtgeld“ hält ihn nicht auf
+    if falsch:
+        print("ALARM: Hier gelten nicht die Einstellungen von echtbot.sh. Ein laufender Bot könnte mit echtem Geld Aktien handeln. Sofort: stoppen")
+    else:
+        print("Stufe:", "2, SCHARF. Er handelt mit echtem Geld" if scharf else "1. Er sieht nur zu und handelt nicht",
+              f"| Einsatz höchstens {s.get('etf_einsatz_pct')} %, vereinbarte Grenze {grenze} %")
     ergebnis = 1
     try:
         antwort = frage("/api/status") if ZUGANG else None
@@ -170,7 +174,7 @@ def status() -> int:
                 print("Letzter Fehler:", ohne_zahlen(antwort["last_error"]))
             zeige(konto, "Konto und Bestand", antwort, s, scharf)
     zeige(daten, "Journal oder Meldungen")
-    return ergebnis
+    return ergebnis or (2 if falsch else 0)
 
 
 def zeige(teil, name: str, *womit) -> None:

@@ -314,6 +314,10 @@ def test_11_status():
         r, text = gesagt(echt_status.status)
         assert "SCHARF" in text and "Ziel 10 %, jetzt 5.5 %" in text and "Es fehlen – Euro" in text and "Order unterwegs: KAUF" in text, text
         assert Dashboard.gefragt[-1][1] == "Basic ZWNodGJvdDpwYXNzd29ydA=="
+        LOCAL_SETTINGS_FILE.unlink()                                                 # dann gilt settings.json, und das ist der Swing-Modus
+        r, text = gesagt(echt_status.status)
+        assert r == 2 and "ALARM" in text and "handelt nicht" not in text, text
+        LOCAL_SETTINGS_FILE.write_text(VORLAGE % ("10", "true"), encoding="utf-8")
 
         Dashboard.antwort = {"ok": True, "closed_positions": [ETF], "errors": []}
         assert gesagt(echt_status.kill) == (0, "Verkauft: SXRVd_EQ\n") and Dashboard.gefragt[-1][::2] == ("/api/kill", '{"liquidate_all": false}')

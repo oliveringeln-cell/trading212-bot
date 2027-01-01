@@ -86,7 +86,7 @@ EOF
 sudo -n true 2>/dev/null || { echo "sudo verlangt hier ein Passwort, damit geht der Lesezugang nicht" >&2; exit 3; }
 # SSH_ORIGINAL_COMMAND ist, was am anderen Ende hinter der Adresse steht. Es wird nur verglichen, nie ausgeführt.
 wunsch=${SSH_ORIGINAL_COMMAND:-status}
-case "$wunsch" in *-echt) sudo -n test -f "$ECHT/bot/settings.local.json" || { echo "Echter Bot: nicht eingerichtet"; exit 1; } ;; esac
+case "$wunsch" in *-echt) sudo -n test -d "$ECHT/bot" || { echo "Echter Bot: nicht eingerichtet"; exit 1; } ;; esac
 case "$wunsch" in
   status)      status ;;
   daten)       daten tradebot "$ZIEL" "$PYTHON" ;;

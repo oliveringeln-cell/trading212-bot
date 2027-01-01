@@ -297,8 +297,12 @@ p_einstellung_weg() {   # Verschwindet settings.local.json im Betrieb, darf er n
   sudo journalctl -u tradebot-echt -n 60 -o cat --no-pager > $W/weg.log
   muss grep -q "strategy_mode ist 'swing', erlaubt ist nur 'etf'" $W/weg.log
   muss test "$(orders orders)" = 0
-  sudo mv $W/weg.json $ZIEL/settings.local.json
-  warten_bis 40 bot status
+  darf_nicht "ALARM: Die Einstellungen fehlen" bot status
+  darf_nicht "ALARM: Die Einstellungen fehlen" env SSH_ORIGINAL_COMMAND=status-echt bash "$HIER/server/nur_lesen.sh"
+  darf_nicht "ALARM: Die Einstellungen fehlen" bot scharf 10 $JA $MAC
+  zeigt "Entschärft" bot entschaerfen               # legt sie neu an
+  muss test "$(stufe)" = false
+  zeigt "1. Er sieht nur zu und handelt nicht" bot status
 }
 
 p_schluessel_falsch() { # Zugangsdaten, die nicht passen: Nichts wird eingetragen

@@ -66,6 +66,7 @@ TESTS="test_engine_paths test_swing test_haertung test_kalender test_etf_modus t
 JA=DILARA-HAT-JA-GESAGT
 MAC=MAC-SCHLUESSEL-GELOESCHT
 MEINE=ALLES-DAVON-GEHOERT-MIR
+OHNE_EINSTELLUNGEN="ALARM: Die Einstellungen fehlen ($EINSTELLUNGEN). Hat sie jemand gelöscht: entschaerfen legt sie neu an, dann gilt Stufe 1. Wurde das Einrichten unterbrochen: entfernen, dann einrichten COMMIT"
 APP="Jetzt hilft nur noch die App von Trading 212: erst den Schlüssel „Server“ löschen, dann dort verkaufen (gemeinsam/wissen/notfall.md)."
 if [ "${GITHUB_ACTIONS:-}" = true ]; then WARTEN=${PROBE_WARTEN:-$WARTEN}; TESTS=${PROBE_TESTS:-$TESTS}; fi      # nur für probe_echt.sh
 
@@ -80,7 +81,10 @@ helfer() {                              # $1 = Programm aus server/. Geheimes be
   als timeout --signal=KILL 900 env -C "$ZIEL" PYTHONIOENCODING=utf-8 PYTHONDONTWRITEBYTECODE=1 XDG_CACHE_HOME="/var/cache/$DIENST" \
     "$PAKETE/aktuell/bin/python" "server/$programm" "$@"
 }
-da()   { [ -f "$EINSTELLUNGEN" ] || stop "Der echte Bot ist nicht eingerichtet. Erst: einrichten COMMIT"; }
+da() {                                  # $1 = ohne: Die Einstellungen dürfen fehlen, weil der Befehl sie neu anlegt oder gerade das zeigen soll
+  [ -d "$ZIEL" ] || stop "Der echte Bot ist nicht eingerichtet. Erst: einrichten COMMIT"
+  [ -f "$EINSTELLUNGEN" ] || [ "${1:-}" = ohne ] || stop "$OHNE_EINSTELLUNGEN"
+}
 still() {                               # führt einen Befehl aus und zeigt seine Ausgabe erst danach, und nur bei einem Fehler. Ohne das
   local aus                             # schreibt git in eine abgerissene Verbindung und stirbt daran, mitten im Umschalten
   if aus=$("$@" 2>&1); then return 0; fi
@@ -322,7 +326,7 @@ push_da() {                             # ohne Meldungen aufs Handy merkt nieman
 }
 
 starten() {
-  da
+  da ohne
   [ -f "$SCHLUESSEL" ] || stop "Zugangsdaten fehlen. Erst: schluessel < DATEI"
   if laeuft; then stop "Der Dienst läuft schon oder versucht es gerade. Ansehen: status. Neu anfangen: erst stoppen"; fi
   if belegt; then stop "Port $PORT ist belegt, dort läuft ein anderes Programm: $(ss -Hltnp "sport = :$PORT" | grep -o 'users:.*' || true). Nichts gestartet."; fi
@@ -405,7 +409,7 @@ scharf() {
 }
 
 entschaerfen() {
-  da
+  da ohne
   unaufhaltsam
   if ! still entwaffnen; then
     still systemctl disable --quiet --now "$DIENST" || true
@@ -477,8 +481,9 @@ grenze() {
 }
 
 status() {                              # Rückgabewert: 0 = er arbeitet, 1 = er steht oder antwortet nicht, 2 = er meldet einen Fehler
-  da
+  da ohne
   local ergebnis=0 zeilen
+  [ -f "$EINSTELLUNGEN" ] || echo "$OHNE_EINSTELLUNGEN"
   echo "Dienst: $(systemctl is-active "$DIENST" || true), startet mit dem Server: $(systemctl is-enabled "$DIENST" 2>/dev/null || true)," \
        "läuft seit $(systemctl show -p ActiveEnterTimestamp --value "$DIENST"), Neustarts: $(systemctl show -p NRestarts --value "$DIENST")"
   echo "Fassung: $(git -C "$ZIEL" log -1 --format='%h %cs %s')"
