@@ -35,6 +35,23 @@ Am besten an einem Abend nach 17:30 Uhr oder am Wochenende, dann handelt niemand
 - Von 2000 bis 2012 brachte sie fast nichts. Ein paar schlechte Jahre am Stück sind möglich.
 - Der Bot hat in dieser Taktik keinen Stop im Markt. Fällt der Nasdaq über Nacht um 10 %, verliert ein Konto mit 50 % Einsatz 5 %.
 
+## Was ist normal?
+Damit niemand die Taktik nach ein paar schlechten Wochen für kaputt hält, und nach ein paar guten nicht für sicher. Gerechnet mit 50 % Einsatz von jedem Handelstag aus: Nasdaq in Euro, 1972 bis 2020 nachgebaut, ohne Zinsen auf freies Geld und ohne Not-Aus (`python -m sim.suche.normal`, 2027-01-01).
+
+| Nach | im Minus | in der Mitte | jedes 20. Mal schlechter als | schlimmster Fall |
+|---|---|---|---|---|
+| 1 Woche | 38 % | 0,0 % | −1,6 % | −5,6 % |
+| 1 Monat | 41 % | 0,0 % | −2,8 % | −9,0 % |
+| 3 Monate | 41 % | +0,6 % | −4,8 % | −11,1 % |
+| 6 Monate | 37 % | +1,6 % | −5,2 % | −11,4 % |
+| 1 Jahr | 29 % | +4,0 % | −4,4 % | −12,9 % |
+| 3 Jahre | 13 % | +17,3 % | −4,1 % | −13,8 % |
+
+- **Ein Minus nach drei Monaten sagt fast nichts.** Auch in den guten Jahren 2013 bis 2020 (echter ETF) kam das in 29 % der Fälle vor.
+- **Unter dem Höchststand ist das Konto fast immer:** an 62 % der Tage um mehr als 3 %. Einmal dauerte es zehn Jahre bis zum nächsten Hoch (März 2000 bis März 2010).
+- **Gar nichts zu halten ist auch normal:** an 20 % der Tage will die Taktik 0 %. Meist nur für ein paar Tage, aber fast einmal im Jahr für mindestens vier Wochen am Stück, am längsten ein halbes Jahr.
+- **Nicht normal ist etwas anderes:** dass der Bot etwas anderes hält, als die Taktik will, oder dass die Tagesmeldung fehlt. Das zeigt jeden Abend das Zeugnis, nicht der Kontostand.
+
 ## Fragen an Dilara (erst, wenn der Übungslauf fertig ist)
 1. Echtes Geld für diese Taktik, ja oder nein? Den Betrag bitte nicht ins Repo schreiben, es ist öffentlich.
 2. Einsatz: erste Woche 10 %, danach 50 %?
