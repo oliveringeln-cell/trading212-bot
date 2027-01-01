@@ -1,6 +1,6 @@
 # Taktik-Suche 14: Orders von A besser timen
 
-Stand: 2027-01-01 · Oliver · **angemeldet, noch nichts gerechnet** · Werkzeug: `sim/suche/runde14.py` (entsteht gerade) · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md` (dort steht, was Kandidat A genau macht)
+Stand: 2027-01-01 · Oliver · **angemeldet und geeicht, noch keine echte Variante gerechnet** · Werkzeug: `sim/suche/runde14.py` · Regeln: `suchregeln.md` · Zählung: `suchprotokoll.csv` · Vorgänger: `taktik-suche-1.md` (dort steht, was Kandidat A genau macht)
 
 **Frage:** Kandidat A handelt rund 27-mal im Jahr, immer am Morgen nach dem Signal. Verkauft wird meist direkt nach einem Rückgang, gekauft direkt nach einem Anstieg. Hilft es, eine Order höchstens ein paar Tage zurückzuhalten, wenn der Markt gerade stark in ihre Richtung gelaufen ist? Also nach einem heftigen Rückgang mit dem Verkauf auf eine Gegenbewegung warten, nach einem heftigen Anstieg mit dem Kauf.
 
@@ -40,12 +40,15 @@ Der Unterschied zwischen Variante und A ist an jedem Tag ein Stück Anteil, das 
 - **Probe 1:** höchster glatter Vorsprung bis 2012. Erlaubt sind 5 %.
 - **Probe 2:** Vorsprung des Gewählten bis 2012 und 2013–2020, der kleinere von beiden. Erlaubt sind 5 %.
 
+**Nach der Eichung strenger gemacht (2027-01-01, vor der ersten echten Variante):** Diese Probe allein ist zu leicht. Auch ganz ohne Umkehr bestanden 64 bis 69 % der erfundenen Fassungen Probe 1 und 44 bis 47 % Probe 2. Zwei Dinge helfen dem Warten nämlich immer ein wenig: Manche Order entfällt, das spart Gebühren. Und wer Käufe nach starken Tagen aufschiebt, hält an besonders unruhigen Tagen weniger, das sieht bei gleicher Schwankung gut aus. Mit Umkehr hat beides nichts zu tun. Deshalb kommt ein zweiter Maßstab dazu, und der Kandidat muss **beide** schaffen:
+- **Probe 1 und 2 gegen Kurse ohne Umkehr:** dieselbe ganze Suche in 2.000 erfundenen Kursverläufen ohne Umkehr (so gebaut wie in der Eichung, neue Lose). Erlaubt sind je 5 %. Hier bestehen ohne Umkehr 4 bis 6 % je Probe und unter 1 % alle Bedingungen zusammen.
+
 **Warum nicht die üblichen 4- und 12-Wochen-Stücke?** In einem Stück von vier Wochen bleibt jede Umkehr von ein bis drei Tagen erhalten. Der Zufall hätte dann denselben Vorteil wie die echte Zeit, und die Probe könnte nichts messen.
 
 ## Was als besser zählt
 **Besser als A** nur, wenn alles gilt:
 1. „Lernen“: Vorsprung des Kandidaten über null in beiden Hälften (je Markt in der Mitte geteilt, dann gemittelt) und in mindestens 7 von 10 Märkten.
-2. Beide Proben bestanden.
+2. Beide Proben bestanden, gegen die falsche Zeit und gegen Kurse ohne Umkehr.
 3. Alle sechs Gates 2013–2020 mit dem echten ETF. Nachbarn: die acht von A, dazu n, g und M je einen Schritt weiter (n ± 1, g ± 0,5, M ± 1).
 4. Höherer Calmar als A 2013–2020 (SXRV.DE) **und** 1972–2020 (Nasdaq in Euro), mit einfachen und mit doppelten Kosten.
 5. Auch ohne Februar bis Juni 2020 bleibt der Vorsprung 2013–2020 über null, im ETF und im Welt-Depot. Ein einziger Absturz darf das Ergebnis nicht tragen.
@@ -66,6 +69,20 @@ Sonst ist hier Schluss. Ein Nein käme dann auch bei echter Umkehr meistens hera
 **(a) oder (b):** Es gilt die Warte-Art, bei der in der Stufe „wie gemessen“ mehr Fassungen alle Bedingungen erfüllen, bei weniger als 5 Punkten Unterschied (a).
 
 Muss vor der ersten echten Variante etwas an Probe oder Eichung geändert werden, steht es hier mit Grund.
+
+### Ergebnis der Eichung (2027-01-01)
+| Von 400 erfundenen Fassungen bestehen, in % | Probe 1 | Probe 2 | alle Bedingungen | Vorteil im ETF 2013–2020, Punkte im Monat |
+|---|---|---|---|---|
+| keine Umkehr | 4 | 5 | 0,5 | −0,02 |
+| halb so stark wie seit 1999 gemessen | 88 | 68 | 39 | +0,08 |
+| wie gemessen, vor und nach 1999 verschieden | 75 | 87 | 59 | +0,14 |
+| wie seit 1999 gemessen, in der ganzen Zeit | 100 | 96 | **81** | +0,15 |
+| doppelt so stark | 100 | 100 | 99 | +0,31 |
+
+Proben hier gegen Kurse ohne Umkehr, Warte-Art (b). Mit (a): 1, 43, 53, 81 und 97 % bei „alle Bedingungen“.
+- **Beide Punkte der Abbruch-Regel sind erfüllt**, es geht mit echten Kursen weiter.
+- **Warte-Art (b), bis zur Gegenbewegung:** In der Stufe „wie gemessen“ bestehen 5 Punkte mehr als mit (a) (75,8 gegen 70,8 %, mit dem strengeren Maßstab 58,8 gegen 52,5 %).
+- **So viel Umkehr braucht es:** Damit man auf dem Konto 0,08 Punkte im Monat sieht (8 € bei 10.000 €), muss der Kurs je verschobener Order im Schnitt rund 0,25 % zurückkommen. Mit Umkehr wie in der Literatur wären es knapp 0,5 % und 12 bis 15 € im Monat.
 
 ## Quellen
 [Baltussen/van Bekkum/Da 2019](https://personal.eur.nl/vanbekkum/2018%20JFE%20BaltussenVanBekkumDa.pdf) · [Nagel 2012](https://econpapers.repec.org/RePEc:oup:rfinst:v:25:y:2012:i:7:p:2005-2039) · [Israelov/Katz 2011](https://rpc.cfainstitute.org/en/research/financial-analysts-journal/2011/to-trade-or-not-to-trade-informed-trading-with-short-term-signals-for-long-term-investors) · [Lasfer u. a. 2003](https://cris.haifa.ac.il/en/publications/short-term-reaction-of-stock-markets-in-stressful-circumstances/) · [Brandi 2020](https://www.bcb.gov.br/pec/wps/ingl/wps529.pdf) · [Amini u. a. 2021](https://eprints.whiterose.ac.uk/170132/3/European%20Journal%20of%20Finance%20accepted.pdf) · [Quantpedia 2026](https://quantpedia.com/buy-the-panic-skip-the-euphoria-the-internal-bar-strength-effect-thirteen-years-later-2013-2026/)
