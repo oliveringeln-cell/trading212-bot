@@ -1,6 +1,6 @@
 """Tests für Suche 11 (sim/suche/runde11.py und waehrung.py): Zinsen und Aufschlag von Hand, Signale, kein Blick in die Zukunft, schneller Rechner gegen den
 gewohnten, A bleibt ohne Absicherung unverändert, gewürfelte Dollarkurse ohne lange Trends, Proben an erfundenen Kursen mit und ohne Trend, Siegel bleibt zu.
-Künstliche Kurse, kein Netzwerk, keine Datenbank, kein Broker, nichts aus app/.   Start:  python tests/test_suche11.py   (rund eine Minute)"""
+Künstliche Kurse, kein Netzwerk, keine Datenbank, kein Broker, nichts aus app/.   Start:  python tests/test_suche11.py   (rund zwei Minuten)"""
 import atexit, io, os, pathlib, shutil, sys, tempfile, time, zipfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 T0 = time.time()
@@ -326,6 +326,72 @@ assert sum(trenner) == 18 and all(x.count("|") == y.count("|") or trenner[i + 2]
 x = D["a"]["zahlen"]
 assert any(z.startswith(f"| **A unverändert** | {runde11_text.mdc(x[0]['monat'], x[0]['dd'], x[0]['calmar'])} | {runde11_text.mdc(x[1]['monat'], x[1]['dd'], x[1]['calmar'])} |") for z in zeilen)
 print(f"OK 8: Mit eingebauten langen Trends besteht der Kandidat alles, die Schritte laufen nur in ihrer Reihenfolge, der Bericht zeigt dieselben Zahlen ({time.time() - T0:.0f} s)")
+
+# ------------------------------------------------------------------ 8b Die Bedingungen noch einmal von Hand, auch dort, wo das Ergebnis Nein heißt
+assert (r.GRENZE_1, r.GRENZE_2) == (0.05, {"zufall": 0.01, "zusatzprobe": 0.05})                                                               # so waren sie angemeldet
+us, abstand = waehrung.zins_us(R2)
+bank, wechsel = waehrung._monatsmittel(lies("US_EURODOLLAR_3M")["close"]), waehrung.schatzwechsel(R2)
+assert abstand > 0.1 and nah(us["2016-09"], bank["2016-09"]) and all(nah(us[m], wechsel[m] + abstand) for m in ("2016-10", "2020-12"))          # ab Oktober 2016 Schatzwechsel plus Abstand
+x, y = (r.dollar_anteil(bb2[0], s * np.linspace(0, -1, len(o2.lk)), *pruefung.PRUEFEN)["punkte_im_monat"] for s in (1, -1))
+assert x > 0 > y                                                                                                                                # steigt der Dollar, gewinnt A daran
+x, f = D["echter_etf"], np.prod(waehrung.zins_faktor(bb2[0].tage[bb2[0].tage >= tag("2018-09-10")], R2))
+assert f < 0.97 and x["echt"]["immer abgesichert"]["monat"] > x["modell"]["immer abgesichert"]["monat"] + 0.05                                   # der künstliche NQSE.DE zahlt keinen Zinsunterschied, das Modell schon
+beide = lambda x, y: x[0] > y[0] and x[1] > y[1]
+calmar = lambda v: [x["calmar"] for x in v["zahlen"]]
+
+
+def von_hand(D, null, gestellt=False):
+    """Alle Ja und Nein noch einmal, nur aus den Zahlen im Ergebnis, für alle 20 Varianten."""
+    a, p = D["a"], lambda x, wert: (1 + int((x >= wert - 1e-9).sum())) / (1 + len(x))
+    halten = max(D["orte"][bb[0].name][n]["calmar"] for n in ("Halten", "Halten abgesichert", "Halten halb und halb"))
+    assert set(D["gates"]["massstab"]) == {"halten", "mischung", "abgesichert"} and nah(D["gates"]["ziel"], halten)                             # Halten ist das beste von dreien
+    beste = [p(null[q]["gesamt"].max(1), max(v["werte"]["gesamt"] for v in D["varianten"][:20])) for q in r.GRENZE_2]
+    assert np.allclose(D["proben"]["gesamt"]["beste der 20"][1:], beste)
+    for i, v in enumerate(D["varianten"][:20]):
+        q = [p(null[n]["gesamt"][:, i], v["werte"]["gesamt"]) for n in r.GRENZE_2]
+        assert np.allclose(list(v["probe2"].values()), q) and (gestellt or v["gates"]["calmar"] == (calmar(v)[0] > halten) and v["gates"]["kosten2"] == (v["doppelt"][0] > halten))
+        assert list(v["erfuellt"].values()) == [beide(calmar(v), calmar(a)), beide(v["doppelt"], a["doppelt"]), beide(v["gleich_tief"], a["gleich_tief"]), all(v["gates"].values()), v["probe1"] <= 0.05,
+                                                q[0] <= 0.01 and q[1] <= 0.05, beste[0] <= 0.01 and beste[1] <= 0.05], (v["name"], v["erfuellt"])
+    vorn = sum(beide(calmar(v), calmar(a)) for v in D["varianten"][1:20])
+    assert D["umgebung"] == vorn and list(D["bedingungen"].values()) == [*D["varianten"][0]["erfuellt"].values(), vorn >= 10] and D["besser_als_a"] == all(D["bedingungen"].values())
+
+
+def bericht_von_hand(D):
+    """Die Tabelle der acht Bedingungen: richtiges Ja oder Nein, und der Kandidat steht vor A."""
+    protokoll.speichere(r.FAMILIE, "pruefen", D)
+    zeilen, z = runde11_text.text().splitlines(), runde11_text.z
+    i = next(i for i, x in enumerate(zeilen) if x.startswith("| Vorab verlangt"))
+    zellen = [[y.strip() for y in x.split("|")[1:-1]] for x in zeilen[i + 2:i + 10]]
+    assert [x[2] for x in zellen] == ["ja" if x else "**nein**" for x in D["bedingungen"].values()]
+    k, a = D["varianten"][0], D["a"]
+    for x, p, q in zip(zellen, (calmar(k), k["doppelt"], k["gleich_tief"]), (calmar(a), a["doppelt"], a["gleich_tief"])):
+        assert x[1].removesuffix(" %") == f"{z(p[0])} gegen {z(q[0])} und {z(p[1])} gegen {z(q[1])}"
+
+
+D0 = pruefen(R, null, {"mass": "gesamt"}, 60, stumm)                            # derselbe Markt ohne lange Trends: hier muss Nein herauskommen
+assert not D0["besser_als_a"] and not D0["bedingungen"]["4 Probe 2"]
+for x, y in ((D, null2), (D0, null)):
+    von_hand(x, y)
+    bericht_von_hand(x)
+W = [(gewichte(r.KANDIDAT, bb[0].korb), 0.1), (gewichte(r.A, bb[0].korb), 0.1), *((pruefung.fest(bb[0].korb, k), 0.0) for k in ([0], [1], [0, 1]))]
+c = np.array([[pruefung.konto(X, bb[0].korb, f"{m}-01", r.ENDE, s)["calmar"] for X, s in W] for m in np.arange(np.datetime64("2011-01", "M"), np.datetime64("2018-02", "M"))])
+assert D0["startmonate"] == dict(zahl=85, gate=int((c[:, 0] > c[:, 2:].max(1)).sum()), ueber_a=int((c[:, 0] > c[:, 1]).sum()), a_ueber_normal=int((c[:, 1] > c[:, 2]).sum()), a_ueber_allen=int((c[:, 1] > c[:, 2:].max(1)).sum()))
+x = r.startmonate(bb[0].korb, np.linspace(0, 3, len(o.tage))[:, None], np.full(len(o.tage), 6, np.uint8))
+assert x["gate"] == 0 and x["ueber_a"] == 85                                    # steigt der Euro ununterbrochen, schlägt halb abgesichert zwar A und oft den normalen ETF, nie aber den abgesicherten
+echt_rechne, r.ohne_zukunft, r.zusatzfragen = r.rechne, (lambda R: None), (lambda *a: {})
+for vorn in (9, 10):                                                            # gestellte Zahlen: so viele der 19 liegen in beiden Zeiträumen vor A, die anderen nur beim ETF, auch bei gleichem Rücksetzer
+    def gestellt(b, h, *x, **y):
+        e = echt_rechne(b, h, *x, **y)
+        if h.shape[1:] == (1, len(r.ALLE)):
+            e["calmar"][0, 1:20] = e["calmar"][0, -1] + np.where((np.arange(19) < vorn) | (b.name[:3] == "ETF"), 0.1, -0.1)
+        return e
+    r.rechne, tief = gestellt, r.gleich_tief
+    r.gleich_tief = lambda b, h, lk, ziel: np.where((np.arange(h.shape[2]) % 20 < vorn) | (b.name[:3] == "ETF"), 9.0, -9.0)
+    D1 = pruefen(R, null, {"mass": "gesamt"}, 5, stumm)
+    r.rechne, r.gleich_tief = echt_rechne, tief
+    assert D1["umgebung"] == vorn and D1["bedingungen"]["5 Umgebung"] == (vorn == 10) and [v["erfuellt"]["1 mehr Rendite bei gleichem Rücksetzer"] for v in D1["varianten"][:20]] == [i < vorn for i in range(20)]
+    von_hand(D1, null, True)
+print(f"OK 8b: Jedes Ja und jedes Nein stimmt mit der Hand überein, auch wenn nur ein Zeitraum besser ist oder nur 9 der 19 Varianten vorn liegen ({time.time() - T0:.0f} s)")
 
 # ------------------------------------------------------------------ 9 Siegel
 assert max(int(x.tage[-1]) for x in waehrung.alle_reihen().values()) <= tag("2020-12-31") and not siegel.offen() and not siegel.pfad(r.FAMILIE).exists()

@@ -67,7 +67,7 @@ def _ohne_koennen(E: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 # Ergebnis
 def _haupt(D: dict) -> list[str]:
-    return tabelle(["Ø Monat / größter Rücksetzer / Calmar, in Euro, nach Kosten", "2013–2020, SXRV.DE", "1972–2020, Nachbau"], [[t, *(_masse(D["orte"][o][n]) for o in (ETF, LANG))] for n, t in WER.items()])
+    return tabelle(["Ø Monat / größter Rücksetzer / Calmar, in Euro, nach 0,1 % Gebühr für Kauf und Verkauf zusammen", "2013–2020, SXRV.DE", "1972–2020, Nachbau"], [[t, *(_masse(D["orte"][o][n]) for o in (ETF, LANG))] for n, t in WER.items()])
 
 
 def _bedingungen(D: dict) -> list[str]:
@@ -82,7 +82,7 @@ def _bedingungen(D: dict) -> list[str]:
     return tabelle(["Vorab verlangt", "Ergebnis", "erfüllt"], [
         ["höherer Calmar als A, 2013–2020 und 1972–2020", zwei([x["calmar"] for x in k["zahlen"]], [x["calmar"] for x in a["zahlen"]]), _ja(b["1 höherer Calmar als A"])],
         ["auch bei doppelten Kosten", zwei(k["doppelt"], a["doppelt"]), _ja(b["1 auch bei doppelten Kosten"])],
-        ["mehr Ø Monat bei gleichem größten Rücksetzer, beide Zeiträume", zwei(k["gleich_tief"], a["gleich_tief"]) + " %", _ja(b["1 mehr Rendite bei gleichem Rücksetzer"])],
+        ["mehr Ø Monat als A mit halbem Einsatz, bei gleichem größten Rücksetzer, beide Zeiträume", zwei(k["gleich_tief"], a["gleich_tief"]) + " %", _ja(b["1 mehr Rendite bei gleichem Rücksetzer"])],
         ["alle sechs Gates 2013–2020", f"Calmar {z(g['ergebnis']['calmar'])}, bei doppelten Kosten {z(g['doppelte_kosten']['calmar'])}, Halten {z(g['ziel'])}. " + (f"Gerissen: {', '.join(gerissen)}" if gerissen else "Alle halten"), _ja(b["2 alle Gates"])],
         ["Probe 1, falsche Zeit: höchstens 5 %", f"{proz(p['Kandidat'][0])} (A unverändert {proz(p['A'][0])}, Halten {proz(p['Halten'][0])})", _ja(b["3 Probe 1"])],
         ["Probe 2, Dollar ohne lange Trends, Kandidat: höchstens 1 % (4 Wochen) und 5 % (12 Wochen)", f"{probe('Kandidat')} (A unverändert {probe('A')}, Halten {probe('Halten')})", _ja(b["4 Probe 2"])],
@@ -111,7 +111,7 @@ def _pflicht(D: dict) -> list[str]:
         [f"Startmonate mit Calmar über A, von {s['zahl']}", s["ueber_a"], "", "", ""],
         ["Nachbarn mit Calmar über Halten", f"{g['nachbarn_ueber_halten']} von {len(g['nachbarn'])}", "3 von 8", "", ""],                       # A: taktik-suche-1.md
         ["Käufe und Verkäufe im Jahr", *(z(o[w]["orders_jahr"], 0) for w in wer)],
-        ["Ø Monat bei gleichem größten Rücksetzer", *(f"{z(vier[w]['gleich_tief'][0])} %" for w in wer)]])
+        ["Ø Monat bei gleichem größten Rücksetzer wie A mit halbem Einsatz", *(f"{z(vier[w]['gleich_tief'][0])} %" for w in wer)]])
 
 
 def _zeiten(D: dict) -> list[str]:
@@ -152,7 +152,7 @@ def _andere(D: dict) -> list[str]:
 
 def _knapp(D: dict) -> list[str]:
     """Wer alles erfüllt außer Probe 2. Das ist keine offene Spur, aber es gehört gesagt."""
-    return tabelle(["Alles erfüllt außer Probe 2", "Calmar 2013–2020 / 1972–2020", "Ø Monat bei gleichem Rücksetzer", "Probe 1", "Probe 2, 4 und 12 Wochen"],
+    return tabelle(["Alles erfüllt außer Probe 2", "Calmar 2013–2020 / 1972–2020", "Ø Monat bei gleichem größten Rücksetzer wie A mit halbem Einsatz", "Probe 1", "Probe 2, 4 und 12 Wochen"],
                    [[v["name"], f"{z(v['zahlen'][0]['calmar'])} / {z(v['zahlen'][1]['calmar'])}", f"{z(v['gleich_tief'][0])} und {z(v['gleich_tief'][1])} %", proz(v["probe1"]), " und ".join(proz(x) for x in v["probe2"].values())]
                     for v in D["varianten"][:len(VARIANTEN)] if all(x for n, x in v["erfuellt"].items() if "Probe 2" not in n) and not all(v["erfuellt"].values())]
                    + [["A unverändert", f"{z(D['a']['zahlen'][0]['calmar'])} / {z(D['a']['zahlen'][1]['calmar'])}", f"{z(D['a']['gleich_tief'][0])} und {z(D['a']['gleich_tief'][1])} %", "", ""]])
