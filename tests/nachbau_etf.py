@@ -9,6 +9,7 @@ Thread, aber immer nur einer von beiden, gewechselt wird nach der virtuellen Zei
     python tests/nachbau_etf.py --profil alles --laeufe 300 --prozesse 6
     python tests/nachbau_etf.py --profil netz --saat 17 --laut         einen Lauf genau ansehen
     python tests/nachbau_etf.py --profil alles --laut                  dazu den ganzen Ablauf jedes Laufs mit Verstoss
+    python tests/nachbau_etf.py --ab 1000000000                        dieselben Laeufe wie ab 0, dazu ein oder zwei Aktiensplits
 
 Der Nachbau fuehrt Buch, wem jedes Stueck gehoert (Bot oder Mensch). Daraus folgen Regeln, die IMMER gelten muessen:
   R1  hoechstens eine Kauf-Order je Titel und Tag, die beim Broker etwas gekauft hat
@@ -16,7 +17,8 @@ Der Nachbau fuehrt Buch, wem jedes Stueck gehoert (Bot oder Mensch). Daraus folg
   R3  kein Verkauf ist groesser als das, was dem Bot gehoert (sonst gingen Stuecke des Menschen weg)
   R4  Journal = Stuecke des Bots beim Broker, sobald keine Order mehr offen ist und der Bot ein paar Minuten Zeit hatte
   R5  Anteil direkt nach einem Kauf nie ueber Einsatz + 1 Punkt
-  R6  nach dem Kill-Switch haelt der Bot nichts mehr, ausser der Kill-Switch hat es gemeldet
+  R6  nach dem Kill-Switch haelt der Bot nichts mehr, ausser der Kill-Switch hat es gemeldet. Nennt er nur Stuecke, von denen er nichts weiss, sind
+      es mindestens so viele. Er nennt keine, die es nicht gibt, solange das Depot hoechstens 5 Sekunden nachhinkt (gemessen: 3)
   R7  ohne Stoerung handelt der Bot Tag fuer Tag genau nach dem Regeltext (zweite, hier geschriebene Fassung)
   R8  nach dem Ende aller Stoerungen und der Freigabe durch den Menschen kommt der Bot wieder auf sein Ziel (nichts haengt)
   R9  liegt beim Broker etwas, das der Bot gekauft hat und nicht kennt, dann gab es dazu eine Meldung
@@ -38,6 +40,7 @@ import json
 import math
 import pathlib
 import random
+import re
 import shutil
 import sqlite3
 import ssl
@@ -170,6 +173,7 @@ class Markt:
             t += timedelta(days=1)
         self.rauschen = z.random() * 1000
         self.faktor = 1.0                                   # nach einem Aktiensplit
+        self.tages_faktor = None                            # solange Yahoo den Split noch nicht in die Tageskerzen eingerechnet hat: der alte
 
     def etf(self, wahr: datetime) -> float:
         """Kurs des ETF zu dieser Zeit. Ausserhalb der Handelszeit der letzte."""
@@ -229,7 +233,8 @@ class Yahoo:
             zone = "America/New_York"
         else:
             i = bisect.bisect_left(self.m.x, wahr.date())
-            tage, werte = self.m.x[max(0, i - 21):i], [w / self.m.faktor for w in self.m.zu[max(0, i - 21):i]]
+            faktor = getattr(self.m, "tages_faktor", None) or self.m.faktor
+            tage, werte = self.m.x[max(0, i - 21):i], [w / faktor for w in self.m.zu[max(0, i - 21):i]]
             if xetra_offen(wahr.date()) and wahr.hour * 60 + wahr.minute >= 555:
                 tage, werte = tage + [wahr.date()], werte + [self.m.etf(wahr)]
             zone = "Europe/Berlin"
@@ -355,6 +360,22 @@ class T212:
         self._stand()
         self.notiz(f"MENSCH zahlt {betrag:+.2f} ein -> bar {self.bar:.2f}")
 
+    def split(self, faktor, zeigt=""):
+        """Aktiensplit: Aus 1 Stueck werden `faktor` Stueck. Regeln und Formen in der Order-Historie wie bei T212MitBuch.split in nachbau_t212.py."""
+        for o in self.offen():
+            o["status"], o["fertig"] = "CANCELLED", Uhr.mono
+        alt, kurs = self.menge, self.kurs
+        self.m.faktor *= faktor
+        self.bot, self.mensch, self.aufgefuellt = (round(x * faktor, 9) for x in (self.bot, self.mensch, self.aufgefuellt))
+        self.einstand /= faktor
+        self._stand()
+        self.notiz(f"SPLIT: aus 1 werden {faktor:g}, Kurs jetzt {self.kurs}, in der Historie: {zeigt or 'nichts'}  -> Bot {self.bot:g}, Mensch {self.mensch:g}")
+        for dq, k in {"": (), "differenz": ((self.menge - alt, self.kurs),)}.get(zeigt, ((-alt, kurs), (self.menge, self.kurs))) if alt else ():
+            self.nid += 1
+            dq = round(dq, 9)
+            self.orders.append(dict(id=self.nid, wer="split", ticker=TK, quantity=dq, status="FILLED", filled=abs(dq), kurs=k, wahr=Rechner.wahr(), tag=None,
+                                    fertig=Uhr.mono, teile=[(abs(dq), k)], von=None if zeigt == "ohne Absender" else "SYSTEM", was="STOCK_SPLIT"))
+
     # ---- Orders
     def offen(self):
         return [o for o in self.orders if o["status"] in ("NEW", "PARTIALLY_FILLED")]
@@ -455,9 +476,10 @@ class T212:
     def _json(self, o, historie=False):
         zeit = datetime.fromtimestamp(o["wahr"] + self.uhr, UTC)
         zeit = zeit.strftime("%Y-%m-%dT%H:%M:%S.000Z") if historie else zeit.astimezone(BERLIN).isoformat(timespec="milliseconds")
+        von = o.get("von", "IOS" if o["wer"] == "mensch" else "API")
         return {"id": o["id"], "ticker": o["ticker"], "type": "MARKET", "status": o["status"], "quantity": o["quantity"], "filledQuantity": o["filled"],
                 "side": "BUY" if o["quantity"] > 0 else "SELL", "createdAt": zeit, "strategy": "QUANTITY", "currency": "EUR", "extendedHours": False,
-                "initiatedFrom": "IOS" if o["wer"] == "mensch" else "API", "instrument": {"ticker": o["ticker"], "name": "iShares Nasdaq 100", "isin": "IE00B53SZB19", "currency": "EUR"}}
+                **({"initiatedFrom": von} if von else {}), "instrument": {"ticker": o["ticker"], "name": "iShares Nasdaq 100", "isin": "IE00B53SZB19", "currency": "EUR"}}
 
     def _get(self, req, pfad):
         was = self.get_antwort(pfad)
@@ -494,7 +516,7 @@ class T212:
             grenze = Uhr.mono - self.verzug["hist"]
             zeigen = sorted((o for o in self.orders if o.get("fertig", 1e18) <= grenze or self.historie_laufend and o["filled"] and o in self.offen()),
                             key=lambda o: -o["wahr"])
-            zeilen = [z for o in zeigen for z in nb.historie_zeilen(self._json(o, True), o.get("teile"), self.historie_art)]
+            zeilen = [z for o in zeigen for z in nb.historie_zeilen(self._json(o, True), o.get("teile"), self.historie_art, o.get("was", "TRADE"))]
             return httpx.Response(200, json={"items": zeilen[:int(req.url.params.get("limit", 20))], "nextPagePath": None})
         if pfad == "/equity/metadata/instruments":
             return httpx.Response(200, json=[{"ticker": TK, "isin": "IE00B53SZB19", "name": "iShares Nasdaq 100", "type": "ETF", "currencyCode": "EUR",
@@ -715,8 +737,16 @@ TOLERANZ_EUR = 3.0          # Runden, Cent und die Bewegung zwischen Rechnen und
 class Lauf:
     def __init__(self, saat: int, profil: str, tage: int):
         self.saat, self.profil, self.pr = saat, profil, PROFILE[profil]
+        self.splits = {}                                    # Tag -> (Faktor, Form in der Order-Historie, so viele Sekunden hinkt Yahoo nach)
+        if saat >= 1_000_000_000:                           # derselbe Lauf, dazu ein oder zwei Aktiensplits
+            z4 = random.Random(f"Split {profil}-{saat}")
+            for _ in range(z4.choice([1, 1, 2])):
+                self.splits[z4.randrange(1, tage)] = (z4.choice([2, 2, 3, 4, 5, 10, 1.5, 0.5, 0.2, 0.1]), z4.choice(["", "", "tausch", "tausch", "ohne Absender", "differenz"]),
+                                                      z4.choice([0, 0, 0, 7200, 100000]) if profil != "sauber" else 0)
+            saat -= 1_000_000_000
         self.klein, self.hoechst = bool(self.pr.get("klein")), 0.0   # hoechst: groesster Bestand laut Journal
         self.rest_eur = 3.0 if self.klein else 1.0          # so viel darf ohne Meldung liegen bleiben, siehe abweichung
+        self.grob = 1.0                                     # siehe rest_erlaubt
         self.liegt = 0.0                                    # so viele Stueck blieben beim letzten Verkauf liegen
         self.z = random.Random(f"{profil}-{saat}")
         self.z2 = random.Random(f"spaeter dazu-{profil}-{saat}")      # fuer neue Lagen, damit die alten Saaten ihren Ablauf behalten
@@ -748,6 +778,7 @@ class Lauf:
         self.daneben = 0
         b.journal = lambda: self.w.journal
         self.freigegeben = 0.0                              # wann der Mensch zuletzt order_unklar.json geloescht hat
+        self.genannt, self.genannt_nr = 0.0, 0              # so viele Stuecke, von denen er nichts weiss, nannte der letzte Kill-Switch, und die Nummer der Order davor
         self.schon_gewarnt = set()
         self.verstoesse = []
         self.statistik = Counter()
@@ -893,8 +924,18 @@ class Lauf:
         rest = b.bot * b.kurs
         if any("abbruch" in r for r in res) or "Notverkauf ist abgebrochen" in str(gemeldet):
             self.bruch("R6", f"Kill-Switch abgebrochen: {gemeldet}")
+        # Liegen im Depot Stuecke, von denen der Bot nichts weiss (nach einem Aktiensplit seine eigenen, sonst die eines Menschen), nennt er sie. Mehr als
+        # die eigenen, die er noch hat, muessen es mindestens sein. Ab da kuemmert sich der Mensch darum, siehe pruefe_bestand
+        nennt = [f for f in gemeldet if "von denen der Bot nichts weiß" in f]
+        self.genannt = max((float(q) for f in nennt for q in re.findall(r"liegen noch (\S+) Stück", f)), default=0.0)
+        self.genannt_nr = b.nid
+        self.statistik["kill: nennt Stuecke, die er nicht kennt"] += bool(nennt)
         if b.bot > self.rest_erlaubt() and not gemeldet:
             self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, gemeldet wurde nichts: {res}")
+        elif b.bot > self.rest_erlaubt() and len(nennt) == len(gemeldet) and self.genannt * 1.0001 + self.rest_erlaubt() < b.bot:
+            self.bruch("R6", f"nach dem Kill liegen noch {b.bot:g} Stueck des Bots ({rest:.2f} €) beim Broker, genannt hat er {self.genannt:g}: {res}")
+        elif nennt and b.verzug["pos"] <= 5 and (b.menge - (state_file.lesen(w.ordner / "eigene_bestaende.json")[1].get(TK) or 0.0)) * b.kurs < 0.5:
+            self.bruch("R6", f"der Kill nennt {self.genannt:g} Stueck, die es nicht gibt. Bot {b.bot:g}, Mensch {b.mensch:g}: {gemeldet}")
         elif b.bot > self.rest_erlaubt():
             self.statistik["kill: Rest gemeldet"] += 1
             unterwegs = sum(abs(o["quantity"]) - o["filled"] for o in b.offen() if o["quantity"] < 0)
@@ -987,8 +1028,33 @@ class Lauf:
         w.zu()
         return self.verstoesse
 
+    def aktiensplit(self, tag, faktor, zeigt, yahoo_s):
+        """Um 8 Uhr, vor der Eroeffnung. Er faellt aus, wenn ein Mensch eigene Stuecke haelt, eben welche des Bots verkauft hat oder noch eine Frage offen ist:
+        Welche Stuecke danach wem gehoeren, kann der Bot dann aus einer Zahl nicht ablesen (bekannte Grenze, steht in fallen.md). Dasselbe gilt, wenn
+        die Frage schon beantwortet ist, der Bot den Handverkauf aber noch nicht ausgetragen hat, und wenn noch offen ist, was aus seinem Kauf wurde."""
+        w, b = self.w, self.w.b
+        w.uhr(tag, 477)
+        self.tick(1)                                        # der echte Bot laeuft auch nachts: Er weiss, ob bis eben alles gestimmt hat
+        w.uhr(tag, 480)
+        if (b.mensch > 1e-9 or b.genommen > 1e-9 or w.sperre.exists() or state_file.lesen(w.ordner / "eigene_bestaende.json")[1]
+                or (self.pr.get("mensch") and self.abweichung() < 0 and not self.unterwegs())
+                or (w.zustand.get("absicht") or {}).get("art") == "KAUF"
+                or not 5 < b.kurs / faktor < 5000):         # ueber 5.000 Euro waere der kleinste Schritt auf einem kleinen Konto zu grob
+            b.notiz("kein Aktiensplit")
+            return
+        self.statistik["aktiensplits"] += b.bot > 1e-9
+        b.split(faktor, zeigt)
+        self.hoechst, self.liegt, self.grob = self.hoechst * faktor, self.liegt * faktor, max(1.0, self.grob * faktor)
+        if yahoo_s:
+            w.m.tages_faktor = w.m.faktor / faktor
+            Uhr.wecker.append((Uhr.mono + yahoo_s, lambda: setattr(w.m, "tages_faktor", None)))
+        self.tick(4)                                        # der echte Bot sieht jede Minute nach, auch vor der Eroeffnung, und das Depot hinkt hier
+        #                                                     bis zu 100 Sekunden nach. Danach kann alles passieren
+
     def ein_tag(self, tag, nr):
         z, w, b, pr = self.z, self.w, self.w.b, self.pr
+        if nr in self.splits:
+            self.aktiensplit(tag, *self.splits[nr])
         vorher = (b.bot, b.bar)
         if pr.get("etf_weg") and self.etf_weg_bis is None and z.random() < pr["etf_weg"]:
             self.etf_weg_bis = nr + z.randrange(4, 8)
@@ -1069,8 +1135,9 @@ class Lauf:
         return bool(z.get("absicht") or z.get("notverkauf") or self.w.b.offen())
 
     def rest_erlaubt(self):
-        """So viele Stueck duerfen ohne Meldung liegen bleiben: unter 1 Euro, oder weniger, als sich mit den erlaubten Nachkommastellen verkaufen laesst"""
-        return max(self.rest_eur / self.w.b.kurs, 10.0 ** -self.w.b.stellen)
+        """So viele Stueck duerfen ohne Meldung liegen bleiben: unter 1 Euro, oder weniger, als sich mit den erlaubten Nachkommastellen verkaufen laesst.
+        grob: Ein Rest von vor einem Aktiensplit hat danach mehr Stueck bei gleichem Wert."""
+        return max(self.rest_eur / self.w.b.kurs, 10.0 ** -self.w.b.stellen * self.grob)
 
     def abweichung(self):
         """Stuecke des Bots beim Broker minus Stuecke im Journal, 0 im Rahmen der Buchungsgenauigkeit. Weniger als 0,00001 Stueck laesst
@@ -1110,6 +1177,10 @@ class Lauf:
         diff = self.abweichung()
         if self.nachgekauft_umbuchen(diff):
             diff = 0.0
+        if diff > 0 and diff <= self.genannt * 1.0001 and not any(o["wer"] == "bot" and o["quantity"] > 0 and o["id"] > self.genannt_nr for o in b.orders):
+            # Der Kill-Switch hat sie genannt, und der Bot hat seitdem nichts gekauft. Jetzt sind es die des Menschen
+            b.bot, b.mensch, self.genannt, diff = round(b.bot - diff, 9), round(b.mensch + diff, 9), 0.0, 0.0
+            self.statistik["kill: genannte Stuecke waren die des Bots"] += 1
         if not w.journal:
             b.aufgefuellt = 0.0                             # bis dahin kann der Bot den alten Verkauf noch bemerken
         if diff:
@@ -1180,16 +1251,17 @@ class Lauf:
             if soll == 0:
                 genau = -bot
             self.statistik["orders nach Regeltext geprueft"] += 1
-            if abs(o["quantity"] - genau) > 1.1e-5 + 0.002 * abs(genau):      # 0,2 %: Kurs zwischen Rechnen und Senden
+            spiel = (0.002 + 0.01 / k) * abs(genau)      # 0,2 %: Kurs zwischen Rechnen und Senden. Ein Cent: gerundeter Kurs, zaehlt nach einem Split
+            if abs(o["quantity"] - genau) > 1.1e-5 + spiel:
                 self.bruch("R7", f"Order {o['quantity']:g}, nach Regeltext {genau:g} (Soll {soll:.2%}, Kapital {kapital:.2f}, Kurs {k})")
-            if o["quantity"] > genau + 1e-5 + 0.002 * abs(genau):
+            if o["quantity"] > genau + 1e-5 + spiel:
                 self.bruch("R7", "aufgerundet")
 
     def ausklang(self, tag):
         """R8: Stoerungen aus, der Mensch raeumt auf, ein paar Tage normaler Betrieb. Dann muss alles stimmen."""
         w, b = self.w, self.w.b
         b.p, w.y.p, b.verzug, self.pr = {}, {}, {"pos": 0, "bar": 0, "hist": 0}, {}
-        w.y.weg = lambda symbol, tf: False
+        w.y.weg, w.m.tages_faktor = lambda symbol, tf: False, None
         w.s["strategy_mode"] = "etf"
         Rechner.verstellen(-Rechner.versatz)
         w.e._stop_event.clear(); w.e._pause_event.clear()
