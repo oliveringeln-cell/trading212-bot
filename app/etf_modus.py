@@ -76,7 +76,11 @@ MAX_AUSREISSER = 0.02           # so weit darf er von der Mitte der letzten fuen
 MAX_KURSFEHLER = 0.02           # lief ein Kauf so weit neben dem Kurs, mit dem der Bot gerechnet hat, sagt er Bescheid
 MAX_SIGNALSPRUNG = 0.20         # dasselbe fuer die Schlusskurse des Index (groesster echter Tagessprung seit 1990: 18,8 %)
 MAX_LUECKE = 5                  # so viele Handelstage duerfen unter den Schlusskursen fehlen (ausserordentliche Schliessungen)
-LUECKE_BIS_UHR = 12              # fehlt einer der letzten 21 Schlusskurse, wird bis mittags neu versucht (siehe _schlusskurse)
+LUECKE_BIS_UHR = 12              # fehlt einer der letzten 21 Schlusskurse, wird bis mittags neu versucht (siehe _gepruefte_kurse)
+ZWEITE_QUELLE = {"^NDX": "fred:NASDAQ100"}      # dieselben Schlusskurse noch einmal, von der US-Notenbank (siehe _schlusskurse)
+ZWEITE_QUELLE_S = 10            # so lange wartet der Bot hoechstens auf sie
+OHNE_ZWEITE_TAGE = 5            # taugt sie an so vielen Handelstagen in Folge nicht, kommt eine Meldung, nach den naechsten fuenf wieder
+MAX_QUELLENABSTAND = 0.002      # so weit duerfen zwei Schlusskurse vom selben Tag auseinanderliegen (gemessen seit 2010: hoechstens 0,09 %)
 MINDESTWERT = 1.0               # kleinste Order bei Trading 212 in Euro (gemessen 2026-12-27)
 GENAU = 1e-5                    # weniger Stueck lassen sich nicht handeln: Bis hierhin sind zwei Bestaende gleich
 MAX_KURSALTER_MIN = 45          # Yahoo liefert Xetra rund 15 Minuten verzoegert
@@ -132,6 +136,7 @@ class EtfModus:
         self._im_fenster = ""                    # Tag, an dem der Bot zuletzt im Handelsfenster lief (siehe _feierabend)
         self._hindernis = ""                     # was heute zuletzt im Weg stand
         self._ruht = ""                          # warum Kaeufe ruhen, wenn der Grund nicht aus der Engine kommt
+        self._herkunft = ""                      # Zusatz zum Grund des Ziels, wenn die Kurse nicht von Yahoo kamen (siehe _schlusskurse)
         self._gebucht: list[tuple[float, str, float]] = []      # die letzten Orders: (wann gebucht, Ticker, Stueck: Kauf +, Verkauf -), siehe _neue_absicht
 
     # ------------------------------------------------------------------ Zustand und Meldungen
@@ -553,8 +558,10 @@ class EtfModus:
         if be.time.time() < self._naechster_datenversuch:
             return False
         try:
+            self._herkunft = ""
             schluss = {s: self._schlusskurse(s, heute, settings) for s in tak.signale}
             anteile, grund = tak.ziel(schluss)
+            grund += self._herkunft
         except (MarketDataError, ZuWenigDaten) as exc:
             self._naechster_datenversuch = be.time.time() + NEUER_DATENVERSUCH_S
             self._hindernis = str(exc)
@@ -576,37 +583,115 @@ class EtfModus:
         return ", ".join(f"{s} {z:.1%}" for s, z in (self.st.get("ziel") or {}).items()) or "keins"
 
     @staticmethod
-    def _tageskurse(symbol: str, periode: str, heute: date, settings: dict) -> pd.Series:
-        """Schlusskurse nur von abgeschlossenen Tagen. Die Kerze von heute (laeuft noch) faellt weg."""
-        df = be.fetch_candles(symbol, "1d", periode, timeout_seconds=int(settings.get("market_data_timeout_seconds", 20)))
+    def _tageskurse(symbol: str, periode: str, heute: date, settings: dict, quelle: str = "") -> pd.Series:
+        """Schlusskurse nur von abgeschlossenen Handelstagen. Die Kerze von heute (laeuft noch) faellt weg, ebenso ein Kurs von einem Tag, an
+        dem die Boerse zu war: Den gibt es nicht, trotzdem steht manchmal einer da (bei der US-Notenbank zum Beispiel Karfreitag 2019).
+        quelle: woher die Kurse kommen, wenn nicht von Yahoo. Wann die Boerse offen war, entscheidet immer das Yahoo-Symbol."""
+        df = be.fetch_candles(quelle or symbol, "1d", periode, timeout_seconds=int(settings.get("market_data_timeout_seconds", 20)))
         c = df["close"].dropna()
-        c = c[[t.date() < heute for t in c.index]]
+        c = c[[t.date() < heute and handelstage(t.date(), t.date(), symbol) > 0 for t in c.index]]
         if c.empty:
-            raise MarketDataError(f"{symbol}: keine Schlusskurse")
+            raise MarketDataError(f"{quelle or symbol}: keine Schlusskurse")
         return c
 
     def _schlusskurse(self, symbol: str, heute: date, settings: dict) -> pd.Series:
-        """Kurse fuer das Signal, ein Jahr zurueck geprueft. Der letzte Schluss muss vom letzten Handelstag sein, sonst wird nicht
+        """Kurse fuer das Signal: von Yahoo, verglichen mit denen der US-Notenbank. Faellt Yahoo aus oder durch die Pruefung, gelten die der
+        Notenbank. Ebenso, wenn sich beide bei einem der letzten 21 Schlusskurse widersprechen: Die Notenbank bekommt ihre Zahlen direkt
+        von der Nasdaq. Ist sie nicht zu erreichen oder fehlt ihr ein Tag, gilt Yahoo allein."""
+        try:
+            yahoo, fehler = self._gepruefte_kurse(symbol, symbol, heute, settings), None
+        except MarketDataError as exc:
+            yahoo, fehler = None, exc
+        zweite = self._zweite_quelle(symbol, heute, settings)
+        if zweite is None:
+            if fehler is not None:
+                raise fehler
+            return yahoo
+        if yahoo is not None and (len(yahoo) < len(zweite) or not {t.date() for t in zweite.index[-21:]} <= {t.date() for t in yahoo.index}):
+            yahoo, fehler = None, f"nur {len(yahoo)} Schlusskurse, oder einer der letzten 21 fehlt"      # mittags liesse Yahoo allein das durchgehen
+        if yahoo is None:
+            logger.warning("ETF-Modus: Yahoo taugt gerade nicht (%s), es gelten die Schlusskurse der US-Notenbank", fehler)
+        else:
+            beide = pd.concat([pd.Series(k.to_numpy(), index=[t.date() for t in k.index]) for k in (yahoo, zweite)], axis=1, join="inner")
+            weit = ~((beide[0] / beide[1] - 1).abs() <= MAX_QUELLENABSTAND)       # so herum gilt auch „nicht rechenbar“ als Widerspruch
+            if not weit.iloc[-21:].any():
+                if weit.any():
+                    logger.info("ETF-Modus: %s ist am %s bei Yahoo und der US-Notenbank verschieden. So weit zurueck aendert das fast nichts, "
+                                "es gilt Yahoo", symbol, weit[weit].index[-1])
+                self.st.update(widerspruch="", ohne_zweite=[])
+                return yahoo
+            tag = weit[weit].index[-1]
+            text = f"{symbol} schloss am {tag} laut Yahoo bei {beide[0][tag]:.2f}, laut US-Notenbank bei {beide[1][tag]:.2f}."
+            if weit.mean() > 0.1:               # so viele Fehler macht keine der beiden, das sind zwei verschiedene Dinge
+                self._widerspruch(f"{symbol} unbrauchbar", "ETF-Modus: zweite Kursquelle unbrauchbar", f"{text} Auch an vielen anderen Tagen "
+                                  "passen sie nicht zusammen. Es gilt Yahoo, wie ohne zweite Quelle.", settings)
+                self._ohne_zweite(heute, "Ihre Zahlen passen nicht zu denen von Yahoo", settings)
+                return yahoo
+            self._widerspruch(f"{symbol} {tag}", "ETF-Modus: zwei Kursquellen widersprechen sich", f"{text} Es gelten die Kurse der "
+                              "US-Notenbank, sie kommen direkt von der Nasdaq. Solange Yahoo diesen Schluss nicht berichtigt, bleibt das so.", settings)
+        self.st["ohne_zweite"] = []
+        self._herkunft = ", Kurse von der US-Notenbank"
+        return zweite
+
+    def _widerspruch(self, was: str, titel: str, text: str, settings: dict) -> None:
+        """Die beiden Quellen sind sich nicht einig. Derselbe falsche Schluss bleibt 21 Handelstage lang im Blick. Gemeldet wird er nur einmal,
+        danach steht er im Log, und der Grund jeder Order sagt, woher die Kurse kamen."""
+        if self.st.get("widerspruch") == was:
+            logger.warning("%s: %s", titel, text)
+            return
+        self.st["widerspruch"] = was
+        self._melden(f"quellen-{was}", titel, text, settings)
+
+    def _ohne_zweite(self, heute: date, warum: str, settings: dict) -> None:
+        """Ein Tag ohne zweite Quelle ist egal. Bleibt sie weg, soll das jemand erfahren: Sonst verlaesst er sich auf eine Gegenprobe, die es
+        nicht mehr gibt. Die Tage stehen in der Zustandsdatei, ein Neustart faengt also nicht von vorn an."""
+        bisher = self.st.get("ohne_zweite")
+        tage = {heute.isoformat(), *(map(str, bisher) if isinstance(bisher, list) else ())}
+        if len(tage) >= OHNE_ZWEITE_TAGE:
+            tage = set()
+            self._melden("ohne-zweite", "ETF-Modus: zweite Kursquelle fehlt", f"Die US-Notenbank war an {OHNE_ZWEITE_TAGE} Handelstagen in Folge nicht "
+                         f"zu gebrauchen. Zuletzt: {warum}. Der Bot handelt weiter, aber nur mit den Kursen von Yahoo. Wären die falsch, fiele es "
+                         "nicht auf. Bitte nachsehen.", settings)
+        self.st["ohne_zweite"] = sorted(tage)
+
+    def _zweite_quelle(self, symbol: str, heute: date, settings: dict) -> Optional[pd.Series]:
+        """Die Schlusskurse der zweiten Quelle, genauso geprueft. None = es gibt keine, oder sie taugt heute nicht. Sie ist nur eine Hilfe:
+        Was hier schiefgeht, darf den Handel nicht aufhalten."""
+        quelle = ZWEITE_QUELLE.get(symbol)
+        if not quelle:
+            return None
+        try:
+            c = self._gepruefte_kurse(quelle, symbol, heute, {**settings, "market_data_timeout_seconds": ZWEITE_QUELLE_S})
+            if len(c) < 251:
+                raise MarketDataError(f"{quelle}: nur {len(c)} Schlusskurse")
+            return c
+        except Exception as exc:
+            logger.info("ETF-Modus: zweite Kursquelle heute nicht dabei (%s)", exc)
+            self._ohne_zweite(heute, str(exc) or type(exc).__name__, settings)
+            return None
+
+    def _gepruefte_kurse(self, quelle: str, symbol: str, heute: date, settings: dict) -> pd.Series:
+        """Schlusskurse aus einer Quelle, ein Jahr zurueck geprueft. Der letzte Schluss muss vom letzten Handelstag sein, sonst wird nicht
         gerechnet. Auch nicht bei doppelten oder fehlenden Tagen, einem stehenden Kurs oder einem unmoeglichen Sprung: Aus diesen
         Kursen folgen Durchschnitte und Schwankung, ein einziger falscher Schluss wuerde fast alles verkaufen und bald zurueckkaufen."""
-        c = self._tageskurse(symbol, "2y", heute, settings)
+        c = self._tageskurse(symbol, "2y", heute, settings, quelle)
         letzter, soll = c.index[-1].date(), letzter_handelstag_vor(heute, symbol)
         if letzter != soll:
-            raise MarketDataError(f"{symbol}: letzter Schluss ist vom {letzter}, erwartet {soll}")
+            raise MarketDataError(f"{quelle}: letzter Schluss ist vom {letzter}, erwartet {soll}")
         c = c.iloc[-251:]
         tage = {t.date() for t in c.index}
         doppelt, fehlen = len(c) - len(tage), handelstage(min(tage), letzter, symbol) - len(tage)
         if doppelt or fehlen > MAX_LUECKE:
-            raise MarketDataError(f"{symbol}: {fehlen} Handelstage fehlen, {doppelt} doppelt, vermutlich ein Datenfehler")
+            raise MarketDataError(f"{quelle}: {fehlen} Handelstage fehlen, {doppelt} doppelt, vermutlich ein Datenfehler")
         kurz = c.index[-21:]
         if handelstage(kurz[0].date(), letzter, symbol) > len(kurz) and self._jetzt().hour < LUECKE_BIS_UHR:
             # Ein fehlender Tag verfaelscht die Schwankung der letzten 20 Tage. Oft traegt Yahoo ihn nach. Wenn nicht, wird mittags mit
             # der Luecke gerechnet: Vier Wochen lang gar nicht zu handeln, auch nicht zu verkaufen, waere schlimmer.
-            raise MarketDataError(f"{symbol}: einer der letzten 21 Schlusskurse fehlt, neuer Versuch bis {LUECKE_BIS_UHR} Uhr")
+            raise MarketDataError(f"{quelle}: einer der letzten 21 Schlusskurse fehlt, neuer Versuch bis {LUECKE_BIS_UHR} Uhr")
         if len(c) > 1 and c.iloc[-1] == c.iloc[-2]:
-            raise MarketDataError(f"{symbol}: der letzte Schluss ist genau der vom Vortag, vermutlich ein Datenfehler")
+            raise MarketDataError(f"{quelle}: der letzte Schluss ist genau der vom Vortag, vermutlich ein Datenfehler")
         if not c.pct_change().abs().max() <= MAX_SIGNALSPRUNG:                  # so herum gilt auch „nicht rechenbar“ als Fehler
-            raise MarketDataError(f"{symbol}: unmoeglicher Kurssprung in den Schlusskursen, vermutlich ein Datenfehler")
+            raise MarketDataError(f"{quelle}: unmoeglicher Kurssprung in den Schlusskursen, vermutlich ein Datenfehler")
         return c
 
     # ------------------------------------------------------------------ Bestand

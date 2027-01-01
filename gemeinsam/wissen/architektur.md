@@ -12,7 +12,7 @@ app/            FastAPI-App
   indicators.py         Indikatoren, Swing-Lows, Marktstruktur
   journal.py            SQLite-Journal (data/journal.db), Kennzahlen
   kalender.py           Handelstage: Xetra und US-Börsen
-  market_data.py        Yahoo (yfinance), Twelve Data, Earnings-Termine
+  market_data.py        Yahoo (yfinance), US-Notenbank, Twelve Data, Earnings-Termine
   notifications.py      Meldungen (macOS), zusätzlich data/notifications.jsonl
   trading212_client.py  Trading-212-API (Orders, Positionen, Metadaten, Stop-Order), kennt alte und neue Pfade
   state_file.py         Merk-Dateien in data/ unteilbar schreiben, „fehlt“ und „kaputt“ unterscheiden
@@ -66,6 +66,7 @@ check_*.py, find_ticker.py   Prüfung von Tickern und Universum gegen Trading 21
 
 ## Datenquellen
 - **Yahoo:** Tageskerzen. Xetra-Kurse untertags rund 15 Minuten verzögert, inoffizielle Schnittstelle.
+- **US-Notenbank (Datenbank FRED):** Schlusskurse des Nasdaq-100 als zweite Quelle im ETF-Modus, Symbol `fred:NASDAQ100`, ohne Anmeldung. Seit 2010 dieselben Zahlen wie bei Yahoo, nur an 2 von rund 4.270 Tagen nicht (um 0,09 und 0,03 %, gemessen 2026-12-30). Der Schluss von gestern steht dort gegen 5:40 Uhr deutscher Zeit. Erlaubt ist das nur privat und nicht gewerblich. Also: ein Abruf am Tag, nichts davon speichern, keine Kurse ins Repo.
 - **Trading 212:** Positionskurse in Echtzeit.
 - **Alpaca Market Data (nur Taktik-Labor):** 1-Minuten-Kerzen, kostenloser IEX-Feed (nur Umsätze der Börse IEX: Kurse passen, Volumen klein). Schlüssel `ALPACA_API_KEY_ID` / `ALPACA_API_SECRET_KEY` in der lokalen `.env`, wird nur von `sim/lab/daten.py` gelesen. Entscheidung Oliver 2026-12-15. Ohne Schlüssel Rückfall Yahoo: 1 Minute nur rund 30 Tage, 5 Minuten 60 Tage.
 - **Twelve Data:** im Code angebunden (geprüft 2026-12-12), aber nur aktiv mit `TWELVEDATA_API_KEY` in der `.env`. Prüft US-Käufe gegen den Echtzeitkurs und springt bei Yahoo-Ausfall ein. Ob auf dem Mac ein Schlüssel gesetzt ist, ist offen.
