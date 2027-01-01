@@ -178,7 +178,7 @@ def befehl_lauf(a) -> int:
 # ---------------------------------------------------------------------------
 def befehl_stoerung(a) -> int:
     art_modul = stoerungen_etf if a.etf else stoerungen
-    arten = a.art.split(",") if a.art else list(art_modul.ARTEN)
+    arten = a.art.split(",") if a.art else list(getattr(art_modul, "STANDARD", art_modul.ARTEN))      # siehe stoerungen_etf.STANDARD
     for x in arten:
         if x not in art_modul.ARTEN:
             raise SystemExit(f"Unbekannte Störung {x}. Möglich: {', '.join(art_modul.ARTEN)}")
@@ -255,8 +255,8 @@ def stoerungs_bericht(zeilen: list[dict], alle: list[dict], kopf: dict) -> str:
     alle_arten, regeln = (stoerungen_etf.ARTEN, REGELN_ETF) if kopf.get("etf") else (stoerungen.ARTEN, REGELN)
     z = [f"# Störungsläufe ({len(zeilen)})", "", f"Bot-Code: {kopf['code']}. Annahmen: {kopf['annahmen']}. "
          f"Gerechnet mit {kopf.get('rechner') or 'unbekannt'}.", "",
-         "Gezählt werden Läufe mit mindestens einem Verstoß. „gemeldet“: Der Bot hat selbst um Hilfe gerufen oder gesagt, dass er "
-         "Trading 212 nicht erreicht.", "",
+         "Gezählt werden Läufe mit mindestens einem Verstoß. „gemeldet“: Der Bot hat selbst "
+         + ("etwas gemeldet, das zu diesem Verstoß passt." if kopf.get("etf") else "um Hilfe gerufen oder gesagt, dass er Trading 212 nicht erreicht."), "",
          "| Störungsart | Läufe | mit Käufen | ohne schweren Verstoß | schwere Verstöße (Läufe) |", "|---|---|---|---|---|"]
     je_lauf = defaultdict(set)
     for v in alle:

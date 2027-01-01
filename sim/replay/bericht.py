@@ -152,7 +152,7 @@ def schreibe(ordner: Path, erg: dict, titel: str) -> Path:
     schreibe_csv(ordner / "konto.csv", [dict(datum=d, wert_eur=v) for d, v in erg["konto"]])
     if erg.get("etf"):
         schreibe_csv(ordner / "umschichtungen.csv", [{k: v for k, v in u.items() if k != "ts"} for u in erg["etf"]["umschichtungen"]])
-        schreibe_csv(ordner / "tage.csv", erg["etf"]["tage"])
+        schreibe_csv(ordner / "tage.csv", erg["etf"]["tage"], ["datum", "ziel", "anteil", "kapital", "kurs", "zu_viel", "ausrede"])
     vs = erg["verstoesse"]
     schreibe_csv(ordner / "verstoesse.csv", vs, ["lauf", "schwere", "regel", "zeit", "titel", "dauer_min", "gemeldet", "text"])
     (ordner / "verstoesse.json").write_text(json.dumps(vs, ensure_ascii=False, indent=1), encoding="utf-8")

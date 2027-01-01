@@ -257,7 +257,7 @@ class Replay:
             if i < 0 or ziel >= self.fenster[i][1]:
                 ziel = self._fenster_start[i + 1] if i + 1 < len(self.fenster) else self.ende
         self.uhr.stelle(min(ziel, self.ende))
-        self.pruefer.takt_beginn = self.uhr.jetzt
+        self.pruefer.takt_beginnt()
         if self.uhr.jetzt >= self.ende:
             ereignis.set()
 
@@ -348,6 +348,7 @@ class Replay:
                         if self.uhr.jetzt >= self.ende:
                             break
                         # Der Bot wurde gestoppt (Notfall-Knopf): ein Mensch startet ihn später wieder
+                        self.broker.bis(self.uhr.jetzt)      # was inzwischen ausgeführt ist, zählt schon
                         self.pruefer.bot_gestoppt()
                     db.alle_zu()
                     pause = self.stoerer.pause_nach_stopp() if self.stoerer else 3600.0
