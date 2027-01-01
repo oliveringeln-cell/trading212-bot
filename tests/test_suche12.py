@@ -287,6 +287,16 @@ assert nah(x["A"]["calmar"], pruefung.konto(gewichte(r.A, o.korb), o.korb, daten
 zu = np.array([y["zu_a"] for y in d["varianten"][:24]])
 hand = [all(null2["calmar"][j, k, i] >= zu[k, j] for j in (0, 1)) for i in range(30)]
 assert nah(w["so_gut"], np.mean(hand)) and w["so_gut"] <= w["so_gut_eine_der_24"] and w["besser"] <= w["besser_eine_der_24"] and w["besser_echt"] == sum(all(y["bedingungen"][4:]) for y in d["varianten"][:24])
+g, p, h = (gewichte(t, B2.etf.korb)[:, B2.etf.korb.kern] for t in (r.ohne_ampel(r.VARIANTEN[k]), r.VARIANTEN[k], r.A))
+drin = r.in_phase(B2.etf.korb, r.P[k]["tiefe"])
+assert np.array_equal(g[np.logical_not(drin)], h[np.logical_not(drin)]) and (g >= p).all() and (g > p + 1e-9).any() and len(d["ohne_ampel"]["einbrueche"]) == len(d["einbrueche"])       # ohne Ampel: außerhalb der Phase A, drinnen nie weniger
+assert nah(e["ohne Ampel"]["calmar"], pruefung.konto(gewichte(r.ohne_ampel(r.VARIANTEN[k]), B2.etf.korb), B2.etf.korb, *pruefung.PRUEFEN, 0.10)["calmar"])
+x = d["eingriffe"]["ETF 2013–2020"]
+konten = [pruefung.konto(gewichte(t, B2.etf.korb), B2.etf.korb, *pruefung.PRUEFEN, 0.10)["_konto"] for t in (r.VARIANTEN[k], r.A)]
+a, n, punkte = x["je"][0]
+a = int(np.flatnonzero(B2.etf.tage == tag(a))[0])                                                           # der erste Eingriff von Hand: Ertrag je Tag, Kandidat minus A, bis zum Tag nach dem Ende
+assert nah(punkte, 100 * sum((u[t] / u[t - 1] - v[t] / v[t - 1]) for u, v in [konten] for t in range(a, a + n + 1)), 1e-9)
+assert len(x["je"]) == x["male"] and sum(y[1] for y in x["je"]) == x["zahl"] and len(d["eingriffe"]) == 12
 wa = 100 * np.mean([gewichte(r.VARIANTEN[k], B2.etf.korb)[B2.etf.s, 0] > gewichte(r.A, B2.etf.korb)[B2.etf.s, 0] + 1e-12]) if B2.etf.korb.kern == 0 else None
 assert wa is None or nah(wa, 100 * d["eingriffe"]["ETF 2013–2020"]["tage"])
 print(f"OK 6: Ohne echte Erholungen fällt die Suche durch (p {nichts['probe1']:.2f}), eingebaute findet sie ({r.name(r.VARIANTEN[k])}). Ausgewählt wird ohne die Zeit ab 2013 ({time.time() - T0:.0f} s)")
@@ -296,7 +306,8 @@ lade, protokoll.lade = protokoll.lade, lambda familie, was: stand[was]
 zeilen = [x for x in runde12_text.text().splitlines() if x]
 protokoll.lade = lade
 trenner = [set(x) == set("|-") for x in zeilen] + [False]
-assert sum(trenner) == 12 and sum(x.count(" · ") for x in zeilen) == 24                                     # zwölf Tabellen für den Bericht, jede Variante in genau einem Feld,
+ohne = (r.P[k]["tiefe"], r.P[k]["drittel"], r.P[k]["bremse"]) not in [(t["erholung_a"]["tiefe"], t["erholung_a"]["drittel"], False) for t in r.IMMER]
+assert sum(trenner) == 15 and sum(x.count(" · ") for x in zeilen) == 24 + 6 + ohne                          # fünfzehn Tabellen für den Bericht, jede Variante und jede Fassung ohne Ampel in genau einem Feld,
 assert all(x.count("|") == y.count("|") or trenner[i + 2] for i, (x, y) in enumerate(zip(zeilen, zeilen[1:])))  # jede Zeile so breit wie ihr Kopf
 assert any(x.startswith(f"| **A unverändert** | {runde12_text.mdc(e['A']['monat'], e['A']['dd'], e['A']['calmar'])} |") for x in zeilen)
 

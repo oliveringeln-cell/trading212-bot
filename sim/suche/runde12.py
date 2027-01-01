@@ -661,9 +661,9 @@ def _mit_immer(orte: list[Ort]) -> list[np.ndarray]:
     return echte_ampeln(orte, DREI + [("immer", 0)])
 
 
-def ohne_ampel(k: int) -> int:
-    """Nummer in ALLE: gleiche Tiefe und gleicher Mindestanteil wie Variante k, aber ohne Ampel und ohne Bremse."""
-    return len(VARIANTEN) + next(i for i, t in enumerate(IMMER) if (t["erholung_a"]["tiefe"], t["erholung_a"]["drittel"]) == (P[k]["tiefe"], min(P[k]["drittel"], 2)))
+def ohne_ampel(taktik: dict) -> dict:
+    """Dieselbe Regel, aber die Ampel steht immer auf Grün: in der ganzen Phase mindestens dieser Anteil, mit derselben Bremse. Nur zum Vergleich."""
+    return {**taktik, "erholung_a": {**taktik["erholung_a"], "ampel": "immer", "zahl": ZAHL["immer"]}}
 
 
 def _tage(ab: int, bis: int) -> list[str]:
@@ -738,10 +738,16 @@ def wuerfel_beim_nasdaq(null: dict, zu_a: np.ndarray, gates: np.ndarray, k: int)
 
 
 def eingriffe(o: Ort, taktik: dict) -> dict:
-    """Wie oft will die Taktik mehr als A? Anteil der Tage, wie viele Male, um wie viele Punkte."""
-    d = np.subtract(gewichte(taktik, o.korb), gewichte(A, o.korb))[o.s, o.korb.kern]
+    """Wann will die Taktik mehr als A? Anteil der Tage, wie viele Male, um wie viele Punkte. je: für jeden Eingriff der erste Tag, die Zahl der Tage und
+    wie viele Prozentpunkte er mehr brachte als A, gezählt bis zum Tag nach dem letzten (dann ist verkauft)."""
+    W = [gewichte(t, o.korb) for t in (taktik, A)]
+    d = np.subtract(*W)[o.s, o.korb.kern]
     an = d > 1e-12
-    return dict(tage=float(an.mean()), zahl=int(an.sum()), male=int(np.diff(an.astype(int), prepend=0).clip(0).sum()), punkte=100 * float(d[an].mean()) if an.any() else 0.0)
+    wechsel = np.flatnonzero(np.diff(an.astype(int), prepend=0, append=0))                   # Anfang, Ende, Anfang, Ende, ... (Ende = erster Tag danach)
+    k = [np.append(1.0, pruefung.konto(w, o.korb, daten.datum(o.tage[0]), daten.datum(o.tage[-1]), schwelle(taktik))["_konto"]) for w in W]
+    mehr_als_a = np.subtract(*(np.divide(x[1:], x[:-1]) for x in k))
+    return dict(tage=float(an.mean()), zahl=int(an.sum()), male=len(wechsel) // 2, punkte=100 * float(d[an].mean()) if an.any() else 0.0,
+                je=[(str(daten.datum(o.tage[a]).date()), int(b - a), 100 * float(mehr_als_a[a:b + 1].sum())) for a, b in zip(wechsel[::2], wechsel[1::2])])
 
 
 def pruefen(R: dict, null: dict, wahl: dict) -> dict:
@@ -754,7 +760,8 @@ def pruefen(R: dict, null: dict, wahl: dict) -> dict:
     e = im_etf(B, *(echte_ampeln([o], ARTEN)[0] for o in (B.etf, B.lang)))
     u = urteil({**{a: x[a][:V] for a in ("bis2012", "ab2013", "breit", "ohne_einbruch", "ohne_corona")}, **e}, m)[..., 0]
     x, doppelt = {a: b[..., 0] for a, b in x.items()}, zweimal({a: x[a][:V] for a in ("bis2012", "ab2013")}, m)[:, 0]
-    wer, orte = {"Kandidat": VARIANTEN[k], "ohne Ampel": ALLE[ohne_ampel(k)], "A": A}, (B.etf, B.lang)
+    wer, orte = {"Kandidat": VARIANTEN[k], "ohne Ampel": ohne_ampel(VARIANTEN[k]), "A": A}, (B.etf, B.lang)
+    ohne = auf_maerkten(B.T, B.lern_einbrueche, _mit_immer(B.orte), [wer["ohne Ampel"]], [len(AMPELN)], genau=True)
     gates = {n: pruefung.gates(FAMILIE_GATES, t, B.etf.korb, *pruefung.PRUEFEN) for n, t in wer.items() if n != "A"}
     start = {n: vergleich.startmonate(B.etf.korb, t, "2011-01", "2018-01", pruefung.PRUEFEN[1]) for n, t in wer.items()}
     einzeln = [(o, rechne(T, *soll_aus(T, ALLE, _mit_immer([o]), ALLE_WELCHE), genau=True)) for o, T in ((B.etf, B.T_etf), (B.lang, B.T_lang))]
@@ -765,13 +772,13 @@ def pruefen(R: dict, null: dict, wahl: dict) -> dict:
                    **(dict(p_neu=anteil(null["ab2013"][v], x["ab2013"][v]), zufall_mitte=m["ab2013"][v], zufall_mitte_ohne_corona=m["ohne_corona"][v], bedingungen=u[:, v].tolist(), zu_a=e["calmar"][:, v, 0].tolist(),
                            gates=e["gates"][:, v, 0].tolist(), zufall_ueber_a=[float((null["calmar"][j, v] > 1).mean()) for j in range(len(ZU_A))]) if v < V else {})) for v, t in enumerate(ALLE)]
     fremd = {n: float(min(x["bis2012"][v] - m["bis2012"][k], x["ab2013"][v] - m["ab2013"][k])) if v is not None else float(min(-m["bis2012"][k], -m["ab2013"][k])) for n, v in (("a", None), ("halten", len(ALLE) - 1))}
-    d = dict(orte={o.name: _an_einem_ort(o, wer) for o in orte}, gates=gates, varianten=zeilen, einbrueche=[_tage(*y) for y in B.einbrueche] + [list(CORONA)],
+    d = dict(orte={o.name: _an_einem_ort(o, wer) for o in orte}, gates=gates, varianten=zeilen, ohne_ampel=dict(bis2012=ohne["bis2012"][0, 0], ab2013=ohne["ab2013"][0, 0], einbrueche=ohne["beitrag"][1:, 0, 0].tolist()), einbrueche=[_tage(*y) for y in B.einbrueche] + [list(CORONA)],
              probe2=anteil(m["probe2"], doppelt[k]), probe2_wert=doppelt[k], **{f"probe2_{n}": anteil(m["probe2"], w) for n, w in fremd.items()},
              nachbarn={n: dict(zahl=len(g["nachbarn"]), ueber_halten=sum(q["calmar"] > g["massstab"]["halten"]["calmar"] for q in g["nachbarn"])) for n, g in gates.items()},
              startmonate={n: dict(zahl=q["zahl"], gate=q["gate"], doppelt=q["gate_doppelte_kosten"], ueber_a=sum(y[0] > start["A"]["je_start"][j][0] for j, y in q["je_start"].items())) for n, q in start.items()},
              wie_a={n: {f: wie_a(B.etf, t, *z) for f, z in (("Februar bis April 2020", ("2020-02-01", "2020-04-30")), ("Februar bis Juni 2020", CORONA))} for n, t in wer.items() if n != "A"},
              je_markt=je_markt(B.orte[:ZEHN], {n: wer[n] for n in ("Kandidat", "A")}), wuerfel_nasdaq=wuerfel_beim_nasdaq(null, e["calmar"][..., 0], e["gates"][..., 0], k),
-             krisen=in_krisen([B.orte[0], B.lang, B.etf], wer), eingriffe={o.name: eingriffe(o, VARIANTEN[k]) for o in (*orte, B.orte[0])}, zins=mit_zins(R, wer),
+             krisen=in_krisen([B.orte[0], B.lang, B.etf], wer), eingriffe={o.name: eingriffe(o, VARIANTEN[k]) for o in (*orte, *B.orte[:ZEHN])}, zins=mit_zins(R, wer),
              abstand={a: dict(wert=gruen_rot[i], zufall_mitte=np.median(null["abstand"][1, i]), p=anteil(null["abstand"][1, i], gruen_rot[i])) for i, a in enumerate(AMPELN)})
     d["bedingungen"] = dict(zip(BEDINGUNGEN, (bool(y) for y in u[:, k])))
     if d["bedingungen"]["4 alle Gates"] != gates["Kandidat"]["bestanden"]:

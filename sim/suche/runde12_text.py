@@ -7,10 +7,11 @@ from __future__ import annotations
 from sim.suche import protokoll
 from sim.suche.runde6_text import mdc, tabelle, z
 from sim.suche.runde10_text import MAERKTE, proz
-from sim.suche.runde12 import ALLE, AMPELN, BEDINGUNGEN, FAMILIE, P, VARIANTEN, WISSEN, ZEHN, ZU_A, name, ohne_ampel
+from sim.suche.runde12 import AMPELN, BEDINGUNGEN, FAMILIE, IMMER, P, VARIANTEN, WISSEN, ZEHN, ZU_A, name, ohne_ampel
 
 ETF, LANG = "ETF 2013–2020", "Nasdaq in Euro 1972–2020"
-AMPELNAME = {"D": "über dem 20-Tage-Schnitt", "H": "20-Tage-Hoch", "T": "8 % über dem Tief"}
+AMPELNAME = {"D": "über dem 20-Tage-Schnitt", "H": "20-Tage-Hoch", "T": "8 % über dem Tief", "immer": "ohne Ampel"}
+LANGE = ("1929–1932", "1973/74", "2000–2003", "2007–2009")
 GROSS = ("1929", "1937", "1973", "1987", "1990-08", "1998", "2000", "2008", "2011", "2015", "2018", "2020-03")          # Einbrüche, die einzeln in den Bericht kommen
 
 
@@ -35,7 +36,7 @@ def _haupt(L: dict, D: dict) -> list[str]:
     def x(o, n):
         k = D["orte"][o][n]
         return mdc(k["monat"], k["dd"], k["calmar"])
-    wer = {"Kandidat": f"**Kandidat:** {name(VARIANTEN[L['kandidat']])}", "ohne Ampel": f"zum Vergleich: {name(ALLE[ohne_ampel(L['kandidat'])])}", "A": "**A unverändert**", "Halten": "Nasdaq halten"}
+    wer = {"Kandidat": f"**Kandidat:** {name(VARIANTEN[L['kandidat']])}", "ohne Ampel": f"zum Vergleich: {name(ohne_ampel(VARIANTEN[L['kandidat']]))}", "A": "**A unverändert**", "Halten": "Nasdaq halten"}
     return tabelle(["Ø Monat / größter Rücksetzer / Calmar, in Euro, nach Kosten", "2013–2020, SXRV.DE", "1972–2020, Nachbau"], [[t, x(ETF, n), x(LANG, n)] for n, t in wer.items()])
 
 
@@ -66,14 +67,22 @@ def _krisen(D: dict) -> list[str]:
     zeilen = []
     for ort, x in D["krisen"].items():
         for titel, y in x.items():
-            zeilen.append([f"{titel}, {ort.split(' 19')[0].split(' 20')[0]}", *(f"{z(y[n][0], 1, True)} % / {z(y[n][1], 1)} %" for n in ("Kandidat", "A", "Halten")), f"{z(y['Kandidat'][0] - y['A'][0], 1, True)}"])
+            zeilen.append([f"{titel}{' (lang)' if titel in LANGE else ''}, {ort.split(' 19')[0].split(' 20')[0]}", *(f"{z(y[n][0], 1, True)} % / {z(y[n][1], 1)} %" for n in ("Kandidat", "A", "Halten")), f"{z(y['Kandidat'][0] - y['A'][0], 1, True)}"])
     return tabelle(["Ergebnis / größter Rücksetzer", "Kandidat", "A", "Halten", "Kandidat minus A, Punkte"], zeilen)
+
+
+def _eingriffe(D: dict) -> list[str]:
+    """Jeder Wiedereinstieg beim ETF, dann die Bilanz aller. Hat einer wegen der Schwelle nichts gehandelt, steht er auf null und zählt auf keiner Seite."""
+    x, summe = D["eingriffe"], lambda je: (len(je), sum(p > 1e-9 for *_, p in je), sum(p < -1e-9 for *_, p in je))
+    orte = {"ETF 2013–2020": x[ETF]["je"], "Nasdaq in Euro 1972–2020": x[LANG]["je"], "zehn Märkte zusammen, bis 2020": [y for m in MAERKTE for y in x[m]["je"]]}
+    return tabelle(["Wiedereinstieg beim ETF", "Handelstage", "Prozentpunkte mehr als A"], [[f"{t[8:10]}.{t[5:7]}.{t[:4]}", n, z(p, 1, True)] for t, n, p in x[ETF]["je"]]) + tabelle(
+        ["Wiedereinstiege", "Zahl", "brachten mehr als A", "brachten weniger"], [[n, *(f"{v:,}".replace(",", ".") for v in summe(je))] for n, je in orte.items()])
 
 
 def _einbrueche(L: dict, D: dict) -> list[str]:
     """Die großen unabhängigen Einbrüche: Prozentpunkte mehr als A, Mittel der Märkte. Gerechnet sind Februar bis Juni 2020 und der Rest jenes Einbruchs getrennt, hier steht beides zusammen."""
-    k, n = L["kandidat"], len(D["einbrueche"])
-    a, b = (list(D["varianten"][v]["einbrueche"]) for v in (k, ohne_ampel(k)))
+    n = len(D["einbrueche"])
+    a, b = list(D["varianten"][L["kandidat"]]["einbrueche"]), list(D["ohne_ampel"]["einbrueche"])
     for x in (a, b):
         x[n - 2] += x[n - 1] if D["einbrueche"][n - 2][1] > D["einbrueche"][n - 1][0] else 0
     zeilen = [[f"{von[:7]} bis {bis[:7]}", z(a[i], 1, True), z(b[i], 1, True)] for i, (von, bis) in enumerate(D["einbrueche"][:-1]) if von.startswith(GROSS)]
@@ -93,18 +102,33 @@ def _je_markt(D: dict) -> list[str]:
     return tabelle(["Ø Monat / größter Rücksetzer / Calmar, ganze Zeit bis 2020", "Kandidat", "A"], [[MAERKTE[m], *(mdc(y[n]["monat"], y[n]["dd"], y[n]["calmar"]) for n in ("Kandidat", "A"))] for m, y in x.items()])
 
 
+def _mehr_halten(L: dict, D: dict) -> list[str]:
+    """Der Kern in einer Tabelle: Was bringt mehr Halten im Einbruch, was davon kommt von der Ampel?"""
+    a, b, o = L["varianten"][L["kandidat"]], D["varianten"][L["kandidat"]], D["ohne_ampel"]
+    return tabelle(["Vorsprung vor A bei gleicher Schwankung, Punkte im Monat, Mittel der Märkte", "bis 2012", "2013–2020"], [
+        ["Kandidat", z(a["vorsprung"], 3, True), z(b["ab2013"], 3, True)],
+        ["Kandidat mit gewürfelter Ampel, der mittlere von 2.000", z(a["zufall_mitte"], 3, True), z(b["zufall_mitte"], 3, True)],
+        ["Kandidat ohne Ampel", z(o["bis2012"], 3, True), z(o["ab2013"], 3, True)],
+        ["So viele gewürfelte waren mindestens so gut wie die echte", proz(a["p_allein"]), proz(b["p_neu"])]])
+
+
 def _ampeln(L: dict, D: dict) -> list[str]:
     return tabelle(["Der Markt stieg am Tag nach Grün mehr als am Tag nach Rot, Punkte im Jahr", "bis 2012", "Würfel-Ampel", "Zufall", "2013–2020", "Würfel-Ampel", "Zufall"],
                    [[AMPELNAME[a], *(y for x in (L, D) for e in [x["abstand"][a]] for y in (z(e["wert"], 0, True), z(e["zufall_mitte"], 0, True), proz(e["p"])))] for a in AMPELN])
 
 
 def _alle(L: dict, D: dict) -> list[str]:
-    """Je Zelle: Vorsprung bis 2012 / 2013–2020 · Calmar 2013–2020 / 1972–2020."""
-    zelle = {(p["ampel"], p["tiefe"], p["drittel"], p["bremse"]): f"{z(a['vorsprung'], 3, True)} / {z(b['ab2013'], 3, True)} · {z(b['calmar'][0])} / {z(b['calmar'][1])}"
-             for p, a, b in zip(P, L["varianten"], D["varianten"])}
+    """Je Zelle: Vorsprung bis 2012 / 2013–2020 · Calmar 2013–2020 / 1972–2020. Unten die Fassungen ohne Ampel, nicht wählbar."""
+    def feld(alt, neu, calmar):
+        return f"{z(alt, 3, True)} / {z(neu, 3, True)} · {z(calmar[0])} / {z(calmar[1])}"
+
+    def platz(p):
+        return p["ampel"], p["tiefe"], p["drittel"], p["bremse"]
+    zelle = {platz(p): feld(a["vorsprung"], b["ab2013"], b["calmar"]) for p, a, b in zip(P + [t["erholung_a"] for t in IMMER], L["varianten"], D["varianten"])}
+    zelle[platz(ohne_ampel(VARIANTEN[L["kandidat"]])["erholung_a"])] = feld(D["ohne_ampel"]["bis2012"], D["ohne_ampel"]["ab2013"], [D["orte"][o]["ohne Ampel"]["calmar"] for o in (ETF, LANG)])
     spalten = [(1, False), (2, False), (2, True), (3, True)]
     return tabelle(["Ampel und Tiefe", "ein Drittel", "zwei Drittel", "zwei Drittel mit Bremse", "drei Drittel mit Bremse"],
-                   [[f"{AMPELNAME[s]}, ab {t} %", *(zelle.get((s, t, *x), "") for x in spalten)] for s in AMPELN for t in (10, 15, 20)])
+                   [[f"{AMPELNAME[s]}, ab {t} %", *(zelle.get((s, t, *x), "") for x in spalten)] for s in AMPELNAME for t in (10, 15, 20)])
 
 
 def _eichung(E: dict, F: dict) -> list[str]:
@@ -134,5 +158,5 @@ def text() -> str:
     E, F, L, D = (protokoll.lade(FAMILIE, x) for x in ("eichen", "fehlalarm", "lernen", "pruefen"))
     if not (E and F and L and D):
         raise SystemExit("Erst `eichen`, `fehlalarm`, `lernen` und `pruefen`, dann gibt es Tabellen.")
-    teile = [_haupt(L, D), _krisen(D), _bedingungen(L, D), _pflicht(D), _ampeln(L, D), _einbrueche(L, D), _maerkte(L, D), _je_markt(D), _alle(L, D), _wuerfel_ueber_a(D, L["kandidat"]), _eichung(E, F)]
+    teile = [_haupt(L, D), _krisen(D), _eingriffe(D), _bedingungen(L, D), _pflicht(D), _mehr_halten(L, D), _ampeln(L, D), _einbrueche(L, D), _maerkte(L, D), _je_markt(D), _alle(L, D), _wuerfel_ueber_a(D, L["kandidat"]), _eichung(E, F)]
     return "\n".join(x for t in teile for x in t)
