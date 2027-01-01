@@ -168,16 +168,26 @@ def andere(client, start: float) -> int:
     return 0
 
 
+def einstellungen() -> dict:
+    """Für den Notverkauf. An einer kaputten Datei darf er nicht scheitern: Er braucht daraus nur den ETF, und der steht auch im Standard."""
+    from app.config import DEFAULT_SETTINGS, load_settings
+    try:
+        return load_settings()
+    except Exception as exc:
+        logging.getLogger("echt_konto").warning("Einstellungen nicht lesbar (%s), der Notverkauf nimmt den Standard", type(exc).__name__)
+        return dict(DEFAULT_SETTINGS)
+
+
 def notverkauf(client) -> int:
     """Derselbe Kill-Switch wie im Dashboard, nur in einem eigenen Prozess. Der Dienst muss vorher aus sein, sonst verkaufen zwei."""
     logging.basicConfig(filename=DATEN / "bot.log", encoding="utf-8", level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     import app.notifications
     from app.bot_engine import BotEngine
-    from app.config import load_settings, load_watchlist
+    from app.config import load_watchlist
     from app.state import BotState
     from lauf_echt import mit_namen
     app.notifications._push = mit_namen
-    bot = BotEngine(client=client, state=BotState(), settings_getter=load_settings, watchlist_getter=load_watchlist)
+    bot = BotEngine(client=client, state=BotState(), settings_getter=einstellungen, watchlist_getter=load_watchlist)
     ergebnis = bericht(bot.kill(liquidate_all=False))
     for t in threading.enumerate():                     # die Meldung aufs Handy geht nebenher raus und braucht einen Moment
         if t is not threading.current_thread():
@@ -188,8 +198,7 @@ def notverkauf(client) -> int:
 def nachsehen(client) -> int:
     """Der Notverkauf richtet sich nach dem Journal. Hier zählt nur das Depot: Liegt dort vom ETF des Bots noch etwas, das nicht als Eigentum eines
     Menschen eingetragen ist? Ein eben ausgeführter Verkauf ist dort erst nach ein paar Sekunden zu sehen, deshalb bis zu viermal."""
-    from app.config import load_settings
-    etf, mensch, da = set(load_settings()["etf_ticker"].values()), stuecke_des_menschen(), []
+    etf, mensch, da = set(einstellungen()["etf_ticker"].values()), stuecke_des_menschen(), []
     for versuch in range(4):
         time.sleep(6 if versuch else 0)
         depot = {p.ticker: (p.quantity, p.current_price) for p in client.get_portfolio()}

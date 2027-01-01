@@ -501,6 +501,23 @@ def test_19_ein_anderes_programm_nach_scharf():
     print("OK 19: Handelt nach „scharf“ ein anderes Programm am selben Konto, sagt es pruefen")
 
 
+def test_20_notverkauf_trotz_kaputter_einstellungen():
+    """Ist settings.json oder settings.local.json nicht lesbar, verkauft er trotzdem, was dem Bot gehört, und sonst nichts."""
+    import app.config
+    def kaputt(*_):
+        raise ValueError("Expecting value: line 1 column 95 (char 94)")
+    vorher, app.config.load_settings = app.config.load_settings, kaputt
+    try:
+        b = broker(2.0, {ETF: 1.5, AKTIE: 5.0})
+        merken("eigene_bestaende.json", {ETF: 1.5, AKTIE: 5.0})
+        r, text = gesagt(echt_konto.notverkauf, b.client())
+        assert (r, b.bestand(ETF), b.bestand(AKTIE)) == (0, 1.5, 5.0), (r, text, b.pos)
+        assert gesagt(echt_konto.nachsehen, b.client()) == (0, "")
+    finally:
+        app.config.load_settings = vorher
+    print("OK 20: Kaputte Einstellungen halten den Notverkauf nicht auf")
+
+
 if __name__ == "__main__":
     test_1_zugangsdaten()
     test_2_kontrolle_vor_dem_start()
@@ -521,4 +538,5 @@ if __name__ == "__main__":
     test_17_nicht_gestartet_kommt_aufs_handy()
     test_18_meldungen_sagen_echtes_geld()
     test_19_ein_anderes_programm_nach_scharf()
+    test_20_notverkauf_trotz_kaputter_einstellungen()
     print("ALLE TESTS BESTANDEN")

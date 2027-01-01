@@ -131,8 +131,11 @@ ist_scharf() { grep -q '"etf_echtgeld": true' "$EINSTELLUNGEN"; }
 einsatz()    { sed -n 's/.*"etf_einsatz_pct": \([0-9]*\).*/\1/p' "$EINSTELLUNGEN"; }
 was_gilt()   { if ist_scharf; then echo "scharf mit höchstens $(einsatz) %"; else echo "Stufe 1, er handelt nicht"; fi; }
 entwaffnen() {                          # Stufe 1. Der Einsatz ist dann nur zur Ansicht
+  local zahl
   touch "$HALT" || true                 # zuerst die Marke, dann die Einstellung. „scharf“ macht es umgekehrt, so geht kein Entschärfen verloren
-  einstellungen false "$(cat "$GRENZE" 2>/dev/null || echo 10)"
+  zahl=$(cat "$GRENZE" 2>/dev/null || true)
+  [[ $zahl =~ ^[1-9][0-9]?$ ]] || zahl=10                       # leer oder weg (Platte voll, Stromausfall): Ohne Zahl schriebe das Skript selbst kaputte Einstellungen
+  einstellungen false "$zahl"
 }
 # Läuft hier „scharf“, und jemand entschärft inzwischen in einem anderen Fenster oder hält an? Das geht immer vor
 gilt_noch()  { [ ! -e "$HALT" ]; }
@@ -501,7 +504,8 @@ grenze() {
       stop "Die erste Woche gelten höchstens 10 %. Sie begann am $(date -d "@$(cat "$ETC/erstmals-scharf")" '+%d.%m.%Y um %H:%M'). Nichts geändert."
   fi
   if ist_scharf && [ "$1" -lt "$(einsatz)" ]; then stop "Der Bot handelt gerade mit $(einsatz) %. Erst: scharf $1 $JA. Nichts geändert."; fi
-  echo "$1" > "$GRENZE"
+  echo "$1" > "$GRENZE.tmp"              # erst daneben, dann in einem Zug: Ist die Platte voll, bleibt die alte Zahl stehen
+  mv "$GRENZE.tmp" "$GRENZE"
   if ! ist_scharf; then entwaffnen; fi
   sag "Die Grenze ist jetzt $1 %. Der Einsatz selbst ändert sich erst mit: scharf ZAHL $JA"
 }

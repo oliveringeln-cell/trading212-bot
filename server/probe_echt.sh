@@ -664,6 +664,18 @@ p_journal_weg() {       # NOTFALL: Das Journal fehlt. Verkaufen kann er dann nic
   done
 }
 
+p_kaputte_werte() {     # NOTFALL: Die Grenze steht leer da (die Platte war voll), oder settings.json ist nur halb geschrieben. Verkauft wird trotzdem
+  grund; bestand
+  sudo truncate -s 0 $ETC/grenze
+  zeigt "Erledigt. Der Bot ist aus" bot alles_verkaufen
+  nur_mensch
+  muss sudo python3 -c "import json; json.load(open('$ZIEL/settings.local.json'))"
+  grund; bestand
+  sudo truncate -s 300 $ZIEL/settings.json
+  zeigt "Erledigt. Der Bot ist aus" bot alles_verkaufen
+  nur_mensch
+}
+
 p_haengt() {            # NOTFALL: Der Bot hängt. Verkaufen und anhalten gehen trotzdem
   grund; bestand; haengt
   local anfang=$SECONDS
