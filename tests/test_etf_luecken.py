@@ -3611,6 +3611,67 @@ def test_231_zweimal_gleich_viel_und_der_zweite_verkauf_fehlt_in_der_historie():
     print("OK 231: zweimal gleich viel verkauft, der zweite fehlt in der Historie -> gebucht wird er trotzdem")
 
 
+def ohne_daten(w):
+    """Der Server war weg, und der Bot faengt mit leerem data-Ordner neu an. Mit einer aelteren Sicherung ist es dasselbe: Von allem danach weiss er
+    nichts."""
+    schnelle_datenbank.schliessen()
+    for datei in w.ordner.iterdir():
+        datei.unlink()
+    w.neustart(); MELDUNGEN.clear()
+
+
+def test_232_kill_switch_nach_einer_aelteren_sicherung():
+    """Der Bot hat 1,66 Stueck gekauft und weiss davon nichts mehr. Der Kill-Switch verkauft sie nicht, es koennten die eines Menschen sein. Er nennt sie
+    aber, statt nur „keine Position“ zu sagen. Was der Mensch als seines eingetragen hat, zaehlt nicht mit. In einem anderen Modus schweigt er,
+    und mit „alles verkaufen“ ist danach nichts mehr zu nennen."""
+    for modus, eigene, nennt in (("etf", 0.0, 1.66), ("etf", 1.0, 0.66), ("etf", 1.66, 0.0), ("swing", 0.0, 0.0)):
+        w = Welt(); w.tick(); ohne_daten(w)
+        if eigene:
+            w.eigene(eigene)
+        w.s["strategy_mode"] = modus
+        res = w.e.kill()
+        assert res["closed_positions"] == [] and w.broker == 1.66, (modus, eigene, res, w.broker)
+        assert len(res["errors"]) == bool(nennt), (modus, eigene, res)
+        assert not nennt or f"liegen noch {nennt:g} Stück, von denen der Bot nichts weiß" in res["errors"][0], (modus, eigene, res)
+    w = Welt(); w.tick(); ohne_daten(w)
+    with ersetzt(w.b, "get_portfolio", nicht_erreichbar):      # das Depot ist gerade nicht abrufbar: Der Kill-Switch kommt trotzdem zu Ende
+        res = w.e.kill()
+    assert res["closed_positions"] == [] and "abgebrochen" not in str(res) and w.e._stop_event.is_set(), res
+    w = Welt(); w.tick(); ohne_daten(w)
+    res = w.e.kill(liquidate_all=True)
+    assert not w.b.pos and len(res["closed_positions"]) == 1 and not res["errors"], (res, w.b.pos)
+    print("OK 232: Kill-Switch nach einer aelteren Sicherung -> er nennt die Stuecke, von denen der Bot nichts mehr weiss")
+
+
+def test_233_ein_vergessener_kauf_wartet_noch():
+    """Ein Kauf wartet beim Broker, da faellt der Server aus, und danach weiss der Bot nichts mehr davon. Er kauft kein zweites Mal, solange die Order
+    dort liegt, und nennt am Abend den Grund. Wird sie doch noch ausgefuehrt, fragt er nach den Stuecken. Loescht sie jemand, kauft er selbst.
+    Die Order eines Menschen haelt ihn nicht auf."""
+    for ausgang in ("ausgefuehrt", "geloescht", "bis zum Abend"):
+        w = Welt(); w.b.plan = ["wartet"]; w.tick()
+        assert not w.b.pos and len(w.b.offen) == 1, (w.b.pos, w.b.offen)
+        ohne_daten(w); w.tick(3)
+        assert w.b.nr == 1 and not w.b.orders, (ausgang, w.b.orders)
+        if ausgang == "ausgefuehrt":
+            w.b.ausfuehren(); w.tick(5)
+            assert w.b.nr == 1 and w.orders == [1.66] and meldung("unbekannte Stücke"), (w.b.orders, MELDUNGEN)
+        elif ausgang == "geloescht":
+            w.b.offen.clear(); w.tick(2)
+            assert w.b.nr == 2 and w.orders == [1.66] and w.journal == 1.66, (w.b.orders, w.journal)
+        else:
+            w.am("2027-01-12 17:05", 2)
+            assert w.b.nr == 1 and meldung("nicht gehandelt") and "wartet schon eine Order" in str(MELDUNGEN), MELDUNGEN
+    w = Welt()
+    with ersetzt(w.b, "get_open_orders", nicht_erreichbar):
+        w.tick(2)
+        assert not w.b.orders, w.b.orders                 # ob dort eine wartet, weiss er nicht: noch nicht kaufen
+    w.tick()
+    assert w.orders == [1.66], w.orders
+    w = Welt(); w.b.offen.append(w.b._zeile("hand9", TK, 1.0, "NEW")); w.tick()
+    assert w.orders == [1.66], w.orders
+    print("OK 233: ein vergessener Kauf wartet noch beim Broker -> kein zweiter")
+
+
 if __name__ == "__main__":
     for name, test in sorted((n, t) for n, t in globals().items() if n.startswith("test_")):
         test()

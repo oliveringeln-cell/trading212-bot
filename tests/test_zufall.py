@@ -1,7 +1,7 @@
 """Zufallstests: ein paar hundert zufaellige Ablaeufe mit festen Startwerten, Swing-Modus und ETF-Modus.
 Start:  python tests/test_zufall.py          (aus dem Projektordner, dauert 2 bis 4 Minuten)
 
-Regeln und Ereignisse stehen in tests/nachbau_swing.py und tests/nachbau_etf.py. Dort lassen sich auch viel mehr Ablaeufe starten
+Regeln und Ereignisse stehen in tests/nachbau_swing.py, tests/nachbau_etf.py und tests/nachbau_zurueck.py. Dort lassen sich auch viel mehr Ablaeufe starten
 (vor einem Einsatz mit echtem Geld mindestens 2.000) und einzelne genau ansehen. Ein Verstoss gegen eine Regel macht diesen Test rot.
 
 Die Swing-Startwerte sind keine beliebigen: In jedem davon hat eine fruehere Fassung des Bots eine Regel verletzt."""
@@ -65,6 +65,12 @@ def test_etf_fahrplan():
     lauf("nachbau_etf.py", "--profil", "yahoo", "--fahrplan", "--ab", "121", "--laeufe", "3")      # hier sind beide Kursquellen am selben Tag gestoert
 
 
+def test_etf_aeltere_sicherung():
+    """Der Server faellt aus, und der Bot laeuft mit einer aelteren Sicherung von data/ weiter oder ganz ohne."""
+    lauf("nachbau_zurueck.py", "--profil", "sauber,orders", "--laeufe", "4")
+    lauf("nachbau_zurueck.py", "--profil", "kill,absturz", "--ab", "32", "--laeufe", "7")      # 34: Kill-Switch nannte vergessene Stuecke nicht, 38: doppelt gekauft
+
+
 if __name__ == "__main__":
     test_swing_bekannte_startwerte()
     test_swing_gedraenge()
@@ -73,4 +79,5 @@ if __name__ == "__main__":
     test_etf()
     test_etf_aktiensplits()
     test_etf_fahrplan()
+    test_etf_aeltere_sicherung()
     print("ALLE ZUFALLSTESTS BESTANDEN")
