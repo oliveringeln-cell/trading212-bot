@@ -24,6 +24,7 @@ from sim.mutation import bericht, lauf
 from sim.mutation.ziele import ZIELE
 
 WURZEL = Path(__file__).resolve().parents[2]
+LISTE = Path(__file__).with_name("gleichwertig.json")      # Fehler, die nichts aendern, mit Begruendung (siehe lauf.gleichwertige)
 
 
 def main(argv=None) -> int:
@@ -67,7 +68,7 @@ def main(argv=None) -> int:
         alt = {bericht.kennung(z): z for z in bericht.lade(WURZEL, name)}
         mutanten = [m for m in mutanten if alt.get(m.kennung, {}).get("status") not in (lauf.ERWISCHT,)]
     tests = lauf.finde_tests(WURZEL, tuple(a.ohne_tests))
-    liste = json.loads((Path(__file__).with_name("gleichwertig.json")).read_text(encoding="utf-8"))
+    liste = json.loads(LISTE.read_text(encoding="utf-8"))
     stand = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=WURZEL, capture_output=True, text=True).stdout.strip()
     print(f"{len(mutanten)} Fehler, {len(tests)} Tests, {min(a.prozesse, lauf.MAX_PROZESSE)} Prozesse gleichzeitig.")
     try:
@@ -90,8 +91,8 @@ def main(argv=None) -> int:
     print("\n" + bericht.nach_funktion(gezeigt))
     print("\nNicht bemerkt:\n" + bericht.offene(gezeigt))
     print("\n" + bericht.nach_bereich(zeilen))
-    for e in erg.veraltet:
-        print(f"Veralteter Eintrag in gleichwertig.json: {e['funktion']}: {e['vorher']}  ->  {e['nachher']}")
+    for e in erg.ungueltig:
+        print(f"UNGÜLTIGER Eintrag in gleichwertig.json, {e['problem']}: {e['funktion']}: {e['vorher']}  ->  {e['nachher']}")
     for m in erg.falsch:
         print(f"FALSCHER Eintrag in gleichwertig.json, {erg.durch[m.kennung]} merkt es: {m.funktion}: {m.vorher}  ->  {m.nachher}")
     if erg.fehlalarme:

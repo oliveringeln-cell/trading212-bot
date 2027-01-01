@@ -1,14 +1,14 @@
 # Mutationstests: Merken unsere Tests, wenn im Bot etwas kaputtgeht?
 
-Stand: 2026-12-30 · Oliver · Werkzeug `sim/mutation/` · Neue Tests `tests/test_bot_*.py` (PR #17, steckt in PR #30), `tests/test_etf_luecken.py`, zweite Runde `tests/test_*_luecken_2.py` · **Lies auch:** `fallen.md`
+Stand: 2027-01-01 · Oliver · Werkzeug `sim/mutation/` · Neue Tests `tests/test_bot_*.py` (PR #17, steckt in PR #30), `tests/test_etf_luecken.py`, zweite Runde `tests/test_*_luecken_2.py`, dritte `tests/test_bot_luecken_3.py` (PR #69) · **Lies auch:** `fallen.md`
 
 ## Kurz
-- Ein Programm hat 3.595 kleine Fehler in Kopien des Bots eingebaut. Unsere bisherigen Tests bemerkten **36 %**, mit den neuen Tests sind es **97 %**. Das gilt für den Bot mit PR #8 und den Tests aus PR #17. Bis beide gemergt sind, gilt auf `main` weiter der alte Wert.
-- Im Code, an dem direkt Geld hängt (Order, Stop, Größe, Not-Aus): von 38 % auf **99 %**, Ziel waren 90 %.
+- **Heute (ganzer Lauf, 01.01.2027):** Ein Programm baut 12.445 kleine Fehler in Kopien des Bots ein. Unsere Tests bemerken **91 %**, im Code, an dem direkt Geld hängt (Order, Stop, Größe, Not-Aus), **93 %**. Ziel sind dort 90 %. Siehe [Ganzer Lauf](#ganzer-lauf).
+- **Erste Messung (27.12.2026, 3.595 Fehler):** mit den Tests von damals **36 %**, mit den neuen Tests **97 %**. Seitdem ist der Bot viel größer geworden.
 - Beim Schreiben der Tests sind **23 echte Fehler im Bot** aufgefallen, 3 davon schwer. PR #19 (Bot-Härtung) und PR #26 beheben 22 davon, auch die 3 schweren. Der 23. (Nr. 17) bleibt mit Absicht: Freigegeben wird der Kill-Switch durch Löschen der Datei. Siehe [Gefundene Fehler](#gefundene-fehler-im-bot).
 - **ETF-Modus (30.12.2026):** von 69 % auf **88 %**. Siehe [ETF-Modus](#etf-modus-und-nachträge-im-swing-teil).
 - **Order-Code im Swing-Teil, neu gemessen nach der Härtung (30.12.2026):** von 82 % auf **91 %**. Siehe [Zweite Runde](#zweite-runde).
-- **Was kein Test merkt, ist jetzt gegengelesen:** Von den Einstufungen „ändert nichts“ waren aus der ersten Runde 4 von 100 falsch, aus der zweiten 9 von 100. Dafür gibt es nun Tests. Dabei fielen zwei seltene Fehler im Bot auf (`fallen.md`, „gefunden 2026-12-30“).
+- **Was kein Test merkt, ist jetzt gegengelesen:** Von den Einstufungen „ändert nichts“ waren aus der ersten Runde 4 von 100 falsch, aus der zweiten 9 von 100. Dafür gibt es nun Tests. Dabei fielen zwei seltene Fehler im Bot auf (`fallen.md`, „gefunden 2026-12-30“). Eine fremde Prüfung fand am 31.12. noch einmal 26 falsche von 539 Einträgen.
 
 ## Was das ist
 Das Programm ändert je Versuch genau eine Stelle: `<` statt `<=`, Plus statt Minus, eine Zeile fehlt, eine Bedingung ist umgedreht. Danach laufen unsere Tests.
@@ -21,23 +21,47 @@ Der echte Arbeitsordner wird dabei nie verändert. Kein Netz, kein Broker, keine
 ## Starten
 | Befehl | Wirkung |
 |---|---|
-| `python -m sim.mutation` | alles prüfen (ab 6 Minuten, siehe unten) |
+| `python -m sim.mutation` | alles prüfen (dauert sehr lange, siehe unten) |
 | `python -m sim.mutation --datei broker_stop.py` | nur eine Datei |
-| `python -m sim.mutation --funktion _buy_inner` | nur eine Funktion (1 bis 3 Minuten) |
+| `python -m sim.mutation --funktion _buy_inner` | nur eine Funktion (ab 10 Minuten: Vorher laufen alle Tests einmal ohne Fehler) |
 | `python -m sim.mutation --nur-offene` | nur nachprüfen, was beim letzten Mal offen blieb |
+| `python -m sim.mutation --ausnahmen-pruefen` | auch die Ausnahmen testen (siehe unten): Bemerkt sie doch ein Test? |
 | `python -m sim.mutation --liste --funktion _buy_inner` | nur zeigen, welche Fehler eingebaut würden |
 | `python -m sim.mutation --vergleich vorher` | zwei gespeicherte Ergebnisse vergleichen (`--name` gibt einem Lauf seinen Namen) |
 
 Ergebnis: Tabelle im Fenster und `data/mutation/ergebnis.md` (nicht im Repo), mit jeder überlebten Stelle vorher und nachher. Ohne Angabe laufen 12 Prozesse gleichzeitig (auf kleineren Rechnern Kerne minus 2), mit `--prozesse 28` mehr. Immer mit niedriger Priorität.
 
-**Dauer:** bis zu 2,5 Sekunden Rechenzeit je Fehler, geteilt durch die Zahl der Prozesse. Bei 3.700 Fehlern und 28 Prozessen sind das hochgerechnet rund 6 Minuten, wenn sonst nichts läuft. Auf einem völlig überlasteten PC waren es mit 24 Prozessen 64 Minuten.
-Der Test des Replays (`test_replay.py`, PR #23) rechnet allein rund 16 Sekunden und führt fast den ganzen Bot aus. Mit `--ohne-tests test_replay.py` geht es viel schneller.
+**Dauer:** Zuerst laufen alle Tests einmal ohne Fehler, das sind rund 25 Minuten Rechenzeit, geteilt durch die Zahl der Prozesse. Danach braucht jeder Fehler im Schnitt mindestens eine Minute Rechenzeit. Fehler, die kein Test bemerkt, brauchen am längsten, weil dann alle Tests laufen.
+**Schneller:** zuerst ohne die großen Tests (`--ohne-tests test_etf_befunde.py --ohne-tests "test_suche*.py" --ohne-tests "test_replay*.py"`), danach mit `--nur-offene` und allen Tests nur noch prüfen, was übrig blieb. Beide Male denselben `--name` angeben.
 
 **Wann?** Nach jeder Änderung am Order-, Stop-, Größen- oder Kill-Switch-Code für die geänderte Funktion. Den ganzen Lauf nur gelegentlich.
+**Ausnahme eintragen:** Ändert ein Fehler am Verhalten nichts, kann ihn kein Test bemerken. Er kommt mit Begründung in `sim/mutation/gleichwertig.json` und zählt dann nicht mit. Ein Eintrag gilt für genau eine Stelle. Steht dieselbe Zeile mehrmals in der Funktion, sagt `nr`, welche gemeint ist (Zahl oder Liste, von oben ab 0), und `von`, wie viele es gibt. Passt ein Eintrag nicht mehr zum Code, gilt er nicht: `tests/test_mutation.py` nennt ihn, und der Fehler zählt wieder als überlebt. Rot wird der Test davon nicht, sonst müsste jeder, der im Bot eine Zeile ändert, zuerst diese Liste pflegen. Im Zweifel weglassen: Ein Fehler zu viel unter den überlebten schadet nicht, ein versteckter schon.
 **Neuen Test schreiben:** `tests/bot_hilfen.py` spielt Trading 212, Yahoo und die Uhr nach. Ein Test ist damit 3 bis 10 Zeilen lang.
 
-## Ergebnis
-„Vorher“ sind die 7 Testdateien bis PR #8, „nachher“ dieselben plus 9 neue (`test_bot_*.py`).
+## Ganzer Lauf
+Stand 01.01.2027, Bot auf `main` (`7865883`), alle Ziele, alle Tests von dort. Die Tests aus PR #69 sind noch nicht dabei.
+
+| Bereich | Fehler | erwischt | überlebt | führt kein Test aus | gleichwertig |
+|---|---:|---:|---:|---:|---:|
+| Order senden, Kauf, Verkauf | 4.801 | **93 %** | 344 | 4 | 485 |
+| Stop | 728 | **97 %** | 23 | 0 | 64 |
+| Positionsgröße, Wechselkurs | 254 | **98 %** | 6 | 0 | 17 |
+| Kill-Switch, Tageslimit, Not-Aus-Knopf | 990 | **90 %** | 99 | 0 | 52 |
+| Journal, Abgleich mit dem Broker | 738 | **91 %** | 58 | 11 | 87 |
+| Einstiegsregeln, Handelszeiten | 1.822 | **89 %** | 109 | 87 | 17 |
+| Auswertung, Anzeige | 203 | **91 %** | 16 | 2 | 0 |
+| Rechenkern der Papier-Simulation | 2.187 | **89 %** | 219 | 23 | 0 |
+| **gesamt** | 11.723 | **91 %** | 874 | 127 | 722 |
+
+- **Gleichwertig** heißt: Der Fehler ändert nichts, was zählt, deshalb zählt er nicht mit. Die 722 Fehler aus der Liste (495 Einträge) liefen trotzdem mit, und kein Test bemerkt einen davon. 19 weitere fielen dabei auf und sind raus.
+- **Überlebt oder nie ausgeführt:** 1.001 Fehler. Bei 709 ist nur eine Zahl oder Grenze anders, zum Beispiel 601 statt 600 Sekunden oder `<` statt `<=`. Von den übrigen 292 sitzen 83 im Code, an dem direkt Geld hängt.
+- **Nie ausgeführt** sind 127 davon. 71 sitzen im Abruf von Kursen und Terminen bei Yahoo und Twelve Data (`market_data.py`): Die Tests spielen ihn nach, den echten startet keiner. 16 sitzen in `is_market_likely_open`, das der Bot nicht mehr benutzt.
+- **Die Liste war zum Teil falsch.** Meist stand dieselbe Zeile mehrmals in einer Funktion, und die Begründung galt nur für eine davon. Seitdem gilt ein Eintrag für genau eine Stelle. 137 Fehler sind raus: 83 bemerken die Tests längst, 10 erst die neuen aus PR #69, 44 noch keiner.
+- **Wo neue Tests am meisten bringen:** Abgleich mit dem Depot (`_reconcile_journal`), Kauf ohne Antwort (`_kauf_klaeren`, `_kauf_nachrechnen`), Verkauf (`_verkaufen`, `_exit_position`), Kill-Switch nach einem Teilverkauf (`_liquidate_positions`), im ETF-Modus fehlende Stücke (`_fehlbestand`) und der Eintrag ins Journal (`_buchen`).
+- **So lief er:** auf GitHub in 24 Aufgaben, jede 1 bis gut 3 Stunden mit 4 Prozessen, zusammen 52 Stunden. Die großen Testdateien waren dafür in Teile zerlegt, sonst dauert es noch länger. Skripte und jedes Einzelergebnis liegen bei Oliver (`trading212-daten/pruefungen/mutation-voller-lauf/`).
+
+## Erste Messung
+Stand 27.12.2026 (`4816c94`). „Vorher“ sind die 7 Testdateien bis PR #8, „nachher“ dieselben plus 9 neue (`test_bot_*.py`).
 
 | Bereich | Fehler eingebaut | vorher erwischt | nachher erwischt | Ziel | noch offen |
 |---|---:|---:|---:|---:|---:|
@@ -200,7 +224,7 @@ Der Test des Replays (`test_replay.py`, PR #23) rechnet allein rund 16 Sekunden 
 
 </details>
 
-**Ausnahmen:** 88 Fehler (Stand PR #8, auf `main` kommen davon 70 vor) zählen nicht mit, weil sie am Verhalten nichts ändern (z. B. „warte 0 Sekunden“ statt „warte nicht“). Jeder steht mit Begründung in `sim/mutation/gleichwertig.json`, alle nur im Geld-Code. Zählt man sie als „überlebt“, sind es dort 93 % statt 99 %. `--ausnahmen-pruefen` testet sie mit: Bei keinem schlägt ein Test an.
+**Ausnahmen:** 88 Fehler zählten damals nicht mit, weil sie am Verhalten nichts ändern (z. B. „warte 0 Sekunden“ statt „warte nicht“), alle im Geld-Code. Zählt man sie als „überlebt“, waren es dort 93 % statt 99 %. Die Liste von heute: siehe [Ganzer Lauf](#ganzer-lauf).
 **Fehlalarme:** keine. Am Ende jedes Laufs laufen die beteiligten Tests noch einmal parallel ohne eingebauten Fehler.
 
 ## ETF-Modus und Nachträge im Swing-Teil
@@ -228,10 +252,10 @@ Stand 30.12.2026. 289 weitere Abläufe: `tests/test_etf_luecken.py` (231, ETF-Mo
 | Hat der Stop im Markt verkauft? (`_stop_hat_verkauft`) | 45 | 51 % | 47 | **87 %** | 6 |
 | Richtiges Konto? (`_konto_passt`) | 36 | 89 % | 77 | **95 %** | 4 |
 
-- **Gleichwertig:** Alle Fehler, die kein Test findet. Sie ändern am Ergebnis nichts oder nur etwas Unwichtiges, zum Beispiel `<` statt `<=` bei Kommazahlen oder eine Sekunde mehr Wartezeit. Jeder ist einzeln begründet und gegengelesen (siehe [Zweite Runde](#zweite-runde)). In diesen Prozentzahlen zählen sie als nicht erwischt, in der Tabelle oben sind solche Fehler herausgerechnet. Die Liste liegt bei Oliver (`trading212-daten/pruefungen/testluecken-2/gleichwertig.json`) und muss noch nach `sim/mutation/gleichwertig.json`.
+- **Gleichwertig:** Alle Fehler, die kein Test findet. Sie ändern am Ergebnis nichts oder nur etwas Unwichtiges, zum Beispiel `<` statt `<=` bei Kommazahlen oder eine Sekunde mehr Wartezeit. Jeder ist einzeln begründet und gegengelesen (siehe [Zweite Runde](#zweite-runde)). In diesen Prozentzahlen zählen sie als nicht erwischt, in der Tabelle oben sind solche Fehler herausgerechnet. Die Liste steht in `sim/mutation/gleichwertig.json`.
 - **Vorher:** Lauf auf GitHub vom 29.12., Bot-Stand `0a9da30` (PR #30), alle Tests von damals ohne die Zufallstests. **Jetzt:** ETF-Modus auf `0ab29f9`, Swing-Teil auf `a317c7a` (beides PR #35). Der Bot ist dazwischen gewachsen, deshalb sind es mehr Fehler.
 - **Zeilen, die sich danach bis `4fcce84` geändert haben:** 404 Fehler, 313 erwischt, 90 gleichwertig, 1 offen (den findet jetzt ein Test). Danach bis `33c327a`: 160 Fehler, 141 erwischt, 19 gleichwertig.
-- **Selbst nachmessen:** Den ETF-Modus kennt das Werkzeug erst mit dem Zweig `oliver/mutation-ziele`, sonst findet `--datei etf_modus.py` nichts.
+- **Selbst nachmessen:** `python -m sim.mutation --datei etf_modus.py`, für eine einzelne Funktion zusätzlich `--funktion _handeln`.
 - **Neuen Ablauf schreiben:** Die Hilfen am Anfang von `test_etf_luecken.py` spielen Broker, Uhr, Kurse, einen Menschen in der App und Ausfälle nach. Ein Ablauf ist damit 3 bis 10 Zeilen lang.
 
 ## Zweite Runde
@@ -257,9 +281,9 @@ Stand 30.12.2026, Bot-Stand `33c327a` (PR #35). 116 neue Abläufe: `tests/test_b
 | ETF-Modus (nur geänderte Zeilen) | 105 | 90 % | **92 %** | 8 |
 | **gesamt** | 3651 | 82 % | **91 %** | 318 |
 
-Nicht dabei sind die feinsten Fehler, leicht verschobene Zahlen wie 601 statt 600 Sekunden.
+Nicht dabei waren die feinsten Fehler, leicht verschobene Zahlen wie 601 statt 600 Sekunden. Sie stecken im [ganzen Lauf](#ganzer-lauf).
 
-**3. Auch die eigenen Einstufungen noch einmal geprüft.** Von 333 waren 31 falsch, auch sie haben jetzt Tests. Die meisten fielen beim zweiten Lesen auf, der Rest in einem Vergleich: Ein Programm spielt 160 zufällige Abläufe (Kurse, Handel von Hand, Ausfälle, Neustarts, Kill-Switch) einmal mit und einmal ohne den Fehler und vergleicht Orders, Depot, Stops, Journal und Meldungen. 281 Fehler sind so geprüft (`zufall.py`, liegt bei Oliver neben der Liste), darunter 84 aus der ersten Runde. Auch dort fiel so noch eine falsche Einstufung auf, die beim Lesen richtig aussah: Der Kill-Switch hätte Stücke eines Menschen verkauft. Ein häufiger Denkfehler war „das räumt der nächste Durchlauf auf“: Kommt vorher ein Neustart oder der Kill-Switch, räumt niemand auf.
+**3. Auch die eigenen Einstufungen noch einmal geprüft.** Von 333 waren 31 falsch, auch sie haben jetzt Tests. Die meisten fielen beim zweiten Lesen auf, der Rest in einem Vergleich: Ein Programm spielt 160 zufällige Abläufe (Kurse, Handel von Hand, Ausfälle, Neustarts, Kill-Switch) einmal mit und einmal ohne den Fehler und vergleicht Orders, Depot, Stops, Journal und Meldungen. 281 Fehler sind so geprüft (`zufall.py`, liegt bei Oliver), darunter 84 aus der ersten Runde. Auch dort fiel so noch eine falsche Einstufung auf, die beim Lesen richtig aussah: Der Kill-Switch hätte Stücke eines Menschen verkauft. Ein häufiger Denkfehler war „das räumt der nächste Durchlauf auf“: Kommt vorher ein Neustart oder der Kill-Switch, räumt niemand auf.
 
 Dieselben Zufallsabläufe ohne eingebauten Fehler, 1.390 Stück, prüfen auch den Bot selbst: Aktien eines Menschen, die sofort eingetragen waren, hat er nie verkauft, und keinen eigenen Rest vergessen. Ausgenommen ist der bekannte Fall, dass ein Mensch genau so viele verkauft, wie der Bot hat.
 
@@ -273,12 +297,9 @@ Dieselben Zufallsabläufe ohne eingebauten Fehler, 1.390 Stück, prüfen auch de
 - nach dem Start mit zwei Durchläufen gleichzeitig handelt
 - im Trockenlauf echte Stops storniert
 
-**5. Was offen bleibt:**
-- Leicht verschobene Zahlen: rund 1.400 Fehler in diesen Funktionen, nicht gemessen.
-- Tageskerzen im Swing-Teil (`_swing_completed_bars`, `_swing_needs_refresh`, `_swing_validate_tickers`, `_swing_refresh_daily`, `_swing_next_earnings`, `_swing_attempted_today`): zuletzt mit PR #17 gemessen.
+**5. Was offen bleibt** (leicht verschobene Zahlen und Tageskerzen sind seit dem [ganzen Lauf](#ganzer-lauf) gemessen):
 - Alter Intraday-Modus und die Startwerte in `__init__`: nicht gemessen.
 - Der Zufallsvergleich fehlt noch für 74 Fehler der ersten Runde im Swing-Teil und für alle im ETF-Modus.
-- Ein fremder Blick auf die übrigen Einstufungen dieser Runde fehlt: Gelesen hat sie zweimal derselbe Agent. Sie stehen mit Grund in derselben Liste (`gegengelesen`: „neu gemessen“).
 
 ## Was im Geld-Code offen bleibt
 Gehört zur großen Tabelle oben (Stand `4816c94`, vor der Härtung).
@@ -299,7 +320,7 @@ Gehört zur großen Tabelle oben (Stand `4816c94`, vor der Härtung).
 In den übrigen Bereichen sind 103 offen. Fast alle sitzen in doppelten Absicherungen, bei denen die zweite Stelle den Fehler auffängt, oder in Zählern für Log und Anzeige.
 
 ## Gefundene Fehler im Bot
-23 Stück, jeder nachgestellt. 22 sind mit PR #19 und #26 behoben, `python tests/test_bot_fruehere_fehler.py` bewacht sie. Zeilen: Stand `4816c94` (PR #8), dort und auf `main` ist noch **keiner behoben**. Die letzte Spalte zeigt PR #19 (Bot-Härtung), Stand `c730722`. Was dort offen ist, steht dort auch in `fallen.md` › „Bekannt, nicht behoben“.
+23 Stück, jeder nachgestellt. 22 sind mit PR #19 und #26 behoben, `python tests/test_bot_fruehere_fehler.py` bewacht sie. Zeilen: Stand `4816c94` (PR #8), dort war noch **keiner behoben**. Die letzte Spalte zeigt PR #19 (Bot-Härtung), Stand `c730722`. Was dort offen ist, steht dort auch in `fallen.md` › „Bekannt, nicht behoben“.
 
 | Nr. | Schwere | Stelle | Was passiert | Vorschlag | Härtung |
 |---|---|---|---|---|---|
@@ -332,9 +353,8 @@ In den übrigen Bereichen sind 103 offen. Fast alle sitzen in doppelten Absicher
 - **Weitere Wege** zu doppelten oder vergessenen Orders (HTTP 408, Absturz zwischen Order und Journal, unklarer Verkauf ein zweites Mal) stehen im Kommentar zu PR #8 vom 2026-12-27. Die Härtung behebt sie mit.
 
 ## Grenzen
-- Gemessen auf Stand `4816c94` (PR #8) plus den neuen Tests. Nachgemessen auf `main` (`631e3f5`) plus #8 und #17: 3.718 Fehler, ebenfalls 97 %, je Bereich dieselben Quoten. Bis beides gemergt ist, gilt auf `main` ungefähr die Spalte „vorher“.
-- PR #19 schreibt viel Order-Code neu. Nach dem Merge neu messen.
+- Die Tabellen unter „Erste Messung“, „ETF-Modus“ und „Zweite Runde“ zeigen ältere Stände des Bots. Für heute gilt der [ganze Lauf](#ganzer-lauf).
 - Trading 212 ist nachgebaut, nach der API-Doku. Verhält sich der echte Broker anders, merkt das kein Test. Das zeigt nur das Übungskonto.
 - Die Quote sagt, ob Änderungen am Code auffallen. Sie sagt nichts darüber, ob die Strategie Geld verdient.
-- Nicht geprüft: alter Intraday-Modus, Dashboard, `market_data.py`.
+- Nicht geprüft: alter Intraday-Modus, Dashboard, Startwerte in `BotEngine.__init__`.
 - Neue Dateien und Funktionen (z. B. aus PR #19 oder dem ETF-Modus) in `sim/mutation/ziele.py` eintragen, sonst werden sie nicht geprüft.
